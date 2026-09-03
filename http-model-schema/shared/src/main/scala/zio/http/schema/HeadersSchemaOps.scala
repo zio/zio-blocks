@@ -75,7 +75,7 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
     headers
       .rawGet(name)
       .fold[Either[HeaderError, T]](Left(HeaderError.Missing(name))) { raw =>
-        StringDecoder.decode(raw, schema).left.map(e => HeaderError.Malformed(name, raw, e))
+        ParamCodecSupport.decode(raw, schema).left.map(e => HeaderError.Malformed(name, raw, e))
       }
 
   /**
@@ -111,7 +111,7 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
       val builder = Chunk.newBuilder[T]
       var i       = 0
       while (i < values.length) {
-        StringDecoder.decode(values(i), schema) match {
+        ParamCodecSupport.decode(values(i), schema) match {
           case Right(v) => builder += v
           case Left(e)  => return Left(HeaderError.Malformed(name, values(i), e))
         }
