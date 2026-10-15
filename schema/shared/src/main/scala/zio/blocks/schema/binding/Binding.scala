@@ -400,13 +400,14 @@ object Binding extends BindingCompanionVersionSpecific {
 
     /**
      * The binding of the absent case of a `Maybe`, used by `Reflect.maybe`: it
-     * uses no registers and constructs `null`.
+     * uses no registers and constructs `Maybe.absent`.
      */
     val absent: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = 0L
 
-        def construct(in: Registers, offset: RegisterOffset): AnyRef = null
+        def construct(in: Registers, offset: RegisterOffset): AnyRef =
+          Maybe.absent[Any].asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = 0L
@@ -417,189 +418,205 @@ object Binding extends BindingCompanionVersionSpecific {
 
     /**
      * The binding of the present case of a `Maybe` of a reference type: the
-     * value sits in one object register, and `construct` returns it as it is.
+     * value sits in one object register; `construct` wraps it via
+     * `Maybe.present` and `deconstruct` unwraps it via `Maybe.unsafeGet`.
      */
     def present[A <: AnyRef]: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(objects = 1)
 
-        def construct(in: Registers, offset: RegisterOffset): AnyRef = in.getObject(offset)
+        def construct(in: Registers, offset: RegisterOffset): AnyRef =
+          Maybe.present[AnyRef](in.getObject(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(objects = 1)
 
-        def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit = out.setObject(offset, in)
+        def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
+          out.setObject(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[AnyRef])
       }
     )
 
     /**
      * The binding of the present case of a `Maybe[Double]`: the value sits in
-     * one `Double` register, and `construct` returns it boxed as a
-     * `java.lang.Double`.
+     * one `Double` register, and `construct` reads it boxed as
+     * `java.lang.Double` and wraps it as a present `Maybe`; `deconstruct`
+     * unwraps it.
      */
     val presentDouble: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(doubles = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Double.valueOf(in.getDouble(offset))
+          Maybe.present[Double](in.getDouble(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(doubles = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setDouble(offset, in.asInstanceOf[java.lang.Double].doubleValue())
+          out.setDouble(
+            offset,
+            Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Double].doubleValue()
+          )
       }
     )
 
     /**
      * The binding of the present case of a `Maybe[Long]`: the value sits in one
-     * `Long` register, and `construct` returns it boxed as a `java.lang.Long`.
+     * `Long` register; `construct` reads it boxed as `java.lang.Long` and wraps
+     * it as a present `Maybe`; `deconstruct` unwraps it.
      */
     val presentLong: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(longs = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Long.valueOf(in.getLong(offset))
+          Maybe.present[Long](in.getLong(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(longs = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setLong(offset, in.asInstanceOf[java.lang.Long].longValue())
+          out.setLong(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Long].longValue())
       }
     )
 
     /**
      * The binding of the present case of a `Maybe[Float]`: the value sits in
-     * one `Float` register, and `construct` returns it boxed as a
-     * `java.lang.Float`.
+     * one `Float` register, and `construct` reads it boxed as `java.lang.Float`
+     * and wraps it as a present `Maybe`; `deconstruct` unwraps it.
      */
     val presentFloat: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(floats = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Float.valueOf(in.getFloat(offset))
+          Maybe.present[Float](in.getFloat(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(floats = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setFloat(offset, in.asInstanceOf[java.lang.Float].floatValue())
+          out.setFloat(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Float].floatValue())
       }
     )
 
     /**
      * The binding of the present case of a `Maybe[Int]`: the value sits in one
-     * `Int` register, and `construct` returns it boxed as a
-     * `java.lang.Integer`.
+     * `Int` register, and `construct` reads it boxed as `java.lang.Integer` and
+     * wraps it as a present `Maybe`; `deconstruct` unwraps it.
      */
     val presentInt: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(ints = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Integer.valueOf(in.getInt(offset))
+          Maybe.present[Int](in.getInt(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(ints = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setInt(offset, in.asInstanceOf[java.lang.Integer].intValue())
+          out.setInt(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Integer].intValue())
       }
     )
 
     /**
      * The binding of the present case of a `Maybe[Char]`: the value sits in one
-     * `Char` register, and `construct` returns it boxed as a
-     * `java.lang.Character`.
+     * `Char` register, and `construct` reads it boxed as `java.lang.Character`
+     * and wraps it as a present `Maybe`; `deconstruct` unwraps it.
      */
     val presentChar: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(chars = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Character.valueOf(in.getChar(offset))
+          Maybe.present[Char](in.getChar(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(chars = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setChar(offset, in.asInstanceOf[java.lang.Character].charValue())
+          out.setChar(
+            offset,
+            Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Character].charValue()
+          )
       }
     )
 
     /**
      * The binding of the present case of a `Maybe[Short]`: the value sits in
-     * one `Short` register, and `construct` returns it boxed as a
-     * `java.lang.Short`.
+     * one `Short` register, and `construct` reads it boxed as `java.lang.Short`
+     * and wraps it as a present `Maybe`; `deconstruct` unwraps it.
      */
     val presentShort: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(shorts = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Short.valueOf(in.getShort(offset))
+          Maybe.present[Short](in.getShort(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(shorts = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setShort(offset, in.asInstanceOf[java.lang.Short].shortValue())
+          out.setShort(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Short].shortValue())
       }
     )
 
     /**
      * The binding of the present case of a `Maybe[Boolean]`: the value sits in
-     * one `Boolean` register, and `construct` returns it boxed as a
-     * `java.lang.Boolean`.
+     * one `Boolean` register, and `construct` reads it boxed as
+     * `java.lang.Boolean` and wraps it as a present `Maybe`; `deconstruct`
+     * unwraps it.
      */
     val presentBoolean: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(booleans = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Boolean.valueOf(in.getBoolean(offset))
+          Maybe.present[Boolean](in.getBoolean(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(booleans = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setBoolean(offset, in.asInstanceOf[java.lang.Boolean].booleanValue())
+          out.setBoolean(
+            offset,
+            Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Boolean].booleanValue()
+          )
       }
     )
 
     /**
      * The binding of the present case of a `Maybe[Byte]`: the value sits in one
-     * `Byte` register, and `construct` returns it boxed as a `java.lang.Byte`.
+     * `Byte` register; `construct` reads it boxed as `java.lang.Byte` and wraps
+     * it as a present `Maybe`; `deconstruct` unwraps it.
      */
     val presentByte: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(bytes = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Byte.valueOf(in.getByte(offset))
+          Maybe.present[Byte](in.getByte(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(bytes = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setByte(offset, in.asInstanceOf[java.lang.Byte].byteValue())
+          out.setByte(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Byte].byteValue())
       }
     )
 
     /**
      * The binding of the present case of a `Maybe[Unit]`: it uses no registers
-     * and constructs the boxed unit value.
+     * and constructs a present `Maybe` holding `()`.
      */
     val presentUnit: Record[AnyRef] = new Record(
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = 0L
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          ().asInstanceOf[AnyRef]
+          Maybe.present[Unit](()).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = 0L

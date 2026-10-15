@@ -17,6 +17,7 @@
 package zio.blocks.schema.migration
 
 import zio.test._
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema._
 
 object MigrationSpec extends ZIOSpecDefault {
@@ -281,6 +282,72 @@ object MigrationSpec extends ZIOSpecDefault {
         )
       },
 
+      test("optionalizeField converts required field to Option") {
+        case class PersonV1(age: Int)
+        case class PersonV2(age: Option[Int])
+
+        implicit val v1Schema: Schema[PersonV1] = Schema.derived[PersonV1]
+        implicit val v2Schema: Schema[PersonV2] = Schema.derived[PersonV2]
+
+        val migration = Migration
+          .newBuilder[PersonV1, PersonV2]
+          .optionalizeField(_.age, _.age)
+          .build
+
+        assertTrue(migration(PersonV1(30)) == Right(PersonV2(Some(30))))
+      },
+
+      test("optionalizeField converts required field to Maybe") {
+        case class PersonV1(age: Int)
+        case class PersonV2(age: Maybe[Int])
+
+        implicit val v1Schema: Schema[PersonV1] = Schema.derived[PersonV1]
+        implicit val v2Schema: Schema[PersonV2] = Schema.derived[PersonV2]
+
+        val migration = Migration
+          .newBuilder[PersonV1, PersonV2]
+          .optionalizeField(_.age, _.age)
+          .build
+
+        assertTrue(migration(PersonV1(30)) == Right(PersonV2(Maybe.present(30))))
+      },
+
+      test("mandateField converts Option field to required field") {
+        case class PersonV1(age: Option[Int])
+        case class PersonV2(age: Int)
+
+        implicit val v1Schema: Schema[PersonV1] = Schema.derived[PersonV1]
+        implicit val v2Schema: Schema[PersonV2] = Schema.derived[PersonV2]
+
+        val migration = Migration
+          .newBuilder[PersonV1, PersonV2]
+          .mandateField(_.age, _.age, literal(0))
+          .build
+
+        assertTrue(
+          migration(PersonV1(Some(5))) == Right(PersonV2(5)),
+          migration(PersonV1(None)) == Right(PersonV2(0))
+        )
+      },
+
+      test("mandateField converts Maybe field to required field") {
+        case class PersonV1(age: Maybe[Int])
+        case class PersonV2(age: Int)
+
+        implicit val v1Schema: Schema[PersonV1] = Schema.derived[PersonV1]
+        implicit val v2Schema: Schema[PersonV2] = Schema.derived[PersonV2]
+
+        val migration = Migration
+          .newBuilder[PersonV1, PersonV2]
+          .mandateField(_.age, _.age, literal(0))
+          .build
+
+        assertTrue(
+          migration(PersonV1(Maybe.present(5))) == Right(PersonV2(5)),
+          migration(PersonV1(Maybe.absent)) == Right(PersonV2(0))
+        )
+      },
+
       test("transformElements evaluates per element") {
         case class Container(items: List[Int])
 
@@ -533,6 +600,34 @@ object MigrationSpec extends ZIOSpecDefault {
         val result = outerMigration(input)
 
         assertTrue(result == Right(OuterV2("test", InnerV2(42, "hello", false))))
+      },
+
+      test("migrateField with differing nested leaf names") {
+        case class DetailV1(info: String, count: Int)
+        case class DetailV2(info: String, total: Int, verified: Boolean)
+        case class ReportV1(title: String, detail: DetailV1)
+        case class ReportV2(title: String, detail: DetailV2)
+
+        implicit val detailV1Schema: Schema[DetailV1] = Schema.derived[DetailV1]
+        implicit val detailV2Schema: Schema[DetailV2] = Schema.derived[DetailV2]
+        implicit val reportV1Schema: Schema[ReportV1] = Schema.derived[ReportV1]
+        implicit val reportV2Schema: Schema[ReportV2] = Schema.derived[ReportV2]
+
+        val detailMigration: Migration[DetailV1, DetailV2] = Migration
+          .newBuilder[DetailV1, DetailV2]
+          .renameField(_.count, _.total)
+          .addField(_.verified, literal(true))
+          .build
+
+        val reportMigration = Migration
+          .newBuilder[ReportV1, ReportV2]
+          .migrateField(_.detail, detailMigration)
+          .build
+
+        val input  = ReportV1("r1", DetailV1("ok", 3))
+        val result = reportMigration(input)
+
+        assertTrue(result == Right(ReportV2("r1", DetailV2("ok", 3, true))))
       },
 
       test("MigrateField action reverse works correctly") {

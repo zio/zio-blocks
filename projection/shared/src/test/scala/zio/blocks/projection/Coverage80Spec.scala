@@ -727,13 +727,17 @@ object Coverage80Spec extends ZIOSpecDefault {
         } yield assertTrue(!r1, !r2)
       },
       test("tryMigrationShortcut simple AddField via SQLite store succeeds") {
+        case class UserWithoutAge(@Modifier.id id: String, name: String)
+        object UserWithoutAge {
+          implicit val schema: Schema[UserWithoutAge] = Schema.derived[UserWithoutAge]
+        }
         ZIO.scoped {
           for {
             cache <- TransactorCache.make(4)
             tmp   <- ZIO.attempt(java.nio.file.Files.createTempFile("cov80-mig", ".db"))
             path   = tmp.toAbsolutePath.toString
             store <- SQLiteProjectionStore.make[User](path, cache)
-            mig    = Migration.newBuilder[User, User].addField(_.age, literal(0L)).build
+            mig    = Migration.newBuilder[UserWithoutAge, User].addField(_.age, literal(0L)).build
             cur    = SchemaHash.compute[User]
             ok    <- SchemaEvolution.tryMigrationShortcut[User](store, Some(mig), cur)
             h     <- store.getSchemaHash
