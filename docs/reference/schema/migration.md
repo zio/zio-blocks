@@ -5,6 +5,8 @@ title: "Migration"
 
 `Migration[A, B]` is ZIO Blocks Schema's typed API for evolving data from one schema version to another. It wraps a [`DynamicMigration`](#dynamicmigration) core, made of inspectable, composable data, with typed source and target schemas, giving you a builder-based workflow for adding fields, dropping fields, renaming fields, changing types, migrating nested values, transforming collections and maps, and composing migrations.
 
+> **Scala 3 only:** the migration API is part of the Scala 3 artifacts (`zio-blocks-schema_3`); it is not available in the Scala 2.13 build.
+
 ## Overview
 
 The migration system is split into three layers:
@@ -82,31 +84,6 @@ val result = migration(PersonV1("Alice"))
 // Right(PersonV2("Alice", 0))
 ```
 
-:::caution Scala 2
-On Scala 2.13 the builder methods and `build` do not compile outside ZIO Blocks itself, a known bug in 0.0.56. Build the actions as a `DynamicMigration` and wrap it with `Migration.fromDynamic`, which works on both Scala versions:
-
-```scala mdoc:compile-only
-import zio.blocks.schema._
-import zio.blocks.schema.migration._
-
-case class PersonV1(name: String)
-case class PersonV2(name: String, age: Int)
-
-object PersonV1 {
-  implicit val schema: Schema[PersonV1] = Schema.derived
-}
-
-object PersonV2 {
-  implicit val schema: Schema[PersonV2] = Schema.derived
-}
-
-val migration: Migration[PersonV1, PersonV2] = Migration.fromDynamic[PersonV1, PersonV2](
-  DynamicMigration(MigrationAction.AddField(DynamicOptic.root.field("age"), SchemaExpr.literal(0).toDynamic))
-)
-```
-
-`fromDynamic` does not check at compile time that the actions produce a `PersonV2`; a mismatch shows up as a `Left` when the migration runs.
-:::
 
 ## Core Operations
 
@@ -167,8 +144,8 @@ val combined: Migration[PersonV1, PersonV3] = migration ++ addCity
 - `dropField(_.source, defaultForReverse)`
 - `renameField(_.from, _.to)`
 - `transformField(_.from, _.to, expr)`
-- `mandateField(_.optionalSource, _.target, default)`
-- `optionalizeField(_.source, _.optionalTarget)`
+- `mandateField(_.optionalSource, _.target, default)` — supports both `Option` and `Maybe` sources (`Maybe` is the Blocks default optional API)
+- `optionalizeField(_.source, _.optionalTarget)` — supports both `Option` and `Maybe` targets (`Maybe` is the Blocks default optional API)
 - `changeFieldType(_.source, expr)`
 
 ```scala mdoc:compile-only
@@ -194,9 +171,6 @@ val userMigration = Migration
   .build
 ```
 
-:::warning
-`mandateField` and `optionalizeField` fail at run time in 0.0.56 (a known bug): `mandateField` fails for every `Some`, and `optionalizeField` produces a value the target schema cannot decode. The example above compiles, but applying `userMigration` to a `UserV1` with a `Some` nickname returns a `Left`.
-:::
 
 `transformField` and `changeFieldType` evaluate their `SchemaExpr` against the currently focused field value, not the entire root record. In practice, that means the expression should be written in terms of the value being replaced.
 
@@ -291,8 +265,8 @@ In 0.0.56 there is no way to store or send a `DynamicMigration`: no codec can wr
 | `DropField` | remove a field | `AddField` using stored reverse default |
 | `RenameField` | rename a record field | structural inverse rename |
 | `TransformField` | replace a field by evaluating an expression against the current field value | `Irreversible` |
-| `MandateField` | convert `Option[A]` to `A` with default for `None`; fails for every `Some` (a known bug in 0.0.56) | `OptionalizeField`, which has the same bug |
-| `OptionalizeField` | wrap a value in `Some`; the result does not decode (a known bug in 0.0.56) | `Irreversible` |
+| `MandateField` | convert `Option[A]` or `Maybe[A]` to `A` with default for `None`/`Absent` | `OptionalizeField` |
+| `OptionalizeField` | wrap a value in `Some`/`Present` according to `OptionalKind` (defaults to `Maybe`) | `Irreversible` |
 | `ChangeFieldType` | replace a field with a converted value computed from the current field value | `Irreversible` |
 | `RenameCase` | rename enum case | inverse rename |
 | `TransformCase` | run actions inside a specific case | reverse inner actions in reverse order |

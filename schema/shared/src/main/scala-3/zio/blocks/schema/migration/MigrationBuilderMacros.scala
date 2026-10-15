@@ -18,6 +18,7 @@ package zio.blocks.schema.migration
 
 import scala.annotation.tailrec
 import scala.quoted.*
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.SchemaExpr
 
 /** Macro implementations of the `MigrationBuilder` methods. */
@@ -59,7 +60,8 @@ object MigrationBuilderMacros {
   )(using q: Quotes): Expr[MigrationBuilder[A, B, ?]] = {
     import q.reflect.*
 
-    val fieldPath     = extractFieldPathFromTerm(target.asTerm)
+    val fieldPath = extractFieldPathFromTerm(target.asTerm)
+    checkTransitionAtCallSite[A, CS]("addField", Nil, List(fieldPath))
     val fieldNameType = ConstantType(StringConstant(fieldPath))
     val addedWrapped  = TypeRepr.of[Changeset.AddField].appliedTo(fieldNameType)
     val newCSType     = AndType(TypeRepr.of[CS], addedWrapped)
@@ -89,7 +91,8 @@ object MigrationBuilderMacros {
   )(using q: Quotes): Expr[MigrationBuilder[A, B, ?]] = {
     import q.reflect.*
 
-    val fieldPath      = extractFieldPathFromTerm(source.asTerm)
+    val fieldPath = extractFieldPathFromTerm(source.asTerm)
+    checkTransitionAtCallSite[A, CS]("dropField", List(fieldPath), Nil)
     val fieldNameType  = ConstantType(StringConstant(fieldPath))
     val droppedWrapped = TypeRepr.of[Changeset.DropField].appliedTo(fieldNameType)
     val newCSType      = AndType(TypeRepr.of[CS], droppedWrapped)
@@ -119,8 +122,9 @@ object MigrationBuilderMacros {
   )(using q: Quotes): Expr[MigrationBuilder[A, B, ?]] = {
     import q.reflect.*
 
-    val fromFieldPath  = extractFieldPathFromTerm(from.asTerm)
-    val toFieldPath    = extractFieldPathFromTerm(to.asTerm)
+    val fromFieldPath = extractFieldPathFromTerm(from.asTerm)
+    val toFieldPath   = extractFieldPathFromTerm(to.asTerm)
+    checkTransitionAtCallSite[A, CS]("renameField", List(fromFieldPath), List(toFieldPath))
     val toLeafName     = extractLeafFieldName(to.asTerm)
     val fromFieldType  = ConstantType(StringConstant(fromFieldPath))
     val toFieldType    = ConstantType(StringConstant(toFieldPath))
@@ -162,6 +166,7 @@ object MigrationBuilderMacros {
           s"got '$fromFieldPath' and '$toFieldPath'. " +
           s"Use renameField followed by transformField for rename-and-transform."
       )
+    checkTransitionAtCallSite[A, CS]("transformField", List(fromFieldPath), List(toFieldPath))
     val fromFieldType      = ConstantType(StringConstant(fromFieldPath))
     val toFieldType        = ConstantType(StringConstant(toFieldPath))
     val transformedWrapped = TypeRepr.of[Changeset.TransformField].appliedTo(List(fromFieldType, toFieldType))
@@ -187,7 +192,7 @@ object MigrationBuilderMacros {
    */
   def mandateFieldImpl[A: Type, B: Type, CS: Type](
     builder: Expr[MigrationBuilder[A, B, CS]],
-    source: Expr[A => Option[?]],
+    source: Expr[A => Any],
     target: Expr[B => Any],
     default: Expr[SchemaExpr[_, _]]
   )(using q: Quotes): Expr[MigrationBuilder[A, B, ?]] = {
@@ -195,12 +200,14 @@ object MigrationBuilderMacros {
 
     val sourceFieldPath = extractFieldPathFromTerm(source.asTerm)
     val targetFieldPath = extractFieldPathFromTerm(target.asTerm)
+    val kindExpr        = optionalKindExpr(extractSelectedType(source.asTerm), "mandateField", sourceFieldPath)
     if (sourceFieldPath != targetFieldPath)
       report.errorAndAbort(
         s"mandateField requires the same field name in source and target, " +
           s"got '$sourceFieldPath' and '$targetFieldPath'. " +
           s"Use renameField followed by mandateField for rename-and-mandate."
       )
+    checkTransitionAtCallSite[A, CS]("mandateField", List(sourceFieldPath), List(targetFieldPath))
     val sourceFieldType = ConstantType(StringConstant(sourceFieldPath))
     val targetFieldType = ConstantType(StringConstant(targetFieldPath))
     val mandatedWrapped = TypeRepr.of[Changeset.MandateField].appliedTo(List(sourceFieldType, targetFieldType))
@@ -209,11 +216,11 @@ object MigrationBuilderMacros {
     newCSType.asType match {
       case '[newCs] =>
         '{
-          val sourcePath = SelectorMacros.toPath[A, Option[?]]($source)
+          val sourcePath = SelectorMacros.toPath[A, Any]($source)
           new MigrationBuilder[A, B, newCs](
             $builder.sourceSchema,
             $builder.targetSchema,
-            $builder.actions :+ MigrationAction.MandateField(sourcePath, $default.toDynamic)
+            $builder.actions :+ MigrationAction.MandateField(sourcePath, $default.toDynamic, $kindExpr)
           )
         }
     }
@@ -228,18 +235,28 @@ object MigrationBuilderMacros {
   def optionalizeFieldImpl[A: Type, B: Type, CS: Type](
     builder: Expr[MigrationBuilder[A, B, CS]],
     source: Expr[A => Any],
-    target: Expr[B => Option[?]]
+    target: Expr[B => Any]
   )(using q: Quotes): Expr[MigrationBuilder[A, B, ?]] = {
     import q.reflect.*
 
     val sourceFieldPath = extractFieldPathFromTerm(source.asTerm)
     val targetFieldPath = extractFieldPathFromTerm(target.asTerm)
+    val targetKindExpr  = optionalKindExpr(extractSelectedType(target.asTerm), "optionalizeField", targetFieldPath)
     if (sourceFieldPath != targetFieldPath)
       report.errorAndAbort(
         s"optionalizeField requires the same field name in source and target, " +
           s"got '$sourceFieldPath' and '$targetFieldPath'. " +
           s"Use renameField followed by optionalizeField for rename-and-optionalize."
       )
+    // Source-side check: reject already-Option/Maybe source (would double-wrap at runtime).
+    val sourceType = extractSelectedType(source.asTerm)
+    if (sourceType <:< TypeRepr.of[Option[Any]] || isMaybeType(sourceType))
+      report.errorAndAbort(
+        s"optionalizeField requires source field '$sourceFieldPath' to be a non-optional type (neither Option nor Maybe), " +
+          s"but found '${sourceType.show}'. " +
+          s"optionalizeField wraps the value in Option or Maybe at runtime."
+      )
+    checkTransitionAtCallSite[A, CS]("optionalizeField", List(sourceFieldPath), List(targetFieldPath))
     val sourceFieldType     = ConstantType(StringConstant(sourceFieldPath))
     val targetFieldType     = ConstantType(StringConstant(targetFieldPath))
     val optionalizedWrapped = TypeRepr.of[Changeset.OptionalizeField].appliedTo(List(sourceFieldType, targetFieldType))
@@ -252,7 +269,7 @@ object MigrationBuilderMacros {
           new MigrationBuilder[A, B, newCs](
             $builder.sourceSchema,
             $builder.targetSchema,
-            $builder.actions :+ MigrationAction.OptionalizeField(sourcePath)
+            $builder.actions :+ MigrationAction.OptionalizeField(sourcePath, $targetKindExpr)
           )
         }
     }
@@ -270,7 +287,8 @@ object MigrationBuilderMacros {
   )(using q: Quotes): Expr[MigrationBuilder[A, B, ?]] = {
     import q.reflect.*
 
-    val sourceFieldPath    = extractFieldPathFromTerm(source.asTerm)
+    val sourceFieldPath = extractFieldPathFromTerm(source.asTerm)
+    checkTransitionAtCallSite[A, CS]("changeFieldType", List(sourceFieldPath), List(sourceFieldPath))
     val sourceFieldType    = ConstantType(StringConstant(sourceFieldPath))
     val typeChangedWrapped = TypeRepr.of[Changeset.ChangeFieldType].appliedTo(List(sourceFieldType))
     val newCSType          = AndType(TypeRepr.of[CS], typeChangedWrapped)
@@ -319,8 +337,38 @@ object MigrationBuilderMacros {
       newCSType = AndType(newCSType, dotPathFieldWrapped)
     }
 
+    // Resolve the target prefix against B by walking B's fields for each selector
+    // segment. Unresolvable segments (e.g. structural B types the S2 validator
+    // cannot enumerate) fall back to the legacy source prefix instead of aborting,
+    // so previously-compiling migrations keep compiling. The emitted MigrateField
+    // keeps the source path (the runtime navigates the source value).
+    // NOTE: when every segment resolves, targetFieldPrefix == sourceFieldPath; the
+    // walk doubles as an early existence check for case-class B types.
+    val targetFieldPrefix = {
+      val segments          = sourceFieldPath.split('.').toList
+      var current: TypeRepr = TypeRepr.of[B].dealias
+      var resolvable        = true
+      for (segment <- segments if resolvable) {
+        fieldTypes(current).get(segment) match {
+          case Some(fieldType) => current = fieldType.dealias
+          case None            => resolvable = false
+        }
+      }
+      if (resolvable) segments.mkString(".") else sourceFieldPath
+    }
+
+    // Transition check uses only the selected path: nested source field names are
+    // not reliably enumerable for structural refinement types (their Refinement
+    // fieldInfo is a method/expr type), and nested coverage is validated by the
+    // nested migration itself.
+    checkTransitionAtCallSite[A, CS](
+      "migrateField",
+      List(sourceFieldPath),
+      List(targetFieldPrefix)
+    )
+
     for (nestedField <- nestedTargetFields) {
-      val dotPath             = s"$sourceFieldPath.$nestedField"
+      val dotPath             = s"$targetFieldPrefix.$nestedField"
       val dotPathType         = ConstantType(StringConstant(dotPath))
       val dotPathFieldWrapped = TypeRepr.of[Changeset.FieldName].appliedTo(dotPathType)
       newCSType = AndType(newCSType, dotPathFieldWrapped)
@@ -417,4 +465,78 @@ object MigrationBuilderMacros {
     val pathBody = toPathBody(term.asInstanceOf[Term])
     extractLastFieldName(pathBody)
   }
+
+  private def extractSelectedType(term: Any)(using q: Quotes): q.reflect.TypeRepr = {
+    import q.reflect.*
+
+    @tailrec
+    def toPathBody(t: Term): Term = t match {
+      case Inlined(_, _, inlinedBlock)                     => toPathBody(inlinedBlock)
+      case Block(List(DefDef(_, _, _, Some(pathBody))), _) => pathBody
+      case _                                               => report.errorAndAbort(s"Expected a lambda expression, got '${t.show}'")
+    }
+
+    toPathBody(term.asInstanceOf[Term]).tpe.widen.dealias
+  }
+
+  private def isMaybeType(using q: Quotes)(tpe: q.reflect.TypeRepr): Boolean = {
+    import q.reflect.*
+
+    val t = tpe.widen.dealias
+    (t <:< TypeRepr.of[Maybe[Any]]) || t.typeSymbol.fullName == "zio.blocks.maybe.Maybe"
+  }
+
+  private def optionalKindExpr(using
+    q: Quotes
+  )(
+    tpe: q.reflect.TypeRepr,
+    opLabel: String,
+    fieldPath: String
+  ): Expr[OptionalKind] = {
+    import q.reflect.*
+
+    val t = tpe.widen.dealias
+    if (t <:< TypeRepr.of[Option[Any]]) '{ OptionalKind.Option }
+    else if (isMaybeType(t)) '{ OptionalKind.Maybe }
+    else report.errorAndAbort(s"$opLabel requires field '$fieldPath' to be Option or Maybe, but found '${t.show}'")
+  }
+
+  private def checkTransitionAtCallSite[A: Type, CS: Type](
+    opLabel: String,
+    consumed: List[String],
+    produced: List[String]
+  )(using q: Quotes): Unit = {
+    import q.reflect.*
+
+    val (priorHandled, priorProvided) = MigrationValidationMacros.extractHandledAndProvided[CS]
+    val sourceFields                  = MigrationValidationMacros.extractFieldNamesWithNested[A]("")
+    val canEnumerateSource            = sourceFields.nonEmpty
+    if (canEnumerateSource) {
+      val present = (sourceFields -- priorHandled) ++ priorProvided
+      val missing = consumed.distinct.filterNot(present.contains)
+      if (missing.nonEmpty)
+        report.errorAndAbort(
+          s"$opLabel failed: field '${missing.head}' is not present (absent from source or already consumed)."
+        )
+      val afterConsume = present -- consumed
+      val conflicts    = produced.distinct.filter(afterConsume.contains)
+      if (conflicts.nonEmpty)
+        report.errorAndAbort(
+          s"$opLabel failed: field '${conflicts.head}' already exists in the current migration state; this is an invalid transition."
+        )
+    } else {
+      // Source fields not enumerable (e.g. empty case class): lenient fallback — track only prior ops.
+      val present = priorProvided
+      val missing = consumed.distinct.filter(n => priorHandled.contains(n) && !priorProvided.contains(n))
+      if (missing.nonEmpty)
+        report.errorAndAbort(s"$opLabel failed: field '${missing.head}' is not present (already consumed).")
+      val afterConsume = present -- consumed
+      val conflicts    = produced.distinct.filter(afterConsume.contains)
+      if (conflicts.nonEmpty)
+        report.errorAndAbort(
+          s"$opLabel failed: field '${conflicts.head}' already exists in the current migration state; this is an invalid transition."
+        )
+    }
+  }
+
 }

@@ -184,14 +184,14 @@ final class MigrationBuilder[A, B, Changeset](
   ) = ${ MigrationBuilderMacros.transformFieldImpl[A, B, Changeset]('this, 'from, 'to, 'transform) }
 
   /**
-   * Turns the `Option` field that `source` selects into a required field, using
-   * the value of `default` for a `None`. `source` and `target` must select
-   * fields with the same name, or compilation fails. The migration currently
-   * fails for every `Some`, and so does its reverse, an `OptionalizeField` (a
-   * known bug).
+   * Turns the optional field (`Option` or `Maybe`, according to the selected
+   * source field type) that `source` selects into a required field, using the
+   * value of `default` when the optional is absent. `source` and `target` must
+   * select fields with the same name, or compilation fails. `Maybe` is the
+   * Blocks default optional API; `Option` is also supported.
    */
   transparent inline def mandateField(
-    inline source: A => Option[?],
+    inline source: A => Any,
     inline target: B => Any,
     default: SchemaExpr[_, _]
   ) = ${
@@ -199,13 +199,14 @@ final class MigrationBuilder[A, B, Changeset](
   }
 
   /**
-   * Turns the field that `source` selects into an `Option` field. `source` and
-   * `target` must select fields with the same name, or compilation fails. The
-   * migration currently fails to decode the result (a known bug).
+   * Turns the required field that `source` selects into an optional field, of
+   * `Option` or `Maybe` according to the selected target field type. `source`
+   * and `target` must select fields with the same name, or compilation fails.
+   * `Maybe` is the Blocks default optional API; `Option` is also supported.
    */
   transparent inline def optionalizeField(
     inline source: A => Any,
-    inline target: B => Option[?]
+    inline target: B => Any
   ) = ${ MigrationBuilderMacros.optionalizeFieldImpl[A, B, Changeset]('this, 'source, 'target) }
 
   /**

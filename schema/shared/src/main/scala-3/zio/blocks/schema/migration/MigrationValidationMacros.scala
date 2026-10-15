@@ -96,7 +96,7 @@ object MigrationValidationMacros {
     '{ MigrationComplete.unsafeCreate[A, B, CS] }
   }
 
-  private def extractHandledAndProvided[CS: Type](using Quotes): (Set[String], Set[String]) = {
+  private[migration] def extractHandledAndProvided[CS: Type](using Quotes): (Set[String], Set[String]) = {
     import quotes.reflect.*
 
     var handled  = Set.empty[String]
@@ -162,7 +162,7 @@ object MigrationValidationMacros {
     }
   }
 
-  private def extractFieldNamesWithNested[T: Type](prefix: String)(using Quotes): Set[String] = {
+  private[migration] def extractFieldNamesWithNested[T: Type](prefix: String)(using Quotes): Set[String] = {
     import quotes.reflect.*
 
     val tpe = TypeRepr.of[T]
