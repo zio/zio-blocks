@@ -925,6 +925,23 @@ final class HeadersBuilder private (
   }
 
   /**
+   * Appends an entry whose name is already lower-cased and known to be a valid
+   * header name, as the schema codecs precompute at derivation time. It skips
+   * name validation and lower-casing, but still rejects values with CR or LF,
+   * so header-injection protection is unchanged.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `value` contains CR or LF
+   */
+  private[http] def addTrustedName(lowerName: String, value: String): Unit = {
+    Headers.validateValueOrThrow(value)
+    ensureCapacity()
+    names(len) = lowerName
+    rawValues(len) = value
+    len += 1
+  }
+
+  /**
    * Removes every entry, keeping the buffer's capacity for reuse. A `Headers`
    * built earlier is not affected.
    */
