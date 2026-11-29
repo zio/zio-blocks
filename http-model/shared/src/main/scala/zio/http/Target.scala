@@ -75,10 +75,21 @@ final class Target private (val raw: String) {
    * its segment and a `+` stays a plus sign. On first access it decodes every
    * segment, but it does not build a [[Path]] or a `Chunk`.
    *
-   * @throws java.lang.IndexOutOfBoundsException
-   *   if `i` is negative or not less than [[segmentCount]].
-   */
-  def segment(i: Int): String = decodedSegments(i)
+    * @throws java.lang.IndexOutOfBoundsException
+    *   if `i` is negative or not less than [[segmentCount]].
+    */
+  def segment(i: Int): String = {
+    val segments = decodedSegments
+    // Checked explicitly rather than left to the array access: on Scala.js an
+    // out-of-bounds array read throws UndefinedBehaviorError (an Error, not
+    // caught by NonFatal/Try), while callers rely on a normal
+    // IndexOutOfBoundsException on every platform.
+    if (i < 0 || i >= segments.length)
+      throw new IndexOutOfBoundsException(
+        s"segment index $i out of bounds for target '$raw' with ${segments.length} segment(s)"
+      )
+    segments(i)
+  }
 
   /** Returns [[raw]]. */
   override def toString: String = raw
