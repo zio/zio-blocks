@@ -15,7 +15,7 @@ scalacOptions ++= {
   }
 }
 
-val zioBlocksVersion = "0.0.56"
+val zioBlocksVersion = sys.props.getOrElse("zio.blocks.version", "0.0.56")
 
 // Scala 3.9+ uses the `zio-blocks-next-*` artifacts (built with Scala 3.9.0, unreadable by older Scala 3 compilers); older Scala versions use `zio-blocks-*`.
 def zioBlocks(module: String) = Def.setting {
