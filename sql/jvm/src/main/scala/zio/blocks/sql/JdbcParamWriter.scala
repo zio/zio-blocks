@@ -37,6 +37,14 @@ private[sql] class JdbcParamWriter(val underlying: PreparedStatement) extends Db
 
   def setString(index: Int, value: String): Unit = underlying.setString(index, value)
 
+  override def setJsonb(index: Int, json: String): Unit =
+    if (isPostgres) underlying.setObject(index, json, java.sql.Types.OTHER)
+    else underlying.setString(index, json)
+
+  private lazy val isPostgres: Boolean =
+    try underlying.getConnection.getMetaData.getDatabaseProductName.toLowerCase.contains("postgres")
+    catch { case _: Throwable => false }
+
   def setBigDecimal(index: Int, value: java.math.BigDecimal): Unit = underlying.setBigDecimal(index, value)
 
   def setBytes(index: Int, value: Array[Byte]): Unit = underlying.setBytes(index, value)

@@ -60,6 +60,13 @@ object DbValue {
   /** A text value; JSON columns are stored as `DbString` too. */
   final case class DbString(value: String) extends DbValue
 
+  /**
+   * A JSON document bound as the dialect's native JSON type: `jsonb` on
+   * PostgreSQL (through `Types.OTHER`, so a `jsonb` column accepts it without
+   * `stringtype=unspecified`) and `TEXT` on SQLite.
+   */
+  final case class DbJsonb(value: String) extends DbValue
+
   /** An exact decimal value. */
   final case class DbBigDecimal(value: scala.BigDecimal) extends DbValue
 

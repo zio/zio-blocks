@@ -717,6 +717,7 @@ object Frag {
         case DbValue.DbFloat(v)         => writer.setFloat(idx, v)
         case DbValue.DbBoolean(v)       => writer.setBoolean(idx, v)
         case DbValue.DbString(v)        => writer.setString(idx, v)
+        case DbValue.DbJsonb(v)         => writer.setJsonb(idx, v)
         case DbValue.DbBigDecimal(v)    => writer.setBigDecimal(idx, v.bigDecimal)
         case DbValue.DbBytes(v)         => writer.setBytes(idx, v)
         case DbValue.DbShort(v)         => writer.setShort(idx, v)

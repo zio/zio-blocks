@@ -331,10 +331,10 @@ object DbCodec extends DbCodecOpaquePriority {
       }
 
       def writeValue(writer: DbParamWriter, startIndex: Int, value: A): Unit =
-        writer.setString(startIndex, jsonCodec.encodeToString(value))
+        writer.setJsonb(startIndex, jsonCodec.encodeToString(value))
 
       def toDbValues(value: A): IndexedSeq[DbValue] =
-        IndexedSeq(DbValue.DbString(jsonCodec.encodeToString(value)))
+        IndexedSeq(DbValue.DbJsonb(jsonCodec.encodeToString(value)))
     }
 
   /**
@@ -362,10 +362,10 @@ object DbCodec extends DbCodecOpaquePriority {
       }
 
       def writeValue(writer: DbParamWriter, startIndex: Int, value: A): Unit =
-        writer.setString(startIndex, encode(value))
+        writer.setJsonb(startIndex, encode(value))
 
       def toDbValues(value: A): IndexedSeq[DbValue] =
-        IndexedSeq(DbValue.DbString(encode(value)))
+        IndexedSeq(DbValue.DbJsonb(encode(value)))
     }
 
   /**
@@ -396,13 +396,13 @@ object DbCodec extends DbCodecOpaquePriority {
 
       def writeValue(writer: DbParamWriter, startIndex: Int, value: Option[A]): Unit =
         value match {
-          case Some(v) => writer.setString(startIndex, jsonCodec.encodeToString(v))
+          case Some(v) => writer.setJsonb(startIndex, jsonCodec.encodeToString(v))
           case None    => writer.setNull(startIndex, SqlNullType)
         }
 
       def toDbValues(value: Option[A]): IndexedSeq[DbValue] =
         value match {
-          case Some(v) => IndexedSeq(DbValue.DbString(jsonCodec.encodeToString(v)))
+          case Some(v) => IndexedSeq(DbValue.DbJsonb(jsonCodec.encodeToString(v)))
           case None    => IndexedSeq(DbValue.DbNull)
         }
     }
@@ -435,13 +435,13 @@ object DbCodec extends DbCodecOpaquePriority {
 
       def writeValue(writer: DbParamWriter, startIndex: Int, value: Option[A]): Unit =
         value match {
-          case Some(v) => writer.setString(startIndex, encode(v))
+          case Some(v) => writer.setJsonb(startIndex, encode(v))
           case None    => writer.setNull(startIndex, SqlNullType)
         }
 
       def toDbValues(value: Option[A]): IndexedSeq[DbValue] =
         value match {
-          case Some(v) => IndexedSeq(DbValue.DbString(encode(v)))
+          case Some(v) => IndexedSeq(DbValue.DbJsonb(encode(v)))
           case None    => IndexedSeq(DbValue.DbNull)
         }
     }
@@ -452,9 +452,9 @@ object DbCodec extends DbCodecOpaquePriority {
    * Reads use [[DbResultReader.getArrayObjects]] and decode every element with
    * `elementCodec`; writes use `DbParamWriter.setArray` with `sqlElementType`
    * (for example `"varchar"`, `"integer"`, or `"uuid"`). A SQL `NULL` array
-   * decodes to `null`. A `NULL` element decoded by a non-optional element
-   * codec throws; use `Option[...]` as the element codec for arrays that may
-   * contain `NULL`. The element codec must occupy exactly one column.
+   * decodes to `null`. A `NULL` element decoded by a non-optional element codec
+   * throws; use `Option[...]` as the element codec for arrays that may contain
+   * `NULL`. The element codec must occupy exactly one column.
    *
    * The derived codec for a sequence field falls back to JSONB; use this
    * factory when the column really is a SQL array:
@@ -526,6 +526,7 @@ object DbCodec extends DbCodecOpaquePriority {
     case DbValue.DbFloat(v)         => v
     case DbValue.DbBoolean(v)       => v
     case DbValue.DbString(v)        => v
+    case DbValue.DbJsonb(v)         => v
     case DbValue.DbBigDecimal(v)    => v.bigDecimal
     case DbValue.DbBytes(v)         => v
     case DbValue.DbShort(v)         => v
@@ -1254,6 +1255,13 @@ trait DbParamWriter {
 
   /** Binds a `String` to the 1-based parameter `index`. */
   def setString(index: Int, value: String): Unit
+
+  /**
+   * Binds a JSON document to the 1-based parameter `index` as the dialect's
+   * native JSON type. Implementations with no native type fall back to
+   * `setString`.
+   */
+  def setJsonb(index: Int, json: String): Unit = setString(index, json)
 
   /** Binds a `java.math.BigDecimal` to the 1-based parameter `index`. */
   def setBigDecimal(index: Int, value: java.math.BigDecimal): Unit

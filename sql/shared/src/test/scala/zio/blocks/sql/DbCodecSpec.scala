@@ -1140,7 +1140,7 @@ object DbCodecSpec extends ZIOSpecDefault {
       test("List[Int] serializes as JSON string") {
         val codec  = deriveCodec[List[Int]]
         val values = codec.toDbValues(List(1, 2, 3))
-        assertTrue(values == IndexedSeq(DbValue.DbString("[1,2,3]")))
+        assertTrue(values == IndexedSeq(DbValue.DbJsonb("[1,2,3]")))
       },
       test("record with List field derives successfully") {
         val codec = deriveCodec[WithListField]
@@ -1153,7 +1153,7 @@ object DbCodecSpec extends ZIOSpecDefault {
         val codec  = deriveCodec[WithListField]
         val values = codec.toDbValues(WithListField(1, List("a", "b")))
         assertTrue(
-          values == IndexedSeq(DbValue.DbInt(1), DbValue.DbString("[\"a\",\"b\"]"))
+          values == IndexedSeq(DbValue.DbInt(1), DbValue.DbJsonb("[\"a\",\"b\"]"))
         )
       },
       test("record with nested List[Record] serializes as JSONB") {
@@ -1161,7 +1161,7 @@ object DbCodecSpec extends ZIOSpecDefault {
         val values = codec.toDbValues(WithNestedList("test", List(JsonPayload("hi", 1))))
         assertTrue(
           values(0) == DbValue.DbString("test"),
-          values(1).isInstanceOf[DbValue.DbString]
+          values(1).isInstanceOf[DbValue.DbJsonb]
         )
       },
       test("record with List[SimpleRecord] field round-trips JSON array through JSONB fallback") {
@@ -1171,14 +1171,14 @@ object DbCodecSpec extends ZIOSpecDefault {
         val reader  = new RecordReader(
           Map(
             "id"    -> 1,
-            "items" -> values(1).asInstanceOf[DbValue.DbString].value
+            "items" -> values(1).asInstanceOf[DbValue.DbJsonb].value
           )
         )
 
         assertTrue(
           values == IndexedSeq(
             DbValue.DbInt(1),
-            DbValue.DbString("""[{"name":"apple","age":1},{"name":"pear","age":2}]""")
+            DbValue.DbJsonb("""[{"name":"apple","age":1},{"name":"pear","age":2}]""")
           ),
           codec.readValue(reader, IndexedSeq("id", "items")) == payload
         )
@@ -1200,16 +1200,16 @@ object DbCodecSpec extends ZIOSpecDefault {
       test("complex sealed trait toDbValues produces JSON") {
         val codec  = deriveCodec[Shape]
         val values = codec.toDbValues(Shape.Circle(5.0))
-        assertTrue(values.size == 1, values(0).isInstanceOf[DbValue.DbString])
+        assertTrue(values.size == 1, values(0).isInstanceOf[DbValue.DbJsonb])
       }
     ),
     suite("jsonb helpers")(
-      test("jsonb writes JSON strings via DbString") {
+      test("jsonb writes JSON via DbJsonb") {
         val codec = DbCodec.jsonb[JsonPayload]
         assertTrue(
           codec.columns == IndexedSeq("value"),
           codec.toDbValues(JsonPayload("hello", 2)) == IndexedSeq(
-            DbValue.DbString("{\"message\":\"hello\",\"count\":2}")
+            DbValue.DbJsonb("{\"message\":\"hello\",\"count\":2}")
           )
         )
       },
@@ -1223,14 +1223,14 @@ object DbCodecSpec extends ZIOSpecDefault {
             }
         )
         assertTrue(
-          codec.toDbValues(JsonPayload("hello", 2)) == IndexedSeq(DbValue.DbString("hello:2"))
+          codec.toDbValues(JsonPayload("hello", 2)) == IndexedSeq(DbValue.DbJsonb("hello:2"))
         )
       },
       test("jsonbOption encodes Some and None") {
         val codec = DbCodec.jsonbOption[JsonPayload]
         assertTrue(
           codec.toDbValues(Some(JsonPayload("hello", 2))) == IndexedSeq(
-            DbValue.DbString("{\"message\":\"hello\",\"count\":2}")
+            DbValue.DbJsonb("{\"message\":\"hello\",\"count\":2}")
           ),
           codec.toDbValues(None) == IndexedSeq(DbValue.DbNull)
         )
@@ -1245,7 +1245,7 @@ object DbCodecSpec extends ZIOSpecDefault {
             }
         )
         assertTrue(
-          codec.toDbValues(Some(JsonPayload("hello", 2))) == IndexedSeq(DbValue.DbString("hello:2")),
+          codec.toDbValues(Some(JsonPayload("hello", 2))) == IndexedSeq(DbValue.DbJsonb("hello:2")),
           codec.toDbValues(None) == IndexedSeq(DbValue.DbNull)
         )
       },
@@ -1396,7 +1396,7 @@ object DbCodecSpec extends ZIOSpecDefault {
         val values = codec.toDbValues(PersonWithoutInline(InlineAddress("Main St", "NYC"), "Alice"))
         assertTrue(
           values.size == 2,
-          values(0).isInstanceOf[DbValue.DbString],
+          values(0).isInstanceOf[DbValue.DbJsonb],
           values(1) == DbValue.DbString("Alice")
         )
       },
@@ -1413,7 +1413,7 @@ object DbCodecSpec extends ZIOSpecDefault {
         assertTrue(
           values(0) == DbValue.DbString("Elm St"),
           values(1) == DbValue.DbString("LA"),
-          values(2).isInstanceOf[DbValue.DbString],
+          values(2).isInstanceOf[DbValue.DbJsonb],
           values(3) == DbValue.DbString("Bob")
         )
       },

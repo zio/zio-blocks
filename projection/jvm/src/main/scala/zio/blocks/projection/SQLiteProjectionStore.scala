@@ -150,6 +150,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
       case DbValue.DbFloat(x)         => writer.setFloat(idx, x)
       case DbValue.DbBoolean(x)       => writer.setBoolean(idx, x)
       case DbValue.DbString(x)        => writer.setString(idx, x)
+      case DbValue.DbJsonb(x)         => writer.setString(idx, x)
       case DbValue.DbBigDecimal(x)    => writer.setBigDecimal(idx, x.bigDecimal)
       case DbValue.DbBytes(x)         => writer.setBytes(idx, x)
       case DbValue.DbShort(x)         => writer.setShort(idx, x)
