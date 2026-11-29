@@ -38,6 +38,21 @@ object HtmxHeadersSpec extends ZIOSpecDefault {
         assertTrue(HxRequest.parse("maybe") == ParseError("Invalid HTMX boolean header value: maybe")) &&
         assertTrue(HxCurrentUrl.parse("   ") == ParseError("Empty URL value"))
       },
+      test("typed codecs expose their names, render both states and reject blank strings") {
+        assertTrue(
+          HxRequest(false).headerName == "hx-request",
+          HxRequest(false).renderedValue == "false",
+          HxBoosted(false).headerName == "hx-boosted",
+          HxBoosted(false).renderedValue == "false",
+          HxTargetId("panel").headerName == "hx-target",
+          HxTargetId.parse("  ") == ParseError("HX-Target must be non-empty"),
+          HxTargetId.render(HxTargetId("panel")) == "panel",
+          HxTriggerId.parse(" ") == ParseError("HX-Trigger must be non-empty"),
+          HxTriggerId.render(HxTriggerId("refresh")) == "refresh",
+          HxTriggerName.parse("  ") == ParseError("HX-Trigger-Name must be non-empty"),
+          HxTriggerName.render(HxTriggerName("click")) == "click"
+        )
+      },
       test("request boolean headers render both states") {
         assertTrue(HxBoosted.render(HxBoosted(true)) == "true") &&
         assertTrue(HxHistoryRestoreRequest.render(HxHistoryRestoreRequest(false)) == "false")
