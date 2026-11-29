@@ -20,6 +20,7 @@ import java.util.Locale
 
 import zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 object HeadersRepresentationsSpec extends HttpModelBaseSpec {
 
@@ -110,14 +111,14 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
         val e     = eager(pairs*)
         val o     = overlay(pairs*)
         assertTrue(
-          e.rawGet("SET-COOKIE") == Some("a=1"),
-          o.rawGet("SET-COOKIE") == Some("a=1"),
-          e.rawGetLast("set-cookie") == Some("b=2"),
-          o.rawGetLast("set-cookie") == Some("b=2"),
-          e.rawGet("missing") == None,
-          o.rawGet("missing") == None,
-          e.rawGetLast("missing") == None,
-          o.rawGetLast("missing") == None
+          e.rawGet("SET-COOKIE") == Maybe.present("a=1"),
+          o.rawGet("SET-COOKIE") == Maybe.present("a=1"),
+          e.rawGetLast("set-cookie") == Maybe.present("b=2"),
+          o.rawGetLast("set-cookie") == Maybe.present("b=2"),
+          e.rawGet("missing") == Maybe.absent,
+          o.rawGet("missing") == Maybe.absent,
+          e.rawGetLast("missing") == Maybe.absent,
+          o.rawGetLast("missing") == Maybe.absent
         )
       },
       test("rawGetAll returns every match in insertion order") {
@@ -148,9 +149,9 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
         val e     = eager(pairs*)
         val o     = overlay(pairs*)
         assertTrue(
-          e.get(Header.ContentLength) == Some(Header.ContentLength(100L)),
-          o.get(Header.ContentLength) == Some(Header.ContentLength(100L)),
-          o.getLast(Header.ContentLength) == Some(Header.ContentLength(300L))
+          e.get(Header.ContentLength) == Maybe.present(Header.ContentLength(100L)),
+          o.get(Header.ContentLength) == Maybe.present(Header.ContentLength(100L)),
+          o.getLast(Header.ContentLength) == Maybe.present(Header.ContentLength(300L))
         )
       },
       test("typed getAll returns all parseable matches") {
@@ -201,12 +202,12 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
       test("lowecase, mixed and uppercase lookups agree") {
         val s = sliced("Content-Type" -> "text/html", "X-Trace" -> "abc", "HOST" -> "example.com")
         assertTrue(
-          s.rawGet("content-type") == Some("text/html"),
-          s.rawGet("CONTENT-TYPE") == Some("text/html"),
-          s.rawGet("Content-Type") == Some("text/html"),
-          s.rawGet("x-trace") == Some("abc"),
-          s.rawGet("X-TRACE") == Some("abc"),
-          s.rawGet("host") == Some("example.com"),
+          s.rawGet("content-type") == Maybe.present("text/html"),
+          s.rawGet("CONTENT-TYPE") == Maybe.present("text/html"),
+          s.rawGet("Content-Type") == Maybe.present("text/html"),
+          s.rawGet("x-trace") == Maybe.present("abc"),
+          s.rawGet("X-TRACE") == Maybe.present("abc"),
+          s.rawGet("host") == Maybe.present("example.com"),
           s.has("HOST"),
           s.has("host")
         )
@@ -215,14 +216,14 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
         val value = "héllo-世界-🚀"
         val s     = sliced("x-utf8" -> value)
         assertTrue(
-          s.rawGet("x-utf8") == Some(value),
+          s.rawGet("x-utf8") == Maybe.present(value),
           s.toList == List("x-utf8" -> value)
         )
       },
       test("supports empty values") {
         val s = sliced("x-empty" -> "")
         assertTrue(
-          s.rawGet("x-empty") == Some(""),
+          s.rawGet("x-empty") == Maybe.present(""),
           s.toList == List("x-empty" -> "")
         )
       },
@@ -230,23 +231,23 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
         val s = sliced("a" -> "1", "b" -> "2")
         assertTrue(
           s.size == 2,
-          s.rawGet("a") == Some("1"),
-          s.rawGet("b") == Some("2")
+          s.rawGet("a") == Maybe.present("1"),
+          s.rawGet("b") == Maybe.present("2")
         )
       },
       test("handles duplicate names with first-match, last and all") {
         val s = sliced("set-cookie" -> "a=1", "set-cookie" -> "b=2")
         assertTrue(
-          s.rawGet("set-cookie") == Some("a=1"),
-          s.rawGetLast("set-cookie") == Some("b=2"),
+          s.rawGet("set-cookie") == Maybe.present("a=1"),
+          s.rawGetLast("set-cookie") == Maybe.present("b=2"),
           s.rawGetAll("set-cookie") == Chunk("a=1", "b=2")
         )
       },
       test("typed get parses and caches the matched value") {
         val s = sliced("Content-Length" -> "42")
         assertTrue(
-          s.get(Header.ContentLength) == Some(Header.ContentLength(42L)),
-          s.get(Header.ContentLength) == Some(Header.ContentLength(42L))
+          s.get(Header.ContentLength) == Maybe.present(Header.ContentLength(42L)),
+          s.get(Header.ContentLength) == Maybe.present(Header.ContentLength(42L))
         )
       },
       test("typed getAll returns every parseable match") {
@@ -259,8 +260,8 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
         val s = sliced("a" -> "1").add("b", "2")
         assertTrue(
           s.size == 2,
-          s.rawGet("a") == Some("1"),
-          s.rawGet("b") == Some("2"),
+          s.rawGet("a") == Maybe.present("1"),
+          s.rawGet("b") == Maybe.present("2"),
           s.toList == List("a" -> "1", "b" -> "2")
         )
       }
@@ -303,9 +304,9 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
       test("a codec whose name is not lower-case matches every representation") {
         val pairs = List("x-tenant-id" -> "42")
         assertTrue(
-          eager(pairs*).get(MixedCaseTenantCodec) == Some("42"),
-          overlay(pairs*).get(MixedCaseTenantCodec) == Some("42"),
-          sliced(pairs*).get(MixedCaseTenantCodec) == Some("42")
+          eager(pairs*).get(MixedCaseTenantCodec) == Maybe.present("42"),
+          overlay(pairs*).get(MixedCaseTenantCodec) == Maybe.present("42"),
+          sliced(pairs*).get(MixedCaseTenantCodec) == Maybe.present("42")
         )
       }
     ),

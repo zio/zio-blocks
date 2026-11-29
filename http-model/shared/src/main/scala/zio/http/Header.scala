@@ -34,7 +34,7 @@ import zio.blocks.mediatype.MediaType
  *
  * length.headerName    // content-length
  * length.renderedValue // 512
- * Headers.empty.add(length).rawGet("Content-Length") // Some(512)
+ * Headers.empty.add(length).rawGet("Content-Length") // Maybe.present(512)
  * }}}
  *
  * @see
@@ -62,8 +62,8 @@ trait Header {
  * {{{
  * val headers = Headers("content-length" -> "2048", "cache-control" -> "max-age=600")
  *
- * headers.get(Header.ContentLength) // Some(ContentLength(2048))
- * headers.get(Header.CacheControl)  // Some(MaxAge(600))
+ * headers.get(Header.ContentLength) // Maybe.present(ContentLength(2048))
+ * headers.get(Header.CacheControl)  // Maybe.present(MaxAge(600))
  * }}}
  *
  * @see
@@ -88,8 +88,8 @@ object Header {
    *   def render(value: TenantId): String = value.value
    * }
    *
-   * Headers("X-Tenant-Id" -> "shop-7").get(TenantIdCodec) // Some(TenantId(shop-7))
-   * Headers("x-tenant-id" -> "").get(TenantIdCodec)       // None
+   * Headers("X-Tenant-Id" -> "shop-7").get(TenantIdCodec) // Maybe.present(TenantId(shop-7))
+   * Headers("x-tenant-id" -> "").get(TenantIdCodec)       // Maybe.absent
    * TenantIdCodec.parse("")                               // ParseError(x-tenant-id must not be empty)
    * }}}
    *

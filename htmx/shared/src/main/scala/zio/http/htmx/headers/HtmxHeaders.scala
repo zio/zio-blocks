@@ -40,7 +40,7 @@ import _root_.zio.http.{Header, Path, URL}
  *
  * val saved = Json.Object("item-saved" -> Json.Object("sku" -> Json.String("TEA-042")))
  * val response = Response.ok.addHeader(HxTriggerHeader(HxEventPayload.JsonValue(saved)))
- * val value = response.headers.rawGet("hx-trigger") // Some({"item-saved":{"sku":"TEA-042"}})
+ * val value = response.headers.rawGet("hx-trigger") // Maybe.present({"item-saved":{"sku":"TEA-042"}})
  * }}}
  *
  * @see
@@ -452,7 +452,7 @@ object HxPrompt extends Header.Typed[HxPrompt] {
  *   HxLocation("/orders/1001", target = Some(HxTarget.css("#main")), swap = Some(HxSwap.OuterHTML))
  * )
  * val value = response.headers.rawGet("hx-location")
- * // Some({"path":"/orders/1001","target":"#main","swap":"outerHTML"})
+ * // Maybe.present({"path":"/orders/1001","target":"#main","swap":"outerHTML"})
  * }}}
  *
  * @see

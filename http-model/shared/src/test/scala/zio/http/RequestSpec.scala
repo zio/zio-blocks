@@ -18,6 +18,7 @@ package zio.http
 
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 object RequestSpec extends HttpModelBaseSpec {
   private object TraceIdHeader extends Header.Codec[String] {
@@ -195,7 +196,7 @@ object RequestSpec extends HttpModelBaseSpec {
     suite("addHeader")(
       test("adds a header to request") {
         val request = Request.get(URL.fromPath(Path.root)).addHeader("Accept", "text/html")
-        assertTrue(request.headers.rawGet("accept") == Some("text/html"))
+        assertTrue(request.headers.rawGet("accept") == Maybe.present("text/html"))
       },
       test("adds a typed header to request") {
         val request = Request.get(URL.fromPath(Path.root)).addHeader(Header.Host("example.com", Some(8080)))
@@ -207,8 +208,8 @@ object RequestSpec extends HttpModelBaseSpec {
         val extra   = Headers("Accept" -> "text/html", "X-Custom" -> "value")
         val request = Request.get(URL.fromPath(Path.root)).addHeaders(extra)
         assertTrue(
-          request.headers.rawGet("accept") == Some("text/html"),
-          request.headers.rawGet("x-custom") == Some("value")
+          request.headers.rawGet("accept") == Maybe.present("text/html"),
+          request.headers.rawGet("x-custom") == Maybe.present("value")
         )
       }
     ),
@@ -227,7 +228,7 @@ object RequestSpec extends HttpModelBaseSpec {
           .get(URL.fromPath(Path.root))
           .addHeader("Accept", "text/html")
           .setHeader("Accept", "application/json")
-        assertTrue(request.headers.rawGet("accept") == Some("application/json"))
+        assertTrue(request.headers.rawGet("accept") == Maybe.present("application/json"))
       },
       test("sets a typed header on request") {
         val request = Request
@@ -252,7 +253,7 @@ object RequestSpec extends HttpModelBaseSpec {
           .addCookie(RequestCookie("session", "abc123"))
           .addCookie(RequestCookie("theme", "dark"))
         assertTrue(
-          request.headers.rawGet("cookie") == Some("session=abc123; theme=dark"),
+          request.headers.rawGet("cookie") == Maybe.present("session=abc123; theme=dark"),
           request.cookies == Chunk(RequestCookie("session", "abc123"), RequestCookie("theme", "dark"))
         )
       }
@@ -261,7 +262,10 @@ object RequestSpec extends HttpModelBaseSpec {
       test("replaces body") {
         val newBody = Body.fromString("new body")
         val request = Request.get(URL.fromPath(Path.root)).body(newBody)
-        assertTrue(request.body == newBody, request.headers.rawGet("content-type") == Some(newBody.contentType.render))
+        assertTrue(
+          request.body == newBody,
+          request.headers.rawGet("content-type") == Maybe.present(newBody.contentType.render)
+        )
       }
     ),
     suite("url (setter)")(
@@ -315,8 +319,8 @@ object RequestSpec extends HttpModelBaseSpec {
           .addHeader("Accept", "text/html")
           .updateHeaders(_.add("X-Custom", "value"))
         assertTrue(
-          request.headers.rawGet("accept") == Some("text/html"),
-          request.headers.rawGet("x-custom") == Some("value")
+          request.headers.rawGet("accept") == Maybe.present("text/html"),
+          request.headers.rawGet("x-custom") == Maybe.present("value")
         )
       }
     ),
