@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.http.HeaderCodecResultOps.*
+
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
 import Header._
@@ -24,13 +26,13 @@ object SecurityHeadersSpec extends ZIOSpecDefault {
   def spec: Spec[TestEnvironment, Any] = suite("SecurityHeaders")(
     suite("XFrameOptions")(
       test("parse deny") {
-        assertTrue(XFrameOptions.parse("DENY") == Right(XFrameOptions.Deny))
+        assertTrue(XFrameOptions.parse("DENY") == (XFrameOptions.Deny))
       },
       test("parse sameorigin") {
-        assertTrue(XFrameOptions.parse("SAMEORIGIN") == Right(XFrameOptions.SameOrigin))
+        assertTrue(XFrameOptions.parse("SAMEORIGIN") == (XFrameOptions.SameOrigin))
       },
       test("parse case-insensitive") {
-        assertTrue(XFrameOptions.parse("deny") == Right(XFrameOptions.Deny))
+        assertTrue(XFrameOptions.parse("deny") == (XFrameOptions.Deny))
       },
       test("parse invalid returns Left") {
         assertTrue(XFrameOptions.parse("ALLOW-FROM").isLeft)
@@ -49,8 +51,8 @@ object SecurityHeadersSpec extends ZIOSpecDefault {
       test("parse and render") {
         val result = XRequestedWith.parse("XMLHttpRequest")
         assertTrue(
-          result == Right(XRequestedWith("XMLHttpRequest")),
-          result.map(_.headerName) == Right("x-requested-with")
+          result == (XRequestedWith("XMLHttpRequest")),
+          result.map(_.headerName) == ("x-requested-with")
         )
       },
       test("render") {
@@ -59,13 +61,13 @@ object SecurityHeadersSpec extends ZIOSpecDefault {
     ),
     suite("DNT")(
       test("parse 0") {
-        assertTrue(DNT.parse("0") == Right(DNT.TrackingAllowed))
+        assertTrue(DNT.parse("0") == (DNT.TrackingAllowed))
       },
       test("parse 1") {
-        assertTrue(DNT.parse("1") == Right(DNT.TrackingNotAllowed))
+        assertTrue(DNT.parse("1") == (DNT.TrackingNotAllowed))
       },
       test("parse null") {
-        assertTrue(DNT.parse("null") == Right(DNT.Unset))
+        assertTrue(DNT.parse("null") == (DNT.Unset))
       },
       test("parse invalid returns Left") {
         assertTrue(DNT.parse("2").isLeft)
@@ -88,10 +90,10 @@ object SecurityHeadersSpec extends ZIOSpecDefault {
     ),
     suite("UpgradeInsecureRequests")(
       test("parse 1") {
-        assertTrue(UpgradeInsecureRequests.parse("1") == Right(UpgradeInsecureRequests(true)))
+        assertTrue(UpgradeInsecureRequests.parse("1") == (UpgradeInsecureRequests(true)))
       },
       test("parse 0") {
-        assertTrue(UpgradeInsecureRequests.parse("0") == Right(UpgradeInsecureRequests(false)))
+        assertTrue(UpgradeInsecureRequests.parse("0") == (UpgradeInsecureRequests(false)))
       },
       test("parse invalid returns Left") {
         assertTrue(UpgradeInsecureRequests.parse("yes").isLeft)
@@ -109,11 +111,11 @@ object SecurityHeadersSpec extends ZIOSpecDefault {
     suite("ClearSiteData")(
       test("parse quoted directives") {
         val result = ClearSiteData.parse(""""cache", "cookies"""")
-        assertTrue(result == Right(ClearSiteData(Chunk("cache", "cookies"))))
+        assertTrue(result == (ClearSiteData(Chunk("cache", "cookies"))))
       },
       test("parse single directive") {
         val result = ClearSiteData.parse(""""*"""")
-        assertTrue(result == Right(ClearSiteData(Chunk("*"))))
+        assertTrue(result == (ClearSiteData(Chunk("*"))))
       },
       test("parse empty returns Left") {
         assertTrue(ClearSiteData.parse("").isLeft)

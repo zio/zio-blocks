@@ -18,7 +18,7 @@ package zio.http.schema
 
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.Schema
-import zio.http.{Header, Headers}
+import zio.http.{Header, Headers, ParseError}
 
 /**
  * Typed reads of single headers. `header`, `headerAll` and `headerOrElse` look
@@ -87,7 +87,11 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
   def header[A](headerCodec: Header.Codec[A]): Either[HeaderError, A] =
     headers.rawGet(headerCodec.name) match {
       case None      => Left(HeaderError.Missing(headerCodec.name))
-      case Some(raw) => headerCodec.parse(raw).left.map(e => HeaderError.Malformed(headerCodec.name, raw, e))
+      case Some(raw) =>
+        headerCodec.parse(raw) match {
+          case e: ParseError => Left(HeaderError.Malformed(headerCodec.name, raw, e.message))
+          case value         => Right(value.asInstanceOf[A])
+        }
     }
 
   /**
@@ -130,8 +134,8 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
       var i       = 0
       while (i < values.length) {
         headerCodec.parse(values(i)) match {
-          case Right(value) => builder += value
-          case Left(error)  => return Left(HeaderError.Malformed(headerCodec.name, values(i), error))
+          case e: ParseError => return Left(HeaderError.Malformed(headerCodec.name, values(i), e.message))
+          case value         => builder += value.asInstanceOf[A]
         }
         i += 1
       }

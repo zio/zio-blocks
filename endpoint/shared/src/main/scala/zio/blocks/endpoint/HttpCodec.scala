@@ -23,7 +23,7 @@ import zio.blocks.combinators.{Eithers, Tuples}
 import zio.blocks.docs.Doc
 import zio.blocks.mediatype.MediaType
 import zio.blocks.schema.{Schema, SchemaError}
-import zio.http.{Header => HttpHeader, Status}
+import zio.http.{Header => HttpHeader, ParseError, Status}
 
 /**
  * The direction of an [[HttpCodec]]: [[CodecKind.Request]] for request parts or
@@ -120,7 +120,11 @@ object HttpCodec {
 
   private def headerSchema[A](headerType: HttpHeader.Codec[A]): Schema[A] =
     Schema[String].transform[A](
-      value => headerType.parse(value).fold(validationFailure, identity),
+      value =>
+        headerType.parse(value) match {
+          case e: ParseError => validationFailure(e.message)
+          case parsed        => parsed.asInstanceOf[A]
+        },
       value => headerType.render(value)
     )
 
@@ -131,12 +135,12 @@ object HttpCodec {
     Schema[String].transform[A](
       value =>
         HttpHeader.Authorization.parse(value) match {
-          case Right(auth) if extract.isDefinedAt(auth) => extract(auth)
-          case Right(other)                             =>
+          case auth: HttpHeader.Authorization if extract.isDefinedAt(auth) => extract(auth)
+          case other: HttpHeader.Authorization                             =>
             validationFailure(
               s"Expected $expectedScheme authorization header but found ${other.getClass.getSimpleName}"
             )
-          case Left(error) => validationFailure(error)
+          case error: ParseError => validationFailure(error.message)
         },
       value => HttpHeader.Authorization.render(value)
     )

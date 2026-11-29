@@ -21,16 +21,16 @@ import zio.blocks.chunk.Chunk
 
 object HeadersSpec extends HttpModelBaseSpec {
   private object TraceIdHeader extends Header.Codec[String] {
-    def name: String                                 = "x-trace-id"
-    def parse(value: String): Either[String, String] =
-      if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+    def name: String                              = "x-trace-id"
+    def parse(value: String): String | ParseError =
+      if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
     def render(value: String): String = value
   }
 
   private object TraceIdLengthHeader extends Header.Codec[Int] {
-    def name: String                              = "x-trace-id"
-    def parse(value: String): Either[String, Int] =
-      if (value.startsWith("trace-")) Right(value.length) else Left("trace id must start with trace-")
+    def name: String                           = "x-trace-id"
+    def parse(value: String): Int | ParseError =
+      if (value.startsWith("trace-")) value.length else ParseError("trace id must start with trace-")
     def render(value: Int): String = "trace-" + value.toString
   }
 

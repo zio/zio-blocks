@@ -21,9 +21,9 @@ import zio.blocks.chunk.Chunk
 
 object RequestSpec extends HttpModelBaseSpec {
   private object TraceIdHeader extends Header.Codec[String] {
-    def name: String                                 = "x-trace-id"
-    def parse(value: String): Either[String, String] =
-      if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+    def name: String                              = "x-trace-id"
+    def parse(value: String): String | ParseError =
+      if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
     def render(value: String): String = value
   }
 

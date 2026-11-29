@@ -20,9 +20,9 @@ import zio.test._
 
 object HeaderSpec extends HttpModelBaseSpec {
   private object RequestIdHeader extends Header.Codec[String] {
-    def name: String                                 = "x-request-id"
-    def parse(value: String): Either[String, String] =
-      if (value.nonEmpty) Right(value) else Left("request id cannot be empty")
+    def name: String                              = "x-request-id"
+    def parse(value: String): String | ParseError =
+      if (value.nonEmpty) value else ParseError("request id cannot be empty")
     def render(value: String): String = value
   }
 
@@ -39,7 +39,7 @@ object HeaderSpec extends HttpModelBaseSpec {
       test("custom header codec can be defined without extending Header") {
         assertTrue(
           RequestIdHeader.name == "x-request-id",
-          RequestIdHeader.parse("abc-123") == Right("abc-123"),
+          RequestIdHeader.parse("abc-123") == "abc-123",
           RequestIdHeader.render("abc-123") == "abc-123"
         )
       }

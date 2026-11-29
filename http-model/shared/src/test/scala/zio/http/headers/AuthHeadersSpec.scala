@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.http.HeaderCodecResultOps.*
+
 import _root_.zio.test._
 import Header._
 
@@ -26,30 +28,30 @@ object AuthHeadersSpec extends ZIOSpecDefault {
         val encoded = java.util.Base64.getEncoder.encodeToString("user:pass".getBytes("UTF-8"))
         val result  = Authorization.parse(s"Basic $encoded")
         assertTrue(
-          result == Right(Authorization.Basic("user", "pass")),
-          result.map(_.headerName) == Right("authorization")
+          result == (Authorization.Basic("user", "pass")),
+          result.map(_.headerName) == ("authorization")
         )
       },
       test("parse Basic with colon in password") {
         val encoded = java.util.Base64.getEncoder.encodeToString("user:p:a:ss".getBytes("UTF-8"))
         val result  = Authorization.parse(s"Basic $encoded")
-        assertTrue(result == Right(Authorization.Basic("user", "p:a:ss")))
+        assertTrue(result == (Authorization.Basic("user", "p:a:ss")))
       },
       test("parse Bearer") {
         val result = Authorization.parse("Bearer mytoken123")
-        assertTrue(result == Right(Authorization.Bearer("mytoken123")))
+        assertTrue(result == (Authorization.Bearer("mytoken123")))
       },
       test("parse Digest") {
         val result = Authorization.parse("""Digest username="alice", realm="example"""")
         assertTrue(
           result.isRight,
-          result.map(_.asInstanceOf[Authorization.Digest].params("username")) == Right("alice"),
-          result.map(_.asInstanceOf[Authorization.Digest].params("realm")) == Right("example")
+          result.map(_.asInstanceOf[Authorization.Digest].params("username")) == ("alice"),
+          result.map(_.asInstanceOf[Authorization.Digest].params("realm")) == ("example")
         )
       },
       test("parse unknown scheme as Unparsed") {
         val result = Authorization.parse("CustomScheme params123")
-        assertTrue(result == Right(Authorization.Unparsed("CustomScheme", "params123")))
+        assertTrue(result == (Authorization.Unparsed("CustomScheme", "params123")))
       },
       test("parse empty returns Left") {
         assertTrue(Authorization.parse("").isLeft)
@@ -83,12 +85,12 @@ object AuthHeadersSpec extends ZIOSpecDefault {
       test("round-trip Basic") {
         val original = Authorization.Basic("admin", "secret")
         val rendered = Authorization.render(original)
-        assertTrue(Authorization.parse(rendered) == Right(original))
+        assertTrue(Authorization.parse(rendered) == (original))
       },
       test("round-trip Bearer") {
         val original = Authorization.Bearer("abc123")
         val rendered = Authorization.render(original)
-        assertTrue(Authorization.parse(rendered) == Right(original))
+        assertTrue(Authorization.parse(rendered) == (original))
       }
     ),
     suite("ProxyAuthorization")(
@@ -96,13 +98,13 @@ object AuthHeadersSpec extends ZIOSpecDefault {
         val encoded = java.util.Base64.getEncoder.encodeToString("user:pass".getBytes("UTF-8"))
         val result  = ProxyAuthorization.parse(s"Basic $encoded")
         assertTrue(
-          result == Right(ProxyAuthorization.Basic("user", "pass")),
-          result.map(_.headerName) == Right("proxy-authorization")
+          result == (ProxyAuthorization.Basic("user", "pass")),
+          result.map(_.headerName) == ("proxy-authorization")
         )
       },
       test("parse Bearer") {
         val result = ProxyAuthorization.parse("Bearer proxytoken")
-        assertTrue(result == Right(ProxyAuthorization.Bearer("proxytoken")))
+        assertTrue(result == (ProxyAuthorization.Bearer("proxytoken")))
       },
       test("parse empty returns Left") {
         assertTrue(ProxyAuthorization.parse("").isLeft)
@@ -116,18 +118,18 @@ object AuthHeadersSpec extends ZIOSpecDefault {
       test("round-trip Bearer") {
         val original = ProxyAuthorization.Bearer("xyz")
         val rendered = ProxyAuthorization.render(original)
-        assertTrue(ProxyAuthorization.parse(rendered) == Right(original))
+        assertTrue(ProxyAuthorization.parse(rendered) == (original))
       },
       test("parse Digest") {
         val result = ProxyAuthorization.parse("""Digest username="bob", realm="proxy"""")
         assertTrue(
           result.isRight,
-          result.map(_.asInstanceOf[ProxyAuthorization.Digest].params("username")) == Right("bob")
+          result.map(_.asInstanceOf[ProxyAuthorization.Digest].params("username")) == ("bob")
         )
       },
       test("parse unknown scheme as Unparsed") {
         val result = ProxyAuthorization.parse("Custom data123")
-        assertTrue(result == Right(ProxyAuthorization.Unparsed("Custom", "data123")))
+        assertTrue(result == (ProxyAuthorization.Unparsed("Custom", "data123")))
       },
       test("parse no space returns Left") {
         assertTrue(ProxyAuthorization.parse("Bearer").isLeft)
@@ -153,13 +155,13 @@ object AuthHeadersSpec extends ZIOSpecDefault {
     suite("WWWAuthenticate")(
       test("parse scheme only") {
         val result = WWWAuthenticate.parse("Bearer")
-        assertTrue(result == Right(WWWAuthenticate("Bearer", Map.empty)))
+        assertTrue(result == (WWWAuthenticate("Bearer", Map.empty)))
       },
       test("parse scheme with params") {
         val result = WWWAuthenticate.parse("""Bearer realm="example"""")
         assertTrue(
-          result == Right(WWWAuthenticate("Bearer", Map("realm" -> "example"))),
-          result.map(_.headerName) == Right("www-authenticate")
+          result == (WWWAuthenticate("Bearer", Map("realm" -> "example"))),
+          result.map(_.headerName) == ("www-authenticate")
         )
       },
       test("parse empty returns Left") {
@@ -175,25 +177,25 @@ object AuthHeadersSpec extends ZIOSpecDefault {
       test("round-trip scheme only") {
         val original = WWWAuthenticate("Negotiate", Map.empty)
         val rendered = WWWAuthenticate.render(original)
-        assertTrue(WWWAuthenticate.parse(rendered) == Right(original))
+        assertTrue(WWWAuthenticate.parse(rendered) == (original))
       },
       test("round-trip scheme with params") {
         val original = WWWAuthenticate("Bearer", Map("realm" -> "test"))
         val rendered = WWWAuthenticate.render(original)
-        assertTrue(WWWAuthenticate.parse(rendered) == Right(original))
+        assertTrue(WWWAuthenticate.parse(rendered) == (original))
       }
     ),
     suite("ProxyAuthenticate")(
       test("parse scheme only") {
         val result = ProxyAuthenticate.parse("Basic")
         assertTrue(
-          result == Right(ProxyAuthenticate("Basic", Map.empty)),
-          result.map(_.headerName) == Right("proxy-authenticate")
+          result == (ProxyAuthenticate("Basic", Map.empty)),
+          result.map(_.headerName) == ("proxy-authenticate")
         )
       },
       test("parse scheme with params") {
         val result = ProxyAuthenticate.parse("""Basic realm="proxy"""")
-        assertTrue(result == Right(ProxyAuthenticate("Basic", Map("realm" -> "proxy"))))
+        assertTrue(result == (ProxyAuthenticate("Basic", Map("realm" -> "proxy"))))
       },
       test("parse empty returns Left") {
         assertTrue(ProxyAuthenticate.parse("").isLeft)
@@ -208,12 +210,12 @@ object AuthHeadersSpec extends ZIOSpecDefault {
       test("round-trip with params") {
         val original = ProxyAuthenticate("Bearer", Map("realm" -> "proxy"))
         val rendered = ProxyAuthenticate.render(original)
-        assertTrue(ProxyAuthenticate.parse(rendered) == Right(original))
+        assertTrue(ProxyAuthenticate.parse(rendered) == (original))
       },
       test("round-trip") {
         val original = ProxyAuthenticate("Basic", Map.empty)
         val rendered = ProxyAuthenticate.render(original)
-        assertTrue(ProxyAuthenticate.parse(rendered) == Right(original))
+        assertTrue(ProxyAuthenticate.parse(rendered) == (original))
       }
     )
   )

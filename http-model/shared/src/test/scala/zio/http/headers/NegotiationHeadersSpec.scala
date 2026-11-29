@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.http.HeaderCodecResultOps.*
+
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
 import zio.blocks.mediatype.MediaTypes
@@ -28,26 +30,26 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
         val result = Accept.parse("application/json")
         assertTrue(
           result.isRight,
-          result.map(_.headerName) == Right("accept"),
-          result.map(_.mediaRanges.length) == Right(1),
-          result.map(_.mediaRanges(0).mediaType.fullType) == Right("application/json"),
-          result.map(_.mediaRanges(0).quality) == Right(1.0)
+          result.map(_.headerName) == ("accept"),
+          result.map(_.mediaRanges.length) == (1),
+          result.map(_.mediaRanges(0).mediaType.fullType) == ("application/json"),
+          result.map(_.mediaRanges(0).quality) == (1.0)
         )
       },
       test("parse multiple media types") {
         val result = Accept.parse("text/html, application/json")
         assertTrue(
           result.isRight,
-          result.map(_.mediaRanges.length) == Right(2),
-          result.map(_.mediaRanges(0).mediaType.fullType) == Right("text/html"),
-          result.map(_.mediaRanges(1).mediaType.fullType) == Right("application/json")
+          result.map(_.mediaRanges.length) == (2),
+          result.map(_.mediaRanges(0).mediaType.fullType) == ("text/html"),
+          result.map(_.mediaRanges(1).mediaType.fullType) == ("application/json")
         )
       },
       test("parse with quality factor") {
         val result = Accept.parse("text/html;q=0.9")
         assertTrue(
           result.isRight,
-          result.map(_.mediaRanges(0).quality) == Right(0.9)
+          result.map(_.mediaRanges(0).quality) == (0.9)
         )
       },
       test("parse empty returns Left") {
@@ -76,36 +78,36 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
         val parsed   = Accept.parse(rendered)
         assertTrue(
           parsed.isRight,
-          parsed.map(_.mediaRanges(0).mediaType.fullType) == Right("application/json")
+          parsed.map(_.mediaRanges(0).mediaType.fullType) == ("application/json")
         )
       }
     ),
     suite("AcceptEncoding")(
       test("parse gzip") {
-        assertTrue(AcceptEncoding.parse("gzip") == Right(AcceptEncoding.GZip(None)))
+        assertTrue(AcceptEncoding.parse("gzip") == (AcceptEncoding.GZip(None)))
       },
       test("parse deflate") {
-        assertTrue(AcceptEncoding.parse("deflate") == Right(AcceptEncoding.Deflate(None)))
+        assertTrue(AcceptEncoding.parse("deflate") == (AcceptEncoding.Deflate(None)))
       },
       test("parse br") {
-        assertTrue(AcceptEncoding.parse("br") == Right(AcceptEncoding.Br(None)))
+        assertTrue(AcceptEncoding.parse("br") == (AcceptEncoding.Br(None)))
       },
       test("parse compress") {
-        assertTrue(AcceptEncoding.parse("compress") == Right(AcceptEncoding.Compress(None)))
+        assertTrue(AcceptEncoding.parse("compress") == (AcceptEncoding.Compress(None)))
       },
       test("parse identity") {
-        assertTrue(AcceptEncoding.parse("identity") == Right(AcceptEncoding.Identity(None)))
+        assertTrue(AcceptEncoding.parse("identity") == (AcceptEncoding.Identity(None)))
       },
       test("parse * (any)") {
-        assertTrue(AcceptEncoding.parse("*") == Right(AcceptEncoding.Any(None)))
+        assertTrue(AcceptEncoding.parse("*") == (AcceptEncoding.Any(None)))
       },
       test("parse with weight") {
-        assertTrue(AcceptEncoding.parse("gzip;q=0.8") == Right(AcceptEncoding.GZip(Some(0.8))))
+        assertTrue(AcceptEncoding.parse("gzip;q=0.8") == (AcceptEncoding.GZip(Some(0.8))))
       },
       test("parse multiple") {
         val result = AcceptEncoding.parse("gzip, br;q=0.5")
         assertTrue(
-          result == Right(
+          result == (
             AcceptEncoding.Multiple(
               Chunk(
                 AcceptEncoding.GZip(None),
@@ -132,7 +134,7 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
       },
       test("round-trip") {
         val rendered = AcceptEncoding.render(AcceptEncoding.Deflate(None))
-        assertTrue(AcceptEncoding.parse(rendered) == Right(AcceptEncoding.Deflate(None)))
+        assertTrue(AcceptEncoding.parse(rendered) == (AcceptEncoding.Deflate(None)))
       },
       test("render all variants") {
         assertTrue(
@@ -158,22 +160,22 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
         val result = AcceptLanguage.parse("en-US")
         assertTrue(
           result.isRight,
-          result.map(_.headerName) == Right("accept-language"),
-          result.map(_.languages.length) == Right(1),
-          result.map(_.languages(0).tag) == Right("en-US"),
-          result.map(_.languages(0).quality) == Right(1.0)
+          result.map(_.headerName) == ("accept-language"),
+          result.map(_.languages.length) == (1),
+          result.map(_.languages(0).tag) == ("en-US"),
+          result.map(_.languages(0).quality) == (1.0)
         )
       },
       test("parse multiple with quality") {
         val result = AcceptLanguage.parse("en-US, fr;q=0.9, de;q=0.8")
         assertTrue(
           result.isRight,
-          result.map(_.languages.length) == Right(3),
-          result.map(_.languages(0).tag) == Right("en-US"),
-          result.map(_.languages(1).tag) == Right("fr"),
-          result.map(_.languages(1).quality) == Right(0.9),
-          result.map(_.languages(2).tag) == Right("de"),
-          result.map(_.languages(2).quality) == Right(0.8)
+          result.map(_.languages.length) == (3),
+          result.map(_.languages(0).tag) == ("en-US"),
+          result.map(_.languages(1).tag) == ("fr"),
+          result.map(_.languages(1).quality) == (0.9),
+          result.map(_.languages(2).tag) == ("de"),
+          result.map(_.languages(2).quality) == (0.8)
         )
       },
       test("parse empty returns Left") {
@@ -198,8 +200,8 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
         val parsed   = AcceptLanguage.parse(rendered)
         assertTrue(
           parsed.isRight,
-          parsed.map(_.languages(0).tag) == Right("en-US"),
-          parsed.map(_.languages(1).tag) == Right("fr")
+          parsed.map(_.languages(0).tag) == ("en-US"),
+          parsed.map(_.languages(1).tag) == ("fr")
         )
       },
       test("Any convenience language range uses wildcard tag") {
@@ -208,10 +210,10 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
     ),
     suite("AcceptRanges")(
       test("parse bytes") {
-        assertTrue(AcceptRanges.parse("bytes") == Right(AcceptRanges.Bytes))
+        assertTrue(AcceptRanges.parse("bytes") == (AcceptRanges.Bytes))
       },
       test("parse none") {
-        assertTrue(AcceptRanges.parse("none") == Right(AcceptRanges.None_))
+        assertTrue(AcceptRanges.parse("none") == (AcceptRanges.None_))
       },
       test("parse invalid returns Left") {
         assertTrue(AcceptRanges.parse("invalid").isLeft)
@@ -227,7 +229,7 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
       },
       test("round-trip") {
         val rendered = AcceptRanges.render(AcceptRanges.Bytes)
-        assertTrue(AcceptRanges.parse(rendered) == Right(AcceptRanges.Bytes))
+        assertTrue(AcceptRanges.parse(rendered) == (AcceptRanges.Bytes))
       }
     ),
     suite("AcceptPatch")(
@@ -235,16 +237,16 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
         val result = AcceptPatch.parse("application/json")
         assertTrue(
           result.isRight,
-          result.map(_.headerName) == Right("accept-patch"),
-          result.map(_.mediaTypes.length) == Right(1),
-          result.map(_.mediaTypes(0).fullType) == Right("application/json")
+          result.map(_.headerName) == ("accept-patch"),
+          result.map(_.mediaTypes.length) == (1),
+          result.map(_.mediaTypes(0).fullType) == ("application/json")
         )
       },
       test("parse multiple media types") {
         val result = AcceptPatch.parse("application/json, text/plain")
         assertTrue(
           result.isRight,
-          result.map(_.mediaTypes.length) == Right(2)
+          result.map(_.mediaTypes.length) == (2)
         )
       },
       test("parse empty returns Left") {
@@ -260,7 +262,7 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
         val parsed   = AcceptPatch.parse(rendered)
         assertTrue(
           parsed.isRight,
-          parsed.map(_.mediaTypes(0).fullType) == Right("application/json")
+          parsed.map(_.mediaTypes(0).fullType) == ("application/json")
         )
       },
       test("varargs apply builds multi-media-type patch header") {

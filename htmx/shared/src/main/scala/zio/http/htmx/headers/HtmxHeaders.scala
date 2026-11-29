@@ -16,6 +16,8 @@
 
 package zio.http.htmx.headers
 
+import zio.http.ParseError
+
 import _root_.zio.blocks.html.CssSelector
 import _root_.zio.blocks.schema.json.Json
 import _root_.zio.http.htmx.{HxSwap, HxTarget, HxUrlUpdate}
@@ -160,9 +162,14 @@ object HxRequest extends Header.Typed[HxRequest] {
 
   /**
    * Parses `true` or `false` in any letter case, after trimming; any other
-   * value gives a `Left` starting with `Invalid HTMX boolean header value:`.
+   * value gives a `ParseError` starting with
+   * `Invalid HTMX boolean header value:`.
    */
-  def parse(value: String): Either[String, HxRequest] = HtmxHeaderSupport.parseBoolean(value).map(HxRequest.apply)
+  def parse(value: String): HxRequest | ParseError =
+    (HtmxHeaderSupport.parseBoolean(value).map(HxRequest.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders `true` or `false`. */
   def render(h: HxRequest): String = h.renderedValue
@@ -194,9 +201,14 @@ object HxBoosted extends Header.Typed[HxBoosted] {
 
   /**
    * Parses `true` or `false` in any letter case, after trimming; any other
-   * value gives a `Left` starting with `Invalid HTMX boolean header value:`.
+   * value gives a `ParseError` starting with
+   * `Invalid HTMX boolean header value:`.
    */
-  def parse(value: String): Either[String, HxBoosted] = HtmxHeaderSupport.parseBoolean(value).map(HxBoosted.apply)
+  def parse(value: String): HxBoosted | ParseError =
+    (HtmxHeaderSupport.parseBoolean(value).map(HxBoosted.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders `true` or `false`. */
   def render(h: HxBoosted): String = h.renderedValue
@@ -224,9 +236,13 @@ object HxCurrentUrl extends Header.Typed[HxCurrentUrl] {
 
   /**
    * Parses any non-blank value, trimmed and not checked as a URL; a blank one
-   * gives `Left("Empty URL value")`.
+   * gives `ParseError("Empty URL value")`.
    */
-  def parse(value: String): Either[String, HxCurrentUrl] = HtmxHeaderSupport.parseUrl(value).map(HxCurrentUrl.apply)
+  def parse(value: String): HxCurrentUrl | ParseError =
+    (HtmxHeaderSupport.parseUrl(value).map(HxCurrentUrl.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the stored value unchanged. */
   def render(h: HxCurrentUrl): String = h.renderedValue
@@ -260,10 +276,13 @@ object HxTargetId extends Header.Typed[HxTargetId] {
 
   /**
    * Parses any non-blank value, trimmed; a blank one gives
-   * `Left("HX-Target must be non-empty")`.
+   * `ParseError("HX-Target must be non-empty")`.
    */
-  def parse(value: String): Either[String, HxTargetId] =
-    HtmxHeaderSupport.parseNonEmpty(value, "HX-Target").map(HxTargetId.apply)
+  def parse(value: String): HxTargetId | ParseError =
+    (HtmxHeaderSupport.parseNonEmpty(value, "HX-Target").map(HxTargetId.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the stored value unchanged. */
   def render(h: HxTargetId): String = h.renderedValue
@@ -295,10 +314,13 @@ object HxTriggerId extends Header.Typed[HxTriggerId] {
 
   /**
    * Parses any non-blank value, trimmed; a blank one gives
-   * `Left("HX-Trigger must be non-empty")`.
+   * `ParseError("HX-Trigger must be non-empty")`.
    */
-  def parse(value: String): Either[String, HxTriggerId] =
-    HtmxHeaderSupport.parseNonEmpty(value, "HX-Trigger").map(HxTriggerId.apply)
+  def parse(value: String): HxTriggerId | ParseError =
+    (HtmxHeaderSupport.parseNonEmpty(value, "HX-Trigger").map(HxTriggerId.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the stored value unchanged. */
   def render(h: HxTriggerId): String = h.renderedValue
@@ -329,10 +351,13 @@ object HxTriggerName extends Header.Typed[HxTriggerName] {
 
   /**
    * Parses any non-blank value, trimmed; a blank one gives
-   * `Left("HX-Trigger-Name must be non-empty")`.
+   * `ParseError("HX-Trigger-Name must be non-empty")`.
    */
-  def parse(value: String): Either[String, HxTriggerName] =
-    HtmxHeaderSupport.parseNonEmpty(value, "HX-Trigger-Name").map(HxTriggerName.apply)
+  def parse(value: String): HxTriggerName | ParseError =
+    (HtmxHeaderSupport.parseNonEmpty(value, "HX-Trigger-Name").map(HxTriggerName.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the stored value unchanged. */
   def render(h: HxTriggerName): String = h.renderedValue
@@ -365,10 +390,14 @@ object HxHistoryRestoreRequest extends Header.Typed[HxHistoryRestoreRequest] {
 
   /**
    * Parses `true` or `false` in any letter case, after trimming; any other
-   * value gives a `Left` starting with `Invalid HTMX boolean header value:`.
+   * value gives a `ParseError` starting with
+   * `Invalid HTMX boolean header value:`.
    */
-  def parse(value: String): Either[String, HxHistoryRestoreRequest] =
-    HtmxHeaderSupport.parseBoolean(value).map(HxHistoryRestoreRequest.apply)
+  def parse(value: String): HxHistoryRestoreRequest | ParseError =
+    (HtmxHeaderSupport.parseBoolean(value).map(HxHistoryRestoreRequest.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders `true` or `false`. */
   def render(h: HxHistoryRestoreRequest): String = h.renderedValue
@@ -397,7 +426,7 @@ object HxPrompt extends Header.Typed[HxPrompt] {
   val name: String = "hx-prompt"
 
   /** Parses any value, trimmed; an empty answer is accepted. */
-  def parse(value: String): Either[String, HxPrompt] = Right(HxPrompt(value.trim))
+  def parse(value: String): HxPrompt | ParseError = HxPrompt(value.trim)
 
   /** Renders the stored value unchanged. */
   def render(h: HxPrompt): String = h.renderedValue
@@ -449,14 +478,17 @@ object HxLocation extends Header.Typed[HxLocation] {
   val name: String = "hx-location"
 
   /**
-   * Parses a JSON object. Malformed JSON gives a `Left` with the parser's
+   * Parses a JSON object. Malformed JSON gives a `ParseError` with the parser's
    * message, and other JSON, such as an array or a string, gives
-   * `Left("HX-Location must be a JSON object")`.
+   * `ParseError("HX-Location must be a JSON object")`.
    */
-  def parse(value: String): Either[String, HxLocation] =
-    Json.parse(value).left.map(_.message).flatMap {
+  def parse(value: String): HxLocation | ParseError =
+    (Json.parse(value).left.map(_.message).flatMap {
       case obj: Json.Object => Right(HxLocation(obj))
       case _                => Left("HX-Location must be a JSON object")
+    }) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
     }
 
   /** Renders the JSON object in compact form. */
@@ -516,7 +548,11 @@ object HxPushUrl extends Header.Typed[HxPushUrl] {
    * Parses the value with [[zio.http.htmx.HxUrlUpdate.parse]]: `true` or
    * `false` in any letter case, or else a non-blank URL.
    */
-  def parse(value: String): Either[String, HxPushUrl] = HtmxHeaderSupport.parseUrlUpdate(value).map(HxPushUrl.apply)
+  def parse(value: String): HxPushUrl | ParseError =
+    (HtmxHeaderSupport.parseUrlUpdate(value).map(HxPushUrl.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the [[zio.http.htmx.HxUrlUpdate]]. */
   def render(h: HxPushUrl): String = h.renderedValue
@@ -550,8 +586,11 @@ object HxReplaceUrl extends Header.Typed[HxReplaceUrl] {
    * Parses the value with [[zio.http.htmx.HxUrlUpdate.parse]]: `true` or
    * `false` in any letter case, or else a non-blank URL.
    */
-  def parse(value: String): Either[String, HxReplaceUrl] =
-    HtmxHeaderSupport.parseUrlUpdate(value).map(HxReplaceUrl.apply)
+  def parse(value: String): HxReplaceUrl | ParseError =
+    (HtmxHeaderSupport.parseUrlUpdate(value).map(HxReplaceUrl.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the [[zio.http.htmx.HxUrlUpdate]]. */
   def render(h: HxReplaceUrl): String = h.renderedValue
@@ -582,9 +621,13 @@ object HxRedirect extends Header.Typed[HxRedirect] {
 
   /**
    * Parses any non-blank value, trimmed and not checked as a URL; a blank one
-   * gives `Left("Empty URL value")`.
+   * gives `ParseError("Empty URL value")`.
    */
-  def parse(value: String): Either[String, HxRedirect] = HtmxHeaderSupport.parseUrl(value).map(HxRedirect.apply)
+  def parse(value: String): HxRedirect | ParseError =
+    (HtmxHeaderSupport.parseUrl(value).map(HxRedirect.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the stored value unchanged. */
   def render(h: HxRedirect): String = h.renderedValue
@@ -617,9 +660,14 @@ object HxRefresh extends Header.Typed[HxRefresh] {
 
   /**
    * Parses `true` or `false` in any letter case, after trimming; any other
-   * value gives a `Left` starting with `Invalid HTMX boolean header value:`.
+   * value gives a `ParseError` starting with
+   * `Invalid HTMX boolean header value:`.
    */
-  def parse(value: String): Either[String, HxRefresh] = HtmxHeaderSupport.parseBoolean(value).map(HxRefresh.apply)
+  def parse(value: String): HxRefresh | ParseError =
+    (HtmxHeaderSupport.parseBoolean(value).map(HxRefresh.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders `true` or `false`. */
   def render(h: HxRefresh): String = h.renderedValue
@@ -648,7 +696,11 @@ object HxReswap extends Header.Typed[HxReswap] {
   val name: String = "hx-reswap"
 
   /** Parses the value with [[zio.http.htmx.HxSwap.parse]]. */
-  def parse(value: String): Either[String, HxReswap] = HxSwap.parse(value).map(HxReswap.apply)
+  def parse(value: String): HxReswap | ParseError =
+    (HxSwap.parse(value).map(HxReswap.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the swap with `HxSwap#render`. */
   def render(h: HxReswap): String = h.renderedValue
@@ -681,7 +733,7 @@ object HxRetarget extends Header.Typed[HxRetarget] {
    * Wraps the trimmed value in `CssSelector.raw` without checking it; an empty
    * value is accepted.
    */
-  def parse(value: String): Either[String, HxRetarget] = Right(HxRetarget(CssSelector.raw(value.trim)))
+  def parse(value: String): HxRetarget | ParseError = HxRetarget(CssSelector.raw(value.trim))
 
   /** Renders the selector. */
   def render(h: HxRetarget): String = h.renderedValue
@@ -714,7 +766,7 @@ object HxReselect extends Header.Typed[HxReselect] {
    * Wraps the trimmed value in `CssSelector.raw` without checking it; an empty
    * value is accepted.
    */
-  def parse(value: String): Either[String, HxReselect] = Right(HxReselect(CssSelector.raw(value.trim)))
+  def parse(value: String): HxReselect | ParseError = HxReselect(CssSelector.raw(value.trim))
 
   /** Renders the selector. */
   def render(h: HxReselect): String = h.renderedValue
@@ -748,7 +800,11 @@ object HxTriggerHeader extends Header.Typed[HxTriggerHeader] {
   val name: String = "hx-trigger"
 
   /** Parses the value with [[HxEventPayload.parse]]. */
-  def parse(value: String): Either[String, HxTriggerHeader] = HxEventPayload.parse(value).map(HxTriggerHeader.apply)
+  def parse(value: String): HxTriggerHeader | ParseError =
+    (HxEventPayload.parse(value).map(HxTriggerHeader.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the payload with `HxEventPayload#render`. */
   def render(h: HxTriggerHeader): String = h.renderedValue
@@ -778,8 +834,11 @@ object HxTriggerAfterSettle extends Header.Typed[HxTriggerAfterSettle] {
   val name: String = "hx-trigger-after-settle"
 
   /** Parses the value with [[HxEventPayload.parse]]. */
-  def parse(value: String): Either[String, HxTriggerAfterSettle] =
-    HxEventPayload.parse(value).map(HxTriggerAfterSettle.apply)
+  def parse(value: String): HxTriggerAfterSettle | ParseError =
+    (HxEventPayload.parse(value).map(HxTriggerAfterSettle.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the payload with `HxEventPayload#render`. */
   def render(h: HxTriggerAfterSettle): String = h.renderedValue
@@ -809,8 +868,11 @@ object HxTriggerAfterSwap extends Header.Typed[HxTriggerAfterSwap] {
   val name: String = "hx-trigger-after-swap"
 
   /** Parses the value with [[HxEventPayload.parse]]. */
-  def parse(value: String): Either[String, HxTriggerAfterSwap] =
-    HxEventPayload.parse(value).map(HxTriggerAfterSwap.apply)
+  def parse(value: String): HxTriggerAfterSwap | ParseError =
+    (HxEventPayload.parse(value).map(HxTriggerAfterSwap.apply)) match {
+      case Right(v) => v
+      case Left(m)  => ParseError(m)
+    }
 
   /** Renders the payload with `HxEventPayload#render`. */
   def render(h: HxTriggerAfterSwap): String = h.renderedValue

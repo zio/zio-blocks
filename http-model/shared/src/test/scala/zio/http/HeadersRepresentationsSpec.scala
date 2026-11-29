@@ -94,9 +94,9 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
     )
 
   private val MixedCaseTenantCodec: Header.Codec[String] = new Header.Codec[String] {
-    def name: String                                 = "X-Tenant-Id"
-    def parse(value: String): Either[String, String] = Right(value)
-    def render(value: String): String                = value
+    def name: String                              = "X-Tenant-Id"
+    def parse(value: String): String | ParseError = value
+    def render(value: String): String             = value
   }
 
   def spec: Spec[TestEnvironment, Any] = suite("HeadersRepresentations")(

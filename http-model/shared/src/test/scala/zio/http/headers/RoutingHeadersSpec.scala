@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.http.HeaderCodecResultOps.*
+
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
 import Header._
@@ -24,10 +26,10 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
   def spec: Spec[TestEnvironment, Any] = suite("RoutingHeaders")(
     suite("Host")(
       test("parse host only") {
-        assertTrue(Host.parse("example.com") == Right(Host("example.com", None)))
+        assertTrue(Host.parse("example.com") == (Host("example.com", None)))
       },
       test("parse host with port") {
-        assertTrue(Host.parse("example.com:8080") == Right(Host("example.com", Some(8080))))
+        assertTrue(Host.parse("example.com:8080") == (Host("example.com", Some(8080))))
       },
       test("parse empty returns Left") {
         assertTrue(Host.parse("").isLeft)
@@ -52,8 +54,8 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
       test("parse and render") {
         val result = Location.parse("/redirect")
         assertTrue(
-          result == Right(Location("/redirect")),
-          result.map(_.headerName) == Right("location")
+          result == (Location("/redirect")),
+          result.map(_.headerName) == ("location")
         )
       },
       test("render") {
@@ -62,14 +64,14 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
     ),
     suite("Origin")(
       test("parse null") {
-        assertTrue(Origin.parse("null") == Right(Origin.Null_))
+        assertTrue(Origin.parse("null") == (Origin.Null_))
       },
       test("parse scheme://host") {
-        assertTrue(Origin.parse("https://example.com") == Right(Origin.Value("https", "example.com", None)))
+        assertTrue(Origin.parse("https://example.com") == (Origin.Value("https", "example.com", None)))
       },
       test("parse scheme://host:port") {
         assertTrue(
-          Origin.parse("https://example.com:443") == Right(Origin.Value("https", "example.com", Some(443)))
+          Origin.parse("https://example.com:443") == (Origin.Value("https", "example.com", Some(443)))
         )
       },
       test("parse invalid returns Left") {
@@ -87,7 +89,7 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = Origin.Value("http", "localhost", Some(8080))
         val rendered = Origin.render(original)
-        assertTrue(Origin.parse(rendered) == Right(original))
+        assertTrue(Origin.parse(rendered) == (original))
       },
       test("header name") {
         assertTrue(Origin.Null_.headerName == "origin")
@@ -97,8 +99,8 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
       test("parse and render") {
         val result = Referer.parse("https://example.com/page")
         assertTrue(
-          result == Right(Referer("https://example.com/page")),
-          result.map(_.headerName) == Right("referer")
+          result == (Referer("https://example.com/page")),
+          result.map(_.headerName) == ("referer")
         )
       },
       test("render") {
@@ -107,11 +109,11 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
     ),
     suite("Via")(
       test("parse single") {
-        assertTrue(Via.parse("1.1 proxy") == Right(Via(Chunk("1.1 proxy"))))
+        assertTrue(Via.parse("1.1 proxy") == (Via(Chunk("1.1 proxy"))))
       },
       test("parse comma-separated") {
         val result = Via.parse("1.0 fred, 1.1 example.com")
-        assertTrue(result == Right(Via(Chunk("1.0 fred", "1.1 example.com"))))
+        assertTrue(result == (Via(Chunk("1.0 fred", "1.1 example.com"))))
       },
       test("parse empty returns Left") {
         assertTrue(Via.parse("").isLeft)
@@ -131,8 +133,8 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
       test("parse and render") {
         val result = Forwarded.parse("for=192.0.2.43")
         assertTrue(
-          result == Right(Forwarded("for=192.0.2.43")),
-          result.map(_.headerName) == Right("forwarded")
+          result == (Forwarded("for=192.0.2.43")),
+          result.map(_.headerName) == ("forwarded")
         )
       },
       test("render") {
@@ -141,10 +143,10 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
     ),
     suite("MaxForwards")(
       test("parse valid") {
-        assertTrue(MaxForwards.parse("10") == Right(MaxForwards(10)))
+        assertTrue(MaxForwards.parse("10") == (MaxForwards(10)))
       },
       test("parse zero") {
-        assertTrue(MaxForwards.parse("0") == Right(MaxForwards(0)))
+        assertTrue(MaxForwards.parse("0") == (MaxForwards(0)))
       },
       test("parse negative returns Left") {
         assertTrue(MaxForwards.parse("-1").isLeft)
@@ -163,8 +165,8 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
       test("parse and render") {
         val result = From.parse("user@example.com")
         assertTrue(
-          result == Right(From("user@example.com")),
-          result.map(_.headerName) == Right("from")
+          result == (From("user@example.com")),
+          result.map(_.headerName) == ("from")
         )
       },
       test("render") {

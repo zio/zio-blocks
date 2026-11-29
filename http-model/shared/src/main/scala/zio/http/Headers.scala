@@ -101,7 +101,7 @@ sealed abstract class Headers private[http] () {
    *
    * headers.get(Header.ContentLength)                                    // Some(ContentLength(512))
    * Headers("content-length" -> "huge").get(Header.ContentLength)        // None
-   * headers.rawGet("content-length").map(Header.ContentLength.parse)     // Some(Left(Invalid content-length: huge))
+   * headers.rawGet("content-length").map(Header.ContentLength.parse)     // Some(ParseError(Invalid content-length: huge))
    * }}}
    *
    * @see
@@ -602,10 +602,10 @@ private[http] final class Eager private[http] (
         Some(cached.value.asInstanceOf[A])
       case _ =>
         headerCodec.parse(rawValues(i)) match {
-          case Right(value) =>
+          case _: ParseError => None
+          case value         =>
             parsed(i) = new Headers.ParsedValue(headerCodec, value.asInstanceOf[AnyRef])
-            Some(value)
-          case Left(_) => None
+            Some(value.asInstanceOf[A])
         }
     }
 
@@ -690,10 +690,10 @@ private[http] final class Overlay private[http] (
           Some(cached.value.asInstanceOf[A])
         case _ =>
           headerCodec.parse(value) match {
-            case Right(parsed) =>
+            case _: ParseError => None
+            case parsed        =>
               parsedEntry = new Headers.ParsedValue(headerCodec, parsed.asInstanceOf[AnyRef])
-              Some(parsed)
-            case Left(_) => None
+              Some(parsed.asInstanceOf[A])
           }
       }
 
@@ -793,10 +793,10 @@ private[http] final class Slices private[http] (
         Some(cached.value.asInstanceOf[A])
       case _ =>
         headerCodec.parse(valueAt(i)) match {
-          case Right(value) =>
+          case _: ParseError => None
+          case value         =>
             parsed(i) = new Headers.ParsedValue(headerCodec, value.asInstanceOf[AnyRef])
-            Some(value)
-          case Left(_) => None
+            Some(value.asInstanceOf[A])
         }
     }
   }
