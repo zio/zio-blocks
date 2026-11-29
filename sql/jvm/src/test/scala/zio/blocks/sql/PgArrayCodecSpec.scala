@@ -23,24 +23,35 @@ import java.sql.DriverManager
 /**
  * Manual PostgreSQL integration coverage for [[DbCodec.arrayOf]].
  *
- * This suite is skipped unless `PG_ARRAY_INTEGRATION=1` (or `true`) is set,
- * because the default unit test environment has no PostgreSQL instance. The
- * rest of the array coverage runs at the codec/JDBC-adapter level with stubs.
+ * This suite runs when PostgreSQL is reachable at `DB_URL` (or when
+ * `PG_ARRAY_INTEGRATION=1` forces it), and skips otherwise. The rest of the
+ * array coverage runs at the codec/JDBC-adapter level with stubs.
  *
  * Connection variables mirror the other PostgreSQL suites: `DB_URL`,
  * `DB_USERNAME`, `DB_PASSWORD`.
  */
 object PgArrayCodecSpec extends ZIOSpecDefault {
 
-  private val enabled: Boolean =
-    sys.env.get("PG_ARRAY_INTEGRATION").exists(v => v == "1" || v.equalsIgnoreCase("true"))
-
   private val url =
     sys.env.getOrElse("DB_URL", "jdbc:postgresql://localhost:32886/postgres")
   private val user     = sys.env.getOrElse("DB_USERNAME", "postgres")
   private val password = sys.env.getOrElse("DB_PASSWORD", "postgres")
 
-  def spec: Spec[TestEnvironment, Any] = suite("PgArrayCodecSpec (manual; set PG_ARRAY_INTEGRATION=1)")(
+  private lazy val postgresAvailable: Boolean =
+    try {
+      Class.forName("org.postgresql.Driver")
+      val conn = DriverManager.getConnection(url, user, password)
+      try true
+      finally conn.close()
+    } catch {
+      case _: Throwable => false
+    }
+
+  private val enabled: Boolean =
+    sys.env.get("PG_ARRAY_INTEGRATION").exists(v => v == "1" || v.equalsIgnoreCase("true")) ||
+      postgresAvailable
+
+  def spec: Spec[TestEnvironment, Any] = suite("PgArrayCodecSpec (runs when PostgreSQL is reachable)")(
     test("varchar[] and integer[] round-trip through DbCodec.arrayOf") {
       if (!enabled) assertCompletes
       else {
