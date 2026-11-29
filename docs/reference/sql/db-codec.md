@@ -194,7 +194,7 @@ The `DbCodec.derivedWith` form of `instance(parentTypeId, fieldName, codec)` ove
 
 ### `DbCodec.jsonb` — JSONB column codec
 
-`DbCodec.jsonb` creates a `DbCodec[A]` that stores and retrieves a value of type `A` as a JSON string in a single database column. Two overloads are available: one using an implicit `JsonCodec[A]` for the encode/decode pair, and one accepting explicit functions.
+`DbCodec.jsonb` creates a `DbCodec[A]` that stores and retrieves a value of type `A` as a JSON document in a single column. It emits `DbValue.DbJsonb`, which `SqlDialect` maps to `JSONB` on PostgreSQL and `TEXT` on SQLite; PostgreSQL binds it with `Types.OTHER`, so a `jsonb` column needs no `stringtype=unspecified`. Two overloads are available: one using an implicit `JsonCodec[A]` for the encode/decode pair, and one accepting explicit functions.
 
 ```scala
 object DbCodec {
@@ -227,7 +227,7 @@ codec.columns
 codec.toDbValues(Address("Main St", "NYC"))
 ```
 
-A decode failure reports the offending column, the schema error (including its path), and a short escaped prefix of the input, for example `JSONB decode error at column 'embedding' (index 2): ...; input: "[1.0,2.0..."`. This makes the common "a driver-specific column is being decoded as JSONB" mistake identifiable from the exception alone. Callers that can propagate failure as a value can use the in-package `decodeJsonbEither` step instead.
+A decode failure reports the offending column (and 1-based index) and the schema error, including its path, for example `JSONB decode error at column 'embedding' (index 2): ...`. The payload is not included, so the exception is safe to log. This makes the common "a driver-specific column is being decoded as JSONB" mistake identifiable from the exception alone. Callers that can propagate failure as a value can use the in-package `decodeJsonbEither` step instead.
 
 Use the two-argument overload when you supply custom encode/decode logic instead of relying on `JsonCodec`:
 

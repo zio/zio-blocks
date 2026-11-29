@@ -121,13 +121,17 @@ module stays driver-free.
 - Existing derivations are unchanged when no override is supplied.
 - `HasInstance` gained one default method; derivers that do not need it are
   unaffected.
+- `DbCodec.jsonb` emits `DbJsonb`, which binds natively on PostgreSQL and is
+  typed `JSONB`/`TEXT`; JSONB errors no longer embed the payload.
+- DDL follows the row codec: `Table`/`Repo`/`Dump` use the codec's
+  `representativeColumns`, so an overridden or array column gets the right SQL
+  type.
 
 ## Deferred
 
 - The `zio-blocks-sql-postgres` sbt module and its build/docs wiring.
 - Automatic read mapping from arbitrary driver objects (the codec's reader
   still chooses the getter; PG-specific `PGobject` readers are module work).
-- DDL for overridden types (`Table`/`Dump` type names) and array element-type
-  DDL.
 - Implicit/global overrides or annotation-based codec lookup by name.
-- A dedicated `DbValue` variant per dialect type (intentionally avoided).
+- A dedicated `DbValue` variant per dialect type beyond `DbJsonb` (intentionally
+  avoided).

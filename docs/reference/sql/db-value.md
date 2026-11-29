@@ -34,10 +34,11 @@ keywords:
 | `DbInstant`       | `java.time.Instant`         | `TIMESTAMPTZ`         | `TEXT`     |
 | `DbDuration`      | `java.time.Duration`        | `INTERVAL`            | `TEXT`     |
 | `DbUUID`          | `java.util.UUID`            | `UUID`                | `TEXT`     |
+| `DbJsonb`         | `String`                    | `JSONB`               | `TEXT`     |
 | `DbArray`         | `(String, IndexedSeq[Any])` | `TEXT[]`              | `TEXT`     |
 | `Raw`             | `(String, Any)`             | *(`sqlType` verbatim)* | *(`sqlType` verbatim)* |
 
-`DbNull` is what `DbParam[Option[A]]` produces for `None` and `DbParam[Maybe[A]]` produces for `Maybe.absent`; `DbNull` appears only on the write side: decoding never sees a `DbValue`, because codecs read from a result reader and detect `NULL` themselves. A non-optional codec does not fail on `NULL` either, except for `BigDecimal` and a derived `Char`: `Int` reads `0` and `String` reads `null`. `DbArray` is the one variant with two fields (`elementType`, `elements`) instead of `value`, used for collection-typed columns and mapped by `SqlDialect#typeName` to `TEXT[]` on PostgreSQL and `TEXT` on SQLite.
+`DbNull` is what `DbParam[Option[A]]` produces for `None` and `DbParam[Maybe[A]]` produces for `Maybe.absent`; `DbNull` appears only on the write side: decoding never sees a `DbValue`, because codecs read from a result reader and detect `NULL` themselves. A non-optional codec does not fail on `NULL` either, except for `BigDecimal` and a derived `Char`: `Int` reads `0` and `String` reads `null`. `DbJsonb` is the native JSON document type emitted by `DbCodec.jsonb`; PostgreSQL binds it with `Types.OTHER` and types it `JSONB`, while SQLite stores it as `TEXT`. `DbArray` is the one variant with two fields (`elementType`, `elements`) instead of `value`, used for collection-typed columns and mapped by `SqlDialect#typeName` to `TEXT[]` on PostgreSQL and `TEXT` on SQLite.
 
 ### `Raw` — driver-specific values
 

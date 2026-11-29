@@ -28,6 +28,7 @@ trait DbParamWriter {
 
   // Text and binary
   def setString(index: Int, value: String): Unit
+  def setJsonb(index: Int, json: String): Unit
   def setBytes(index: Int, value: Array[Byte]): Unit
 
   // Date and time
@@ -50,7 +51,9 @@ trait DbParamWriter {
 }
 ```
 
-`setRaw` is the write side of [`DbValue.Raw`](./db-value.md#raw--driver-specific-values). The JDBC implementation binds the value with `PreparedStatement.setObject(index, value, Types.OTHER)`, so driver-specific objects such as a PostgreSQL `PGobject` (pgvector, jsonb, ...) stay parameterized. The default implementation throws `UnsupportedOperationException`; custom writers only need to override it when they support driver-specific objects.
+`setJsonb` is the write side of [`DbValue.DbJsonb`](./db-value.md). The JDBC implementation binds it with `setObject(index, json, Types.OTHER)` on PostgreSQL, so a `jsonb` column needs no `stringtype=unspecified`, and with `setString` on other drivers. The default implementation delegates to `setString`.
+
+`setRaw` is the write side of [`DbValue.Raw`](./db-value.md#raw--driver-specific-values). The JDBC implementation binds the value with `PreparedStatement.setObject(index, value, Types.OTHER)`, so driver-specific objects such as a PostgreSQL `PGobject` (for example pgvector) stay parameterized. The default implementation throws `UnsupportedOperationException`; custom writers only need to override it when they support driver-specific objects.
 
 :::caution
 `setRaw` passes the value to the driver unchanged. It is not a way to inject SQL and should not be used for values that have a standard `DbValue` representation.
