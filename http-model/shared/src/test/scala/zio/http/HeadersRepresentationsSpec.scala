@@ -87,6 +87,12 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
       left.hashCode == right.hashCode
     )
 
+  private val MixedCaseTenantCodec: Header.Codec[String] = new Header.Codec[String] {
+    def name: String                                 = "X-Tenant-Id"
+    def parse(value: String): Either[String, String] = Right(value)
+    def render(value: String): String                = value
+  }
+
   def spec: Spec[TestEnvironment, Any] = suite("HeadersRepresentations")(
     suite("overlay vs eager")(
       test("size, toList, equality and hashCode agree") {
@@ -284,6 +290,16 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
           Headers.fromSlices(bytes, Array(-1), Array(1), Array(1), Array(0)).isLeft,
           Headers.fromSlices(bytes, Array(0), Array(3), Array(1), Array(0)).isLeft,
           Headers.fromSlices(bytes, Array(0), Array(1), Array(2), Array(4)).isLeft
+        )
+      }
+    ),
+    suite("codec names")(
+      test("a codec whose name is not lower-case matches every representation") {
+        val pairs = List("x-tenant-id" -> "42")
+        assertTrue(
+          eager(pairs*).get(MixedCaseTenantCodec) == Some("42"),
+          overlay(pairs*).get(MixedCaseTenantCodec) == Some("42"),
+          sliced(pairs*).get(MixedCaseTenantCodec) == Some("42")
         )
       }
     ),

@@ -108,7 +108,7 @@ sealed abstract class Headers private[http] () {
    *   [[https://zioblocks.com/reference/http-model/headers/#headersget--first-parseable-match Headers#get]]
    */
   def get[A](headerCodec: Header.Codec[A]): Option[A] = {
-    val target = headerCodec.name.toLowerCase(Locale.ROOT)
+    val target = headerCodec.lowerName
     var i      = 0
     while (i < size) {
       if (nameAt(i) == target) {
@@ -205,7 +205,7 @@ sealed abstract class Headers private[http] () {
    *   [[https://zioblocks.com/reference/http-model/headers/#headersgetall--every-parseable-match Headers#getAll]]
    */
   def getAll[A](headerCodec: Header.Codec[A]): Chunk[A] = {
-    val target  = headerCodec.name.toLowerCase(Locale.ROOT)
+    val target  = headerCodec.lowerName
     val builder = Chunk.newBuilder[A]
     var i       = 0
     while (i < size) {
@@ -682,7 +682,7 @@ private[http] final class Overlay private[http] (
   override def get[A](headerCodec: Header.Codec[A]): Option[A] = {
     val fromParent = parent.get(headerCodec)
     if (fromParent.isDefined) fromParent
-    else if (headerCodec.name.toLowerCase(Locale.ROOT) == name) typedAt(parent.size, headerCodec)
+    else if (headerCodec.lowerName == name) typedAt(parent.size, headerCodec)
     else None
   }
 
@@ -711,7 +711,7 @@ private[http] final class Overlay private[http] (
   }
 
   override def getAll[A](headerCodec: Header.Codec[A]): Chunk[A] = {
-    val target  = headerCodec.name.toLowerCase(Locale.ROOT)
+    val target  = headerCodec.lowerName
     val builder = Chunk.newBuilder[A]
     builder ++= parent.getAll(headerCodec)
     if (target == name) typedAt(parent.size, headerCodec).foreach(builder += _)
@@ -798,7 +798,7 @@ private[http] final class Slices private[http] (
   }
 
   override def get[A](headerCodec: Header.Codec[A]): Option[A] = {
-    val target = headerCodec.name.toLowerCase(Locale.ROOT)
+    val target = headerCodec.lowerName
     var i      = 0
     while (i < size) {
       if (nameMatches(i, target)) {
@@ -847,7 +847,7 @@ private[http] final class Slices private[http] (
   }
 
   override def getAll[A](headerCodec: Header.Codec[A]): Chunk[A] = {
-    val target  = headerCodec.name.toLowerCase(Locale.ROOT)
+    val target  = headerCodec.lowerName
     val builder = Chunk.newBuilder[A]
     var i       = 0
     while (i < size) {

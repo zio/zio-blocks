@@ -16,6 +16,8 @@
 
 package zio.http
 
+import java.util.Locale
+
 import zio.blocks.chunk.Chunk
 import zio.blocks.mediatype.MediaType
 
@@ -105,6 +107,15 @@ object Header {
      * comparing it with the stored names, so its letter case does not matter.
      */
     def name: String
+
+    /**
+     * The lower-cased form of [[name]], computed once per codec instance.
+     * `Headers` stores names lower-cased, so comparing against this value keeps
+     * the case-insensitive contract without re-normalising on every lookup. A
+     * `lazy val` is deliberate: codecs commonly override `name` as a `val`, and
+     * a strict `val` here would read `null` during construction.
+     */
+    private[http] lazy val lowerName: String = name.toLowerCase(Locale.ROOT)
 
     /**
      * Parses a raw header value, or returns `Left` with a message that says
