@@ -246,7 +246,7 @@ object MaybeSyntaxSpec extends ZIOSpecDefault {
         Maybe.unsafeIsAbsent(absentInt),
         !Maybe.unsafeIsAbsent(presentInt),
         Maybe.unsafeWrap[Int](null).isAbsent,
-        Maybe.unsafeWrap(1).contains(1)
+        Maybe.unsafeWrap[Int](1).contains(1)
       )
     }
   )
