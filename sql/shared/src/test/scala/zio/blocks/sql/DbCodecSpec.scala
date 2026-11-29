@@ -865,6 +865,18 @@ object DbCodecSpec extends ZIOSpecDefault {
         )
         assertTrue(decoded.toList == List(None, Some(2)))
       },
+      test("arrayOf decodes NULL String elements only with an Option element codec") {
+        val strict = DbCodec.arrayOf(DbCodec[String], "varchar")
+        val failed = scala.util.Try(
+          strict.readValue(new RecordReader(Map("tags" -> Array[AnyRef](null))), IndexedSeq("tags"))
+        )
+        val nullable = DbCodec.arrayOf(DbCodec[Option[String]], "varchar")
+        val decoded  = nullable.readValue(
+          new RecordReader(Map("tags" -> Array[AnyRef](null, "x"))),
+          IndexedSeq("tags")
+        )
+        assertTrue(failed.isFailure, decoded.toList == List(None, Some("x")))
+      },
       test("arrayOf decodes UUID elements from driver objects and strings") {
         val uuid1     = java.util.UUID.fromString("550e8400-e29b-41d4-a716-446655440000")
         val uuid2     = java.util.UUID.fromString("550e8400-e29b-41d4-a716-446655440001")
@@ -1279,7 +1291,7 @@ object DbCodecSpec extends ZIOSpecDefault {
 
         assertTrue(codec.readValue(reader, IndexedSeq("value")) == JsonPayload("hello", 2))
       },
-      test("jsonb decode error names the column, path, and input prefix") {
+      test("jsonb decode error names the column and path") {
         val codec     = DbCodec.jsonb[JsonPayload]
         val schemaErr = DbCodec.decodeJsonbEither[JsonPayload]("not-json").left.toOption.get.toString
         val error     = thrown {
@@ -1290,8 +1302,7 @@ object DbCodecSpec extends ZIOSpecDefault {
         }
         assertTrue(
           error.getMessage.startsWith("JSONB decode error at column 'embedding'"),
-          error.getMessage.contains(schemaErr),
-          error.getMessage.contains("input: \"not-json\"")
+          error.getMessage.contains(schemaErr)
         )
       },
       test("jsonb decode error includes the 1-based column index on the positional path") {
@@ -1302,16 +1313,13 @@ object DbCodecSpec extends ZIOSpecDefault {
         val error = thrown(codec.readValue(reader, 2))
         assertTrue(error.getMessage.contains("column 'payload' (index 2)"))
       },
-      test("jsonb decode error escapes and truncates the input preview") {
+      test("jsonb decode error does not include the payload") {
         val codec = DbCodec.jsonb[JsonPayload]
-        val input = "a\n" + ("b" * 200)
+        val input = "secret-payload"
         val error = thrown {
           codec.readValue(new SingleStringColumnReader("payload", input), IndexedSeq("payload"))
         }
-        assertTrue(
-          error.getMessage.contains("input: \"a\\nb"),
-          error.getMessage.contains("...")
-        )
+        assertTrue(!error.getMessage.contains(input))
       },
       test("jsonb fails with a clear error on SQL NULL") {
         val codec = DbCodec.jsonb[JsonPayload]
@@ -1323,15 +1331,14 @@ object DbCodecSpec extends ZIOSpecDefault {
           error.getMessage.contains("non-optional jsonb")
         )
       },
-      test("jsonb overload decode error names the column and input") {
+      test("jsonb overload decode error names the column") {
         val codec = DbCodec.jsonb[JsonPayload](_.toString, _ => throw new IllegalArgumentException("bad"))
         val error = thrown {
           codec.readValue(new SingleStringColumnReader("payload", "not-json"), IndexedSeq("payload"))
         }
         assertTrue(
           error.getMessage.startsWith("JSONB decode error at column 'payload'"),
-          error.getMessage.contains("bad"),
-          error.getMessage.contains("input: \"not-json\"")
+          error.getMessage.contains("bad")
         )
       },
       test("jsonbOption overload returns None on SQL NULL") {

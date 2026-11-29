@@ -115,7 +115,7 @@ module stays driver-free.
   parameters.
 - Field-level and type-level overrides are explicit and testable with sentinel
   codecs.
-- JSONB decode errors now identify the column, schema path, and input prefix,
+- JSONB decode errors now identify the column and schema path,
   making a missed override diagnosable.
 - `DbValue.Raw` is a trust boundary and is documented as such.
 - Existing derivations are unchanged when no override is supplied.

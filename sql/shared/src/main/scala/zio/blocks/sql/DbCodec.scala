@@ -205,28 +205,19 @@ object DbCodec extends DbCodecOpaquePriority {
   private def decodeJsonb[A](input: String, column: String, index: Option[Int])(using jsonCodec: JsonCodec[A]): A =
     decodeJsonbEither[A](input) match {
       case Right(value) => value
-      case Left(err)    => throw jsonbDecodeError(input, column, index, err)
+      case Left(err)    => throw jsonbDecodeError(column, index, err)
     }
 
-  private def jsonbDecodeError(
-    input: String,
-    column: String,
-    index: Option[Int],
-    err: SchemaError
-  ): RuntimeException = jsonbDecodeError(input, column, index, err: Throwable)
+  private def jsonbDecodeError(column: String, index: Option[Int], err: SchemaError): RuntimeException =
+    jsonbDecodeError(column, index, err: Throwable)
 
-  private def jsonbDecodeError(
-    input: String,
-    column: String,
-    index: Option[Int],
-    cause: Throwable
-  ): RuntimeException = {
+  private def jsonbDecodeError(column: String, index: Option[Int], cause: Throwable): RuntimeException = {
     val location = index match {
       case Some(i) => s"column '$column' (index $i)"
       case None    => s"column '$column'"
     }
     new RuntimeException(
-      s"JSONB decode error at $location: $cause; input: ${previewInput(input)}",
+      s"JSONB decode error at $location: $cause",
       cause
     )
   }
@@ -234,37 +225,7 @@ object DbCodec extends DbCodecOpaquePriority {
   private def decodeJsonbWith[A](decode: String => A, input: String, column: String, index: Option[Int]): A =
     try decode(input)
     catch {
-      case scala.util.control.NonFatal(e) => throw jsonbDecodeError(input, column, index, e)
-    }
-
-  /**
-   * Renders a short, escaped prefix of a JSONB input for error messages. Keeps
-   * the message single-line and bounded regardless of payload size.
-   */
-  private def previewInput(input: String, maxChars: Int = 80): String =
-    if (input == null) "null"
-    else {
-      val sb        = new StringBuilder("\"")
-      var i         = 0
-      var truncated = false
-      while (i < input.length && !truncated) {
-        if (sb.length >= maxChars) truncated = true
-        else {
-          input.charAt(i) match {
-            case '"'                           => sb.append("\\\"")
-            case '\\'                          => sb.append("\\\\")
-            case '\n'                          => sb.append("\\n")
-            case '\r'                          => sb.append("\\r")
-            case '\t'                          => sb.append("\\t")
-            case c if c < ' ' || c == '\u007f' => sb.append(f"\\u${c.toInt}%04x")
-            case c                             => sb.append(c)
-          }
-          i += 1
-        }
-      }
-      if (i < input.length) sb.append("...")
-      sb.append("\"")
-      sb.toString
+      case scala.util.control.NonFatal(e) => throw jsonbDecodeError(column, index, e)
     }
 
   /** Decodes a JSON column value, returning the decode error as a `Left`. */
@@ -491,7 +452,7 @@ object DbCodec extends DbCodecOpaquePriority {
    * Reads use [[DbResultReader.getArrayObjects]] and decode every element with
    * `elementCodec`; writes use `DbParamWriter.setArray` with `sqlElementType`
    * (for example `"varchar"`, `"integer"`, or `"uuid"`). A SQL `NULL` array
-   * decodes to `null`. A `NULL` element decoded by a non-optional primitive
+   * decodes to `null`. A `NULL` element decoded by a non-optional element
    * codec throws; use `Option[...]` as the element codec for arrays that may
    * contain `NULL`. The element codec must occupy exactly one column.
    *
@@ -643,22 +604,22 @@ object DbCodec extends DbCodecOpaquePriority {
     }
     def getBoolean(label: String): Boolean = getBoolean(1)
 
-    def getString(index: Int): String    = text
-    def getString(label: String): String = text
+    def getString(index: Int): String    = if (value == null) nullElement("getString") else text
+    def getString(label: String): String = if (value == null) nullElement("getString") else text
 
     def getBigDecimal(index: Int): java.math.BigDecimal = value match {
       case bd: java.math.BigDecimal => bd
       case bd: scala.BigDecimal     => bd.bigDecimal
       case n: java.lang.Number      => new java.math.BigDecimal(n.toString)
       case s: String                => new java.math.BigDecimal(s)
-      case null                     => null
+      case null                     => nullElement("getBigDecimal")
       case _                        => unsupported("getBigDecimal")
     }
     def getBigDecimal(label: String): java.math.BigDecimal = getBigDecimal(1)
 
     def getBytes(index: Int): Array[Byte] = value match {
       case a: Array[Byte] => a
-      case null           => null
+      case null           => nullElement("getBytes")
       case _              => unsupported("getBytes")
     }
     def getBytes(label: String): Array[Byte] = getBytes(1)
@@ -682,7 +643,7 @@ object DbCodec extends DbCodecOpaquePriority {
     def getLocalDate(index: Int): java.time.LocalDate = value match {
       case d: java.time.LocalDate => d
       case s: String              => java.time.LocalDate.parse(s)
-      case null                   => null
+      case null                   => nullElement("getLocalDate")
       case _                      => unsupported("getLocalDate")
     }
     def getLocalDate(label: String): java.time.LocalDate = getLocalDate(1)
@@ -690,7 +651,7 @@ object DbCodec extends DbCodecOpaquePriority {
     def getLocalDateTime(index: Int): java.time.LocalDateTime = value match {
       case d: java.time.LocalDateTime => d
       case s: String                  => java.time.LocalDateTime.parse(s)
-      case null                       => null
+      case null                       => nullElement("getLocalDateTime")
       case _                          => unsupported("getLocalDateTime")
     }
     def getLocalDateTime(label: String): java.time.LocalDateTime = getLocalDateTime(1)
@@ -698,7 +659,7 @@ object DbCodec extends DbCodecOpaquePriority {
     def getLocalTime(index: Int): java.time.LocalTime = value match {
       case t: java.time.LocalTime => t
       case s: String              => java.time.LocalTime.parse(s)
-      case null                   => null
+      case null                   => nullElement("getLocalTime")
       case _                      => unsupported("getLocalTime")
     }
     def getLocalTime(label: String): java.time.LocalTime = getLocalTime(1)
@@ -706,7 +667,7 @@ object DbCodec extends DbCodecOpaquePriority {
     def getInstant(index: Int): java.time.Instant = value match {
       case i: java.time.Instant => i
       case s: String            => java.time.Instant.parse(s)
-      case null                 => null
+      case null                 => nullElement("getInstant")
       case _                    => unsupported("getInstant")
     }
     def getInstant(label: String): java.time.Instant = getInstant(1)
@@ -714,7 +675,7 @@ object DbCodec extends DbCodecOpaquePriority {
     def getDuration(index: Int): java.time.Duration = value match {
       case d: java.time.Duration => d
       case s: String             => java.time.Duration.parse(s)
-      case null                  => null
+      case null                  => nullElement("getDuration")
       case _                     => unsupported("getDuration")
     }
     def getDuration(label: String): java.time.Duration = getDuration(1)
@@ -722,7 +683,7 @@ object DbCodec extends DbCodecOpaquePriority {
     def getUUID(index: Int): java.util.UUID = value match {
       case u: java.util.UUID => u
       case s: String         => java.util.UUID.fromString(s)
-      case null              => null
+      case null              => nullElement("getUUID")
       case _                 => unsupported("getUUID")
     }
     def getUUID(label: String): java.util.UUID = getUUID(1)
