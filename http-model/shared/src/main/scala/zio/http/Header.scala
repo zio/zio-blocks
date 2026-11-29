@@ -109,13 +109,11 @@ object Header {
     def name: String
 
     /**
-     * The lower-cased form of [[name]], computed once per codec instance.
-     * `Headers` stores names lower-cased, so comparing against this value keeps
-     * the case-insensitive contract without re-normalising on every lookup. A
-     * `lazy val` is deliberate: codecs commonly override `name` as a `val`, and
-     * a strict `val` here would read `null` during construction.
+     * The lower-cased form of [[name]]. The default lower-cases per call, which
+     * is correct for any custom codec; [[Typed]] overrides it with the stored
+     * name so the built-in codecs pay nothing per lookup.
      */
-    private[http] lazy val lowerName: String = name.toLowerCase(Locale.ROOT)
+    private[http] def lowerName: String = name.toLowerCase(Locale.ROOT)
 
     /**
      * Parses a raw header value, or returns `Left` with a message that says
@@ -132,7 +130,18 @@ object Header {
    * A [[Header.Codec]] whose value type is itself a [[Header]]. Every built-in
    * header's companion object is one, and [[Headers#getLast]] takes one.
    */
-  trait Typed[H <: Header] extends Codec[H]
+  trait Typed[H <: Header] extends Codec[H] {
+
+    /**
+     * The built-in codecs name their headers with lower-case literals, so the
+     * stored name already is the lower-cased form. Returning it directly keeps
+     * the lookup path free of `toLowerCase` and of a per-codec cache field. A
+     * strict `val` here would be initialised before the implementation's `val
+     * name` and read `null`; the `def` returns the field after construction.
+     * Implementations must use a lower-case `name`.
+     */
+    final override private[http] def lowerName: String = name
+  }
 
   /**
    * A header with a name and a value given as plain strings, for a header that
