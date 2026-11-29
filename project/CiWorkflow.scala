@@ -369,7 +369,7 @@ object CiWorkflow {
           name = "Publish local modules for example projects",
           condition = Some(expr("matrix.scala == '3.9.x'") && expr("matrix.java == '25'")),
           run = Some(
-            """|VERSION=$(sbt -batch "print version" | grep -oE '0\.[0-9]+\.[0-9]+[^ ]*' | head -1)
+            """|VERSION=$(sbt -batch "print version" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+-[0-9a-f]+[^ )]*' | tail -1)
                |echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
                |sbt "++3.9.0; publishLocal"""".stripMargin
           )
