@@ -56,7 +56,13 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
       i += 1
     }
 
-    Headers.fromSlices(buffer.toArray, nameOffsets, nameLengths, valueOffsets, valueLengths)
+    Headers.fromSlices(
+      IArray.unsafeFromArray(buffer.toArray),
+      IArray.unsafeFromArray(nameOffsets),
+      IArray.unsafeFromArray(nameLengths),
+      IArray.unsafeFromArray(valueOffsets),
+      IArray.unsafeFromArray(valueLengths)
+    )
   }
 
   private def sliced(pairs: (String, String)*): Headers =
@@ -69,11 +75,11 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
     val nameBytes  = name.getBytes("UTF-8")
     val valueBytes = value.getBytes("UTF-8")
     Headers.fromSlices(
-      nameBytes ++ valueBytes,
-      Array(0),
-      Array(nameBytes.length),
-      Array(nameBytes.length),
-      Array(valueBytes.length)
+      IArray.unsafeFromArray(nameBytes ++ valueBytes),
+      IArray(0),
+      IArray(nameBytes.length),
+      IArray(nameBytes.length),
+      IArray(valueBytes.length)
     )
   }
 
@@ -277,19 +283,19 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
         )
       },
       test("rejects mismatched offset arrays") {
-        val bytes = "a".getBytes("UTF-8")
+        val bytes = IArray.unsafeFromArray("a".getBytes("UTF-8"))
         assertTrue(
-          Headers.fromSlices(bytes, Array(0), Array.empty, Array(0), Array(0)).isLeft,
-          Headers.fromSlices(bytes, Array(0), Array(1), Array.empty, Array(0)).isLeft,
-          Headers.fromSlices(bytes, Array(0), Array(1), Array(0), Array.empty).isLeft
+          Headers.fromSlices(bytes, IArray(0), IArray.empty[Int], IArray(0), IArray(0)).isLeft,
+          Headers.fromSlices(bytes, IArray(0), IArray(1), IArray.empty[Int], IArray(0)).isLeft,
+          Headers.fromSlices(bytes, IArray(0), IArray(1), IArray(0), IArray.empty[Int]).isLeft
         )
       },
       test("rejects out-of-bounds slices") {
-        val bytes = "ab".getBytes("UTF-8")
+        val bytes = IArray.unsafeFromArray("ab".getBytes("UTF-8"))
         assertTrue(
-          Headers.fromSlices(bytes, Array(-1), Array(1), Array(1), Array(0)).isLeft,
-          Headers.fromSlices(bytes, Array(0), Array(3), Array(1), Array(0)).isLeft,
-          Headers.fromSlices(bytes, Array(0), Array(1), Array(2), Array(4)).isLeft
+          Headers.fromSlices(bytes, IArray(-1), IArray(1), IArray(1), IArray(0)).isLeft,
+          Headers.fromSlices(bytes, IArray(0), IArray(3), IArray(1), IArray(0)).isLeft,
+          Headers.fromSlices(bytes, IArray(0), IArray(1), IArray(2), IArray(4)).isLeft
         )
       }
     ),

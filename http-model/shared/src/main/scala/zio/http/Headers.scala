@@ -107,20 +107,12 @@ sealed abstract class Headers private[http] () {
    * @see
    *   [[https://zioblocks.com/reference/http-model/headers/#headersget--first-parseable-match Headers#get]]
    */
-  def get[A](headerCodec: Header.Codec[A]): Option[A] = {
-    val target = headerCodec.lowerName
-    var i      = 0
-    while (i < size) {
-      if (nameAt(i) == target) {
-        typedAt(i, headerCodec) match {
-          case some @ Some(_) => return some
-          case None           => ()
-        }
-      }
-      i += 1
+  final def get[A](headerCodec: Header.Codec[A]): Option[A] =
+    this match {
+      case e: Eager   => e.getEager(headerCodec)
+      case o: Overlay => o.getOverlay(headerCodec)
+      case s: Slices  => s.getSlices(headerCodec)
     }
-    None
-  }
 
   /**
    * Returns the value of the first entry named `name`, ignoring letter case, as
@@ -140,16 +132,12 @@ sealed abstract class Headers private[http] () {
    * @see
    *   [[https://zioblocks.com/reference/http-model/headers/#raw-access Raw Access]]
    */
-  def rawGet(name: String): Option[String] = {
-    Headers.validateNameOrThrow(name)
-    val target = name.toLowerCase(Locale.ROOT)
-    var i      = 0
-    while (i < size) {
-      if (nameAt(i) == target) return Some(valueAt(i))
-      i += 1
+  final def rawGet(name: String): Option[String] =
+    this match {
+      case e: Eager   => e.rawGetEager(name)
+      case o: Overlay => o.rawGetOverlay(name)
+      case s: Slices  => s.rawGetSlices(name)
     }
-    None
-  }
 
   /**
    * Returns the value of the last entry named `name`, ignoring letter case,
@@ -324,16 +312,12 @@ sealed abstract class Headers private[http] () {
    * @throws java.lang.IllegalArgumentException
    *   if `name` is not a valid header name
    */
-  def has(name: String): Boolean = {
-    Headers.validateNameOrThrow(name)
-    val target = name.toLowerCase(Locale.ROOT)
-    var i      = 0
-    while (i < size) {
-      if (nameAt(i) == target) return true
-      i += 1
+  final def has(name: String): Boolean =
+    this match {
+      case e: Eager   => e.hasEager(name)
+      case o: Overlay => o.hasOverlay(name)
+      case s: Slices  => s.hasSlices(name)
     }
-    false
-  }
 
   /**
    * Returns the entries as (lower-case name, raw value) pairs, in the order
@@ -485,19 +469,19 @@ object Headers {
    * not contain CR or LF (the rule [[validateValue]] enforces). Nothing is
    * decoded until a name or value is materialised.
    *
-   * The caller transfers ownership of `bytes` and the offset arrays: they must
-   * not be modified after this call, because `Headers` reads them in place.
+   * The arrays are `IArray`s, so they are immutable by type: `Headers` reads
+   * them in place and no ownership transfer is needed.
    *
    * @return
    *   `Right` with a slice-backed `Headers`, or `Left` with a message when the
    *   slices are inconsistent or a name or value is invalid
    */
   def fromSlices(
-    bytes: Array[Byte],
-    nameOffsets: Array[Int],
-    nameLengths: Array[Int],
-    valueOffsets: Array[Int],
-    valueLengths: Array[Int]
+    bytes: IArray[Byte],
+    nameOffsets: IArray[Int],
+    nameLengths: IArray[Int],
+    valueOffsets: IArray[Int],
+    valueLengths: IArray[Int]
   ): Either[String, Headers] = {
     val size = nameOffsets.length
     if (
@@ -625,6 +609,43 @@ private[http] final class Eager private[http] (
         }
     }
 
+  private[http] def getEager[A](headerCodec: Header.Codec[A]): Option[A] = {
+    val target = headerCodec.lowerName
+    var i      = 0
+    while (i < size) {
+      if (nameAt(i) == target) {
+        typedAt(i, headerCodec) match {
+          case some @ Some(_) => return some
+          case None           => ()
+        }
+      }
+      i += 1
+    }
+    None
+  }
+
+  private[http] def rawGetEager(name: String): Option[String] = {
+    Headers.validateNameOrThrow(name)
+    val target = name.toLowerCase(Locale.ROOT)
+    var i      = 0
+    while (i < size) {
+      if (nameAt(i) == target) return Some(valueAt(i))
+      i += 1
+    }
+    None
+  }
+
+  private[http] def hasEager(name: String): Boolean = {
+    Headers.validateNameOrThrow(name)
+    val target = name.toLowerCase(Locale.ROOT)
+    var i      = 0
+    while (i < size) {
+      if (nameAt(i) == target) return true
+      i += 1
+    }
+    false
+  }
+
   private[http] def addValidated(lowerName: String, value: String): Headers = {
     val newSize      = size + 1
     val newNames     = new Array[String](newSize)
@@ -679,14 +700,14 @@ private[http] final class Overlay private[http] (
   private[http] def addValidated(lowerName: String, value: String): Headers =
     new Overlay(this, lowerName, value)
 
-  override def get[A](headerCodec: Header.Codec[A]): Option[A] = {
+  private[http] def getOverlay[A](headerCodec: Header.Codec[A]): Option[A] = {
     val fromParent = parent.get(headerCodec)
     if (fromParent.isDefined) fromParent
     else if (headerCodec.lowerName == name) typedAt(parent.size, headerCodec)
     else None
   }
 
-  override def rawGet(name: String): Option[String] = {
+  private[http] def rawGetOverlay(name: String): Option[String] = {
     Headers.validateNameOrThrow(name)
     val target     = name.toLowerCase(Locale.ROOT)
     val fromParent = parent.rawGet(target)
@@ -718,7 +739,7 @@ private[http] final class Overlay private[http] (
     builder.result()
   }
 
-  override def has(name: String): Boolean = {
+  private[http] def hasOverlay(name: String): Boolean = {
     Headers.validateNameOrThrow(name)
     val target = name.toLowerCase(Locale.ROOT)
     target == this.name || parent.has(target)
@@ -748,11 +769,11 @@ private[http] final class Overlay private[http] (
  * [[Headers.fromSlices]] is the only way to build one.
  */
 private[http] final class Slices private[http] (
-  private val bytes: Array[Byte],
-  private val nameOffsets: Array[Int],
-  private val nameLengths: Array[Int],
-  private val valueOffsets: Array[Int],
-  private val valueLengths: Array[Int]
+  private val bytes: IArray[Byte],
+  private val nameOffsets: IArray[Int],
+  private val nameLengths: IArray[Int],
+  private val valueOffsets: IArray[Int],
+  private val valueLengths: IArray[Int]
 ) extends Headers {
 
   override val size: Int = nameOffsets.length
@@ -760,10 +781,10 @@ private[http] final class Slices private[http] (
   private var parsed: Array[AnyRef] = null
 
   private[http] def nameAt(i: Int): String =
-    new String(bytes, nameOffsets(i), nameLengths(i), Headers.Utf8).toLowerCase(Locale.ROOT)
+    new String(bytes.asInstanceOf[Array[Byte]], nameOffsets(i), nameLengths(i), Headers.Utf8).toLowerCase(Locale.ROOT)
 
   private[http] def valueAt(i: Int): String =
-    new String(bytes, valueOffsets(i), valueLengths(i), Headers.Utf8)
+    new String(bytes.asInstanceOf[Array[Byte]], valueOffsets(i), valueLengths(i), Headers.Utf8)
 
   private[http] def typedAt[A](i: Int, headerCodec: Header.Codec[A]): Option[A] = {
     if (parsed eq null) parsed = new Array[AnyRef](size)
@@ -797,7 +818,7 @@ private[http] final class Slices private[http] (
     true
   }
 
-  override def get[A](headerCodec: Header.Codec[A]): Option[A] = {
+  private[http] def getSlices[A](headerCodec: Header.Codec[A]): Option[A] = {
     val target = headerCodec.lowerName
     var i      = 0
     while (i < size) {
@@ -812,7 +833,7 @@ private[http] final class Slices private[http] (
     None
   }
 
-  override def rawGet(name: String): Option[String] = {
+  private[http] def rawGetSlices(name: String): Option[String] = {
     Headers.validateNameOrThrow(name)
     val target = name.toLowerCase(Locale.ROOT)
     var i      = 0
@@ -857,7 +878,7 @@ private[http] final class Slices private[http] (
     builder.result()
   }
 
-  override def has(name: String): Boolean = {
+  private[http] def hasSlices(name: String): Boolean = {
     Headers.validateNameOrThrow(name)
     val target = name.toLowerCase(Locale.ROOT)
     var i      = 0
