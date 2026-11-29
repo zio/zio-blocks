@@ -367,7 +367,7 @@ object CiWorkflow {
         ),
         SingleStep(
           name = "Publish local modules for example projects",
-          condition = Some(expr("matrix.scala == '3.9.x'")),
+          condition = Some(expr("matrix.scala == '3.9.x'") && expr("matrix.java == '25'")),
           run = Some(
             """|VERSION=$(sbt -batch "show version" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -1)
                |echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -376,7 +376,7 @@ object CiWorkflow {
         ),
         SingleStep(
           name = "Compile and test example projects",
-          condition = Some(expr("matrix.scala == '3.9.x'")),
+          condition = Some(expr("matrix.scala == '3.9.x'") && expr("matrix.java == '25'")),
           run = Some(
             """|for dir in *-examples; do
                |  [ -f "$dir/build.sbt" ] || continue
