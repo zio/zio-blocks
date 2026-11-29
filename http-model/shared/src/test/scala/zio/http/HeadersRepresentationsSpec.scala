@@ -310,6 +310,111 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
         )
       }
     ),
+    suite("lookup branches")(
+      test("get reads the overlay entry when the parent has no match") {
+        val o = overlay("a" -> "1", "content-length" -> "5")
+        assertTrue(
+          o.get(Header.ContentLength) == Maybe.present(Header.ContentLength(5L)),
+          o.get(Header.ContentLength) == Maybe.present(Header.ContentLength(5L)),
+          o.getLast(Header.ContentLength) == Maybe.present(Header.ContentLength(5L)),
+          o.getAll(Header.ContentLength) == Chunk(Header.ContentLength(5L))
+        )
+      },
+      test("get returns absent when neither the parent nor the overlay names the codec") {
+        val o = overlay("a" -> "1", "b" -> "2")
+        assertTrue(o.get(Header.ETag) == Maybe.absent, o.getAll(Header.ETag).isEmpty)
+      },
+      test("overlay typedAt reads a parent entry by index") {
+        val o = new Overlay(eager("content-length" -> "5"), "b", "2")
+        assertTrue(o.typedAt(0, Header.ContentLength) == Maybe.present(Header.ContentLength(5L)))
+      },
+      test("overlay lookups keep first-match order when the overlay shadows a parent entry") {
+        val o = overlay("set-cookie" -> "a=1", "set-cookie" -> "b=2")
+        assertTrue(
+          o.rawGet("set-cookie") == Maybe.present("a=1"),
+          o.rawGetLast("set-cookie") == Maybe.present("b=2"),
+          o.rawGetAll("set-cookie") == Chunk("a=1", "b=2"),
+          o.has("set-cookie")
+        )
+      },
+      test("overlay has finds a parent entry that is not its own name") {
+        val o = overlay("a" -> "1", "b" -> "2")
+        assertTrue(o.has("a"), o.has("b"), !o.has("c"))
+      },
+      test("slices get scans past non-matching and malformed entries") {
+        val beforeMatch        = sliced("a" -> "1", "content-length" -> "5")
+        val malformedThenValid = sliced("content-length" -> "oops", "content-length" -> "5")
+        assertTrue(
+          beforeMatch.get(Header.ContentLength) == Maybe.present(Header.ContentLength(5L)),
+          malformedThenValid.get(Header.ContentLength) == Maybe.present(Header.ContentLength(5L)),
+          sliced("a" -> "1").get(Header.ContentLength) == Maybe.absent
+        )
+      },
+      test("slices raw lookups scan past non-matching entries") {
+        val s = sliced("x-trace" -> "a", "host" -> "b")
+        assertTrue(
+          s.rawGet("host") == Maybe.present("b"),
+          s.rawGetLast("x-trace") == Maybe.present("a"),
+          sliced("a" -> "1").rawGetLast("missing") == Maybe.absent,
+          sliced("a" -> "1").rawGetAll("missing").isEmpty,
+          !sliced("a" -> "1").has("missing"),
+          s.has("host")
+        )
+      },
+      test("slices getAll skips non-matching entries") {
+        assertTrue(sliced("a" -> "1").getAll(Header.ContentLength).isEmpty)
+      },
+      test("a malformed typed value is absent in every representation") {
+        val malformed = "oops"
+        assertTrue(
+          eager("content-length" -> malformed).get(Header.ContentLength) == Maybe.absent,
+          overlay("content-length" -> malformed).get(Header.ContentLength) == Maybe.absent,
+          sliced("content-length" -> malformed).get(Header.ContentLength) == Maybe.absent
+        )
+      },
+      test("a malformed entry is skipped for a later valid one in every representation") {
+        val pairs = List("content-length" -> "oops", "content-length" -> "7")
+        assertTrue(
+          eager(pairs*).get(Header.ContentLength) == Maybe.present(Header.ContentLength(7L)),
+          overlay(pairs*).get(Header.ContentLength) == Maybe.present(Header.ContentLength(7L)),
+          sliced(pairs*).get(Header.ContentLength) == Maybe.present(Header.ContentLength(7L))
+        )
+      },
+      test("Maybe results distinguish present and absent for every lookup") {
+        val h = Headers("content-length" -> "1", "content-length" -> "2")
+        assertTrue(
+          h.get(Header.ContentLength) == Maybe.present(Header.ContentLength(1L)),
+          h.getLast(Header.ContentLength) == Maybe.present(Header.ContentLength(2L)),
+          h.rawGet("content-length") == Maybe.present("1"),
+          h.rawGetLast("content-length") == Maybe.present("2"),
+          Headers.empty.get(Header.ContentLength) == Maybe.absent,
+          Headers.empty.getLast(Header.ContentLength) == Maybe.absent,
+          Headers.empty.rawGet("content-length") == Maybe.absent,
+          Headers.empty.rawGetLast("content-length") == Maybe.absent
+        )
+      },
+      test("a codec parse reports success and ParseError") {
+        assertTrue(
+          Header.ContentLength.parse("5") == Header.ContentLength(5L),
+          Header.ContentLength.parse("oops") == ParseError("Invalid content-length: oops")
+        )
+      },
+      test("fromSlices rejects negative value offsets and lengths") {
+        val bytes = IArray.unsafeFromArray("ab".getBytes("UTF-8"))
+        assertTrue(
+          Headers.fromSlices(bytes, IArray(0), IArray(1), IArray(-1), IArray(0)).isLeft,
+          Headers.fromSlices(bytes, IArray(0), IArray(1), IArray(1), IArray(-1)).isLeft
+        )
+      },
+      test("HeadersBuilder reset clears the buffer for reuse") {
+        val builder = HeadersBuilder.make(1)
+        builder.add("a", "1")
+        builder.add("b", "2")
+        builder.reset()
+        builder.add("c", "3")
+        assertTrue(builder.build().toList == List("c" -> "3"))
+      }
+    ),
     suite("property")(
       test("eager-built and overlay-built headers from the same adds are equal") {
         val nameGen  = Gen.fromIterable(List("a", "b", "content-type", "x-trace-id", "set-cookie"))

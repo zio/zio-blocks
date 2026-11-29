@@ -15,7 +15,7 @@ trait Header {
 object Header {
   trait Codec[A] {
     def name: String
-    def parse(value: String): Either[String, A]
+    def parse(value: String): A | ParseError
     def render(value: A): String
   }
 
@@ -29,7 +29,7 @@ object Header {
 
 An HTTP message is a bag of strings, and treating it that way pushes the same three mistakes into every handler. `headers.rawGet("content-length").map(_.toInt)` throws on a malformed value. `headers.rawGet("Content-Length")` works only because someone remembered the casing rules. `cache-control: max-age=600, no-store` has to be split, trimmed, and matched by hand at each call site.
 
-A typed header replaces all three with one lookup. `Header.ContentLength` knows its wire name is `content-length`, that the value is a `Long`, and that a non-numeric value is a parse failure rather than an exception. Reading it is `headers.get(Header.ContentLength)`, and the result is an `Option[ContentLength]` with a `length: Long` inside.
+A typed header replaces all three with one lookup. `Header.ContentLength` knows its wire name is `content-length`, that the value is a `Long`, and that a non-numeric value is a parse failure rather than an exception. Reading it is `headers.get(Header.ContentLength)`, and the result is a `Maybe[ContentLength]` with a `length: Long` inside.
 
 Parsing stays lazy because most handlers read two or three headers out of fifteen. `Headers` keeps the raw strings and only parses an entry when a typed read asks for it, caching the parsed value per entry so a header read twice is parsed once.
 
@@ -74,7 +74,7 @@ headers.has("Content-Length")
 ```scala
 trait Codec[A] {
   def name: String
-  def parse(value: String): Either[String, A]
+  def parse(value: String): A | ParseError
   def render(value: A): String
 }
 ```
@@ -116,11 +116,11 @@ Six methods read from a `Headers` collection: three typed, three raw. Which you 
 
 ```scala
 final class Headers {
-  def get[A](headerCodec: Header.Codec[A]): Option[A]
+  def get[A](headerCodec: Header.Codec[A]): Maybe[A]
 }
 ```
 
-A present, well-formed header parses; an absent one is `None`:
+A present, well-formed header parses; an absent one is `Maybe.absent`:
 
 ```scala mdoc:silent:reset
 import zio.http.{Header, Headers}
@@ -136,7 +136,7 @@ headers.get(Header.ETag)
 ```
 
 :::warning[Unparseable headers are skipped, not reported]
-`Headers#get` treats a parse failure exactly like a name mismatch: it discards the error and keeps scanning. A malformed header therefore reads as `None` — or as the *next* entry with the same name that does parse. There is no method that surfaces the parse error from a collection read.
+`Headers#get` treats a parse failure exactly like a name mismatch: it discards the error and keeps scanning. A malformed header therefore reads as `Maybe.absent` — or as the *next* entry with the same name that does parse. There is no method that surfaces the parse error from a collection read.
 :::
 
 That behaviour is worth seeing, because it is the one place a typed read can mislead you:
@@ -207,7 +207,7 @@ Header.AcceptEncoding.parse("!!!")
 
 ```scala
 final class Headers {
-  def getLast[H <: Header](headerType: Header.Typed[H]): Option[H]
+  def getLast[H <: Header](headerType: Header.Typed[H]): Maybe[H]
 }
 ```
 
@@ -232,8 +232,8 @@ Three methods bypass parsing entirely and hand back the stored string. Use them 
 
 | Method                    | Returns             | Picks                        |
 | ------------------------- | ------------------- | ---------------------------- |
-| `Headers#rawGet`          | `Option[String]`    | First entry with that name    |
-| `Headers#rawGetLast`      | `Option[String]`    | Last entry with that name     |
+| `Headers#rawGet`          | `Maybe[String]`     | First entry with that name    |
+| `Headers#rawGetLast`      | `Maybe[String]`     | Last entry with that name     |
 | `Headers#rawGetAll`       | `Chunk[String]`     | Every entry, in header order  |
 
 All three validate the name before scanning and are case-insensitive:
@@ -618,16 +618,16 @@ Headers.empty.add(custom).toList
 Implementing `Header.Codec[A]` gives a header both a domain type and typed reads. Nothing requires `A` to extend `Header` unless you also want `Headers#getLast`:
 
 ```scala mdoc:silent:reset
-import zio.http.{Header, Headers}
+import zio.http.{Header, Headers, ParseError}
 
 final case class TenantId(value: String)
 
 val tenantIdCodec: Header.Codec[TenantId] = new Header.Codec[TenantId] {
   def name: String = "x-tenant-id"
 
-  def parse(value: String): Either[String, TenantId] =
-    if (value.isEmpty) Left("x-tenant-id must not be empty")
-    else Right(TenantId(value))
+  def parse(value: String): TenantId | ParseError =
+    if (value.isEmpty) ParseError("x-tenant-id must not be empty")
+    else TenantId(value)
 
   def render(value: TenantId): String = value.value
 }
@@ -640,7 +640,7 @@ val headers = Headers("x-tenant-id" -> "acme-42")
 headers.get(tenantIdCodec)
 ```
 
-A rejected value is skipped like any other parse failure, so the collection read is `None` rather than the error message:
+A rejected value is skipped like any other parse failure, so the collection read is `Maybe.absent` rather than the error message:
 
 ```scala mdoc
 Headers("x-tenant-id" -> "").get(tenantIdCodec)
