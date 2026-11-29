@@ -495,7 +495,12 @@ object Repo {
   )(using schema: Schema[E], idCodec: DbCodec[ID]): Repo[E, ID] = {
     val codec = schema.deriving(DbCodecDeriver).derive
     fromMetadata(
-      Metadata(Table(Table.deriveTableName(schema), codec, TableMetadata.columnsFor(schema)), idColumn, idCodec, getId)
+      Metadata(
+        Table(Table.deriveTableName(schema), codec, TableMetadata.columnsFor(schema, codec)),
+        idColumn,
+        idCodec,
+        getId
+      )
     )
   }
 
@@ -509,7 +514,21 @@ object Repo {
     getId: E => ID
   )(using schema: Schema[E], idCodec: DbCodec[ID]): Repo[E, ID] = {
     val codec = schema.deriving(DbCodecDeriver).derive
-    fromMetadata(Metadata(Table(tableName, codec, TableMetadata.columnsFor(schema)), idColumn, idCodec, getId))
+    fromMetadata(Metadata(Table(tableName, codec, TableMetadata.columnsFor(schema, codec)), idColumn, idCodec, getId))
+  }
+
+  /**
+   * Like `derived(tableName, idColumn, getId)`, but with `deriver` so field or
+   * type codec overrides also shape the DDL columns.
+   */
+  def derivedWith[E, ID](
+    tableName: String,
+    idColumn: String,
+    getId: E => ID,
+    deriver: DbCodecDeriver
+  )(using schema: Schema[E], idCodec: DbCodec[ID]): Repo[E, ID] = {
+    val codec = schema.deriving(deriver).derive
+    fromMetadata(Metadata(Table(tableName, codec, TableMetadata.columnsFor(schema, codec)), idColumn, idCodec, getId))
   }
 
   /**
@@ -571,7 +590,7 @@ object Repo {
       val getId: E => ID = entity => entity.asInstanceOf[Product].productElement(idx).asInstanceOf[ID]
       val codec          = schema.deriving(DbCodecDeriver).derive
       Metadata(
-        Table(Table.deriveTableName(schema), codec, TableMetadata.columnsFor(schema)),
+        Table(Table.deriveTableName(schema), codec, TableMetadata.columnsFor(schema, codec)),
         idColumn,
         idCodec,
         getId

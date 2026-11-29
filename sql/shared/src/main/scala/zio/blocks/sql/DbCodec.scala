@@ -100,6 +100,42 @@ trait DbCodec[A] {
   def columnCount: Int = columns.size
 
   /**
+   * Returns a representative [[DbValue]] for each column, or `None` to use the
+   * schema's default type for that column. DDL generation consults it, so a
+   * codec can declare a column type that differs from the schema default (a
+   * native array, native JSON, or a driver-specific type).
+   */
+  def representativeColumns: IndexedSeq[Option[DbValue]] = IndexedSeq.fill(columnCount)(None)
+
+  /**
+   * Returns whether each column accepts `NULL`. The default is `false`;
+   * `Option` and `Maybe` codecs report `true`.
+   */
+  def columnNullability: IndexedSeq[Boolean] = IndexedSeq.fill(columnCount)(false)
+
+  /**
+   * Returns a codec with the same behavior that declares `dbValue` as the DDL
+   * type of its single column. Use it for a driver-specific type whose column
+   * is not the schema default, such as a pgvector column.
+   */
+  final def withRepresentative(dbValue: DbValue): DbCodec[A] = {
+    require(columnCount == 1, s"withRepresentative requires a single-column codec (got $columnCount columns)")
+    val self = this
+    new DbCodec[A] {
+      def columns: IndexedSeq[String]                                            = self.columns
+      def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): A =
+        self.readValue(reader, columnLabels)
+      override def readValue(reader: DbResultReader, startIndex: Int): A =
+        self.readValue(reader, startIndex)
+      def writeValue(writer: DbParamWriter, startIndex: Int, value: A): Unit =
+        self.writeValue(writer, startIndex, value)
+      def toDbValues(value: A): IndexedSeq[DbValue]                   = self.toDbValues(value)
+      override def representativeColumns: IndexedSeq[Option[DbValue]] = IndexedSeq(Some(dbValue))
+      override def columnNullability: IndexedSeq[Boolean]             = self.columnNullability
+    }
+  }
+
+  /**
    * Returns a `DbCodec[B]` with the same columns, which reads through `read`
    * and writes through `write`. An exception that either function throws
    * reaches the caller unchanged. Use it for a wrapper type that needs no
@@ -125,6 +161,8 @@ trait DbCodec[A] {
         self.writeValue(writer, startIndex, write(value))
       def toDbValues(value: B): IndexedSeq[DbValue] =
         self.toDbValues(write(value))
+      override def representativeColumns: IndexedSeq[Option[DbValue]] = self.representativeColumns
+      override def columnNullability: IndexedSeq[Boolean]             = self.columnNullability
     }
   }
 
@@ -506,6 +544,9 @@ object DbCodec extends DbCodecOpaquePriority {
         if (value == null) IndexedSeq(DbValue.DbNull)
         else
           IndexedSeq(DbValue.DbArray(sqlElementType, value.toIndexedSeq.map(a => singleElementObject(elementCodec, a))))
+
+      override def representativeColumns: IndexedSeq[Option[DbValue]] =
+        IndexedSeq(Some(DbValue.DbArray(sqlElementType, IndexedSeq.empty)))
     }
   }
 
@@ -771,6 +812,9 @@ object DbCodec extends DbCodecOpaquePriority {
         case Some(v) => inner.toDbValues(v)
         case None    => IndexedSeq(DbValue.DbNull)
       }
+
+    override def representativeColumns: IndexedSeq[Option[DbValue]] = inner.representativeColumns
+    override def columnNullability: IndexedSeq[Boolean]             = inner.columnNullability.map(_ => true)
   }
 
   /**
@@ -807,6 +851,9 @@ object DbCodec extends DbCodecOpaquePriority {
       if (v == null) IndexedSeq(DbValue.DbNull)
       else inner.toDbValues(v.asInstanceOf[A])
     }
+
+    override def representativeColumns: IndexedSeq[Option[DbValue]] = inner.representativeColumns
+    override def columnNullability: IndexedSeq[Boolean]             = inner.columnNullability.map(_ => true)
   }
 
   /** The codec for `Int`: one column named `value`. SQL `NULL` reads as `0`. */

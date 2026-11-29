@@ -235,6 +235,26 @@ class DbCodecDeriver(
       new DbCodec[A] {
         val columns: IndexedSeq[String] = allColumns
 
+        override val representativeColumns: IndexedSeq[Option[DbValue]] = {
+          val b  = IndexedSeq.newBuilder[Option[DbValue]]
+          var fi = 0
+          while (fi < activeFieldIndices.length) {
+            b ++= fieldCodecs(activeFieldIndices(fi)).representativeColumns
+            fi += 1
+          }
+          b.result()
+        }
+
+        override val columnNullability: IndexedSeq[Boolean] = {
+          val b  = IndexedSeq.newBuilder[Boolean]
+          var fi = 0
+          while (fi < activeFieldIndices.length) {
+            b ++= fieldCodecs(activeFieldIndices(fi)).columnNullability
+            fi += 1
+          }
+          b.result()
+        }
+
         // Per-schema pool: each derived record codec gets its own ThreadLocal so
         // nested (inlined) record decodes reuse distinct registers. If a decode
         // ever re-enters this codec (recursive schema), the pooled instance is in
@@ -381,6 +401,9 @@ class DbCodecDeriver(
       new DbCodec[A] {
         val columns: IndexedSeq[String] = wc.columns
 
+        override def representativeColumns: IndexedSeq[Option[DbValue]] = wc.representativeColumns
+        override def columnNullability: IndexedSeq[Boolean]             = wc.columnNullability
+
         def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): A =
           binding.wrap(wc.readValue(reader, columnLabels))
 
@@ -477,6 +500,9 @@ class DbCodecDeriver(
 
       new DbCodec[A] {
         val columns: IndexedSeq[String] = IndexedSeq("value")
+
+        override def representativeColumns: IndexedSeq[Option[DbValue]] =
+          IndexedSeq(Some(DbValue.DbString("")))
 
         override def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): A = {
           val name = reader.getString(columnLabels.head)
