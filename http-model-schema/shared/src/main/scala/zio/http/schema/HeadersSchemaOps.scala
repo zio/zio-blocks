@@ -94,7 +94,13 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
       .fold[Either[HeaderError, A]](Left(HeaderError.Missing(headerCodec.name))) { raw =>
         headerCodec.parse(raw) match {
           case e: ParseError =>
-            Left(HeaderError.Malformed(headerCodec.name, ParamPrimitiveCodec.truncateEcho(raw), e.message))
+            Left(
+              HeaderError.Malformed(
+                headerCodec.name,
+                ParamPrimitiveCodec.truncateEcho(raw),
+                ParamPrimitiveCodec.truncateEcho(e.message)
+              )
+            )
           case value => Right(value.asInstanceOf[A])
         }
       }
@@ -140,7 +146,13 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
       while (i < values.length) {
         headerCodec.parse(values(i)) match {
           case e: ParseError =>
-            return Left(HeaderError.Malformed(headerCodec.name, ParamPrimitiveCodec.truncateEcho(values(i)), e.message))
+            return Left(
+              HeaderError.Malformed(
+                headerCodec.name,
+                ParamPrimitiveCodec.truncateEcho(values(i)),
+                ParamPrimitiveCodec.truncateEcho(e.message)
+              )
+            )
           case value => builder += value.asInstanceOf[A]
         }
         i += 1
