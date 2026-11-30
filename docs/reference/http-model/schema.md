@@ -271,13 +271,13 @@ headers.header[Int]("x-missing")
 You can also decode with a custom `Header.Codec[A]` when the header type belongs to your domain instead of the core HTTP model:
 
 ```scala mdoc
-import zio.http.{Header, Headers}
+import zio.http.{Header, Headers, ParseError}
 import zio.http.schema._
 
 object TraceIdHeader extends Header.Codec[String] {
   def name: String = "x-trace-id"
-  def parse(value: String): Either[String, String] =
-    if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+  def parse(value: String): String | ParseError =
+    if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
   def render(value: String): String = value
 }
 
@@ -321,13 +321,13 @@ headers.headerAll[String]("x-missing")
 The codec-based overload works for repeated headers as well and reports the first malformed value as `HeaderError.Malformed`:
 
 ```scala mdoc
-import zio.http.{Header, Headers}
+import zio.http.{Header, Headers, ParseError}
 import zio.http.schema._
 
 object TraceIdHeader extends Header.Codec[String] {
   def name: String = "x-trace-id"
-  def parse(value: String): Either[String, String] =
-    if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+  def parse(value: String): String | ParseError =
+    if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
   def render(value: String): String = value
 }
 

@@ -158,8 +158,8 @@ import zio.http._
 
 object TraceIdHeader extends Header.Codec[String] {
   def name: String = "x-trace-id"
-  def parse(value: String): Either[String, String] =
-    if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+  def parse(value: String): String | ParseError =
+    if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
   def render(value: String): String = value
 }
 
@@ -678,8 +678,8 @@ Segment access decodes like `Path.fromEncoded`, so `%2F` stays inside its segmen
 ```scala
 final class Headers private[http] (...) {
   def size: Int
-  def get[A](headerCodec: Header.Codec[A]): Option[A]
-  def rawGet(name: String): Option[String]
+  def get[A](headerCodec: Header.Codec[A]): Maybe[A]
+  def rawGet(name: String): Maybe[String]
   def add(header: Header): Headers
   def set(header: Header): Headers
   def remove(name: String): Headers

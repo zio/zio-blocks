@@ -22,9 +22,9 @@ import zio.test._
 
 object HeadersSchemaSpec extends ZIOSpecDefault {
   private object TraceIdHeader extends zio.http.Header.Codec[String] {
-    def name: String                                 = "x-trace-id"
-    def parse(value: String): Either[String, String] =
-      if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+    def name: String                                       = "x-trace-id"
+    def parse(value: String): String | zio.http.ParseError =
+      if (value.startsWith("trace-")) value else zio.http.ParseError("trace id must start with trace-")
     def render(value: String): String = value
   }
 

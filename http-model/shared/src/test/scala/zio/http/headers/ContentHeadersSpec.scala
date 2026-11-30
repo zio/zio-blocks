@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.http.HeaderCodecResultOps.*
+
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
 import zio.blocks.mediatype.MediaTypes
@@ -28,15 +30,15 @@ object ContentHeadersSpec extends ZIOSpecDefault {
         val result = ContentType.parse("application/json")
         assertTrue(
           result.isRight,
-          result.map(_.headerName) == Right("content-type"),
-          result.map(_.renderedValue) == Right("application/json")
+          result.map(_.headerName) == ("content-type"),
+          result.map(_.renderedValue) == ("application/json")
         )
       },
       test("parse with charset") {
         val result = ContentType.parse("text/plain; charset=UTF-8")
         assertTrue(
           result.isRight,
-          result.map(_.renderedValue) == Right("text/plain; charset=UTF-8")
+          result.map(_.renderedValue) == ("text/plain; charset=UTF-8")
         )
       },
       test("parse empty returns Left") {
@@ -51,13 +53,13 @@ object ContentHeadersSpec extends ZIOSpecDefault {
       test("parse valid") {
         val result = ContentLength.parse("1024")
         assertTrue(
-          result == Right(ContentLength(1024L)),
-          result.map(_.headerName) == Right("content-length"),
-          result.map(_.renderedValue) == Right("1024")
+          result == (ContentLength(1024L)),
+          result.map(_.headerName) == ("content-length"),
+          result.map(_.renderedValue) == ("1024")
         )
       },
       test("parse zero") {
-        assertTrue(ContentLength.parse("0") == Right(ContentLength(0L)))
+        assertTrue(ContentLength.parse("0") == (ContentLength(0L)))
       },
       test("parse negative returns Left") {
         assertTrue(ContentLength.parse("-1").isLeft)
@@ -71,24 +73,24 @@ object ContentHeadersSpec extends ZIOSpecDefault {
     ),
     suite("ContentEncoding")(
       test("parse gzip") {
-        assertTrue(ContentEncoding.parse("gzip") == Right(ContentEncoding.GZip))
+        assertTrue(ContentEncoding.parse("gzip") == (ContentEncoding.GZip))
       },
       test("parse deflate") {
-        assertTrue(ContentEncoding.parse("deflate") == Right(ContentEncoding.Deflate))
+        assertTrue(ContentEncoding.parse("deflate") == (ContentEncoding.Deflate))
       },
       test("parse br") {
-        assertTrue(ContentEncoding.parse("br") == Right(ContentEncoding.Br))
+        assertTrue(ContentEncoding.parse("br") == (ContentEncoding.Br))
       },
       test("parse compress") {
-        assertTrue(ContentEncoding.parse("compress") == Right(ContentEncoding.Compress))
+        assertTrue(ContentEncoding.parse("compress") == (ContentEncoding.Compress))
       },
       test("parse identity") {
-        assertTrue(ContentEncoding.parse("identity") == Right(ContentEncoding.Identity))
+        assertTrue(ContentEncoding.parse("identity") == (ContentEncoding.Identity))
       },
       test("parse multiple comma-separated") {
         val result = ContentEncoding.parse("gzip,br")
         assertTrue(
-          result == Right(ContentEncoding.Multiple(Chunk(ContentEncoding.GZip, ContentEncoding.Br)))
+          result == (ContentEncoding.Multiple(Chunk(ContentEncoding.GZip, ContentEncoding.Br)))
         )
       },
       test("parse invalid returns Left") {
@@ -103,42 +105,42 @@ object ContentHeadersSpec extends ZIOSpecDefault {
       },
       test("round-trip") {
         val rendered = ContentEncoding.render(ContentEncoding.Deflate)
-        assertTrue(ContentEncoding.parse(rendered) == Right(ContentEncoding.Deflate))
+        assertTrue(ContentEncoding.parse(rendered) == (ContentEncoding.Deflate))
       }
     ),
     suite("ContentDisposition")(
       test("parse attachment without filename") {
         assertTrue(
-          ContentDisposition.parse("attachment") == Right(ContentDisposition.Attachment(None))
+          ContentDisposition.parse("attachment") == (ContentDisposition.Attachment(None))
         )
       },
       test("parse attachment with filename") {
         assertTrue(
           ContentDisposition.parse("""attachment; filename="report.pdf"""") ==
-            Right(ContentDisposition.Attachment(Some("report.pdf")))
+            (ContentDisposition.Attachment(Some("report.pdf")))
         )
       },
       test("parse inline without filename") {
         assertTrue(
-          ContentDisposition.parse("inline") == Right(ContentDisposition.Inline(None))
+          ContentDisposition.parse("inline") == (ContentDisposition.Inline(None))
         )
       },
       test("parse inline with filename") {
         assertTrue(
           ContentDisposition.parse("""inline; filename="image.png"""") ==
-            Right(ContentDisposition.Inline(Some("image.png")))
+            (ContentDisposition.Inline(Some("image.png")))
         )
       },
       test("parse form-data with name only") {
         assertTrue(
           ContentDisposition.parse("""form-data; name="field1"""") ==
-            Right(ContentDisposition.FormData("field1", None))
+            (ContentDisposition.FormData("field1", None))
         )
       },
       test("parse form-data with name and filename") {
         assertTrue(
           ContentDisposition.parse("""form-data; name="file"; filename="upload.txt"""") ==
-            Right(ContentDisposition.FormData("file", Some("upload.txt")))
+            (ContentDisposition.FormData("file", Some("upload.txt")))
         )
       },
       test("parse invalid returns Left") {
@@ -158,7 +160,7 @@ object ContentHeadersSpec extends ZIOSpecDefault {
       test("round-trip attachment") {
         val original = ContentDisposition.Attachment(Some("test.csv"))
         val rendered = ContentDisposition.render(original)
-        assertTrue(ContentDisposition.parse(rendered) == Right(original))
+        assertTrue(ContentDisposition.parse(rendered) == (original))
       },
       test("render attachment no filename") {
         assertTrue(ContentDisposition.render(ContentDisposition.Attachment(None)) == "attachment")
@@ -189,9 +191,9 @@ object ContentHeadersSpec extends ZIOSpecDefault {
       test("parse and render") {
         val result = ContentLanguage.parse("en-US")
         assertTrue(
-          result == Right(ContentLanguage("en-US")),
-          result.map(_.headerName) == Right("content-language"),
-          result.map(_.renderedValue) == Right("en-US")
+          result == (ContentLanguage("en-US")),
+          result.map(_.headerName) == ("content-language"),
+          result.map(_.renderedValue) == ("en-US")
         )
       },
       test("render") {
@@ -202,9 +204,9 @@ object ContentHeadersSpec extends ZIOSpecDefault {
       test("parse and render") {
         val result = ContentLocation.parse("/documents/foo")
         assertTrue(
-          result == Right(ContentLocation("/documents/foo")),
-          result.map(_.headerName) == Right("content-location"),
-          result.map(_.renderedValue) == Right("/documents/foo")
+          result == (ContentLocation("/documents/foo")),
+          result.map(_.headerName) == ("content-location"),
+          result.map(_.renderedValue) == ("/documents/foo")
         )
       },
       test("render") {
@@ -214,15 +216,15 @@ object ContentHeadersSpec extends ZIOSpecDefault {
     suite("ContentRange")(
       test("parse bytes start-end/total") {
         val result = ContentRange.parse("bytes 0-499/1234")
-        assertTrue(result == Right(ContentRange("bytes", Some((0L, 499L)), Some(1234L))))
+        assertTrue(result == (ContentRange("bytes", Some((0L, 499L)), Some(1234L))))
       },
       test("parse bytes start-end/*") {
         val result = ContentRange.parse("bytes 0-499/*")
-        assertTrue(result == Right(ContentRange("bytes", Some((0L, 499L)), None)))
+        assertTrue(result == (ContentRange("bytes", Some((0L, 499L)), None)))
       },
       test("parse bytes */total") {
         val result = ContentRange.parse("bytes */1234")
-        assertTrue(result == Right(ContentRange("bytes", None, Some(1234L))))
+        assertTrue(result == (ContentRange("bytes", None, Some(1234L))))
       },
       test("parse invalid returns Left") {
         assertTrue(ContentRange.parse("invalid").isLeft)
@@ -242,7 +244,7 @@ object ContentHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = ContentRange("bytes", Some((100L, 200L)), Some(500L))
         val rendered = ContentRange.render(original)
-        assertTrue(ContentRange.parse(rendered) == Right(original))
+        assertTrue(ContentRange.parse(rendered) == (original))
       },
       test("render */*") {
         val h = ContentRange("bytes", None, None)
@@ -254,8 +256,8 @@ object ContentHeadersSpec extends ZIOSpecDefault {
         val csp    = "default-src 'self'; script-src 'unsafe-inline'"
         val result = ContentSecurityPolicy.parse(csp)
         assertTrue(
-          result == Right(ContentSecurityPolicy(csp)),
-          result.map(_.headerName) == Right("content-security-policy")
+          result == (ContentSecurityPolicy(csp)),
+          result.map(_.headerName) == ("content-security-policy")
         )
       },
       test("render") {
@@ -264,24 +266,24 @@ object ContentHeadersSpec extends ZIOSpecDefault {
     ),
     suite("ContentTransferEncoding")(
       test("parse 7bit") {
-        assertTrue(ContentTransferEncoding.parse("7bit") == Right(ContentTransferEncoding.SevenBit))
+        assertTrue(ContentTransferEncoding.parse("7bit") == (ContentTransferEncoding.SevenBit))
       },
       test("parse 8bit") {
-        assertTrue(ContentTransferEncoding.parse("8bit") == Right(ContentTransferEncoding.EightBit))
+        assertTrue(ContentTransferEncoding.parse("8bit") == (ContentTransferEncoding.EightBit))
       },
       test("parse binary") {
-        assertTrue(ContentTransferEncoding.parse("binary") == Right(ContentTransferEncoding.Binary))
+        assertTrue(ContentTransferEncoding.parse("binary") == (ContentTransferEncoding.Binary))
       },
       test("parse quoted-printable") {
         assertTrue(
-          ContentTransferEncoding.parse("quoted-printable") == Right(ContentTransferEncoding.QuotedPrintable)
+          ContentTransferEncoding.parse("quoted-printable") == (ContentTransferEncoding.QuotedPrintable)
         )
       },
       test("parse base64") {
-        assertTrue(ContentTransferEncoding.parse("base64") == Right(ContentTransferEncoding.Base64))
+        assertTrue(ContentTransferEncoding.parse("base64") == (ContentTransferEncoding.Base64))
       },
       test("parse case-insensitive") {
-        assertTrue(ContentTransferEncoding.parse("Base64") == Right(ContentTransferEncoding.Base64))
+        assertTrue(ContentTransferEncoding.parse("Base64") == (ContentTransferEncoding.Base64))
       },
       test("parse invalid returns Left") {
         assertTrue(ContentTransferEncoding.parse("unknown").isLeft)
@@ -304,8 +306,8 @@ object ContentHeadersSpec extends ZIOSpecDefault {
         val md5    = "Q2hlY2sgSW50ZWdyaXR5IQ=="
         val result = ContentMd5.parse(md5)
         assertTrue(
-          result == Right(ContentMd5(md5)),
-          result.map(_.headerName) == Right("content-md5")
+          result == (ContentMd5(md5)),
+          result.map(_.headerName) == ("content-md5")
         )
       },
       test("render") {
@@ -317,8 +319,8 @@ object ContentHeadersSpec extends ZIOSpecDefault {
         val uri    = "http://www.example.com/"
         val result = ContentBase.parse(uri)
         assertTrue(
-          result == Right(ContentBase(uri)),
-          result.map(_.headerName) == Right("content-base")
+          result == (ContentBase(uri)),
+          result.map(_.headerName) == ("content-base")
         )
       },
       test("render") {

@@ -55,7 +55,7 @@ final case class Request(
    * Returns the first header the codec parses, as [[Headers#get]] does: entries
    * that fail to parse are skipped.
    */
-  def header[A](headerCodec: Header.Codec[A]): Option[A] = headers.get(headerCodec)
+  def header[A](headerCodec: Header.Codec[A]): Option[A] = headers.get(headerCodec).toOption
 
   /**
    * Returns the content type from the first `content-type` header that parses,

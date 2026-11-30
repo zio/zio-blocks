@@ -25,7 +25,7 @@ import zio.blocks.docs.Doc
 import zio.blocks.endpoint.RoutePattern.*
 import zio.blocks.schema.Schema
 import zio.http.Header
-import zio.http.{Method, Status}
+import zio.http.{Method, ParseError, Status}
 import zio.test._
 import zio.test.Assertion.{isLeft, isRight}
 
@@ -291,9 +291,9 @@ object EndpointSpec extends ZIOSpecDefault {
     suite("HttpCodec")(
       test("custom header codec constructors accept Header.Codec values") {
         object TraceIdHeader extends Header.Codec[String] {
-          def name: String                                 = "X-Trace-Id"
-          def parse(value: String): Either[String, String] =
-            if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+          def name: String                              = "X-Trace-Id"
+          def parse(value: String): String | ParseError =
+            if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
           def render(value: String): String = value
         }
 
@@ -340,9 +340,9 @@ object EndpointSpec extends ZIOSpecDefault {
       },
       test("typed header constructors preserve typed names") {
         object MixedCaseHeaderType extends Header.Typed[Header.Custom] {
-          def name: String                                        = "X-Trace-Id"
-          def parse(value: String): Either[String, Header.Custom] = Right(Header.Custom(name, value))
-          def render(h: Header.Custom): String                    = h.renderedValue
+          def name: String                                     = "X-Trace-Id"
+          def parse(value: String): Header.Custom | ParseError = Header.Custom(name, value)
+          def render(h: Header.Custom): String                 = h.renderedValue
         }
 
         val requestHeader  = HttpCodec.requestHeader(MixedCaseHeaderType)
@@ -449,7 +449,7 @@ object EndpointSpec extends ZIOSpecDefault {
 
             object TraceIdHeader extends Header.Codec[String] {
               def name: String = "x-trace-id"
-              def parse(value: String): Either[String, String] = Right(value)
+              def parse(value: String): String | zio.http.ParseError = value
               def render(value: String): String = value
             }
 

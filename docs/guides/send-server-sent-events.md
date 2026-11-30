@@ -286,7 +286,7 @@ http-model has no typed codec for `Last-Event-ID`, so we read it with `Headers#r
 
 ```scala mdoc:silent
 def lastSeen(request: Request): Int =
-  request.headers.rawGet("last-event-id").flatMap(_.toIntOption).getOrElse(0)
+  request.headers.rawGet("last-event-id").toOption.flatMap(_.toIntOption).getOrElse(0)
 
 def arrivals(request: Request, intervalMillis: Long): Response = {
   val remaining = arrivalsAfter(lastSeen(request))
