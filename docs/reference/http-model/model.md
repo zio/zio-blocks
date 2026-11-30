@@ -679,6 +679,8 @@ Segment access decodes like `Path.fromEncoded`, so `%2F` stays inside its segmen
 final class Headers private[http] (...) {
   def size: Int
   def get[A](headerCodec: Header.Codec[A]): Maybe[A]
+  def getStrict[A](headerCodec: Header.Codec[A]): Either[String, Maybe[A]]
+  def getAllStrict[A](headerCodec: Header.Codec[A]): Either[String, Chunk[A]]
   def rawGet(name: String): Maybe[String]
   def add(header: Header): Headers
   def set(header: Header): Headers
@@ -714,7 +716,7 @@ headers.rawGetAll("cache-control")
 headers.has("content-type")
 ```
 
-Lookups are case-insensitive, and `Headers#contains` is an alias for `Headers#has`. For typed reads — `Headers#get`, `Headers#getAll`, and `Headers#getLast`, which decode into a `Header` — see [Header](./headers.md).
+Lookups are case-insensitive, and `Headers#contains` is an alias for `Headers#has`. For typed reads — `Headers#get`, `Headers#getStrict`, `Headers#getAll`, `Headers#getAllStrict`, and `Headers#getLast`, which decode into a `Header` — see [Header](./headers.md).
 
 ### Modifying Headers
 

@@ -1,5 +1,6 @@
 package protectpageswithbasicauthorasessioncookie
 
+import zio.blocks.maybe.Maybe
 import zio.http._
 
 /**
@@ -10,7 +11,7 @@ import zio.http._
  * shared by the Basic-auth sections and the complete example.
  */
 object BasicAuth {
-  def basicCredentials(request: Request): Option[Header.Authorization.Basic] =
+  def basicCredentials(request: Request): Maybe[Header.Authorization.Basic] =
     request.header(Header.Authorization).collect { case basic: Header.Authorization.Basic => basic }
 
   val realm = "Roastery staff"
@@ -23,8 +24,9 @@ object BasicAuth {
   def basicAuth(handler: (String, Request) => Response): Request => Response =
     request =>
       basicCredentials(request) match {
-        case None        => basicChallenge
-        case Some(basic) =>
+        case credentials if credentials.isAbsent => basicChallenge
+        case credentials =>
+          val basic = credentials.get
           Staff.authenticate(basic.username, basic.password) match {
             case Some(user) => handler(user, request)
             case None       =>

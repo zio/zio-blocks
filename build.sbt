@@ -337,6 +337,7 @@ lazy val root = project
     `scaladoc-check-jdk21`,
     benchmarks,
     `scope-benchmarks`,
+    `http-model-benchmarks`,
     `sql-benchmarks`,
     `streams-benchmark`,
     docs,
@@ -660,6 +661,18 @@ lazy val `scope-benchmarks` = project
   .in(file("scope-benchmarks"))
   .settings(stdSettings("zio-blocks-scope-benchmarks", Seq("3.9.0")))
   .dependsOn(scope.jvm)
+  .enablePlugins(JmhPlugin)
+  .settings(
+    publish / skip             := true,
+    mimaPreviousArtifacts      := Set(),
+    coverageMinimumStmtTotal   := 0,
+    coverageMinimumBranchTotal := 0
+  )
+
+lazy val `http-model-benchmarks` = project
+  .in(file("http-model-benchmarks"))
+  .settings(stdSettings("zio-blocks-http-model-benchmarks", Seq("3.9.0")))
+  .dependsOn(`http-model`.jvm)
   .enablePlugins(JmhPlugin)
   .settings(
     publish / skip             := true,

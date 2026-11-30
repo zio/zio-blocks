@@ -85,11 +85,7 @@ object RequestSpec extends HttpModelBaseSpec {
         val headers = Headers("host" -> "example.com:8080")
         val request = Request(Method.GET, URL.fromPath(Path.root), headers, Body.empty, Version.`HTTP/1.1`)
         val host    = request.header(Header.Host)
-        assertTrue(
-          host.isDefined,
-          host.get.host == "example.com",
-          host.get.port == Some(8080)
-        )
+        assertTrue(host == Maybe.present(Header.Host("example.com", Some(8080))))
       },
       test("returns None for missing header") {
         val request = Request.get(URL.fromPath(Path.root))
@@ -103,7 +99,7 @@ object RequestSpec extends HttpModelBaseSpec {
           Body.empty,
           Version.`HTTP/1.1`
         )
-        assertTrue(request.header(TraceIdHeader) == Some("trace-123"))
+        assertTrue(request.header(TraceIdHeader) == Maybe.present("trace-123"))
       }
     ),
     suite("contentType")(
@@ -111,14 +107,11 @@ object RequestSpec extends HttpModelBaseSpec {
         val headers = Headers("content-type" -> "application/json")
         val request = Request(Method.POST, URL.fromPath(Path.root), headers, Body.empty, Version.`HTTP/1.1`)
         val ct      = request.contentType
-        assertTrue(
-          ct.isDefined,
-          ct.get == ContentType.`application/json`
-        )
+        assertTrue(ct == ContentType.`application/json`)
       },
       test("falls back to body content type when no content-type header is present") {
         val request = Request.get(URL.fromPath(Path.root))
-        assertTrue(request.contentType == Some(ContentType.`application/octet-stream`))
+        assertTrue(request.contentType == ContentType.`application/octet-stream`)
       }
     ),
     suite("path")(
@@ -200,7 +193,7 @@ object RequestSpec extends HttpModelBaseSpec {
       },
       test("adds a typed header to request") {
         val request = Request.get(URL.fromPath(Path.root)).addHeader(Header.Host("example.com", Some(8080)))
-        assertTrue(request.header(Header.Host) == Some(Header.Host("example.com", Some(8080))))
+        assertTrue(request.header(Header.Host) == Maybe.present(Header.Host("example.com", Some(8080))))
       }
     ),
     suite("addHeaders")(
@@ -234,7 +227,7 @@ object RequestSpec extends HttpModelBaseSpec {
         val request = Request
           .get(URL.fromPath(Path.root))
           .setHeader(Header.Host("example.com", Some(8080)))
-        assertTrue(request.header(Header.Host) == Some(Header.Host("example.com", Some(8080))))
+        assertTrue(request.header(Header.Host) == Maybe.present(Header.Host("example.com", Some(8080))))
       }
     ),
     suite("cookies")(

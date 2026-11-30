@@ -116,6 +116,49 @@ sealed abstract class Headers private[http] () {
     }
 
   /**
+   * Like [[get]], but keeps the parse error. Returns `Right` with the first
+   * entry named `headerCodec.name` that parses, `Right(Maybe.absent)` when no
+   * entry has that name, or `Left(message)` when entries have that name but
+   * none parses.
+   *
+   * It is tolerant: a malformed entry is skipped and the scan continues, so a
+   * later entry that parses still wins. Only when nothing parses does it report
+   * the message from the first parse error. Use it instead of [[get]] when a
+   * malformed header must be told apart from a missing one.
+   *
+   * {{{
+   * val headers = Headers("content-length" -> "huge", "content-length" -> "512")
+   *
+   * headers.get(Header.ContentLength)       // Maybe.present(ContentLength(512))
+   * headers.getStrict(Header.ContentLength) // Right(Maybe.present(ContentLength(512)))
+   * Headers("content-length" -> "huge").getStrict(Header.ContentLength) // Left(Invalid content-length: huge)
+   * Headers.empty.getStrict(Header.ContentLength)                       // Right(Maybe.absent)
+   * }}}
+   *
+   * @see
+   *   [[https://zioblocks.com/reference/http-model/headers/ Headers]]
+   * @see
+   *   [[Headers#get]]
+   */
+  final def getStrict[A](headerCodec: Header.Codec[A]): Either[String, Maybe[A]] = {
+    val target             = headerCodec.lowerName
+    var firstError: String = null
+    var i                  = 0
+    while (i < size) {
+      if (nameAt(i) == target) {
+        val value = typedAt(i, headerCodec)
+        if (value.isDefined) return Right(value)
+        headerCodec.parse(valueAt(i)) match {
+          case ParseError(message) => if (firstError == null) firstError = message
+          case _                   => ()
+        }
+      }
+      i += 1
+    }
+    if (firstError == null) Right(Maybe.absent) else Left(firstError)
+  }
+
+  /**
    * Returns the value of the first entry named `name`, ignoring letter case, as
    * stored, without parsing it.
    *
@@ -148,8 +191,7 @@ sealed abstract class Headers private[http] () {
    *   if `name` is not a valid header name
    */
   def rawGetLast(name: String): Maybe[String] = {
-    Headers.validateNameOrThrow(name)
-    val target = name.toLowerCase(Locale.ROOT)
+    val target = Headers.validatedLowerName(name)
     var i      = size - 1
     while (i >= 0) {
       if (nameAt(i) == target) return Maybe.present(valueAt(i))
@@ -166,8 +208,7 @@ sealed abstract class Headers private[http] () {
    *   if `name` is not a valid header name
    */
   def rawGetAll(name: String): Chunk[String] = {
-    Headers.validateNameOrThrow(name)
-    val target  = name.toLowerCase(Locale.ROOT)
+    val target  = Headers.validatedLowerName(name)
     val builder = Chunk.newBuilder[String]
     var i       = 0
     while (i < size) {
@@ -205,10 +246,59 @@ sealed abstract class Headers private[http] () {
   }
 
   /**
+   * Like [[getAll]], but fails on the first entry that does not parse instead
+   * of skipping it. Returns `Right` with every entry named `headerCodec.name`
+   * that parses, in order, or `Left(message)` for the first malformed entry.
+   *
+   * Use it instead of [[getAll]] when a malformed header must not be silently
+   * dropped. The scan stops at that entry, so values after it are not returned.
+   *
+   * {{{
+   * val headers = Headers("content-length" -> "100", "content-length" -> "300")
+   * val bad     = Headers("content-length" -> "100", "content-length" -> "oops")
+   *
+   * headers.getAllStrict(Header.ContentLength) // Right(Chunk(ContentLength(100),ContentLength(300)))
+   * bad.getAllStrict(Header.ContentLength)     // Left(Invalid content-length: oops)
+   * }}}
+   *
+   * @see
+   *   [[https://zioblocks.com/reference/http-model/headers/ Headers]]
+   * @see
+   *   [[Headers#getAll]]
+   */
+  final def getAllStrict[A](headerCodec: Header.Codec[A]): Either[String, Chunk[A]] = {
+    val target  = headerCodec.lowerName
+    val builder = Chunk.newBuilder[A]
+    var i       = 0
+    while (i < size) {
+      if (nameAt(i) == target) {
+        val parsed = typedAt(i, headerCodec)
+        if (parsed.isDefined) builder += parsed.get
+        else
+          headerCodec.parse(valueAt(i)) match {
+            case ParseError(message) => return Left(message)
+            case value               =>
+              // `typedAt` is the only writer of the parsed-value cache; caching
+              // here would duplicate its `ParsedValue` bookkeeping under a codec
+              // it did not record. The value is returned uncached, and a later
+              // `typedAt` on this entry parses and caches it.
+              builder += value.asInstanceOf[A]
+          }
+      }
+      i += 1
+    }
+    Right(builder.result())
+  }
+
+  /**
    * Returns the last entry named `headerType.name` that parses, skipping
    * entries that fail to parse. Use it when a later header overrides an earlier
    * one. It takes a [[Header.Typed]], so it works with the built-in headers but
    * not with a codec whose value is not a [[Header]].
+   *
+   * It scans backwards from the end and parses entries only down to (and
+   * including) the last one that parses, so entries after that are never
+   * parsed.
    *
    * {{{
    * val headers = Headers("content-length" -> "100", "content-length" -> "200")
@@ -221,8 +311,16 @@ sealed abstract class Headers private[http] () {
    *   [[https://zioblocks.com/reference/http-model/headers/#headersgetlast--last-parseable-match Headers#getLast]]
    */
   def getLast[H <: Header](headerType: Header.Typed[H]): Maybe[H] = {
-    val all = getAll(headerType)
-    if (all.isEmpty) Maybe.absent else Maybe.present(all(all.length - 1))
+    val target = headerType.lowerName
+    var i      = size - 1
+    while (i >= 0) {
+      if (nameAt(i) == target) {
+        val v = typedAt(i, headerType)
+        if (v.isDefined) return v
+      }
+      i -= 1
+    }
+    Maybe.absent
   }
 
   /**
@@ -252,9 +350,9 @@ sealed abstract class Headers private[http] () {
    *   if `name` is not a valid header name or `value` contains CR or LF
    */
   def add(name: String, value: String): Headers = {
-    Headers.validateNameOrThrow(name)
+    val lowerName = Headers.validatedLowerName(name)
     Headers.validateValueOrThrow(value)
-    addValidated(name.toLowerCase(Locale.ROOT), value)
+    addValidated(lowerName, value)
   }
 
   /**
@@ -265,11 +363,10 @@ sealed abstract class Headers private[http] () {
    *   if `name` is not a valid header name or `value` contains CR or LF
    */
   def set(name: String, value: String): Headers = {
-    Headers.validateNameOrThrow(name)
+    val lowerName = Headers.validatedLowerName(name)
     Headers.validateValueOrThrow(value)
-    val lowerName = name.toLowerCase(Locale.ROOT)
-    val builder   = HeadersBuilder.make(size)
-    var i         = 0
+    val builder = HeadersBuilder.make(size)
+    var i       = 0
     while (i < size) {
       val entryName = nameAt(i)
       if (entryName != lowerName) builder.add(entryName, valueAt(i))
@@ -295,8 +392,7 @@ sealed abstract class Headers private[http] () {
    *   if `name` is not a valid header name
    */
   def remove(name: String): Headers = {
-    Headers.validateNameOrThrow(name)
-    val lowerName = name.toLowerCase(Locale.ROOT)
+    val lowerName = Headers.validatedLowerName(name)
     val builder   = HeadersBuilder.make(size)
     var i         = 0
     while (i < size) {
@@ -340,11 +436,34 @@ sealed abstract class Headers private[http] () {
    * letter case does not matter, but the order does.
    */
   override def equals(that: Any): Boolean = that match {
-    case h: Headers => toList == h.toList
-    case _          => false
+    case h: Headers =>
+      if (size != h.size) false
+      else {
+        var i = 0
+        while (i < size) {
+          if (nameAt(i) != h.nameAt(i) || valueAt(i) != h.valueAt(i)) return false
+          i += 1
+        }
+        true
+      }
+    case _ => false
   }
 
-  override def hashCode: Int = toList.hashCode
+  /**
+   * Returns a hash code folded over the entries' names and values. It follows
+   * [[equals]] but differs from the value produced by `toList.hashCode`, so
+   * persisted hash codes are not stable against this change.
+   */
+  override def hashCode: Int = {
+    var hash = 1
+    var i    = 0
+    while (i < size) {
+      hash = 31 * hash + nameAt(i).hashCode
+      hash = 31 * hash + valueAt(i).hashCode
+      i += 1
+    }
+    hash
+  }
 
   /**
    * Returns the entries of this collection followed by those of `other`,
@@ -530,6 +649,23 @@ object Headers {
       case Left(err) => throw new IllegalArgumentException(err)
     }
 
+  /**
+   * Validates `name` and returns it in lower case, doing both in a single scan.
+   * Throws `IllegalArgumentException` where [[validateName]] gives `Left`.
+   */
+  private[http] def validatedLowerName(name: String): String = {
+    if (name.isEmpty) throw new IllegalArgumentException("Header name cannot be empty")
+    var i          = 0
+    var needsLower = false
+    while (i < name.length) {
+      val c = name.charAt(i)
+      if (!isTokenChar(c)) throw new IllegalArgumentException(s"Invalid header name: $name")
+      if (c >= 'A' && c <= 'Z') needsLower = true
+      i += 1
+    }
+    if (needsLower) name.toLowerCase(Locale.ROOT) else name
+  }
+
   /** Throws `IllegalArgumentException` where [[validateValue]] gives `Left`. */
   private[http] def validateValueOrThrow(value: String): Unit =
     validateValue(value) match {
@@ -624,8 +760,7 @@ private[http] final class Eager private[http] (
   }
 
   private[http] def rawGetEager(name: String): Maybe[String] = {
-    Headers.validateNameOrThrow(name)
-    val target = name.toLowerCase(Locale.ROOT)
+    val target = Headers.validatedLowerName(name)
     var i      = 0
     while (i < size) {
       if (nameAt(i) == target) return Maybe.present(valueAt(i))
@@ -635,8 +770,7 @@ private[http] final class Eager private[http] (
   }
 
   private[http] def hasEager(name: String): Boolean = {
-    Headers.validateNameOrThrow(name)
-    val target = name.toLowerCase(Locale.ROOT)
+    val target = Headers.validatedLowerName(name)
     var i      = 0
     while (i < size) {
       if (nameAt(i) == target) return true
@@ -707,8 +841,7 @@ private[http] final class Overlay private[http] (
   }
 
   private[http] def rawGetOverlay(name: String): Maybe[String] = {
-    Headers.validateNameOrThrow(name)
-    val target     = name.toLowerCase(Locale.ROOT)
+    val target     = Headers.validatedLowerName(name)
     val fromParent = parent.rawGet(target)
     if (fromParent.isDefined) fromParent
     else if (target == this.name) Maybe.present(value)
@@ -716,14 +849,12 @@ private[http] final class Overlay private[http] (
   }
 
   override def rawGetLast(name: String): Maybe[String] = {
-    Headers.validateNameOrThrow(name)
-    val target = name.toLowerCase(Locale.ROOT)
+    val target = Headers.validatedLowerName(name)
     if (target == this.name) Maybe.present(value) else parent.rawGetLast(target)
   }
 
   override def rawGetAll(name: String): Chunk[String] = {
-    Headers.validateNameOrThrow(name)
-    val target  = name.toLowerCase(Locale.ROOT)
+    val target  = Headers.validatedLowerName(name)
     val builder = Chunk.newBuilder[String]
     builder ++= parent.rawGetAll(target)
     if (target == this.name) builder += value
@@ -739,8 +870,7 @@ private[http] final class Overlay private[http] (
   }
 
   private[http] def hasOverlay(name: String): Boolean = {
-    Headers.validateNameOrThrow(name)
-    val target = name.toLowerCase(Locale.ROOT)
+    val target = Headers.validatedLowerName(name)
     target == this.name || parent.has(target)
   }
 
@@ -831,8 +961,7 @@ private[http] final class Slices private[http] (
   }
 
   private[http] def rawGetSlices(name: String): Maybe[String] = {
-    Headers.validateNameOrThrow(name)
-    val target = name.toLowerCase(Locale.ROOT)
+    val target = Headers.validatedLowerName(name)
     var i      = 0
     while (i < size) {
       if (nameMatches(i, target)) return Maybe.present(valueAt(i))
@@ -842,8 +971,7 @@ private[http] final class Slices private[http] (
   }
 
   override def rawGetLast(name: String): Maybe[String] = {
-    Headers.validateNameOrThrow(name)
-    val target = name.toLowerCase(Locale.ROOT)
+    val target = Headers.validatedLowerName(name)
     var i      = size - 1
     while (i >= 0) {
       if (nameMatches(i, target)) return Maybe.present(valueAt(i))
@@ -853,8 +981,7 @@ private[http] final class Slices private[http] (
   }
 
   override def rawGetAll(name: String): Chunk[String] = {
-    Headers.validateNameOrThrow(name)
-    val target  = name.toLowerCase(Locale.ROOT)
+    val target  = Headers.validatedLowerName(name)
     val builder = Chunk.newBuilder[String]
     var i       = 0
     while (i < size) {
@@ -876,8 +1003,7 @@ private[http] final class Slices private[http] (
   }
 
   private[http] def hasSlices(name: String): Boolean = {
-    Headers.validateNameOrThrow(name)
-    val target = name.toLowerCase(Locale.ROOT)
+    val target = Headers.validatedLowerName(name)
     var i      = 0
     while (i < size) {
       if (nameMatches(i, target)) return true
@@ -916,10 +1042,10 @@ final class HeadersBuilder private (
    *   if `name` is not a valid header name or `value` contains CR or LF
    */
   def add(name: String, value: String): Unit = {
-    Headers.validateNameOrThrow(name)
+    val lowerName = Headers.validatedLowerName(name)
     Headers.validateValueOrThrow(value)
     ensureCapacity()
-    names(len) = name.toLowerCase(Locale.ROOT)
+    names(len) = lowerName
     rawValues(len) = value
     len += 1
   }

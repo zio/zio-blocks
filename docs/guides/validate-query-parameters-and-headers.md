@@ -496,7 +496,7 @@ def requestId(request: Request): Checked[Option[UUID]] =
 ```
 
 :::warning
-Call `header[T]` on `request.headers`, not on the request. `Request` has its own `header(Header.Codec[A]): Option[A]` method, and a class's own method always wins over an extension method with the same name, so `request.header[UUID]("X-Request-Id")` does not compile. On Scala 3.9 the compiler reports `Found: ("X-Request-Id" : String)` and `Required: zio.http.Header.Codec[java.util.UUID]`. The same applies to `Response`. `request.headerAll[T]` and `request.headerOrElse[T]` have no such clash and work on the request directly.
+Call `header[T]` on `request.headers`, not on the request. `Request` has its own `header(Header.Codec[A]): Maybe[A]` method, and a class's own method always wins over an extension method with the same name, so `request.header[UUID]("X-Request-Id")` does not compile. On Scala 3.9 the compiler reports `Found: ("X-Request-Id" : String)` and `Required: zio.http.Header.Codec[java.util.UUID]`. The same applies to `Response`. `request.headerAll[T]` and `request.headerOrElse[T]` have no such clash and work on the request directly.
 :::
 
 `headerOrElse[T](name, default)` is safe for a `String`, because a string never fails to decode. It returns the raw value, though, and `Accept-Language` is a list of language tags with weights. For a header the HTTP model knows, pass its typed `Header.Codec` to `header` instead. `request.headers.header(Header.AcceptLanguage)` returns `Either[HeaderError, Header.AcceptLanguage]` with the parsed ranges:
