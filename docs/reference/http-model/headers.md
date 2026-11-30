@@ -108,7 +108,7 @@ Header.CacheControl.MaxAge(600).renderedValue
 
 ## Reading Headers
 
-Six methods read from a `Headers` collection: three typed, three raw. Which you want depends on whether you need the domain value or the exact bytes.
+Eight methods read from a `Headers` collection: five typed, three raw. Which you want depends on whether you need the domain value or the exact bytes.
 
 ### `Headers#get` — first parseable match
 
@@ -135,8 +135,8 @@ headers.get(Header.ContentLength)
 headers.get(Header.ETag)
 ```
 
-:::warning[Unparseable headers are skipped, not reported]
-`Headers#get` treats a parse failure exactly like a name mismatch: it discards the error and keeps scanning. A malformed header therefore reads as `Maybe.absent` — or as the *next* entry with the same name that does parse. There is no method that surfaces the parse error from a collection read.
+:::warning[Unparseable headers are skipped by `get`]
+`Headers#get` treats a parse failure exactly like a name mismatch: it discards the error and keeps scanning. A malformed header therefore reads as `Maybe.absent` — or as the *next* entry with the same name that does parse. When the error matters, use [`Headers#getStrict`](#strict-reads) or [`Headers#getAllStrict`](#strict-reads), which return it in `Left`.
 :::
 
 That behaviour is worth seeing, because it is the one place a typed read can mislead you:
@@ -155,7 +155,14 @@ malformed.get(Header.ContentLength)
 shadowing.get(Header.ContentLength)
 ```
 
-To tell "missing" from "malformed", read the raw value and parse it explicitly:
+To tell "missing" from "malformed" on a single read, use `Headers#getStrict`, which keeps the parse error instead of discarding it:
+
+```scala mdoc
+malformed.getStrict(Header.ContentLength)
+shadowing.getStrict(Header.ContentLength)
+```
+
+Reading the raw value and parsing it yourself still works, and yields the same message through the codec:
 
 ```scala mdoc
 malformed.rawGet("content-length").map(Header.ContentLength.parse)
@@ -225,6 +232,65 @@ First and last differ, and each method says which it takes:
 overridden.get(Header.ContentLength)
 overridden.getLast(Header.ContentLength)
 ```
+
+### Strict reads
+
+`Headers#get` and `Headers#getAll` throw the parse error away. Two strict variants keep it, so a malformed header is distinguishable from a missing one:
+
+```scala
+final class Headers {
+  def getStrict[A](headerCodec: Header.Codec[A]): Either[String, Maybe[A]]
+  def getAllStrict[A](headerCodec: Header.Codec[A]): Either[String, Chunk[A]]
+}
+```
+
+The result shapes are:
+
+| Read           | Missing header        | Parsed                    | Unparseable     |
+| -------------- | --------------------- | ------------------------- | --------------- |
+| `getStrict`    | `Right(Maybe.absent)` | `Right(Maybe.present(a))` | `Left(message)` |
+| `getAllStrict` | `Right(Chunk.empty)`  | `Right(Chunk(a, ...))`    | `Left(message)` |
+
+`getStrict` stays tolerant like `get`: it skips a malformed entry and keeps scanning, so a later entry that parses still wins. It returns `Left` only when entries with that name exist and none parses, and then it carries the message from the first parse error:
+
+```scala mdoc:silent:reset
+import zio.http.{Header, Headers}
+
+val tolerant = Headers("content-length" -> "huge", "content-length" -> "512")
+val failed   = Headers("content-length" -> "huge", "content-length" -> "nope")
+val missing  = Headers.empty
+```
+
+A missing header is `Right(absent)`, a recoverable one is `Right(present)`, and only an unrecoverable one is `Left`:
+
+```scala mdoc
+missing.getStrict(Header.ContentLength)
+tolerant.getStrict(Header.ContentLength)
+failed.getStrict(Header.ContentLength)
+```
+
+`getAllStrict` differs in one way: it fails fast. The first entry that does not parse produces `Left`, and entries after it are not returned, whereas `getAll` would skip that entry and keep collecting:
+
+```scala mdoc:silent:reset
+import zio.http.{Header, Headers}
+
+val collected = Headers("content-length" -> "100", "content-length" -> "300")
+val mixed     = Headers("content-length" -> "100", "content-length" -> "oops", "content-length" -> "300")
+val none      = Headers.empty
+```
+
+The same collection yields every parseable value under `getAll` but stops at the bad entry under `getAllStrict`; a name with no entries is an empty `Chunk`, not an error:
+
+```scala mdoc
+collected.getAllStrict(Header.ContentLength)
+mixed.getAll(Header.ContentLength)
+mixed.getAllStrict(Header.ContentLength)
+none.getAllStrict(Header.ContentLength)
+```
+
+Both strict reads share the parse cache described below: a successful parse is reused, while a failed one is retried on the next read.
+
+Use the strict variants when the value decides request framing or security — `content-length`, `transfer-encoding`, authentication or CORS headers — and a malformed value must be rejected rather than treated as absent. Use `get` and `getAll` when a missing value and a malformed one lead to the same fallback. Prefer `getAllStrict` when silently dropping an entry would change the meaning of the list, as with `set-cookie` or `via`.
 
 ### Raw Access
 
