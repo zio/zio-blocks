@@ -87,15 +87,15 @@ object DatastarEvent {
 
     def renderSSE: String = {
       val sb = new java.lang.StringBuilder(256)
-      selector.toOption.foreach(s => sb.append("selector ").append(s.render).append('\n'))
+      selector.foreach(s => sb.append("selector ").append(s.render).append('\n'))
       if (mode != ElementPatchMode.Outer) sb.append("mode ").append(mode.render).append('\n')
       if (useViewTransition) sb.append("useViewTransition true\n")
-      namespace.toOption.foreach(ns => sb.append("namespace ").append(ns).append('\n'))
+      namespace.foreach(ns => sb.append("namespace ").append(ns).append('\n'))
       sb.append("elements ").append(elements.renderMinified)
       val data        = sb.toString
       val sse         = ServerSentEvent(data, EventType.PatchElements.render)
-      val withEventId = eventId.toOption.fold(sse)(sse.id)
-      retryMillis.toOption.fold(withEventId)(withEventId.retry).render
+      val withEventId = eventId.fold(sse)(sse.id)
+      retryMillis.fold(withEventId)(withEventId.retry).render
     }
 
     def renderSSEBytes: Array[Byte] =
@@ -115,8 +115,8 @@ object DatastarEvent {
       sb.append("signals ").append(signalsJson)
       val data        = sb.toString
       val sse         = ServerSentEvent(data, EventType.PatchSignals.render)
-      val withEventId = eventId.toOption.fold(sse)(sse.id)
-      retryMillis.toOption.fold(withEventId)(withEventId.retry).render
+      val withEventId = eventId.fold(sse)(sse.id)
+      retryMillis.fold(withEventId)(withEventId.retry).render
     }
 
     def renderSSEBytes: Array[Byte] =

@@ -524,13 +524,13 @@ All 75 built-in headers, grouped the way the module's own test suites group them
 | `Header.ContentDisposition`        | `content-disposition`       | ADT: `Attachment`, `Inline`, `FormData`                       |
 | `Header.ContentLanguage`           | `content-language`          | `language: String`                                           |
 | `Header.ContentLocation`           | `content-location`          | `location: String`                                           |
-| `Header.ContentRange`              | `content-range`             | `unit: String`, `range: Option[(Long, Long)]`, `size: Option[Long]` |
+| `Header.ContentRange`              | `content-range`             | `unit: String`, `range: Maybe[(Long, Long)]`, `size: Maybe[Long]` |
 | `Header.ContentSecurityPolicy`     | `content-security-policy`   | `directives: String`                                         |
 | `Header.ContentTransferEncoding`   | `content-transfer-encoding` | ADT: `SevenBit`, `EightBit`, `Binary`, `QuotedPrintable`, `Base64` |
 | `Header.ContentMd5`                | `content-md5`               | `value: String`                                              |
 | `Header.ContentBase`               | `content-base`              | `uri: String`                                                |
 
-`Multiple` on `ContentEncoding` carries a `Chunk` of the others, which is how a comma-separated list becomes one value rather than several entries.
+`Multiple` on `ContentEncoding` carries a `Chunk` of the others, which is how a comma-separated list becomes one value rather than several entries. The `Attachment`, `Inline`, and `FormData` variants of `ContentDisposition` each carry an optional `filename: Maybe[String]`, absent when the header names no file.
 
 ### Caching
 
@@ -549,7 +549,7 @@ All 75 built-in headers, grouped the way the module's own test suites group them
 | `Header.Pragma`             | `pragma`              | `directives: String`                      |
 | `Header.Vary`               | `vary`                | ADT: `Any`, `Headers`                     |
 
-`CacheControl` is the largest ADT in the module. Ten variants are flag directives with no argument — `NoCache`, `NoStore`, `NoTransform`, `Public`, `Private`, `MustRevalidate`, `ProxyRevalidate`, `Immutable`, `OnlyIfCached`, `MustUnderstand` — and six take a duration: `MaxAge`, `SMaxAge`, `MinFresh`, `StaleWhileRevalidate`, and `StaleIfError` each hold a `Long`, while `MaxStale` holds an `Option[Long]` because `max-stale` is valid with or without a value. `Multiple` wraps a `Chunk[CacheControl]` for comma-separated directive lists.
+`CacheControl` is the largest ADT in the module. Ten variants are flag directives with no argument — `NoCache`, `NoStore`, `NoTransform`, `Public`, `Private`, `MustRevalidate`, `ProxyRevalidate`, `Immutable`, `OnlyIfCached`, `MustUnderstand` — and six take a duration: `MaxAge`, `SMaxAge`, `MinFresh`, `StaleWhileRevalidate`, and `StaleIfError` each hold a `Long`, while `MaxStale` holds a `Maybe[Long]` because `max-stale` is valid with or without a value. `Multiple` wraps a `Chunk[CacheControl]` for comma-separated directive lists.
 
 Parsing splits on `=` to decide between the two families, so an unknown directive name and a non-numeric duration produce different messages:
 
@@ -571,7 +571,7 @@ Header.CacheControl.parse("max-age=soon")
 | Type                      | Wire name          | Shape                                                            |
 | ------------------------- | ------------------ | ---------------------------------------------------------------- |
 | `Header.Accept`           | `accept`           | `mediaRanges: Chunk[Accept.MediaRange]`                           |
-| `Header.AcceptEncoding`   | `accept-encoding`  | ADT: `GZip`, `Deflate`, `Br`, `Compress`, `Identity`, `Any`, `Multiple` |
+| `Header.AcceptEncoding`   | `accept-encoding`  | ADT: `GZip`, `Deflate`, `Br`, `Compress`, `Identity`, `Any`, `Multiple`; each carries `weight: Maybe[Double]` |
 | `Header.AcceptLanguage`   | `accept-language`  | `languages: Chunk[AcceptLanguage.LanguageRange]`                  |
 | `Header.AcceptRanges`     | `accept-ranges`    | ADT: `Bytes`, `None_`                                             |
 | `Header.AcceptPatch`      | `accept-patch`     | `mediaTypes: Chunk[MediaType]`                                    |
@@ -592,13 +592,13 @@ Header.CacheControl.parse("max-age=soon")
 | `Header.AccessControlRequestMethod`      | `access-control-request-method`     | `method: Method`                   |
 | `Header.Origin`                          | `origin`                           | ADT: `Null_`, `Value`              |
 
-`AccessControlAllowMethods` and `AccessControlRequestMethod` hold `Method` values rather than strings, so an unrecognized verb fails at parse time instead of reaching your CORS logic.
+`AccessControlAllowMethods` and `AccessControlRequestMethod` hold `Method` values rather than strings, so an unrecognized verb fails at parse time instead of reaching your CORS logic. `Origin.Value` holds `scheme`, `host`, and an optional `port: Maybe[Int]`.
 
 ### Routing and Identity
 
 | Type                    | Wire name       | Shape                                |
 | ----------------------- | --------------- | ------------------------------------ |
-| `Header.Host`           | `host`          | `host: String`, `port: Option[Int]`   |
+| `Header.Host`           | `host`          | `host: String`, `port: Maybe[Int]`   |
 | `Header.Location`       | `location`      | `uri: String`                         |
 | `Header.Referer`        | `referer`       | `uri: String`                         |
 | `Header.Via`            | `via`           | `entries: Chunk[String]`              |
@@ -614,7 +614,7 @@ Header.CacheControl.parse("max-age=soon")
 | `Header.Expect`         | `expect`        | `value: String`                       |
 | `Header.Range`          | `range`         | `unit: String`, `ranges: String`      |
 
-`Host` splits the port out as an `Option[Int]`, so `example.com` and `example.com:8080` both parse and render back to their original form.
+`Host` splits the port out as a `Maybe[Int]`, so `example.com` and `example.com:8080` both parse and render back to their original form.
 
 ### Cookies
 

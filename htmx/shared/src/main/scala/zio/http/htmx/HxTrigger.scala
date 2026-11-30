@@ -20,6 +20,7 @@ import scala.concurrent.duration.FiniteDuration
 
 import _root_.zio.blocks.chunk.Chunk
 import _root_.zio.blocks.html.{CssSelector, Js}
+import _root_.zio.blocks.maybe.Maybe
 
 /**
  * A value that `hxTrigger` accepts: one [[HxTrigger]] or several in an
@@ -71,7 +72,7 @@ object HxTriggerValue {
  */
 final case class HxTrigger private (
   event: String,
-  filter: Option[Js] = None,
+  filter: Maybe[Js] = Maybe.absent,
   modifiers: Chunk[HxTrigger.Modifier] = Chunk.empty
 ) extends HxTriggerValue {
 
@@ -185,7 +186,7 @@ final case class HxTrigger private (
    */
   def filter(expression: Js): HxTrigger = {
     HtmxSupport.requireNonBlank(expression.value, "HTMX trigger filter")
-    copy(filter = Some(expression))
+    copy(filter = Maybe.present(expression))
   }
 
   /**

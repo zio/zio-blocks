@@ -54,10 +54,14 @@ private[schema] object CustomCodecFixtures {
       output.add("value", s"$prefix$value")
 
     def decode(input: QueryParams): Either[SchemaError, Int] =
-      input.getFirst("value") match {
-        case Some(raw) if raw.startsWith(prefix) => Right(raw.stripPrefix(prefix).toInt)
-        case other                               => Left(SchemaError(s"Expected $prefix prefix, got: $other"))
-      }
+      input
+        .getFirst("value")
+        .fold[Either[SchemaError, Int]](
+          Left(SchemaError(s"Expected $prefix prefix, got: absent"))
+        ) { raw =>
+          if (raw.startsWith(prefix)) Right(raw.stripPrefix(prefix).toInt)
+          else Left(SchemaError(s"Expected $prefix prefix, got: $raw"))
+        }
   }
 
   def prefixedHeaderIntCodec(prefix: String = "custom-"): HeaderCodec[Int] = new HeaderCodec[Int] {

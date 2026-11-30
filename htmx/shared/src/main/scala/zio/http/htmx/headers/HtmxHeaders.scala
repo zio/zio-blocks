@@ -19,6 +19,7 @@ package zio.http.htmx.headers
 import zio.http.ParseError
 
 import _root_.zio.blocks.html.CssSelector
+import _root_.zio.blocks.maybe.Maybe
 import _root_.zio.blocks.schema.json.Json
 import _root_.zio.http.htmx.{HxSwap, HxTarget, HxUrlUpdate}
 import _root_.zio.http.{Header, Path, URL}
@@ -445,11 +446,12 @@ object HxPrompt extends Header.Typed[HxPrompt] {
  * header value, which some servers reject (a known bug).
  *
  * {{{
+ * import zio.blocks.maybe.Maybe
  * import zio.http.Response
  * import zio.http.htmx.headers._
  *
  * val response = Response.ok.addHeader(
- *   HxLocation("/orders/1001", target = Some(HxTarget.css("#main")), swap = Some(HxSwap.OuterHTML))
+ *   HxLocation("/orders/1001", target = Maybe.present(HxTarget.css("#main")), swap = Maybe.present(HxSwap.OuterHTML))
  * )
  * val value = response.headers.rawGet("hx-location")
  * // Maybe.present({"path":"/orders/1001","target":"#main","swap":"outerHTML"})
@@ -499,7 +501,7 @@ object HxLocation extends Header.Typed[HxLocation] {
    * when they are given, rendered with their `render` methods. `path` is
    * written as given, without percent-encoding or a check that it is non-empty.
    */
-  def apply(path: String, target: Option[HxTarget] = None, swap: Option[HxSwap] = None): HxLocation = {
+  def apply(path: String, target: Maybe[HxTarget] = Maybe.absent, swap: Maybe[HxSwap] = Maybe.absent): HxLocation = {
     val fields = scala.collection.mutable.ListBuffer[(String, Json)]("path" -> Json.String(path))
     target.foreach(v => fields += (("target", Json.String(v.render))))
     swap.foreach(v => fields += (("swap", Json.String(v.render))))
@@ -510,14 +512,14 @@ object HxLocation extends Header.Typed[HxLocation] {
    * Builds the header from a path, percent-encoded with `Path#encode`; see the
    * `String` overload.
    */
-  def apply(path: Path, target: Option[HxTarget], swap: Option[HxSwap]): HxLocation =
+  def apply(path: Path, target: Maybe[HxTarget], swap: Maybe[HxSwap]): HxLocation =
     apply(path.encode, target, swap)
 
   /**
    * Builds the header from a URL, percent-encoded with `URL#encode`; see the
    * `String` overload.
    */
-  def apply(path: URL, target: Option[HxTarget], swap: Option[HxSwap]): HxLocation =
+  def apply(path: URL, target: Maybe[HxTarget], swap: Maybe[HxSwap]): HxLocation =
     apply(path.encode, target, swap)
 }
 

@@ -18,6 +18,7 @@ package zio.http
 
 import zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 object TargetSpec extends HttpModelBaseSpec {
 
@@ -201,8 +202,8 @@ object TargetSpec extends HttpModelBaseSpec {
           assertTrue(
             target.url eq target.url,
             target.path == Path(Chunk("api", "orders"), hasLeadingSlash = true, trailingSlash = false),
-            target.queryParams.getFirst("page") == Some("2"),
-            target.fragment == Some("items")
+            target.queryParams.getFirst("page").contains("2"),
+            target.fragment.contains("items")
           )
         }
       ),
@@ -221,7 +222,14 @@ object TargetSpec extends HttpModelBaseSpec {
           )
         },
         test("may re-render a host with an empty path") {
-          val url    = URL(Some(Scheme.HTTP), Some("example.com"), None, Path.empty, QueryParams.empty, None)
+          val url = URL(
+            Maybe.present(Scheme.HTTP),
+            Maybe.present("example.com"),
+            Maybe.absent,
+            Path.empty,
+            QueryParams.empty,
+            Maybe.absent
+          )
           val target = Target.fromURL(url)
           assertTrue(
             url.encode == "http://example.com/",

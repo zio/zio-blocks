@@ -19,6 +19,7 @@ package zio.blocks.endpoint
 import scala.language.implicitConversions
 
 import zio.blocks.endpoint.RoutePattern.*
+import zio.blocks.maybe.Maybe
 import zio.http.{Method, Path}
 import zio.test._
 
@@ -34,7 +35,7 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .empty[String]
         .add(RoutePattern(Method.GET, PathCodec.literal("users")), "handler")
 
-      assertTrue(tree.get(Method.GET, Path("/users")) == Some("handler"))
+      assertTrue(tree.get(Method.GET, Path("/users")).contains("handler"))
     },
     test("single typed route") {
       val usersWithId = PathCodec.literal("users") / PathCodec.int("id")
@@ -42,7 +43,7 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .empty[String]
         .add(RoutePattern(Method.GET, usersWithId), "handler")
 
-      assertTrue(tree.get(Method.GET, Path("/users/42")) == Some("handler"))
+      assertTrue(tree.get(Method.GET, Path("/users/42")).contains("handler"))
     },
     test("multiple methods") {
       val tree = RouteTree
@@ -51,8 +52,8 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .add(RoutePattern(Method.POST, PathCodec.literal("users")), "post-users")
 
       assertTrue(
-        tree.get(Method.GET, Path("/users")) == Some("get-users"),
-        tree.get(Method.POST, Path("/users")) == Some("post-users")
+        tree.get(Method.GET, Path("/users")).contains("get-users"),
+        tree.get(Method.POST, Path("/users")).contains("post-users")
       )
     },
     test("multiple paths") {
@@ -62,8 +63,8 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .add(RoutePattern(Method.GET, PathCodec.literal("posts")), "posts")
 
       assertTrue(
-        tree.get(Method.GET, Path("/users")) == Some("users"),
-        tree.get(Method.GET, Path("/posts")) == Some("posts")
+        tree.get(Method.GET, Path("/users")).contains("users"),
+        tree.get(Method.GET, Path("/posts")).contains("posts")
       )
     },
     test("path with multiple segments") {
@@ -76,7 +77,7 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .empty[String]
         .add(RoutePattern(Method.GET, usersWithPosts), "handler")
 
-      assertTrue(tree.get(Method.GET, Path("/users/42/posts/7")) == Some("handler"))
+      assertTrue(tree.get(Method.GET, Path("/users/42/posts/7")).contains("handler"))
     },
     test("no match") {
       val tree = RouteTree
@@ -85,6 +86,13 @@ object RouteTreeSpec extends ZIOSpecDefault {
 
       assertTrue(tree.get(Method.GET, Path("/posts")).isEmpty)
     },
+    test("unmatched route is absent") {
+      val tree = RouteTree
+        .empty[String]
+        .add(RoutePattern(Method.GET, PathCodec.literal("users")), "handler")
+
+      assertTrue(tree.get(Method.GET, Path("/posts")) == Maybe.absent)
+    },
     test("trailing matches suffix") {
       val assets = PathCodec.literal("assets") / PathCodec.trailing
       val tree   = RouteTree
@@ -92,8 +100,8 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .add(RoutePattern(Method.GET, assets), "handler")
 
       assertTrue(
-        tree.get(Method.GET, Path("/assets")) == Some("handler"),
-        tree.get(Method.GET, Path("/assets/js/app.js")) == Some("handler")
+        tree.get(Method.GET, Path("/assets")).contains("handler"),
+        tree.get(Method.GET, Path("/assets/js/app.js")).contains("handler")
       )
     },
     test("trailing does not shadow more specific dynamic routes after merge") {
@@ -108,8 +116,8 @@ object RouteTreeSpec extends ZIOSpecDefault {
       val merged = trailingTree.merge(intTree)
 
       assertTrue(
-        merged.get(Method.GET, Path("/42")) == Some("int"),
-        merged.get(Method.GET, Path("/foo/bar")) == Some("trailing")
+        merged.get(Method.GET, Path("/42")).contains("int"),
+        merged.get(Method.GET, Path("/foo/bar")).contains("trailing")
       )
     },
     test("overlapping dynamic routes prefer more specific kinds before string") {
@@ -124,8 +132,8 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .add(RoutePattern(Method.GET, PathCodec.string("value")), "string")
 
       assertTrue(
-        stringFirst.get(Method.GET, Path("/42")) == Some("int"),
-        intFirst.get(Method.GET, Path("/42")) == Some("int")
+        stringFirst.get(Method.GET, Path("/42")).contains("int"),
+        intFirst.get(Method.GET, Path("/42")).contains("int")
       )
     },
     test("dynamic routes with different metadata share the same branch kind") {
@@ -140,8 +148,8 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .add(RoutePattern(Method.GET, PathCodec.int("id")), "first")
 
       assertTrue(
-        first.get(Method.GET, Path("/42")) == Some("second"),
-        second.get(Method.GET, Path("/42")) == Some("first")
+        first.get(Method.GET, Path("/42")).contains("second"),
+        second.get(Method.GET, Path("/42")).contains("first")
       )
     },
     test("merge prefers right-hand side") {
@@ -157,8 +165,8 @@ object RouteTreeSpec extends ZIOSpecDefault {
       val merged = tree1.merge(tree2)
 
       assertTrue(
-        merged.get(Method.GET, Path("/users")) == Some("right"),
-        merged.get(Method.GET, Path("/posts")) == Some("posts")
+        merged.get(Method.GET, Path("/users")).contains("right"),
+        merged.get(Method.GET, Path("/posts")).contains("posts")
       )
     },
     test("map transforms values") {
@@ -167,7 +175,7 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .add(RoutePattern(Method.GET, PathCodec.literal("users")), 1)
       val mapped = tree.map(_ + 1)
 
-      assertTrue(mapped.get(Method.GET, Path("/users")) == Some(2))
+      assertTrue(mapped.get(Method.GET, Path("/users")).contains(2))
     },
     test("collision between literal and int segment") {
       val literalRoute = PathCodec("users/42")
@@ -178,13 +186,13 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .add(RoutePattern(Method.GET, literalRoute), "literal")
 
       assertTrue(
-        tree.get(Method.GET, Path("/users/42")) == Some("literal"),
-        tree.get(Method.GET, Path("/users/99")) == Some("int")
+        tree.get(Method.GET, Path("/users/42")).contains("literal"),
+        tree.get(Method.GET, Path("/users/99")).contains("int")
       )
     },
     test("head falls back to get routes") {
       val tree = RouteTree.empty[String].add(Method.GET / "users", "handler")
-      assertTrue(tree.get(Method.HEAD, Path("/users")) == Some("handler"))
+      assertTrue(tree.get(Method.HEAD, Path("/users")).contains("handler"))
     },
     test("path alternatives add both routes") {
       val tree = RouteTree
@@ -192,17 +200,17 @@ object RouteTreeSpec extends ZIOSpecDefault {
         .add(RoutePattern(Method.GET, PathCodec.literal("users").orElse(PathCodec.literal("posts"))), "handler")
 
       assertTrue(
-        tree.get(Method.GET, Path("/users")) == Some("handler"),
-        tree.get(Method.GET, Path("/posts")) == Some("handler")
+        tree.get(Method.GET, Path("/users")).contains("handler"),
+        tree.get(Method.GET, Path("/posts")).contains("handler")
       )
     },
     test("any route expands to all methods when inserted into route tree") {
       val tree = RouteTree.empty[String].add(RoutePattern.any, "handler")
 
       assertTrue(
-        tree.get(Method.GET, Path("/users")) == Some("handler"),
-        tree.get(Method.POST, Path("/users")) == Some("handler"),
-        tree.get(Method.DELETE, Path("/users")) == Some("handler")
+        tree.get(Method.GET, Path("/users")).contains("handler"),
+        tree.get(Method.POST, Path("/users")).contains("handler"),
+        tree.get(Method.DELETE, Path("/users")).contains("handler")
       )
     },
     test("multi-method route expands each method when inserted into route tree") {
@@ -210,8 +218,8 @@ object RouteTreeSpec extends ZIOSpecDefault {
         RouteTree.empty[String].add(RoutePattern(Method.GET #| Method.POST, PathCodec.literal("users")), "handler")
 
       assertTrue(
-        tree.get(Method.GET, Path("/users")) == Some("handler"),
-        tree.get(Method.POST, Path("/users")) == Some("handler"),
+        tree.get(Method.GET, Path("/users")).contains("handler"),
+        tree.get(Method.POST, Path("/users")).contains("handler"),
         tree.get(Method.DELETE, Path("/users")).isEmpty
       )
     },
@@ -220,7 +228,7 @@ object RouteTreeSpec extends ZIOSpecDefault {
       val tree  = RouteTree.empty[String].add(route, "handler")
 
       assertTrue(
-        tree.get(Method.GET, Path("/v42")) == Some("handler"),
+        tree.get(Method.GET, Path("/v42")).contains("handler"),
         tree.get(Method.GET, Path("/vfoo")).isEmpty
       )
     }

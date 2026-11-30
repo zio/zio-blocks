@@ -20,6 +20,7 @@ import zio.http.HeaderCodecResultOps.*
 
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 import Header._
 
 object CachingHeadersSpec extends ZIOSpecDefault {
@@ -62,10 +63,10 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         assertTrue(CacheControl.parse("s-maxage=600") == (CacheControl.SMaxAge(600L)))
       },
       test("parse max-stale without value") {
-        assertTrue(CacheControl.parse("max-stale") == (CacheControl.MaxStale(None)))
+        assertTrue(CacheControl.parse("max-stale") == (CacheControl.MaxStale(Maybe.absent)))
       },
       test("parse max-stale with value") {
-        assertTrue(CacheControl.parse("max-stale=100") == (CacheControl.MaxStale(Some(100L))))
+        assertTrue(CacheControl.parse("max-stale=100") == (CacheControl.MaxStale(Maybe.present(100L))))
       },
       test("parse min-fresh") {
         assertTrue(CacheControl.parse("min-fresh=60") == (CacheControl.MinFresh(60L)))
@@ -102,10 +103,10 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         assertTrue(CacheControl.render(CacheControl.MaxAge(3600L)) == "max-age=3600")
       },
       test("render max-stale without value") {
-        assertTrue(CacheControl.render(CacheControl.MaxStale(None)) == "max-stale")
+        assertTrue(CacheControl.render(CacheControl.MaxStale(Maybe.absent)) == "max-stale")
       },
       test("render max-stale with value") {
-        assertTrue(CacheControl.render(CacheControl.MaxStale(Some(100L))) == "max-stale=100")
+        assertTrue(CacheControl.render(CacheControl.MaxStale(Maybe.present(100L))) == "max-stale=100")
       },
       test("render multiple") {
         val m = CacheControl.Multiple(Chunk(CacheControl.NoStore, CacheControl.MaxAge(0L)))

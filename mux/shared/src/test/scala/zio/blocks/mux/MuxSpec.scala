@@ -586,7 +586,7 @@ object MuxSpec extends ZIOSpecDefault {
       mux.cancel(999, MuxError.Cancelled(999, "nope"))
       assertTrue(mux.activeCount == 0)
     },
-    test("get non-existent stream returns None") {
+    test("get non-existent stream returns absent") {
       val mux = makeMux()
       assertTrue(mux.get(42).isEmpty)
     },

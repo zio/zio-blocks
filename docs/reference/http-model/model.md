@@ -15,8 +15,8 @@ final case class Request(method: Method, url: URL, headers: Headers, body: Body,
 final case class Response(status: Status, headers: Headers, body: Body, version: Version)
 
 // URL structure
-final case class URL(scheme: Option[Scheme], host: Option[String], port: Option[Int],
-                     path: Path, queryParams: QueryParams, fragment: Option[String])
+final case class URL(scheme: Maybe[Scheme], host: Maybe[String], port: Maybe[Int],
+                     path: Path, queryParams: QueryParams, fragment: Maybe[String])
 final case class Path(segments: Chunk[String], hasLeadingSlash: Boolean, trailingSlash: Boolean)
 
 // HTTP primitives
@@ -91,12 +91,12 @@ The HTTP model consists of **request/response messages** at the center, composed
 Request ────────────────────────────────────────────────────
   ├─ method: Method (HTTP verb: GET, POST, PUT, DELETE, etc.)
   ├─ url: URL (target endpoint)
-  │   ├─ scheme: Option[Scheme] (HTTP, HTTPS, WS, WSS, Custom)
-  │   ├─ host: Option[String] (domain name)
-  │   ├─ port: Option[Int] (port number)
+  │   ├─ scheme: Maybe[Scheme] (HTTP, HTTPS, WS, WSS, Custom)
+  │   ├─ host: Maybe[String] (domain name)
+  │   ├─ port: Maybe[Int] (port number)
   │   ├─ path: Path (URL path segments)
   │   ├─ queryParams: QueryParams (query string parameters)
-  │   └─ fragment: Option[String] (anchor)
+  │   └─ fragment: Maybe[String] (anchor)
   ├─ headers: Headers (HTTP headers, lazily parsed for typed access)
   │   └─ Header (individual headers: Authorization, Content-Type, etc.)
   ├─ body: Body (message content)
@@ -195,11 +195,11 @@ import zio.http._
 
 val url = URL.parse("https://example.com/api/v1/users?page=1&limit=10").toOption.get
 
-url.scheme                           // Some(Scheme.HTTPS)
-url.host                             // Some("example.com")
-url.port                             // None (defaults to 443 for HTTPS)
+url.scheme                           // Maybe.present(Scheme.HTTPS)
+url.host                             // Maybe.present("example.com")
+url.port                             // Maybe.absent (defaults to 443 for HTTPS)
 url.path.segments                    // Chunk("api", "v1", "users")
-url.queryParams.getFirst("page")     // Some("1") (first value for key)
+url.queryParams.getFirst("page")     // Maybe.present("1") (first value for key)
 url.??("filter", "active")           // Add parameter using ?? operator
 ```
 
@@ -270,9 +270,9 @@ Parse HTTP method strings to `Method` objects:
 ```scala mdoc:compile-only
 import zio.http.Method
 
-Method.fromString("GET")    // Some(Method.GET)
-Method.fromString("POST")   // Some(Method.POST)
-Method.fromString("CUSTOM") // None (HTTP allows custom methods, but not predefined)
+Method.fromString("GET")    // Maybe.present(Method.GET)
+Method.fromString("POST")   // Maybe.present(Method.POST)
+Method.fromString("CUSTOM") // Maybe.absent (HTTP allows custom methods, but not predefined)
 ```
 
 ### Method Properties
@@ -403,9 +403,9 @@ Parse version strings and render to strings:
 ```scala mdoc:compile-only
 import zio.http.Version
 
-Version.fromString("HTTP/1.1") // Some(Version.`HTTP/1.1`)
-Version.fromString("HTTP/2")   // Some(Version.`HTTP/2.0`) (suffix optional)
-Version.fromString("HTTP/3")   // Some(Version.`HTTP/3.0`)
+Version.fromString("HTTP/1.1") // Maybe.present(Version.`HTTP/1.1`)
+Version.fromString("HTTP/2")   // Maybe.present(Version.`HTTP/2.0`) (suffix optional)
+Version.fromString("HTTP/3")   // Maybe.present(Version.`HTTP/3.0`)
 
 Version.render(Version.`HTTP/1.1`) // "HTTP/1.1"
 Version.`HTTP/2.0`.text            // "HTTP/2.0"
@@ -432,7 +432,7 @@ v.minor  // 0 (minor version number)
 ```scala
 sealed trait Scheme {
   def text: String
-  def defaultPort: Option[Int]
+  def defaultPort: Maybe[Int]
   def isSecure: Boolean
   def isWebSocket: Boolean
 }
@@ -461,10 +461,10 @@ Scheme.HTTP.isSecure       // false
 Scheme.WS.isWebSocket      // true
 Scheme.HTTP.isWebSocket    // false
 
-Scheme.HTTP.defaultPort    // Some(80)
-Scheme.HTTPS.defaultPort   // Some(443)
-Scheme.WS.defaultPort      // Some(80)
-Scheme.WSS.defaultPort     // Some(443)
+Scheme.HTTP.defaultPort    // Maybe.present(80)
+Scheme.HTTPS.defaultPort   // Maybe.present(443)
+Scheme.WS.defaultPort      // Maybe.present(80)
+Scheme.WSS.defaultPort     // Maybe.present(443)
 
 Scheme.HTTPS.text          // "https"
 ```
@@ -489,12 +489,12 @@ val isSecure = ftp.isSecure      // false (custom schemes assumed insecure)
 
 ```scala
 final case class URL(
-  scheme: Option[Scheme],
-  host: Option[String],
-  port: Option[Int],
+  scheme: Maybe[Scheme],
+  host: Maybe[String],
+  port: Maybe[Int],
   path: Path,
   queryParams: QueryParams,
-  fragment: Option[String]
+  fragment: Maybe[String]
 )
 ```
 
@@ -531,19 +531,20 @@ val url2 = url1.??("page", "1")
 Access URL components and modify them:
 
 ```scala mdoc:compile-only
+import zio.blocks.maybe.Maybe
 import zio.http.URL
 
 val url = URL.parse("https://example.com:8080/api/v1/users?page=1#section").toOption.get
 
-val scheme = url.scheme                        // Some(Scheme.HTTPS)
-val host = url.host                            // Some("example.com")
-val port = url.port                            // Some(8080)
+val scheme = url.scheme                        // Maybe.present(Scheme.HTTPS)
+val host = url.host                            // Maybe.present("example.com")
+val port = url.port                            // Maybe.present(8080)
 val pathSegments = url.path.segments           // Chunk("api", "v1", "users")
-val pageParam = url.queryParams.getFirst("page") // Some("1") (first value for key)
-val fragment = url.fragment                    // Some("section")
+val pageParam = url.queryParams.getFirst("page") // Maybe.present("1") (first value for key)
+val fragment = url.fragment                    // Maybe.present("section")
 
 val urlWithSort = url.??("sort", "name")      // Add query parameter using ?? operator
-val urlWithNewFragment = url.copy(fragment = Some("top")) // Set fragment
+val urlWithNewFragment = url.copy(fragment = Maybe.present("top")) // Set fragment
 ```
 
 ---
@@ -591,7 +592,7 @@ val encoded = path.encode                 // "/api/v1/users" (encoded string)
 
 ## QueryParams
 
-`QueryParams` is an immutable multi-map for URL query parameters, optimized for performance. Keys are compared exactly, so `QueryParams("Page" -> "1").get("page")` is `None`:
+`QueryParams` is an immutable multi-map for URL query parameters, optimized for performance. Keys are compared exactly, so `QueryParams("Page" -> "1").get("page")` is `Maybe.absent`:
 
 ```scala
 final class QueryParams private[http] (...)
@@ -631,8 +632,8 @@ val encoded = params.encode                 // "page=1&role=admin&role=user"
 import zio.http.QueryParams
 
 val params = QueryParams("id" -> "1", "id" -> "2", "id" -> "3")
-val firstId = params.getFirst("id")   // Some("1") (first value)
-val allIds = params.get("id")         // Some(Chunk("1", "2", "3"))
+val firstId = params.getFirst("id")   // Maybe.present("1") (first value)
+val allIds = params.get("id")         // Maybe.present(Chunk("1", "2", "3"))
 ```
 
 ---
@@ -646,7 +647,7 @@ final class Target private (val raw: String) {
   def url: URL
   def path: Path
   def queryParams: QueryParams
-  def fragment: Option[String]
+  def fragment: Maybe[String]
   def segmentCount: Int
   def segment(i: Int): String
 }
@@ -663,7 +664,7 @@ val target = Target.parse("/api/orders/42?page=2#items").toOption.get
 
 val count = target.segmentCount                // 3
 val id = target.segment(2)                     // "42"
-val page = target.queryParams.getFirst("page") // Some("2")
+val page = target.queryParams.getFirst("page") // Maybe.present("2")
 val url = target.url                           // parses the URL on first access
 ```
 
@@ -819,7 +820,7 @@ import zio.http.{Body, Charset}
 
 val body = Body.fromString("Hello!", Charset.UTF8)
 
-body.length           // Some(6)
+body.length           // Maybe.present(6)
 body.isEmpty          // false
 body.nonEmpty         // true
 body.toStream         // Stream[Nothing, Byte]
@@ -862,8 +863,8 @@ The synchronous methods remain available on both platforms for compatibility and
 ```scala
 final case class ContentType(
   mediaType: MediaType,
-  boundary: Option[Boundary] = None,
-  charset: Option[Charset] = None
+  boundary: Maybe[Boundary] = Maybe.absent,
+  charset: Maybe[Charset] = Maybe.absent
 )
 ```
 
@@ -982,15 +983,15 @@ val req2   = cookies.foldLeft(Request.get(url))(_.addCookie(_))
 final case class ResponseCookie(
   name: String,
   value: String,
-  expires: Option[String] = None,
-  domain: Option[String] = None,
-  path: Option[Path] = None,
-  maxAge: Option[Long] = None,
+  expires: Maybe[String] = Maybe.absent,
+  domain: Maybe[String] = Maybe.absent,
+  path: Maybe[Path] = Maybe.absent,
+  maxAge: Maybe[Long] = Maybe.absent,
   isSecure: Boolean = false,
   isHttpOnly: Boolean = false,
-  sameSite: Option[SameSite] = None,
+  sameSite: Maybe[SameSite] = Maybe.absent,
   isPartitioned: Boolean = false,
-  priority: Option[CookiePriority] = None
+  priority: Maybe[CookiePriority] = Maybe.absent
 )
 ```
 
@@ -999,17 +1000,18 @@ final case class ResponseCookie(
 Create cookies with full control over attributes:
 
 ```scala mdoc:compile-only
+import zio.blocks.maybe.Maybe
 import zio.http._
 
 val sessionCookie = ResponseCookie(
   name = "sessionId",
   value = "abc123xyz",
-  path = Some(Path.apply("/")),  // Apply to root path
-  maxAge = Some(3600),           // 1 hour (in seconds)
+  path = Maybe.present(Path.apply("/")),  // Apply to root path
+  maxAge = Maybe.present(3600),           // 1 hour (in seconds)
   isSecure = true,               // HTTPS only (prevents transmission over HTTP)
   isHttpOnly = true,             // No JavaScript access (prevents XSS theft)
-  sameSite = Some(SameSite.Strict), // Prevent CSRF attacks
-  priority = Some(CookiePriority.High)
+  sameSite = Maybe.present(SameSite.Strict), // Prevent CSRF attacks
+  priority = Maybe.present(CookiePriority.High)
 )
 ```
 
@@ -1026,7 +1028,7 @@ val response = Response(Status.Ok)
 
 ### SameSite Attribute
 
-`SameSite` controls whether the browser sends the cookie on cross-site requests. `ResponseCookie` sets no `SameSite` attribute by default (`sameSite = None`), and the browser then applies its own default, so set it explicitly:
+`SameSite` controls whether the browser sends the cookie on cross-site requests. `ResponseCookie` sets no `SameSite` attribute by default (`sameSite = Maybe.absent`), and the browser then applies its own default, so set it explicitly:
 
 ```scala mdoc:compile-only
 import zio.http.SameSite
@@ -1100,8 +1102,8 @@ val encoded = form.encode       // "key1=value1&key2=value2" (form-url-encoded)
 sealed trait FormField
 
 case class FormField.Simple(name: String, value: String)
-case class FormField.Text(name: String, filename: Option[String], value: String, contentType: Option[ContentType])
-case class FormField.Binary(name: String, filename: Option[String], data: Chunk[Byte], contentType: Option[ContentType])
+case class FormField.Text(name: String, value: String, contentType: Maybe[ContentType] = Maybe.absent, filename: Maybe[String] = Maybe.absent)
+case class FormField.Binary(name: String, data: Chunk[Byte], contentType: ContentType, filename: Maybe[String] = Maybe.absent)
 ```
 
 ### Multipart Form Fields
@@ -1109,17 +1111,18 @@ case class FormField.Binary(name: String, filename: Option[String], data: Chunk[
 Create fields for multipart form submissions:
 
 ```scala mdoc:compile-only
-import zio.http._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
+import zio.http._
 
 val textField = FormField.Simple("username", "alice")
 
 val imageBytes = Chunk.fromArray("...image data...".getBytes)
 val fileField = FormField.Binary(
   name = "avatar",
-  filename = Some("profile.png"),
   data = imageBytes,
-  contentType = zio.http.ContentType.parse("image/png").toOption.get
+  contentType = zio.http.ContentType.parse("image/png").toOption.get,
+  filename = Maybe.present("profile.png")
 )
 ```
 
@@ -1315,6 +1318,7 @@ extended.encode
 Parse and render cookies in requests and responses:
 
 ```scala mdoc:compile-only
+import zio.blocks.maybe.Maybe
 import zio.http._
 
 // Parse cookies from request header
@@ -1325,11 +1329,11 @@ val requestCookies = Cookie.parseRequest(cookieHeader)
 val sessionCookie = ResponseCookie(
   name = "session",
   value = "xyz123",
-  path = Some(Path("/")),
-  maxAge = Some(3600),
+  path = Maybe.present(Path("/")),
+  maxAge = Maybe.present(3600),
   isSecure = true,
   isHttpOnly = true,
-  sameSite = Some(SameSite.Strict)
+  sameSite = Maybe.present(SameSite.Strict)
 )
 
 val response = Response(
@@ -1484,11 +1488,11 @@ val bytes: Async[Array[Byte]] = body.toArrayAsync
 val decoded: Async[String] = body.asStringAsync(Charset.UTF8)
 val decodedFromContentType: Async[String] = body.asStringFromContentTypeAsync
 val text: Async[String] = body.textAsync
-val len: Option[Long] = body.length
+val len: Maybe[Long] = body.length
 val raw: Stream[Nothing, Byte] = body.toStream
 ```
 
-For chunk-backed bodies, materialization reuses the known chunk and `length` returns `Some(n)`. For a stream without known metadata, materialization consumes the stream and `length` returns `None`. The shared `Body.scala` defines both the five `Async` methods and their synchronous compatibility twins.
+For chunk-backed bodies, materialization reuses the known chunk and `length` returns `Maybe.present(n)`. For a stream without known metadata, materialization consumes the stream and `length` returns `Maybe.absent`. The shared `Body.scala` defines both the five `Async` methods and their synchronous compatibility twins.
 
 ```
 Your Application Code

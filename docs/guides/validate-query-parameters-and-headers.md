@@ -32,17 +32,14 @@ For example, consider `GET /books?limit=20&offset=40&year=2014` handled with not
 import zio.http._
 
 def listBooksByHand(request: Request): Response = {
-  val limit: Either[String, Int] = request.queryParams.getFirst("limit") match {
-    case None      => Right(20)
-    case Some(raw) => raw.toIntOption.toRight(s"limit must be an integer, got '$raw'")
+  val limit: Either[String, Int] = request.queryParams.getFirst("limit").fold(Right(20)) { raw =>
+    raw.toIntOption.toRight(s"limit must be an integer, got '$raw'")
   }
-  val offset: Either[String, Int] = request.queryParams.getFirst("offset") match {
-    case None      => Right(0)
-    case Some(raw) => raw.toIntOption.toRight(s"offset must be an integer, got '$raw'")
+  val offset: Either[String, Int] = request.queryParams.getFirst("offset").fold(Right(0)) { raw =>
+    raw.toIntOption.toRight(s"offset must be an integer, got '$raw'")
   }
-  val year: Either[String, Option[Int]] = request.queryParams.getFirst("year") match {
-    case None      => Right(None)
-    case Some(raw) => raw.toIntOption.map(Some(_)).toRight(s"year must be an integer, got '$raw'")
+  val year: Either[String, Option[Int]] = request.queryParams.getFirst("year").fold[Either[String, Option[Int]]](Right(None)) { raw =>
+    raw.toIntOption.map(Some(_)).toRight(s"year must be an integer, got '$raw'")
   }
   (limit, offset, year) match {
     case (Right(l), Right(o), Right(y)) => Response.text(s"limit=$l offset=$o year=$y")

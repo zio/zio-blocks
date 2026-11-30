@@ -36,7 +36,7 @@ object QueryCodecDeriver
   protected def fieldKey(fieldName: String): String = fieldName
 
   protected def readField(input: QueryParams, key: String): Option[Chunk[String]] =
-    input.get(key)
+    input.get(key).toOption
 
   protected def writeField(output: QueryParamsBuilder, key: String, value: String): Unit =
     output.add(key, value)

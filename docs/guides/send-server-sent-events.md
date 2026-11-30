@@ -140,11 +140,11 @@ Reading the body runs the stream to the end, which is fine for a finite stream:
 ```scala mdoc
 println(s"status: ${firstTwo.status.code}")
 firstTwo.headers.toList.foreach { case (name, value) => println(s"$name: $value") }
-println(s"known body length: ${firstTwo.body.length}")
+println(s"known body length: ${firstTwo.body.length.fold("absent")(_.toString)}")
 print(firstTwo.body.asString())
 ```
 
-The body length is `None` because the body is built with `Stream#flatMap`, so its length is not known until the stream has been read. That is why an SSE response is sent with chunked transfer encoding instead of a `Content-Length` header.
+The body length is `Maybe.absent` because the body is built with `Stream#flatMap`, so its length is not known until the stream has been read. That is why an SSE response is sent with chunked transfer encoding instead of a `Content-Length` header.
 
 ## Sending One Book at a Time
 

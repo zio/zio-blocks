@@ -16,6 +16,8 @@
 
 package zio.blocks.mux
 
+import zio.blocks.maybe.Maybe
+
 /**
  * Named empty outcome for the allocation-free poll API.
  *
@@ -159,9 +161,9 @@ trait Mux[Id, In, Out] {
    * @param id
    *   Stream identifier
    * @return
-   *   Some(stream) if open, None otherwise
+   *   present(stream) if open, absent otherwise
    */
-  def get(id: Id): Option[MuxStream[Id, In, Out]]
+  def get(id: Id): Maybe[MuxStream[Id, In, Out]]
 
   /**
    * Cancel a stream by ID with an error reason.

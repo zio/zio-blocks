@@ -17,6 +17,7 @@
 package zio.http.schema
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.{DynamicValue, PrimitiveValue, Schema}
 import zio.blocks.schema.SchemaError
 import zio.blocks.typeid.TypeId
@@ -48,6 +49,11 @@ object QueryCodecSpec extends ZIOSpecDefault {
   final case class MultiValues(tags: List[String], ids: Chunk[Int])
   object MultiValues {
     implicit val schema: Schema[MultiValues] = Schema.derived[MultiValues]
+  }
+
+  final case class MaybeFields(page: Maybe[Int], name: Maybe[String])
+  object MaybeFields {
+    implicit val schema: Schema[MaybeFields] = Schema.derived[MaybeFields]
   }
 
   final case class UserId(value: String) extends AnyVal
@@ -97,6 +103,26 @@ object QueryCodecSpec extends ZIOSpecDefault {
         encoded == QueryParams("page" -> "7"),
         codec.decode(encoded) == Right(value),
         codec.decode(QueryParams.empty) == Right(OptionalFields(None, None))
+      )
+    },
+    test("round-trips maybe fields with absent keys as Maybe.absent") {
+      val codec   = Schema[MaybeFields].derive(DefaultQueryFormat)
+      val value   = MaybeFields(page = Maybe.present(7), name = Maybe.absent)
+      val encoded = codec.encodeToQueryParams(value)
+
+      assertTrue(
+        encoded == QueryParams("page" -> "7"),
+        codec.decode(encoded) == Right(value),
+        codec.decode(QueryParams.empty) == Right(MaybeFields(Maybe.absent, Maybe.absent))
+      )
+    },
+    test("reports malformed maybe field values") {
+      val codec  = Schema[MaybeFields].derive(DefaultQueryFormat)
+      val result = codec.decode(QueryParams("page" -> "abc"))
+
+      assertTrue(
+        result.isLeft,
+        result.left.exists(_.message.contains("Cannot parse 'abc' as Int"))
       )
     },
     test("round-trips list and chunk fields as repeated params") {
@@ -160,7 +186,7 @@ object QueryCodecSpec extends ZIOSpecDefault {
           output.add("value", s"custom-$value")
 
         def decode(input: QueryParams): Either[SchemaError, Int] =
-          input.getFirst("value") match {
+          input.getFirst("value").toOption match {
             case Some(s) if s.startsWith("custom-") =>
               Right(s.stripPrefix("custom-").toInt)
             case other =>
@@ -182,12 +208,14 @@ object QueryCodecSpec extends ZIOSpecDefault {
           output.add("value", s"custom-$value")
 
         def decode(input: QueryParams): Either[SchemaError, Int] =
-          input.getFirst("value") match {
-            case Some(s) if s.startsWith("custom-") =>
-              Right(s.stripPrefix("custom-").toInt)
-            case other =>
-              Left(SchemaError(s"Expected custom- prefix, got: $other"))
-          }
+          input
+            .getFirst("value")
+            .fold[Either[SchemaError, Int]](
+              Left(SchemaError("Expected custom- prefix, got: absent"))
+            ) { s =>
+              if (s.startsWith("custom-")) Right(s.stripPrefix("custom-").toInt)
+              else Left(SchemaError(s"Expected custom- prefix, got: $s"))
+            }
       }
       val codec   = Schema[CustomChild].deriving(QueryCodecDeriver).instance(TypeId.int, customIntCodec).derive
       val value   = CustomChild(42, "alice")
