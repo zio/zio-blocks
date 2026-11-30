@@ -371,7 +371,9 @@ Each check takes a noticeable fraction of a second on purpose: that cost is what
 With HTTP Basic authentication, the client sends `Authorization: Basic <credentials>` with its requests to the protected area, where `<credentials>` is `username:password` in Base64. The HTTP model already decodes it: `Request#header(Header.Authorization)` returns a `Header.Authorization.Basic` with the username and the password, split at the first colon, so a password may contain colons. We only need to pick that case:
 
 ```scala mdoc:silent
-def basicCredentials(request: Request): Option[Header.Authorization.Basic] =
+import zio.blocks.maybe.Maybe
+
+def basicCredentials(request: Request): Maybe[Header.Authorization.Basic] =
   request.header(Header.Authorization).collect { case basic: Header.Authorization.Basic => basic }
 ```
 
@@ -406,7 +408,7 @@ def describe(request: Request): String =
 def base64(text: String): String = Base64.getEncoder.encodeToString(text.getBytes(UTF_8))
 ```
 
-The scheme name is case-insensitive and a colon in the password survives. Invalid Base64, another scheme and a missing header all give `None`:
+The scheme name is case-insensitive and a colon in the password survives. Invalid Base64, another scheme and a missing header all give an absent `Maybe`:
 
 ```scala mdoc
 println(describe(adminRequest(Some(adaHeader))))
@@ -452,8 +454,9 @@ The `basicAuth` wrapper answers the challenge when there are no Basic credential
 def basicAuth(handler: (String, Request) => Response): Request => Response =
   request =>
     basicCredentials(request) match {
-      case None        => basicChallenge
-      case Some(basic) =>
+      case credentials if credentials.isAbsent => basicChallenge
+      case credentials =>
+        val basic = credentials.get
         Staff.authenticate(basic.username, basic.password) match {
           case Some(user) => handler(user, request)
           case None       =>
