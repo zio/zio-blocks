@@ -375,9 +375,6 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
    * `E2`; each later call gives `Err | E2`. A union cannot hold the same type
    * twice, so two calls with the same error type do not compile.
    *
-   * Scala 3 only: Scala 2 has no instance of the builder this needs, so a call
-   * does not compile there.
-   *
    * To decide which codec writes an error value, the union checks the type of
    * the value against the later member first. A value whose type is a subtype
    * of the later member, or matches it only after type erasure (`List[Int]`
@@ -402,11 +399,10 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
 
   /**
    * Adds an error response: a body described by `schema` with the given status.
-   * It works on Scala 2 and 3, and puts the new error on the left of the
-   * current `Err` with `Either`. As with `out`, the first call keeps the empty
-   * error of `Endpoint(route)` as a `Unit` alternative instead of replacing it,
-   * so it gives `Either[E2, Unit]`: a known bug. The Scala 3 type-ascription
-   * bug of `out(schema)` applies too.
+   * It puts the new error on the left of the current `Err` with `Either`. As
+   * with `out`, the first call keeps the empty error of `Endpoint(route)` as a
+   * `Unit` alternative instead of replacing it, so it gives `Either[E2, Unit]`:
+   * a known bug. The Scala 3 type-ascription bug of `out(schema)` applies too.
    *
    * {{{
    * import zio.blocks.endpoint.RoutePattern._

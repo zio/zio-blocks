@@ -195,9 +195,9 @@ sealed trait SegmentCodec[A] { self =>
  * `string`, `uuid`) and the matching, decoding and formatting functions that
  * [[PathCodec]] and [[RouteTree]] use.
  *
- * On Scala 3, `literal` checks its argument when the code compiles, so it must
- * be a compile-time constant (a string literal or a `final val`); on Scala 2 it
- * checks when the code runs and throws `IllegalArgumentException`.
+ * `literal` checks its argument when the code compiles, so it must be a
+ * compile-time constant (a string literal or a `final val`); a bad one is a
+ * compile error.
  */
 object SegmentCodec extends SegmentCodecPlatformSpecific {
 
@@ -281,9 +281,8 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
   }
 
   // The `bool`, `int`, `long`, `string` and `uuid` constructors (in `SegmentCodecPlatformSpecific`)
-  // bound the name with `N <: String with Singleton` on Scala 2.13 and `N <: String & Singleton` on
-  // Scala 3, which keeps the literal singleton type of the `name` argument in `N` instead of
-  // widening it to `String`.
+  // bound the name with `N <: String & Singleton`, which keeps the literal singleton type of the
+  // `name` argument in `N` instead of widening it to `String`.
 
   /**
    * The `PathVars` marker of segments that capture nothing (`Empty`,

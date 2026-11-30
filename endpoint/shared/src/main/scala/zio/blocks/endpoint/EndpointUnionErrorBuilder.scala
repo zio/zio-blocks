@@ -34,8 +34,7 @@ object EndpointUnionErrorBuilder {
    * The Scala 3 companion provides two instances. `initialError` applies while
    * the error type is `Unit` and returns `next` as it is. `unionError` returns
    * a [[HttpCodec.Fallback]] of `existing` and `next` whose error type is the
-   * union of the two types. The Scala 2 companion provides none, so
-   * `Endpoint#orOutError` does not compile there; use `Endpoint#outError`.
+   * union of the two types.
    */
   trait ErrorBuilder[Err, E2] {
 

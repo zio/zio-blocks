@@ -18,14 +18,12 @@ package zio.blocks.endpoint
 
 /**
  * Constructors of the [[PathCodec]] companion that capture one path segment
- * under a name. The Scala 2 and Scala 3 copies differ only in how they bound
- * the name to a singleton type.
+ * under a name.
  */
 private[endpoint] trait PathCodecPlatformSpecific {
 
   // `String & Singleton` preserves the literal singleton type of a literal
   // `name` argument (instead of widening it to plain `String`) on Scala 3.
-  // (Scala 2.13 has no `&` types; it uses `with`.)
   /**
    * Captures one segment as a `Boolean`. Only `true` and `false` in lower case
    * match. `render` shows the capture as `{name}`.

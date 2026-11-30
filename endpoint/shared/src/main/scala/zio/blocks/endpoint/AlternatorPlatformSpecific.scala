@@ -19,8 +19,7 @@ package zio.blocks.endpoint
 import zio.blocks.combinators.Unions
 
 /**
- * Version-specific members of the [[Alternator]] companion: none on Scala 2,
- * the union-backed instances on Scala 3.
+ * Union-backed members of the [[Alternator]] companion.
  */
 private[endpoint] trait AlternatorPlatformSpecific {
   self: Alternator.type =>
