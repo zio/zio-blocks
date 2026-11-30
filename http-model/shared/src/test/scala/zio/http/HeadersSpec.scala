@@ -176,6 +176,47 @@ object HeadersSpec extends HttpModelBaseSpec {
         )
       }
     ),
+    suite("getStrict")(
+      test("returns Right(absent) when the header is missing") {
+        val h = Headers("accept" -> "application/json")
+        assertTrue(h.getStrict(Header.ContentLength) == Right(Maybe.absent: Maybe[Header.ContentLength]))
+      },
+      test("returns Right(present) for a well-formed header on a cold cache") {
+        val h = Headers("content-length" -> "42")
+        assertTrue(h.getStrict(Header.ContentLength) == Right(Maybe.present(Header.ContentLength(42L))))
+      },
+      test("returns Left with the parse message for an unparseable header") {
+        val h = Headers("content-length" -> "huge")
+        assertTrue(h.getStrict(Header.ContentLength) == Left("Invalid content-length: huge"))
+      },
+      test("skips a malformed entry and returns the next parseable one") {
+        val h = Headers("content-length" -> "huge", "content-length" -> "512")
+        assertTrue(h.getStrict(Header.ContentLength) == Right(Maybe.present(Header.ContentLength(512L))))
+      },
+      test("returns Left with the first parse error when no entry parses") {
+        val h = Headers("content-length" -> "huge", "content-length" -> "nope")
+        assertTrue(h.getStrict(Header.ContentLength) == Left("Invalid content-length: huge"))
+      },
+      test("reuses the cached parse on a repeated read") {
+        val counter                     = new java.util.concurrent.atomic.AtomicInteger(0)
+        val codec: Header.Codec[String] = new Header.Codec[String] {
+          def name: String                              = "x-trace-id"
+          def parse(value: String): String | ParseError = {
+            counter.incrementAndGet()
+            if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
+          }
+          def render(value: String): String = value
+        }
+        val h      = Headers("x-trace-id" -> "trace-1")
+        val first  = h.getStrict(codec)
+        val second = h.getStrict(codec)
+        assertTrue(
+          first == Right(Maybe.present("trace-1")),
+          second == Right(Maybe.present("trace-1")),
+          counter.get() == 1
+        )
+      }
+    ),
     suite("getAll")(
       test("returns all matching entries") {
         val h       = Headers("Set-Cookie" -> "a=1", "Host" -> "example.com", "Set-Cookie" -> "b=2")
@@ -216,6 +257,50 @@ object HeadersSpec extends HttpModelBaseSpec {
         )
       }
     ),
+    suite("getAllStrict")(
+      test("collects every parseable entry in order") {
+        val h = Headers("content-length" -> "100", "content-length" -> "300")
+        assertTrue(
+          h.getAllStrict(Header.ContentLength) == Right(
+            Chunk(Header.ContentLength(100L), Header.ContentLength(300L))
+          )
+        )
+      },
+      test("returns Right(empty) when no entry has the name") {
+        val h = Headers("accept" -> "application/json")
+        assertTrue(h.getAllStrict(Header.ContentLength) == Right(Chunk.empty[Header.ContentLength]))
+      },
+      test("fails fast on the first unparseable entry where getAll skips it") {
+        val h = Headers("content-length" -> "100", "content-length" -> "oops", "content-length" -> "300")
+        assertTrue(
+          h.getAll(Header.ContentLength) == Chunk(Header.ContentLength(100L), Header.ContentLength(300L)),
+          h.getAllStrict(Header.ContentLength) == Left("Invalid content-length: oops")
+        )
+      },
+      test("ignores entries with a different name") {
+        val h = Headers("x-other" -> "oops", "content-length" -> "100")
+        assertTrue(h.getAllStrict(Header.ContentLength) == Right(Chunk(Header.ContentLength(100L))))
+      },
+      test("reuses cached parses on a repeated read") {
+        val counter                     = new java.util.concurrent.atomic.AtomicInteger(0)
+        val codec: Header.Codec[String] = new Header.Codec[String] {
+          def name: String                              = "x-trace-id"
+          def parse(value: String): String | ParseError = {
+            counter.incrementAndGet()
+            if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
+          }
+          def render(value: String): String = value
+        }
+        val h      = Headers("x-trace-id" -> "trace-1", "x-trace-id" -> "trace-2")
+        val first  = h.getAllStrict(codec)
+        val second = h.getAllStrict(codec)
+        assertTrue(
+          first == Right(Chunk("trace-1", "trace-2")),
+          second == Right(Chunk("trace-1", "trace-2")),
+          counter.get() == 2
+        )
+      }
+    ),
     suite("getLast")(
       test("returns the last matching typed header") {
         val h      = Headers("Set-Cookie" -> "a=1", "Set-Cookie" -> "b=2")
@@ -225,6 +310,33 @@ object HeadersSpec extends HttpModelBaseSpec {
       test("returns None when no matching typed header exists") {
         val h = Headers("content-type" -> "text/html")
         assertTrue(h.getLast(Header.SetCookieHeader).isEmpty)
+      },
+      test("skips an unparseable final entry and returns the previous parseable one") {
+        val h = Headers("content-length" -> "100", "content-length" -> "200", "content-length" -> "oops")
+        assertTrue(h.getLast(Header.ContentLength) == Maybe.present(Header.ContentLength(200L)))
+      },
+      test("reuses the cached parse on a repeated read") {
+        final case class Counted(value: String) extends Header {
+          def headerName: String    = "x-counted"
+          def renderedValue: String = value
+        }
+        val counter                      = new java.util.concurrent.atomic.AtomicInteger(0)
+        val codec: Header.Typed[Counted] = new Header.Typed[Counted] {
+          val name: String                               = "x-counted"
+          def parse(value: String): Counted | ParseError = {
+            counter.incrementAndGet()
+            Counted(value)
+          }
+          def render(value: Counted): String = value.value
+        }
+        val h      = Headers("x-counted" -> "a", "x-counted" -> "b")
+        val first  = h.getLast(codec)
+        val second = h.getLast(codec)
+        assertTrue(
+          first == Maybe.present(Counted("b")),
+          second == Maybe.present(Counted("b")),
+          counter.get() == 1
+        )
       }
     ),
     suite("rawGetLast")(
@@ -387,6 +499,48 @@ object HeadersSpec extends HttpModelBaseSpec {
         val h1 = Headers("a" -> "1", "b" -> "2")
         val h2 = Headers("a" -> "1", "b" -> "2")
         assertTrue(h1.hashCode == h2.hashCode)
+      },
+      test("different sizes are not equal") {
+        val shorter = Headers("a" -> "1")
+        val longer  = Headers("a" -> "1", "b" -> "2")
+        assertTrue(shorter != longer, longer != shorter)
+      },
+      test("is not equal to a non-Headers value") {
+        val h = Headers("a" -> "1")
+        assertTrue(!h.equals("a=1"), !h.equals(42), !h.equals(List(("a", "1"))))
+      }
+    ),
+    suite("validateName")(
+      test("accepts a valid token") {
+        assertTrue(
+          Headers.validateName("x-trace") == Right(()),
+          Headers.validateName("Content-Type") == Right(())
+        )
+      },
+      test("rejects an empty name") {
+        assertTrue(Headers.validateName("") == Left("Header name cannot be empty"))
+      },
+      test("rejects characters that are not token characters") {
+        assertTrue(
+          Headers.validateName("x trace") == Left("Invalid header name: x trace"),
+          Headers.validateName("bad@name") == Left("Invalid header name: bad@name"),
+          Headers.validateName("a\r\nb") == Left("Invalid header name: a\r\nb")
+        )
+      }
+    ),
+    suite("validateValue")(
+      test("accepts a value without CR or LF") {
+        assertTrue(
+          Headers.validateValue("no-cache") == Right(()),
+          Headers.validateValue("") == Right(())
+        )
+      },
+      test("rejects a value containing CR or LF") {
+        assertTrue(
+          Headers.validateValue("ok\r\nSet-Cookie: admin=true") == Left("Header value cannot contain CR or LF"),
+          Headers.validateValue("a\rb") == Left("Header value cannot contain CR or LF"),
+          Headers.validateValue("a\nb") == Left("Header value cannot contain CR or LF")
+        )
       }
     ),
     suite("toString")(
