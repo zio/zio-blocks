@@ -1213,6 +1213,16 @@ object DbCodecSpec extends ZIOSpecDefault {
           )
         )
       },
+      test("jsonb declares its DDL type and nullability") {
+        val jsonbReps        = DbCodec.jsonb[JsonPayload].representativeColumns
+        val jsonbOptionReps  = DbCodec.jsonbOption[JsonPayload].representativeColumns
+        val jsonbOptionNulls = DbCodec.jsonbOption[JsonPayload].columnNullability
+        assertTrue(
+          jsonbReps == IndexedSeq(Some(DbValue.DbJsonb(""))),
+          jsonbOptionReps == IndexedSeq(Some(DbValue.DbJsonb(""))),
+          jsonbOptionNulls == IndexedSeq(true)
+        )
+      },
       test("jsonb overload writes and reads via provided functions") {
         val codec = DbCodec.jsonb[JsonPayload](
           value => s"${value.message}:${value.count}",

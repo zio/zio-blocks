@@ -373,6 +373,9 @@ object DbCodec extends DbCodecOpaquePriority {
 
       def toDbValues(value: A): IndexedSeq[DbValue] =
         IndexedSeq(DbValue.DbJsonb(jsonCodec.encodeToString(value)))
+
+      override def representativeColumns: IndexedSeq[Option[DbValue]] =
+        IndexedSeq(Some(DbValue.DbJsonb("")))
     }
 
   /**
@@ -404,6 +407,9 @@ object DbCodec extends DbCodecOpaquePriority {
 
       def toDbValues(value: A): IndexedSeq[DbValue] =
         IndexedSeq(DbValue.DbJsonb(encode(value)))
+
+      override def representativeColumns: IndexedSeq[Option[DbValue]] =
+        IndexedSeq(Some(DbValue.DbJsonb("")))
     }
 
   /**
@@ -443,6 +449,10 @@ object DbCodec extends DbCodecOpaquePriority {
           case Some(v) => IndexedSeq(DbValue.DbJsonb(jsonCodec.encodeToString(v)))
           case None    => IndexedSeq(DbValue.DbNull)
         }
+
+      override def representativeColumns: IndexedSeq[Option[DbValue]] =
+        IndexedSeq(Some(DbValue.DbJsonb("")))
+      override def columnNullability: IndexedSeq[Boolean] = IndexedSeq(true)
     }
 
   /**
@@ -482,6 +492,10 @@ object DbCodec extends DbCodecOpaquePriority {
           case Some(v) => IndexedSeq(DbValue.DbJsonb(encode(v)))
           case None    => IndexedSeq(DbValue.DbNull)
         }
+
+      override def representativeColumns: IndexedSeq[Option[DbValue]] =
+        IndexedSeq(Some(DbValue.DbJsonb("")))
+      override def columnNullability: IndexedSeq[Boolean] = IndexedSeq(true)
     }
 
   /**

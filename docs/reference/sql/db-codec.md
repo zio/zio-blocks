@@ -724,7 +724,7 @@ productIdCodec.columns
 productIdCodec.toDbValues(ProductId("abc-1"))
 ```
 
-`DbCodec#transform` is also the engine behind `DbCodec.jsonb`, `DbCodec.jsonbOption`, and `DbCodec.dbCodecFromAs` — each of those constructors builds on top of an existing primitive or composite codec and applies `transform` to attach custom encode/decode logic.
+`DbCodec#transform` is also the engine behind `DbCodec.dbCodecFromAs`; `DbCodec.jsonb` and `DbCodec.jsonbOption` are standalone codecs that read and write `DbValue.DbJsonb`.
 
 ## Supporting Types
 
