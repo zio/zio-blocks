@@ -43,6 +43,14 @@ object HeaderCodecSpec extends ZIOSpecDefault {
     implicit val schema: Schema[CustomHeader] = Schema.derived[CustomHeader]
   }
 
+  // `requestId` and `RequestId` are distinct Scala fields that both derive the
+  // header wire key `REQUEST-ID`, so the header codec must reject the collision
+  // at derivation time rather than emit duplicate keys.
+  final case class CollidingHeaderKeys(requestId: Int, RequestId: Int)
+  object CollidingHeaderKeys {
+    implicit val schema: Schema[CollidingHeaderKeys] = Schema.derived[CollidingHeaderKeys]
+  }
+
   final case class RichHeaders(
     shortValue: Short,
     byteValue: Byte,
@@ -252,6 +260,15 @@ object HeaderCodecSpec extends ZIOSpecDefault {
 
       assertTrue(
         codec.decode(Headers("value" -> "too-long")).swap.exists(_.message.contains("Expected single character"))
+      )
+    },
+    test("rejects fields whose names collide after header-key derivation") {
+      val attempt = Try(Schema[CollidingHeaderKeys].derive(DefaultHeaderFormat))
+
+      assertTrue(
+        attempt.isFailure,
+        attempt.failed.toOption.exists(_.isInstanceOf[IllegalArgumentException]),
+        attempt.failed.toOption.exists(_.getMessage.contains("REQUEST-ID"))
       )
     },
     test("rejects unsupported top-level map and dynamic schemas") {

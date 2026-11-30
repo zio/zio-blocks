@@ -461,7 +461,20 @@ private[schema] abstract class ParamCodecDeriver[In, Out, TC[A] <: Codec[In, Out
       while (index < fields.length) {
         val field   = fields(index)
         val wireKey = fieldKey(field.name)
-        val top     = D.instance(field.value.metadata).force
+        // Two source names can name one wire key after `fieldKey`, e.g. the
+        // fields `requestId` and `RequestId` both become `REQUEST-ID` for
+        // headers. Encoding would emit duplicate keys and decoding would read
+        // one field's value for the other, so reject the collision at
+        // derivation time, when the codec is built, not per request.
+        var prior = 0
+        while (prior < index) {
+          if (fieldKeys(prior) == wireKey)
+            throw new IllegalArgumentException(
+              s"Fields '${fields(prior).name}' and '${field.name}' both map to the wire key '$wireKey'"
+            )
+          prior += 1
+        }
+        val top = D.instance(field.value.metadata).force
         fieldKeys(index) = wireKey
         fieldReadKeys(index) = readKey(wireKey)
         fieldWriteKeys(index) = writeKey(wireKey)

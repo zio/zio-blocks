@@ -33,6 +33,13 @@ object QueryCodecSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Simple] = Schema.derived[Simple]
   }
 
+  // Query keys are the field names as they are, so two names that differ only
+  // in letter case stay distinct and must not be treated as a wire-key clash.
+  final case class CaseDistinctFields(requestId: Int, RequestId: Int)
+  object CaseDistinctFields {
+    implicit val schema: Schema[CaseDistinctFields] = Schema.derived[CaseDistinctFields]
+  }
+
   final case class OptionalFields(page: Option[Int], name: Option[String])
   object OptionalFields {
     implicit val schema: Schema[OptionalFields] = Schema.derived[OptionalFields]
@@ -262,6 +269,13 @@ object QueryCodecSpec extends ZIOSpecDefault {
 
       assertTrue(
         codec.decode(QueryParams("value" -> "too-long")).swap.exists(_.message.contains("Expected single character"))
+      )
+    },
+    test("query derivation keeps identity keys, so case-distinct field names do not collide") {
+      val codec = Schema[CaseDistinctFields].derive(DefaultQueryFormat)
+
+      assertTrue(
+        codec.decode(QueryParams("requestId" -> "1", "RequestId" -> "2")) == Right(CaseDistinctFields(1, 2))
       )
     },
     test("rejects unsupported top-level map and dynamic schemas") {
