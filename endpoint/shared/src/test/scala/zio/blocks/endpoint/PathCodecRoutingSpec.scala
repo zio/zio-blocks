@@ -350,8 +350,8 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
     ),
     suite("segment transform lifts to PathCodec")(
       test("SegmentCodec.string(...).transform(...) returns a PathCodec that composes with /") {
-        // No type annotation on `id`: annotating `PathCodec[String]` would drop
-        // the capture marker the `/` below threads on Scala 2.13.
+        // No type annotation on `id`: let it infer the capture marker that the
+        // `/` below threads.
         // (Lambdas are annotated for the same dialect's inference.)
         val id =
           SegmentCodec.string("id").transform((s: String) => s.toUpperCase, (s: String) => s.toLowerCase)
@@ -365,7 +365,7 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
       test("~ composes raw segments before transform; the composed codec then transforms correctly") {
         final case class Versioned(major: Int, suffix: String)
         // No annotation on `combined`/`codec`: plain annotations would drop the
-        // capture markers threaded above (and crash Scala 2.13 codegen).
+        // capture markers threaded above.
         val combined =
           SegmentCodec.literal("v") ~ SegmentCodec.int("major") ~ SegmentCodec.string("suffix")
         val codec = combined.transform(

@@ -75,7 +75,10 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
     headers
       .rawGet(name)
       .fold[Either[HeaderError, T]](Left(HeaderError.Missing(name))) { raw =>
-        StringDecoder.decode(raw, schema).left.map(e => HeaderError.Malformed(name, raw, e))
+        ParamPrimitiveCodec
+          .decode(raw, schema)
+          .left
+          .map(e => HeaderError.Malformed(name, ParamPrimitiveCodec.truncateEcho(raw), e))
       }
 
   /**
@@ -90,8 +93,15 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
       .rawGet(headerCodec.name)
       .fold[Either[HeaderError, A]](Left(HeaderError.Missing(headerCodec.name))) { raw =>
         headerCodec.parse(raw) match {
-          case e: ParseError => Left(HeaderError.Malformed(headerCodec.name, raw, e.message))
-          case value         => Right(value.asInstanceOf[A])
+          case e: ParseError =>
+            Left(
+              HeaderError.Malformed(
+                headerCodec.name,
+                ParamPrimitiveCodec.truncateEcho(raw),
+                ParamPrimitiveCodec.truncateEcho(e.message)
+              )
+            )
+          case value => Right(value.asInstanceOf[A])
         }
       }
 
@@ -111,9 +121,9 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
       val builder = Chunk.newBuilder[T]
       var i       = 0
       while (i < values.length) {
-        StringDecoder.decode(values(i), schema) match {
+        ParamPrimitiveCodec.decode(values(i), schema) match {
           case Right(v) => builder += v
-          case Left(e)  => return Left(HeaderError.Malformed(name, values(i), e))
+          case Left(e)  => return Left(HeaderError.Malformed(name, ParamPrimitiveCodec.truncateEcho(values(i)), e))
         }
         i += 1
       }
@@ -135,8 +145,15 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
       var i       = 0
       while (i < values.length) {
         headerCodec.parse(values(i)) match {
-          case e: ParseError => return Left(HeaderError.Malformed(headerCodec.name, values(i), e.message))
-          case value         => builder += value.asInstanceOf[A]
+          case e: ParseError =>
+            return Left(
+              HeaderError.Malformed(
+                headerCodec.name,
+                ParamPrimitiveCodec.truncateEcho(values(i)),
+                ParamPrimitiveCodec.truncateEcho(e.message)
+              )
+            )
+          case value => builder += value.asInstanceOf[A]
         }
         i += 1
       }

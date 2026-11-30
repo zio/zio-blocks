@@ -339,6 +339,7 @@ lazy val root = project
     `scope-benchmarks`,
     `http-model-benchmarks`,
     `sql-benchmarks`,
+    `http-model-schema-benchmarks`,
     `streams-benchmark`,
     docs,
     ringbuffer.jvm,
@@ -1072,7 +1073,7 @@ lazy val `config-hocon` = crossProject(JSPlatform, JVMPlatform)
 
 lazy val `http-model` = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
-  .settings(stdSettings("zio-blocks-http-model"))
+  .settings(stdSettings("zio-blocks-http-model", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.http"))
   .enablePlugins(BuildInfoPlugin)
@@ -1094,7 +1095,7 @@ lazy val `http-model` = crossProject(JSPlatform, JVMPlatform)
 
 lazy val `http-model-schema` = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
-  .settings(stdSettings("zio-blocks-http-model-schema"))
+  .settings(stdSettings("zio-blocks-http-model-schema", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.http.schema"))
   .enablePlugins(BuildInfoPlugin)
@@ -1116,7 +1117,7 @@ lazy val `http-model-schema` = crossProject(JSPlatform, JVMPlatform)
 
 lazy val endpoint = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
-  .settings(stdSettings("zio-blocks-endpoint"))
+  .settings(stdSettings("zio-blocks-endpoint", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.blocks.endpoint"))
   .enablePlugins(BuildInfoPlugin)
@@ -1576,6 +1577,8 @@ lazy val benchmarks = project
   .settings(stdSettings("zio-blocks-benchmarks", Seq("3.9.0")))
   .dependsOn(schema.jvm % "compile->compile;test->test")
   .dependsOn(chunk.jvm)
+  .dependsOn(`http-model`.jvm)
+  .dependsOn(`http-model-schema`.jvm)
   .dependsOn(`schema-avro`)
   .dependsOn(`schema-toon`.jvm)
   .enablePlugins(JmhPlugin)
@@ -1693,6 +1696,25 @@ lazy val `streams-benchmark` = project
     assembly / assemblyMergeStrategy := {
       case x if x.endsWith("module-info.class") => MergeStrategy.discard
       case x if x.contains("reference.conf")    => MergeStrategy.concat
+      case path                                 => MergeStrategy.defaultMergeStrategy(path)
+    },
+    assembly / fullClasspath   := (Jmh / fullClasspath).value,
+    assembly / mainClass       := Some("org.openjdk.jmh.Main"),
+    publish / skip             := true,
+    mimaPreviousArtifacts      := Set(),
+    coverageMinimumStmtTotal   := 0,
+    coverageMinimumBranchTotal := 0
+  )
+
+lazy val `http-model-schema-benchmarks` = project
+  .in(file("http-model-schema-benchmarks"))
+  .settings(stdSettings("zio-blocks-http-model-schema-benchmarks", Seq("3.9.0")))
+  .dependsOn(`http-model-schema`.jvm)
+  .enablePlugins(JmhPlugin)
+  .settings(
+    assembly / assemblyJarName       := "http-model-schema-benchmarks.jar",
+    assembly / assemblyMergeStrategy := {
+      case x if x.endsWith("module-info.class") => MergeStrategy.discard
       case path                                 => MergeStrategy.defaultMergeStrategy(path)
     },
     assembly / fullClasspath   := (Jmh / fullClasspath).value,
