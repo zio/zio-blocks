@@ -190,7 +190,7 @@ productCodec.columns
 productCodec.columnCount
 ```
 
-The `DbCodec.derivedWith` form of `instance(parentTypeId, fieldName, codec)` overrides single-column fields and nested record fields; a nested record field no longer silently falls back to JSONB when an override is supplied. The type-level `instance(typeId, codec)` overload also reaches nested record fields. A `given DbCodec[FieldType]` in scope is not consulted automatically for a field — see [DbCodecDeriver](./db-codec-deriver.md#field-codec-overrides).
+The `DbCodec.derivedWith` form of `instance(parentTypeId, fieldName, codec)` overrides single-column fields and nested record fields; a nested record field no longer silently falls back to JSONB when an override is supplied. The type-level `instance(typeId, codec)` overload also reaches nested record fields. A `given DbCodec[FieldType]` in scope is not consulted automatically for a field; a `given DbCodec[A]` for the whole row **is** used by `Table.derived`/`Repo.derived` — see [DbCodecDeriver](./db-codec-deriver.md#field-codec-overrides).
 
 ### `DbCodec.jsonb` — JSONB column codec
 

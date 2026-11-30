@@ -492,8 +492,7 @@ object Repo {
   def derived[E, ID](
     idColumn: String,
     getId: E => ID
-  )(using schema: Schema[E], idCodec: DbCodec[ID]): Repo[E, ID] = {
-    val codec = schema.deriving(DbCodecDeriver).derive
+  )(using schema: Schema[E], idCodec: DbCodec[ID], codec: DbCodec[E]): Repo[E, ID] =
     fromMetadata(
       Metadata(
         Table(Table.deriveTableName(schema), codec, TableMetadata.columnsFor(schema, codec)),
@@ -502,7 +501,6 @@ object Repo {
         getId
       )
     )
-  }
 
   /**
    * Derives the [[Table]] from `E`'s schema with the name `tableName`, with
@@ -512,24 +510,8 @@ object Repo {
     tableName: String,
     idColumn: String,
     getId: E => ID
-  )(using schema: Schema[E], idCodec: DbCodec[ID]): Repo[E, ID] = {
-    val codec = schema.deriving(DbCodecDeriver).derive
+  )(using schema: Schema[E], idCodec: DbCodec[ID], codec: DbCodec[E]): Repo[E, ID] =
     fromMetadata(Metadata(Table(tableName, codec, TableMetadata.columnsFor(schema, codec)), idColumn, idCodec, getId))
-  }
-
-  /**
-   * Like `derived(tableName, idColumn, getId)`, but with `deriver` so field or
-   * type codec overrides also shape the DDL columns.
-   */
-  def derivedWith[E, ID](
-    tableName: String,
-    idColumn: String,
-    getId: E => ID,
-    deriver: DbCodecDeriver
-  )(using schema: Schema[E], idCodec: DbCodec[ID]): Repo[E, ID] = {
-    val codec = schema.deriving(deriver).derive
-    fromMetadata(Metadata(Table(tableName, codec, TableMetadata.columnsFor(schema, codec)), idColumn, idCodec, getId))
-  }
 
   /**
    * Derives a `Repo` from `E`'s schema, choosing as the primary key the first
@@ -557,13 +539,19 @@ object Repo {
    *   if `E` is not a case class, if no field matches, or if several fields
    *   have `@Modifier.id`
    */
-  def derived[E, ID](using schema: Schema[E], idSchema: Schema[ID], idCodec: DbCodec[ID]): Repo[E, ID] =
+  def derived[E, ID](using
+    schema: Schema[E],
+    idSchema: Schema[ID],
+    idCodec: DbCodec[ID],
+    codec: DbCodec[E]
+  ): Repo[E, ID] =
     fromMetadata(derivedMetadata[E, ID])
 
   private[sql] def derivedMetadata[E, ID](using
     schema: Schema[E],
     idSchema: Schema[ID],
-    idCodec: DbCodec[ID]
+    idCodec: DbCodec[ID],
+    codec: DbCodec[E]
   ): Metadata[E, ID] = {
     val record = schema.reflect match {
       case r: Reflect.Record[_, _] => r.asInstanceOf[Reflect.Record[Binding, E]]
@@ -588,7 +576,6 @@ object Repo {
       val idColumn = field.modifiers.collectFirst { case r: Modifier.rename => r.name }
         .getOrElse(SqlNameMapper.SnakeCase(field.name))
       val getId: E => ID = entity => entity.asInstanceOf[Product].productElement(idx).asInstanceOf[ID]
-      val codec          = schema.deriving(DbCodecDeriver).derive
       Metadata(
         Table(Table.deriveTableName(schema), codec, TableMetadata.columnsFor(schema, codec)),
         idColumn,

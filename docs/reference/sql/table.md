@@ -235,7 +235,7 @@ val createSq = table.createTable(SqlDialect.SQLite).sql(SqlDialect.SQLite)
 ```
 
 :::note[Nested Records and Collections]
-`Table.derived` reads its columns from the row codec. A nested record field becomes one JSON column unless it has `@Modifier.config("sql.inline", "true")` (or the enclosing record has `sql.inline_fields`), in which case it spreads into `<field>_<subfield>` columns. A `List`, `Set`, `Map`, a dynamic value, or a sealed trait with fields is one JSON column; it no longer throws. An enumeration of case objects is a `TEXT` column. Use `Table.derived(name, codec)` or `Table.derived(name, deriver)` when the codec overrides a column type; a codec built with `DbCodec#withRepresentative` supplies the DDL type (for example a pgvector column).
+`Table.derived` reads its columns from the row codec. A nested record field becomes one JSON column unless it has `@Modifier.config("sql.inline", "true")` (or the enclosing record has `sql.inline_fields`), in which case it spreads into `<field>_<subfield>` columns. A `List`, `Set`, `Map`, a dynamic value, or a sealed trait with fields is one JSON column; it no longer throws. An enumeration of case objects is a `TEXT` column. A `given DbCodec[A]` in scope shapes the columns (for example a row codec built with `DbCodec.derivedWith` and `DbCodec#withRepresentative`); `Table.derived(name, codec)` is the explicit escape hatch for a one-off codec.
 :::
 
 #### `dropTable` — Generate a DROP TABLE statement

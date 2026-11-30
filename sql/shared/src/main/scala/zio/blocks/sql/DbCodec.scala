@@ -739,9 +739,9 @@ object DbCodec extends DbCodecOpaquePriority {
 
   /**
    * Derives a `DbCodec[A]` with [[DbCodecDeriver]], which names columns with
-   * [[SqlNameMapper.SnakeCase]]. It derives `Schema[A]` itself with
-   * `Schema.derived`, so `A` needs no `Schema` in scope, and it backs the
-   * `derives DbCodec` clause.
+   * [[SqlNameMapper.SnakeCase]]. It prefers a `Schema[A]` in scope and
+   * otherwise derives one with `Schema.derived`, so a generic type with a
+   * `Schema` works and `A` needs no `Schema` for the `derives DbCodec` clause.
    *
    * {{{
    * case class OrderLine(orderId: Int, productSku: String, quantity: Int) derives DbCodec
@@ -752,8 +752,13 @@ object DbCodec extends DbCodecOpaquePriority {
    * @see
    *   [[https://zioblocks.com/reference/sql/db-codec/ DbCodec]]
    */
-  inline given derived[A]: DbCodec[A] =
-    Schema.derived[A].deriving(DbCodecDeriver).derive
+  inline given derived[A]: DbCodec[A] = {
+    val schema = scala.compiletime.summonFrom {
+      case s: Schema[A] => s
+      case _            => Schema.derived[A]
+    }
+    schema.deriving(DbCodecDeriver).derive
+  }
 
   /**
    * Combines the codecs of a tuple's elements. Column `i` is named `_i`, or

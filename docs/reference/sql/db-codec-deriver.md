@@ -112,7 +112,7 @@ val typeLevelCodec: DbCodec[RowDetail] =
   )
 ```
 
-The term-name form wins over the type-level form for the same field. Both reach nested record fields that would otherwise use JSONB, top-level record/wrapper derivation, and single-column fields.
+The term-name form wins over the type-level form for the same field. Both reach nested record fields that would otherwise use JSONB, top-level record/wrapper derivation, and single-column fields. `Table.derived` and `Repo.derived` summon the row codec implicitly, so a `given DbCodec[RowDetail] = DbCodec.derivedWith(...)` in scope is used without passing it explicitly.
 
 Resolution order for a field is:
 

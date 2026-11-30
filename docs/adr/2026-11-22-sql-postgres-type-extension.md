@@ -123,6 +123,8 @@ module stays driver-free.
   unaffected.
 - `DbCodec.jsonb` emits `DbJsonb`, which binds natively on PostgreSQL and is
   typed `JSONB`/`TEXT`; JSONB errors no longer embed the payload.
+- `Table.derived`/`Repo.derived` summon the row `DbCodec` implicitly, so a
+  `given DbCodec[A]` carrying overrides is used without passing it explicitly.
 - DDL follows the row codec: `Table`/`Repo`/`Dump` use the codec's
   `representativeColumns`, so an overridden or array column gets the right SQL
   type.

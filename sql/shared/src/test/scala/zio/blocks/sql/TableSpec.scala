@@ -246,6 +246,36 @@ object TableSpec extends ZIOSpecDefault {
           table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL) ==
             "CREATE TABLE IF NOT EXISTS with_embedding (\n  id INTEGER NOT NULL,\n  embedding vector NOT NULL\n)"
         )
+      },
+      test("Table.derived uses a given DbCodec override") {
+        given DbCodec[WithEmbedding] = {
+          val embeddingCodec =
+            DbCodec[String]
+              .transform[Address](s => Address(s, ""))(_.street)
+              .withRepresentative(DbValue.Raw("vector", ""))
+          DbCodec.derivedWith[WithEmbedding](
+            _.instance(zio.blocks.typeid.TypeId.of[WithEmbedding], "embedding", embeddingCodec)
+          )
+        }
+        val table = Table.derived[WithEmbedding]("with_embedding_given")
+        assertTrue(
+          table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL).contains("embedding vector")
+        )
+      },
+      test("Repo.derived uses a given DbCodec override") {
+        given DbCodec[WithEmbedding] = {
+          val embeddingCodec =
+            DbCodec[String]
+              .transform[Address](s => Address(s, ""))(_.street)
+              .withRepresentative(DbValue.Raw("vector", ""))
+          DbCodec.derivedWith[WithEmbedding](
+            _.instance(zio.blocks.typeid.TypeId.of[WithEmbedding], "embedding", embeddingCodec)
+          )
+        }
+        val repo = Repo.derived[WithEmbedding, Int]("with_embedding_repo", "id", _.id)
+        assertTrue(
+          repo.table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL).contains("embedding vector")
+        )
       }
     )
   )
