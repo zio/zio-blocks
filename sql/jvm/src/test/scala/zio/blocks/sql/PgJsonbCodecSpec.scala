@@ -93,8 +93,10 @@ object PgJsonbCodecSpec extends ZIOSpecDefault {
           try {
             val rs = select.executeQuery()
             try {
-              val hasRow  = rs.next()
-              val decoded = if (hasRow) codec.readValue(new JdbcResultReader(rs), 1) else null
+              val reader = new JdbcResultReader(rs)
+              val hasRow = rs.next()
+              if (hasRow) reader.beginRow()
+              val decoded = if (hasRow) codec.readValue(reader, 1) else null
               assertTrue(hasRow, decoded == Payload("hello", 2))
             } finally rs.close()
           } finally select.close()
@@ -141,8 +143,10 @@ object PgJsonbCodecSpec extends ZIOSpecDefault {
             try {
               val reader = new JdbcResultReader(rs)
               val row1   = rs.next()
-              val first  = if (row1) codec.readValue(reader, 2) else None
-              val row2   = rs.next()
+              if (row1) reader.beginRow()
+              val first = if (row1) codec.readValue(reader, 2) else None
+              val row2  = rs.next()
+              if (row2) reader.beginRow()
               val second = if (row2) codec.readValue(reader, 2) else None
               assertTrue(row1, row2, first == None, second == Some(Payload("world", 3)))
             } finally rs.close()
