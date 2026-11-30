@@ -147,7 +147,7 @@ object HeaderCodecSpec extends ZIOSpecDefault {
           output.add("value", s"custom-$value")
 
         def decode(input: Headers): Either[SchemaError, Int] =
-          input.rawGet("value") match {
+          input.rawGet("value").toOption match {
             case Some(s) if s.startsWith("custom-") =>
               Right(s.stripPrefix("custom-").toInt)
             case other =>

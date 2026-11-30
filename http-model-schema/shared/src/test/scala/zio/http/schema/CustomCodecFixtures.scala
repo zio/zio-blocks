@@ -65,7 +65,7 @@ private[schema] object CustomCodecFixtures {
       output.add("value", s"$prefix$value")
 
     def decode(input: Headers): Either[SchemaError, Int] =
-      input.rawGet("value") match {
+      input.rawGet("value").toOption match {
         case Some(raw) if raw.startsWith(prefix) => Right(raw.stripPrefix(prefix).toInt)
         case other                               => Left(SchemaError(s"Expected $prefix prefix, got: $other"))
       }
@@ -76,7 +76,7 @@ private[schema] object CustomCodecFixtures {
       output.add("Value", s"$prefix$value")
 
     def decode(input: Headers): Either[SchemaError, Int] =
-      input.rawGet("Value") match {
+      input.rawGet("Value").toOption match {
         case Some(raw) if raw.startsWith(prefix) => Right(raw.stripPrefix(prefix).toInt)
         case other                               => Left(SchemaError(s"Expected $prefix prefix, got: $other"))
       }
