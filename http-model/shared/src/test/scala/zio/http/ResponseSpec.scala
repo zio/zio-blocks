@@ -94,17 +94,14 @@ object ResponseSpec extends HttpModelBaseSpec {
         val headers  = Headers("content-length" -> "42")
         val response = Response(Status.Ok, headers, Body.empty, Version.`HTTP/1.1`)
         val cl       = response.header(Header.ContentLength)
-        assertTrue(
-          cl.isDefined,
-          cl.get.length == 42L
-        )
+        assertTrue(cl == Maybe.present(Header.ContentLength(42L)))
       },
       test("returns None for missing header") {
         assertTrue(Response.ok.header(Header.ContentLength).isEmpty)
       },
       test("returns custom typed header without Header subtype") {
         val response = Response(Status.Ok, Headers("X-Trace-Id" -> "trace-123"), Body.empty, Version.`HTTP/1.1`)
-        assertTrue(response.header(TraceIdHeader) == Some("trace-123"))
+        assertTrue(response.header(TraceIdHeader) == Maybe.present("trace-123"))
       }
     ),
     suite("contentType")(
@@ -112,13 +109,10 @@ object ResponseSpec extends HttpModelBaseSpec {
         val headers  = Headers("content-type" -> "text/plain")
         val response = Response(Status.Ok, headers, Body.empty, Version.`HTTP/1.1`)
         val ct       = response.contentType
-        assertTrue(
-          ct.isDefined,
-          ct.get == ContentType.`text/plain`
-        )
+        assertTrue(ct == ContentType.`text/plain`)
       },
       test("falls back to body content type when no content-type header is present") {
-        assertTrue(Response.ok.contentType == Some(ContentType.`application/octet-stream`))
+        assertTrue(Response.ok.contentType == ContentType.`application/octet-stream`)
       }
     ),
     suite("Response.badRequest")(
@@ -153,7 +147,7 @@ object ResponseSpec extends HttpModelBaseSpec {
           response.status == Status.Ok,
           response.body == Body.fromString("hello world"),
           response.headers.rawGet("content-type") == Maybe.present("text/plain; charset=UTF-8"),
-          response.contentType == Some(response.body.contentType)
+          response.contentType == response.body.contentType
         )
       },
       test("accepts explicit status") {
@@ -167,7 +161,7 @@ object ResponseSpec extends HttpModelBaseSpec {
         assertTrue(
           response.status == Status.Ok,
           response.headers.rawGet("content-type") == Maybe.present("application/json"),
-          response.contentType == Some(ContentType.`application/json`)
+          response.contentType == ContentType.`application/json`
         )
       },
       test("accepts explicit status") {
@@ -218,7 +212,7 @@ object ResponseSpec extends HttpModelBaseSpec {
       },
       test("adds a typed header") {
         val response = Response.ok.addHeader(Header.ContentLength(42L))
-        assertTrue(response.header(Header.ContentLength) == Some(Header.ContentLength(42L)))
+        assertTrue(response.header(Header.ContentLength) == Maybe.present(Header.ContentLength(42L)))
       }
     ),
     suite("Response addHeaders")(
@@ -248,7 +242,7 @@ object ResponseSpec extends HttpModelBaseSpec {
         val response = Response.ok
           .addHeader(Header.ContentLength(1L))
           .setHeader(Header.ContentLength(42L))
-        assertTrue(response.header(Header.ContentLength) == Some(Header.ContentLength(42L)))
+        assertTrue(response.header(Header.ContentLength) == Maybe.present(Header.ContentLength(42L)))
       }
     ),
     suite("Response body (setter)")(
