@@ -30,7 +30,7 @@ import zio.http.{QueryParams, QueryParamsBuilder}
 object QueryCodecDeriver
     extends ParamCodecDeriver[QueryParams, QueryParamsBuilder, QueryCodec](
       "QueryCodec",
-      (name, raw, cause) => QueryParamError.Malformed(name, raw, cause).message
+      (name, raw, cause) => QueryParamError.Malformed(name, ParamPrimitiveCodec.truncateEcho(raw), cause).message
     ) {
 
   protected def fieldKey(fieldName: String): String = fieldName

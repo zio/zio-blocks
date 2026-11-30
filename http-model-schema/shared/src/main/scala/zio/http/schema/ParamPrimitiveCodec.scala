@@ -93,14 +93,14 @@ private[schema] object ParamPrimitiveCodec {
         case _: PrimitiveType.UUID       => Right(UUID.fromString(raw).asInstanceOf[A])
         case _: PrimitiveType.Char       =>
           if (raw.length == 1) Right(raw.charAt(0).asInstanceOf[A])
-          else Left(s"Expected single character but got '$raw'")
+          else Left(s"Expected single character but got '${truncateEcho(raw)}'")
         case _ => Left("Unsupported primitive type for string decoding")
       }
     } catch {
       case _: NumberFormatException =>
-        Left(s"Cannot parse '$raw' as ${typeName(primitiveType)}")
+        Left(s"Cannot parse '${truncateEcho(raw)}' as ${typeName(primitiveType)}")
       case _: IllegalArgumentException =>
-        Left(s"Cannot parse '$raw' as ${typeName(primitiveType)}")
+        Left(s"Cannot parse '${truncateEcho(raw)}' as ${typeName(primitiveType)}")
     }
 
   private[schema] def renderPrimitive[A](value: A, primitiveType: PrimitiveType[A]): String = primitiveType match {
@@ -181,7 +181,7 @@ private[schema] object ParamPrimitiveCodec {
 
   private[schema] def parseChar(raw: String): Char =
     if (raw.length == 1) raw.charAt(0)
-    else throw new IllegalArgumentException(s"Expected single character but got '$raw'")
+    else throw new IllegalArgumentException(s"Expected single character but got '${truncateEcho(raw)}'")
 
   private[schema] def parseShort(raw: String): Short =
     try raw.toShort
@@ -216,7 +216,21 @@ private[schema] object ParamPrimitiveCodec {
     }
 
   private def cannotParse(raw: String, typeName: String): IllegalArgumentException =
-    new IllegalArgumentException(s"Cannot parse '$raw' as $typeName")
+    new IllegalArgumentException(s"Cannot parse '${truncateEcho(raw)}' as $typeName")
+
+  /**
+   * Caps how much of an attacker-supplied wire value is echoed back in an error
+   * message. A pathological value, such as a multi-megabyte query parameter,
+   * must not be copied whole into `Malformed`, which callers may log. Values at
+   * most [[MaxErrorEcho]] characters are returned as is; longer ones keep their
+   * first [[MaxErrorEcho]] characters, then `…(<n> chars)` records the original
+   * length.
+   */
+  private[schema] final val MaxErrorEcho: Int = 200
+
+  private[schema] def truncateEcho(raw: String): String =
+    if (raw.length <= MaxErrorEcho) raw
+    else s"${raw.take(MaxErrorEcho)}…(${raw.length} chars)"
 
   private def typeName[A](primitiveType: PrimitiveType[A]): String = primitiveType match {
     case _: PrimitiveType.String     => "String"

@@ -265,6 +265,41 @@ object ParamCodecParitySpec extends ZIOSpecDefault {
         intCodec.decode(Headers("value" -> "42")) == Right(42),
         intCodec.decode(Headers("VALUE" -> "42")) == Right(42)
       )
+    },
+    test("truncates a pathological raw value in extension-method malformed errors on both transports") {
+      val longRaw  = "9" * 1000
+      val expected = longRaw.take(200) + "…(1000 chars)"
+      val queryErr = QueryParams("n" -> longRaw).query[Int]("n") match {
+        case Left(e)  => e
+        case Right(_) => throw new AssertionError("expected a malformed query error")
+      }
+      val headerErr = Headers("n" -> longRaw).header[Int]("n") match {
+        case Left(e)  => e
+        case Right(_) => throw new AssertionError("expected a malformed header error")
+      }
+      assertTrue(
+        queryErr.isInstanceOf[QueryParamError.Malformed],
+        queryErr.asInstanceOf[QueryParamError.Malformed].value == expected,
+        queryErr.message.contains("(1000 chars)"),
+        !queryErr.message.contains(longRaw),
+        headerErr.isInstanceOf[HeaderError.Malformed],
+        headerErr.asInstanceOf[HeaderError.Malformed].value == expected,
+        headerErr.message.contains("(1000 chars)"),
+        !headerErr.message.contains(longRaw)
+      )
+    },
+    test("truncates a pathological raw value in derived record decode errors on both transports") {
+      val longRaw     = "9" * 1000
+      val queryCodec  = Schema[Point].derive(DefaultQueryFormat)
+      val headerCodec = Schema[Point].derive(DefaultHeaderFormat)
+      val queryErr    = queryCodec.decode(QueryParams("x" -> longRaw, "y" -> "1")).swap.toOption.get
+      val headerErr   = headerCodec.decode(Headers("X" -> longRaw, "Y" -> "1")).swap.toOption.get
+      assertTrue(
+        queryErr.message.contains("(1000 chars)"),
+        !queryErr.message.contains(longRaw),
+        headerErr.message.contains("(1000 chars)"),
+        !headerErr.message.contains(longRaw)
+      )
     }
   ) @@ TestAspect.timeout(zio.Duration.fromSeconds(60))
 }

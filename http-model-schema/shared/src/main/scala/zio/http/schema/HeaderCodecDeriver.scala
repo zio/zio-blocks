@@ -30,7 +30,7 @@ import zio.http.{Headers, HeadersBuilder}
 object HeaderCodecDeriver
     extends ParamCodecDeriver[Headers, HeadersBuilder, HeaderCodec](
       "HeaderCodec",
-      (name, raw, cause) => HeaderError.Malformed(name, raw, cause).message
+      (name, raw, cause) => HeaderError.Malformed(name, ParamPrimitiveCodec.truncateEcho(raw), cause).message
     ) {
 
   protected def fieldKey(fieldName: String): String = {
