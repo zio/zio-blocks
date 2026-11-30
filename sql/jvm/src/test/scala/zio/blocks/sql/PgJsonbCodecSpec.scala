@@ -1,3 +1,19 @@
+/*
+ * Copyright 2024-2026 John A. De Goes and the ZIO Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package zio.blocks.sql
 
 import zio.blocks.schema.Schema
@@ -99,18 +115,23 @@ object PgJsonbCodecSpec extends ZIOSpecDefault {
             )
           } finally create.close()
 
-          val codec  = DbCodec.jsonbOption[Payload]
-          val insert = conn.prepareStatement(
-            "INSERT INTO pg_jsonb_option_spec (id, payload) VALUES (?, ?)"
-          )
-          try {
-            insert.setInt(1, 1)
-            codec.writeValue(new JdbcParamWriter(insert), 2, None)
-            insert.executeUpdate()
-            insert.setInt(1, 2)
-            codec.writeValue(new JdbcParamWriter(insert), 2, Some(Payload("world", 3)))
-            insert.executeUpdate()
-          } finally insert.close()
+          val codec = DbCodec.jsonbOption[Payload]
+
+          // A fresh statement per row: PgJDBC fixes a parameter's type on the first
+          // execution, so a reused statement would not switch from NULL to jsonb.
+          def insertRow(id: Int, value: Option[Payload]): Unit = {
+            val stmt = conn.prepareStatement(
+              "INSERT INTO pg_jsonb_option_spec (id, payload) VALUES (?, ?)"
+            )
+            try {
+              stmt.setInt(1, id)
+              codec.writeValue(new JdbcParamWriter(stmt), 2, value)
+              stmt.executeUpdate()
+            } finally stmt.close()
+          }
+
+          insertRow(1, None)
+          insertRow(2, Some(Payload("world", 3)))
 
           val select = conn.prepareStatement(
             "SELECT id, payload FROM pg_jsonb_option_spec ORDER BY id"
