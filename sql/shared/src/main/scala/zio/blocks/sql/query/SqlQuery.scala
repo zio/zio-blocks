@@ -444,6 +444,7 @@ object SqlQuery {
     case _: DbValue.DbFloat         => "Float"
     case _: DbValue.DbBoolean       => "Boolean"
     case _: DbValue.DbString        => "String"
+    case _: DbValue.DbJsonb         => "Jsonb"
     case _: DbValue.DbBigDecimal    => "BigDecimal"
     case _: DbValue.DbBytes         => "Bytes"
     case _: DbValue.DbShort         => "Short"
@@ -456,6 +457,7 @@ object SqlQuery {
     case _: DbValue.DbDuration      => "Duration"
     case _: DbValue.DbUUID          => "UUID"
     case _: DbValue.DbArray         => "Array"
+    case r: DbValue.Raw             => r.sqlType
   }
 }
 

@@ -366,10 +366,22 @@ object CiWorkflow {
           run = Some("sbt ++3.9.0 benchmarks/test")
         ),
         SingleStep(
-          name = "Compile and test example projects",
-          condition = Some(expr("matrix.scala == '3.9.x'")),
+          name = "Publish local modules for example projects",
+          condition = Some(expr("matrix.scala == '3.9.x'") && expr("matrix.java == '25'")),
           run = Some(
-            """for dir in *-examples; do [ -f "$dir/build.sbt" ] || continue; (cd "$dir" && sbt test) || exit 1; done"""
+            """|VERSION=$(sbt -batch "print version" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+-[0-9a-f]+[^ )]*' | tail -1)
+               |echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
+               |sbt "++3.9.0; publishLocal"""".stripMargin
+          )
+        ),
+        SingleStep(
+          name = "Compile and test example projects",
+          condition = Some(expr("matrix.scala == '3.9.x'") && expr("matrix.java == '25'")),
+          run = Some(
+            """|for dir in *-examples; do
+               |  [ -f "$dir/build.sbt" ] || continue
+               |  (cd "$dir" && sbt -Dzio.blocks.version="$ZIO_BLOCKS_VERSION" test) || exit 1
+               |done""".stripMargin
           )
         )
       )
