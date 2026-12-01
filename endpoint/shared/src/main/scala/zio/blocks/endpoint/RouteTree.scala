@@ -78,12 +78,12 @@ final case class RouteTree[A](
    * `IllegalStateException` for an `orElse` branch that is not a single
    * literal, such as `PathCodec("api/v1")`.
    */
-  def add[A1 >: A](pattern: RoutePattern[_], value: A1): RouteTree[A1] =
+  def add[A1 >: A](pattern: RoutePattern[?], value: A1): RouteTree[A1] =
     pattern.alternatives.foldLeft(this.asInstanceOf[RouteTree[A1]]) { (tree, alternative) =>
       tree.addSingle(alternative, value)
     }
 
-  private def addSingle[A1 >: A](pattern: RoutePattern[_], value: A1): RouteTree[A1] = {
+  private def addSingle[A1 >: A](pattern: RoutePattern[?], value: A1): RouteTree[A1] = {
     val widened  = roots.asInstanceOf[Map[Method, SegmentSubtree[A1]]]
     val segments = RouteTree.flattenPathCodec(pattern.pathCodec)
     val subtree  = SegmentSubtree.single(segments, value)
@@ -132,7 +132,7 @@ object RouteTree {
    */
   def empty[A]: RouteTree[A] = RouteTree(Map.empty)
 
-  private[endpoint] def flattenPathCodec(codec: PathCodec[_]): Chunk[SegmentCodec[_]] =
+  private[endpoint] def flattenPathCodec(codec: PathCodec[?]): Chunk[SegmentCodec[?]] =
     codec match {
       case PathCodec.Segment(seg)           => Chunk(seg)
       case PathCodec.Concat(left, right, _) => flattenPathCodec(left) ++ flattenPathCodec(right)
@@ -152,7 +152,7 @@ object RouteTree {
  */
 final case class SegmentSubtree[A](
   literals: Map[String, SegmentSubtree[A]],
-  others: ListMap[SegmentCodec.Key, (SegmentCodec[_], SegmentSubtree[A])],
+  others: ListMap[SegmentCodec.Key, (SegmentCodec[?], SegmentSubtree[A])],
   value: Maybe[A]
 ) { self =>
 
@@ -238,7 +238,7 @@ object SegmentSubtree {
    * Builds the chain of levels for one route: one level per segment, with
    * `value` at the end. [[SegmentCodec.Empty]] segments are skipped.
    */
-  def single[A](segments: Chunk[SegmentCodec[_]], value: A): SegmentSubtree[A] = {
+  def single[A](segments: Chunk[SegmentCodec[?]], value: A): SegmentSubtree[A] = {
     val filtered = segments.filter(_ != SegmentCodec.Empty)
     filtered.foldRight(SegmentSubtree[A](Map.empty, ListMap.empty, Maybe.present(value))) { case (codec, child) =>
       codec match {

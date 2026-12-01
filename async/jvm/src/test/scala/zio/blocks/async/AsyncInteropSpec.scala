@@ -127,7 +127,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val executor     = Executors.newSingleThreadExecutor()
         val singleThread = ExecutionContext.fromExecutor(executor)
         val completion   = new Completer[Int]
-        val future       = AsyncInterop.toFuture(completion)(singleThread)
+        val future       = AsyncInterop.toFuture(completion)(using singleThread)
         executor.execute(new Runnable { def run(): Unit = completion.succeed(42) })
         ZIO
           .fromFuture(_ => future)
@@ -141,7 +141,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
           def reportFailure(cause: Throwable): Unit = ()
         }
         ZIO
-          .fromFuture(_ => AsyncInterop.toFuture(new Completer[Int])(rejecting))
+          .fromFuture(_ => AsyncInterop.toFuture(new Completer[Int])(using rejecting))
           .either
           .map(result => assertTrue(result == Left(rejected)))
       }
@@ -311,7 +311,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val fa  = AsyncInterop.fromFuture(p.future)
         val any = fa.asInstanceOf[Any]
         assertTrue(
-          any.isInstanceOf[Failure] || !any.isInstanceOf[Pollable[_]],
+          any.isInstanceOf[Failure] || !any.isInstanceOf[Pollable[?]],
           fa.either.block == Left(null)
         )
       },
@@ -521,7 +521,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
           // first callback win and silently drops the second.
           val cf = new CompletableFuture[Int]() {
             override def whenComplete(
-              action: java.util.function.BiConsumer[_ >: Int, _ >: Throwable]
+              action: java.util.function.BiConsumer[? >: Int, ? >: Throwable]
             ): CompletableFuture[Int] = {
               action.accept(5, null)
               action.accept(null.asInstanceOf[Integer], boom)

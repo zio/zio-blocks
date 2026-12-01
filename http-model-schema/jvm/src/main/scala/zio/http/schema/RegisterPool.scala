@@ -29,7 +29,7 @@ import zio.blocks.schema.binding.Registers
  * pooled instance never retains the previous operation's objects.
  */
 private[schema] final class RegisterPool(usedRegisters: RegisterOffset) {
-  private[this] val local: ThreadLocal[Slot] = new ThreadLocal[Slot]()
+  private val local: ThreadLocal[Slot] = new ThreadLocal[Slot]()
 
   def borrow(): Registers = {
     var slot = local.get()

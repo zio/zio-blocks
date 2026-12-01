@@ -235,7 +235,7 @@ object Frag {
    *   (starting with a letter or underscore), is not one of `table.columns`, or
    *   if `limit` is not positive
    */
-  def keysetAfter(table: Table[_], orderCol: String, lastValue: DbValue, limit: Int): Frag = {
+  def keysetAfter(table: Table[?], orderCol: String, lastValue: DbValue, limit: Int): Frag = {
     require(limit > 0, s"Frag.keysetAfter: limit must be > 0, got $limit")
     val validated = SqlIdentifier.validate("column", orderCol)
     if (!table.columns.contains(validated))

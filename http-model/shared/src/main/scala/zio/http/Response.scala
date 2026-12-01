@@ -149,7 +149,9 @@ final case class Response(
    * earlier `set-cookie` headers, so each call adds one cookie.
    *
    * {{{
-   * val cookie = ResponseCookie("session", "abc123", path = Some(Path("/")), isSecure = true, isHttpOnly = true)
+   * import zio.blocks.maybe.Maybe
+   *
+   * val cookie = ResponseCookie("session", "abc123", path = Maybe.present(Path("/")), isSecure = true, isHttpOnly = true)
    *
    * Response.ok.addCookie(cookie).headers.rawGetAll("set-cookie")
    * // Chunk(session=abc123; Path=/; Secure; HttpOnly)

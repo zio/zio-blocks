@@ -77,7 +77,7 @@ sealed trait PathCodec[A] { self =>
     combiner: Tuples.Tuples.WithOut[A, B, C],
     pathVarsCombiner: SegmentCodec.CombinePathVars[self.PathVars, PV2, PVC]
   ): PathCodec[C] { type PathVars = PVC } =
-    PathCodec.combineUnrefined(self, that)(combiner).asInstanceOf[PathCodec[C] { type PathVars = PVC }]
+    PathCodec.combineUnrefined(self, that)(using combiner).asInstanceOf[PathCodec[C] { type PathVars = PVC }]
 
   /**
    * Same as `++`: `PathCodec("notes") / PathCodec.int("id")` matches
@@ -87,7 +87,7 @@ sealed trait PathCodec[A] { self =>
     combiner: Tuples.Tuples.WithOut[A, B, C],
     pathVarsCombiner: SegmentCodec.CombinePathVars[self.PathVars, PV2, PVC]
   ): PathCodec[C] { type PathVars = PVC } =
-    self.++(that)(combiner, pathVarsCombiner)
+    self.++(that)(using combiner, pathVarsCombiner)
 
   /**
    * Matches this path or `that` one, both literal-only (`notes` or `memos`).
@@ -349,7 +349,7 @@ object PathCodec extends PathCodecPlatformSpecific {
       if (path.segments.isEmpty) empty
       else
         path.segments.foldLeft(empty: PathCodec[Unit])((acc, segment) =>
-          combineUnrefined(acc, Segment(SegmentCodec.literalValidated(segment)))(unitUnit)
+          combineUnrefined(acc, Segment(SegmentCodec.literalValidated(segment)))(using unitUnit)
         )
     built.asInstanceOf[PathCodec[Unit] { type PathVars = SegmentCodec.NoPathVars }]
   }
@@ -494,6 +494,6 @@ object PathCodec extends PathCodecPlatformSpecific {
    * Renders `codec` as a template, writing each capture name between `prefix`
    * and `suffix` (`{` and `}` by default).
    */
-  def render(codec: PathCodec[_], prefix: String = "{", suffix: String = "}"): String =
+  def render(codec: PathCodec[?], prefix: String = "{", suffix: String = "}"): String =
     PathCodecRuntime.render(codec, prefix, suffix)
 }

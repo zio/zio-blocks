@@ -114,7 +114,7 @@ final case class HxTrigger private (
   /**
    * Adds or replaces the `from:` modifier from a raw string.
    *
-   * Explicit stringly escape hatch for selectors the typed [[CssSelector]]
+   * Explicit stringly escape hatch for selectors the typed `CssSelector`
    * surface cannot express (e.g. HTMX extended selectors like `closest ...`,
    * `document`, or `window`).
    */
@@ -134,7 +134,7 @@ final case class HxTrigger private (
   /**
    * Adds or replaces the `target:` modifier from a raw string.
    *
-   * Explicit stringly escape hatch for selectors the typed [[CssSelector]]
+   * Explicit stringly escape hatch for selectors the typed `CssSelector`
    * surface cannot express.
    */
   def targetRaw(selector: String): HxTrigger =
@@ -167,7 +167,7 @@ final case class HxTrigger private (
   /**
    * Adds or replaces the `root:` modifier from a raw string.
    *
-   * Explicit stringly escape hatch for selectors the typed [[CssSelector]]
+   * Explicit stringly escape hatch for selectors the typed `CssSelector`
    * surface cannot express.
    */
   def rootRaw(selector: String): HxTrigger =

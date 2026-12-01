@@ -1251,7 +1251,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
       suite("Vector HOFs with .await in the closure")(
         test("Vector.map preserves order and result type") {
           val r = Async.async(Vector(1, 2, 3).map(i => Async.succeed(i * 10).await)).block
-          assertTrue(r == Vector(10, 20, 30), r.isInstanceOf[Vector[_]])
+          assertTrue(r == Vector(10, 20, 30), r.isInstanceOf[Vector[?]])
         },
         test("Vector.map over genuinely-pending awaits") {
           val r = Async.async(Vector(1, 2, 3).map(i => pending(i * 10).await)).block
@@ -1280,7 +1280,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           val r = Async.async {
             Vector(1, 2, 3).flatMap(i => Vector(Async.succeed(i).await, i * 10))
           }.block
-          assertTrue(r == Vector(1, 10, 2, 20, 3, 30), r.isInstanceOf[Vector[_]])
+          assertTrue(r == Vector(1, 10, 2, 20, 3, 30), r.isInstanceOf[Vector[?]])
         },
         test("for-comprehension over Vectors desugars to flatMap/map") {
           val r = Async.async {
@@ -1298,7 +1298,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
       suite("Set HOFs with .await in the closure")(
         test("Set.map deduplicates awaited results, preserving Set") {
           val r = Async.async(Set(1, 2, 3, 4).map(i => Async.succeed(i % 2).await)).block
-          assertTrue(r == Set(0, 1), r.isInstanceOf[Set[_]])
+          assertTrue(r == Set(0, 1), r.isInstanceOf[Set[?]])
         },
         test("Set.map over genuinely-pending awaits") {
           val r = Async.async(Set(1, 2, 3).map(i => pending(i * 10).await)).block
@@ -1316,7 +1316,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           val r = Async.async {
             Set(1, 2).flatMap(i => Set(Async.succeed(i).await, i + 10))
           }.block
-          assertTrue(r == Set(1, 11, 2, 12), r.isInstanceOf[Set[_]])
+          assertTrue(r == Set(1, 11, 2, 12), r.isInstanceOf[Set[?]])
         }
       ),
       // `.await` inside immutable `Map` HOF closures. Entries are `(K, V)` tuples;
@@ -1327,7 +1327,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           val r = Async.async {
             Map(1 -> 1, 2 -> 2, 3 -> 3).map { case (k, v) => (k, Async.succeed(v * 10).await) }
           }.block
-          assertTrue(r == Map(1 -> 10, 2 -> 20, 3 -> 30), r.isInstanceOf[Map[_, _]])
+          assertTrue(r == Map(1 -> 10, 2 -> 20, 3 -> 30), r.isInstanceOf[Map[?, ?]])
         },
         test("Map.map over genuinely-pending awaits") {
           val r = Async.async {
@@ -1344,7 +1344,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           val r = Async.async {
             Map(1 -> 1, 2 -> 2).flatMap { case (k, v) => Map(k -> Async.succeed(v).await, (k + 10) -> v) }
           }.block
-          assertTrue(r == Map(1 -> 1, 11 -> 1, 2 -> 2, 12 -> 2), r.isInstanceOf[Map[_, _]])
+          assertTrue(r == Map(1 -> 1, 11 -> 1, 2 -> 2, 12 -> 2), r.isInstanceOf[Map[?, ?]])
         },
         test("Map.foreach runs the await for every entry") {
           var sum = 0

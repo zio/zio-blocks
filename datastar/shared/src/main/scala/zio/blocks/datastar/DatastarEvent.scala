@@ -304,7 +304,7 @@ object DatastarEvent {
    * // "event: datastar-patch-signals\ndata: signals {\"price\":19.99,\"quantity\":3}\n\n"
    * }}}
    */
-  def patchSignals(first: SignalUpdate[_], rest: SignalUpdate[_]*): PatchSignalsBuilder = {
+  def patchSignals(first: SignalUpdate[?], rest: SignalUpdate[?]*): PatchSignalsBuilder = {
     val sb = new java.lang.StringBuilder(64)
     sb.append('{')
     appendJsonString(sb, first.name)

@@ -77,7 +77,7 @@ sealed abstract class Headers private[http] () {
   /** Appends an already validated, lower-case name and value. */
   private[http] def addValidated(lowerName: String, value: String): Headers
 
-  private[http] def sameCodec(left: Header.Codec[_], right: Header.Codec[_]): Boolean =
+  private[http] def sameCodec(left: Header.Codec[?], right: Header.Codec[?]): Boolean =
     left.asInstanceOf[AnyRef] eq right.asInstanceOf[AnyRef]
 
   /** Whether there are no header fields. */
@@ -525,7 +525,7 @@ sealed abstract class Headers private[http] () {
 
 /** Creates [[Headers]] and checks header names and values. */
 object Headers {
-  private[http] final class ParsedValue(val codec: Header.Codec[_], val value: AnyRef)
+  private[http] final class ParsedValue(val codec: Header.Codec[?], val value: AnyRef)
 
   private[http] final val Utf8 = "UTF-8"
 

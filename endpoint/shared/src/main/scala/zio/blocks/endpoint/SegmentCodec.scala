@@ -376,7 +376,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * `string ~ string`, numeric ~ numeric, and `Trailing` next to a non-empty
    * segment throw `IllegalArgumentException`. It returns normally otherwise.
    */
-  private[endpoint] def validateCombination(left: SegmentCodec[_], right: SegmentCodec[_]): Unit =
+  private[endpoint] def validateCombination(left: SegmentCodec[?], right: SegmentCodec[?]): Unit =
     (suffixBoundary(left), prefixBoundary(right)) match {
       case (Present((leftKind, _)), Present((rightKind, _)))
           if leftKind == Kind.Trailing || rightKind == Kind.Trailing =>
@@ -395,7 +395,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
       case _ => ()
     }
 
-  private def prefixBoundary(codec: SegmentCodec[_]): Maybe[(Kind, String)] =
+  private def prefixBoundary(codec: SegmentCodec[?]): Maybe[(Kind, String)] =
     codec match {
       case Empty                    => Maybe.absent
       case Literal(value, _, _)     => Maybe.present((Kind.Literal, value))
@@ -409,7 +409,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
         prefixBoundary(left).orElse(prefixBoundary(right))
     }
 
-  private def suffixBoundary(codec: SegmentCodec[_]): Maybe[(Kind, String)] =
+  private def suffixBoundary(codec: SegmentCodec[?]): Maybe[(Kind, String)] =
     codec match {
       case Empty                    => Maybe.absent
       case Literal(value, _, _)     => Maybe.present((Kind.Literal, value))
@@ -457,7 +457,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
     }
   }
 
-  private[endpoint] def kind(codec: SegmentCodec[_]): Kind =
+  private[endpoint] def kind(codec: SegmentCodec[?]): Kind =
     codec match {
       case Empty              => Kind.Empty
       case Literal(_, _, _)   => Kind.Literal
@@ -470,7 +470,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
       case Trailing           => Kind.Trailing
     }
 
-  private[endpoint] def key(codec: SegmentCodec[_]): Key =
+  private[endpoint] def key(codec: SegmentCodec[?]): Key =
     codec match {
       case Empty                => Key.Empty
       case Literal(value, _, _) => Key.Literal(value)
@@ -710,9 +710,9 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
   /**
    * Renders `codec` as a template (see `SegmentCodec#render`).
    */
-  def render(codec: SegmentCodec[_], prefix: String = "{", suffix: String = "}"): String = {
+  def render(codec: SegmentCodec[?], prefix: String = "{", suffix: String = "}"): String = {
     val out                                  = new StringBuilder
-    def loop(current: SegmentCodec[_]): Unit =
+    def loop(current: SegmentCodec[?]): Unit =
       current match {
         case Empty                    => ()
         case Literal(value, _, _)     => out.append(value)
@@ -737,7 +737,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * [[Trailing]]. It checks the segment's shape without building the decoded
    * value; [[RouteTree]] uses it to choose a branch.
    */
-  def matches(codec: SegmentCodec[_], segments: Chunk[String], index: Int): Int =
+  def matches(codec: SegmentCodec[?], segments: Chunk[String], index: Int): Int =
     if (index < 0 || index > segments.length) -1
     else
       codec match {
@@ -754,7 +754,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * decoded value: the boolean counterpart of [[decodeComplete]], which accepts
    * the same segments. A string capture matches any segment, the empty one too.
    */
-  def matchesComplete(codec: SegmentCodec[_], segment: String): Boolean =
+  def matchesComplete(codec: SegmentCodec[?], segment: String): Boolean =
     matchesWindow(codec, segment, 0, segment.length)
 
   /**
@@ -762,7 +762,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * segment, 0)` that end at `segment.length`, each paired with that end, the
    * longest left part first. An empty list means no match.
    */
-  def decodeComplete(codec: SegmentCodec[_], segment: String): List[(Any, Int)] =
+  def decodeComplete(codec: SegmentCodec[?], segment: String): List[(Any, Int)] =
     decodeCombined(codec, segment, 0).filter(_._2 == segment.length)
 
   /**
@@ -772,7 +772,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * and accepts when both sides match exactly. It accepts the same windows that
    * [[decodeCombined]] decodes.
    */
-  private def matchesWindow(codec: SegmentCodec[_], segment: String, from: Int, end: Int): Boolean =
+  private def matchesWindow(codec: SegmentCodec[?], segment: String, from: Int, end: Int): Boolean =
     if (from < 0 || end > segment.length || from > end) false
     else
       codec match {
@@ -978,7 +978,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * SegmentCodec.decodeCombined(SegmentCodec.int("n"), "123x", 0) // List((123,3), (12,2), (1,1))
    * }}}
    */
-  def decodeCombined(codec: SegmentCodec[_], segment: String, from: Int): List[(Any, Int)] =
+  def decodeCombined(codec: SegmentCodec[?], segment: String, from: Int): List[(Any, Int)] =
     codec match {
       case Empty                => List(((), from))
       case Literal(value, _, _) => if (segment.startsWith(value, from)) List(((), from + value.length)) else Nil
@@ -1079,7 +1079,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * Writes `value` as the text of one segment, without a slash (see
    * `SegmentCodec#format`).
    */
-  def formatSegment(codec: SegmentCodec[_], value: Any): String =
+  def formatSegment(codec: SegmentCodec[?], value: Any): String =
     codec match {
       case Empty                       => ""
       case Literal(value, _, _)        => value
@@ -1099,7 +1099,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * Lists the parts of a `~` composition from left to right; any other codec
    * gives itself.
    */
-  def flatten(codec: SegmentCodec[_]): Chunk[SegmentCodec[_]] =
+  def flatten(codec: SegmentCodec[?]): Chunk[SegmentCodec[?]] =
     codec match {
       case Combined(left, right, _) => flatten(left) ++ flatten(right)
       case other                    => Chunk(other)

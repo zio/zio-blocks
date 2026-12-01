@@ -1759,7 +1759,7 @@ object AsyncConcurrencySpec extends ZIOSpecDefault {
             val v1: Any = o1
             val v2: Any = o2
             val settled =
-              !v1.isInstanceOf[Completer[_]] // a still-pending completer poll returns `this`
+              !v1.isInstanceOf[Completer[?]] // a still-pending completer poll returns `this`
             val stable = (v1, v2) match {
               case (a: Failure, b: Failure) => a.cause eq b.cause
               case (a, b)                   => a == b
@@ -1828,7 +1828,7 @@ object AsyncConcurrencySpec extends ZIOSpecDefault {
                   start.await()
                   val waker  = new Runnable { def run(): Unit = { resumed.incrementAndGet(); () } }
                   val r: Any = c.poll(waker)
-                  if (!r.isInstanceOf[Completer[_]]) resumed.incrementAndGet() // observed the value directly
+                  if (!r.isInstanceOf[Completer[?]]) resumed.incrementAndGet() // observed the value directly
                   done.countDown()
                 }
               })
@@ -1912,7 +1912,7 @@ object AsyncConcurrencySpec extends ZIOSpecDefault {
                   start.await()
                   val waker  = new Runnable { def run(): Unit = { resumed.incrementAndGet(); () } }
                   val r: Any = running.poll(waker)
-                  if (!r.isInstanceOf[Async.Running[_]]) resumed.incrementAndGet() // observed terminal directly
+                  if (!r.isInstanceOf[Async.Running[?]]) resumed.incrementAndGet() // observed terminal directly
                   done.countDown()
                 }
               })

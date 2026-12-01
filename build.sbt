@@ -88,6 +88,10 @@ inThisBuild(
   )
 )
 
+// These zio-sbt-ci keys are read by the plugin's workflow generator and commands rather than by
+// another setting, so sbt's `lintUnused` check reports them as unused. Exclude them explicitly.
+Global / excludeLintKeys ++= Set(ciDeployPreviewMode, ciEnableDeployPreview, ciScalaStewardWorkflowEnv)
+
 com.github.sbt.git.SbtGit.useReadableConsoleGit
 
 addCommandAlias(
@@ -561,8 +565,7 @@ lazy val sql = crossProject(JSPlatform, JVMPlatform)
       "-Wconf:msg=IN placeholder:warning",
       "-Wconf:msg=IN operator with empty:warning",
       "-Wconf:msg=compile-time DbArray:warning"
-    ),
-    Test / scalacOptions -= "-Werror"
+    )
   )
   .jvmSettings(
     libraryDependencies ++= Seq(
@@ -1531,8 +1534,14 @@ def scaladocCheckSettings(modules: Seq[Project]): Seq[Def.Setting[_]] = Seq(
   mimaPreviousArtifacts      := Set(),
   coverageMinimumStmtTotal   := 0,
   coverageMinimumBranchTotal := 0,
-  // Examples are user code: a warning in one (an unused import, say) must not fail the build.
-  Compile / scalacOptions ~= (_.filterNot(fatalWarningFlags)),
+  // Examples are user code the checker only has to compile. Two categories are inherent to Scaladoc
+  // snippets: a bare expression shown for illustration (E129) and imports/parameters the extractor
+  // cannot prove unused (E198). Silence those in the generated wrapper files only, so -Werror still
+  // fails the build for a genuinely broken example.
+  Compile / scalacOptions ++= Seq(
+    "-Wconf:id=E129&src=.*scaladoc-snippets.*:s",
+    "-Wconf:id=E198&src=.*scaladoc-snippets.*:s"
+  ),
   // Examples are also compiled the way a user compiles them. A Scala 3 user of the main line
   // (3.9.x, `zio-blocks-*`) does not enable experimental mode, so drop -experimental and
   // -language:experimental.* below the next line: if a main-line module is ever built with

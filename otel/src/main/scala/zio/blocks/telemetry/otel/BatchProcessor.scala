@@ -48,7 +48,7 @@ private[otel] final class BatchProcessor[A](
     def run(): Unit = doFlush()
   }
 
-  private val scheduledFuture: ScheduledFuture[_] =
+  private val scheduledFuture: ScheduledFuture[?] =
     executor.scheduleAtFixedRate(flushTask, flushIntervalMillis, flushIntervalMillis, TimeUnit.MILLISECONDS)
 
   def enqueue(item: A): Unit =

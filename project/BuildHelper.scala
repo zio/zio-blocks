@@ -150,12 +150,8 @@ object BuildHelper {
             "-Wunused:all",
             "-Wconf:msg=unused.*&src=.*/test/.*:s",                          // suppress unused warnings in test sources
             "-Wconf:msg=nowarn annotation does not suppress any warnings:s", // nowarn difference between Scala 3.3 and 3.5
-            "-Wconf:msg=with as a type operator has been deprecated:s",      // `with` works in both Scala 2 and 3, & only in Scala 3
-            "-Wconf:msg=`_` is deprecated for wildcard arguments:s",         // cross-build with Scala 2 requires [_] syntax
             "-Wconf:msg=(is deprecated)&src=zio/blocks/schema/.*:silent",    // workaround for `@deprecated("reasons") case class C() derives Schema`
             "-Wconf:msg=Ignoring .*this.* qualifier:s",
-            "-Wconf:msg=Implicit parameters should be provided with a `using` clause:s",
-            "-Wconf:msg=The syntax `.*` is no longer supported for vararg splices; use `.*` instead:s",
             "-Wconf:id=E029:s",                                                                                      // suppress non-exhaustive pattern match warnings in macro code
             "-Wconf:id=E030:s",                                                                                      // suppress unreachable case warnings in type pattern matching
             "-Wconf:id=E198&src=.*SqlMacros.scala:s",                                                                // quoted $tbl binding triggers false unused on Scala 3.3
@@ -170,7 +166,17 @@ object BuildHelper {
             "-Wconf:msg=unused pattern variable.*&src=.*shared/src/main/scala/cps/.*:s",                             // dotty-cps-async macro TASTY inlined under 3.9 (lib paths rebased onto our base dir); no repo source matches this layout
             "-Wconf:msg=the type test for NamedTuple.*cannot be checked at runtime.*&src=.*zio/test/Macros.scala:s", // zio-test macro TASTY inlined on 3.9 (NamedTuple became abstract-membered); lib-internal, same phantom-path class
             "-Werror"
-          ) ++ {
+          ) ++ (if (scalaVersions.contains(Scala213))
+                  Seq(
+                    // Only the five foundation modules still cross-build 2.13 (`Scala213FoundationVersions`), and their
+                    // shared sources must stay in Scala-2-compatible syntax. Every Scala-3-only module uses `?`/`&`/
+                    // `using`/`xs*` and no longer needs these four silencers, so a new occurrence is a real warning there.
+                    "-Wconf:msg=with as a type operator has been deprecated:s", // `with` works in both Scala 2 and 3, & only in Scala 3
+                    "-Wconf:msg=`_` is deprecated for wildcard arguments:s",    // cross-build with Scala 2 requires [_] syntax
+                    "-Wconf:msg=Implicit parameters should be provided with a `using` clause:s",
+                    "-Wconf:msg=The syntax `.*` is no longer supported for vararg splices; use `.*` instead:s"
+                  )
+                else Nil) ++ {
             // -experimental is only for the next line (3.10+, published as
             // `zio-blocks-next-*`). The main line (3.9.x, and the Golem 3.8.3 build of
             // streams/async) must not carry it: scalac marks every top-level definition of a

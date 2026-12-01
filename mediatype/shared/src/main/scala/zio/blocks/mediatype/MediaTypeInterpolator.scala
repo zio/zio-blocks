@@ -43,7 +43,7 @@ private[mediatype] object MediaTypeInterpolatorMacros {
     import quotes.reflect.*
 
     val parts = ctx match {
-      case '{ StringContext(${ Varargs(parts) }: _*) } =>
+      case '{ StringContext(${ Varargs(parts) }*) } =>
         parts.map {
           case Expr(s: String) => s
           case _               => report.errorAndAbort("mediaType interpolator requires literal strings only")
@@ -107,7 +107,7 @@ private[mediatype] object MediaTypeInterpolatorMacros {
       }
     } else {
       val paramExprs = parameters.toList.map { case (k, v) => '{ ${ Expr(k) } -> ${ Expr(v) } } }
-      val paramsExpr = '{ Map(${ Varargs(paramExprs) }: _*) }
+      val paramsExpr = '{ Map(${ Varargs(paramExprs) }*) }
       '{
         MediaType.parse(${ Expr(typePart) }) match {
           case Right(predefined) => predefined.copy(parameters = $paramsExpr)

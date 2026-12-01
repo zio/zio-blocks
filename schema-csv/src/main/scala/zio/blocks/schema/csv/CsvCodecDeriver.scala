@@ -281,9 +281,9 @@ object CsvCodecDeriver extends Deriver[CsvCodec] {
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, B]]
       D.instance(wrapped.metadata).map { codec =>
         new CsvCodec[A] {
-          private[this] val wrap              = wrapperBinding.wrap
-          private[this] val unwrap            = wrapperBinding.unwrap
-          private[this] val wrappedCodec      = codec
+          private val wrap                    = wrapperBinding.wrap
+          private val unwrap                  = wrapperBinding.unwrap
+          private val wrappedCodec            = codec
           val headerNames: IndexedSeq[String] = wrappedCodec.headerNames
 
           def encode(value: A, output: CharBuffer): Unit = wrappedCodec.encode(unwrap(value), output)

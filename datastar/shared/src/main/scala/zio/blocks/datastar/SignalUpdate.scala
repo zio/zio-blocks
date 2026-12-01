@@ -43,7 +43,7 @@ object SignalUpdate {
    * SignalUpdate.objectExpression(count := 1, name := "Ada") // {"count": 1, "name": "Ada"}
    * }}}
    */
-  def objectExpression(update: SignalUpdate[_], updates: SignalUpdate[_]*): String = {
+  def objectExpression(update: SignalUpdate[?], updates: SignalUpdate[?]*): String = {
     val all = update +: updates
     val sb  = new java.lang.StringBuilder(32)
     sb.append('{')
