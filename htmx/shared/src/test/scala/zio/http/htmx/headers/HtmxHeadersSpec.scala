@@ -19,6 +19,7 @@ package zio.http.htmx.headers
 import scala.concurrent.duration.DurationInt
 
 import _root_.zio.blocks.html.CssSelector
+import _root_.zio.blocks.maybe.Maybe
 import _root_.zio.blocks.schema.json.Json
 import _root_.zio.http.htmx.{HxSwap, HxTarget, HxUrlUpdate}
 import _root_.zio.http.{Headers, ParseError, Path, Request, Response, URL}
@@ -117,14 +118,21 @@ object HtmxHeadersSpec extends ZIOSpecDefault {
         assertTrue(HxTriggerHeader.parse("   ") == ParseError("HTMX event name must be non-empty"))
       },
       test("HxLocation renders typed JSON") {
-        val header = HxLocation("/next", target = Some(HxTarget.closest("section")), swap = Some(HxSwap.AfterEnd))
+        val header =
+          HxLocation(
+            "/next",
+            target = Maybe.present(HxTarget.closest("section")),
+            swap = Maybe.present(HxSwap.AfterEnd)
+          )
         assertTrue(
           HxLocation.render(header) == "{\"path\":\"/next\",\"target\":\"closest section\",\"swap\":\"afterend\"}"
         ) && assertTrue(HxLocation.parse(HxLocation.render(header)) == (header))
       },
       test("HxLocation supports Path and URL overloads and rejects non-objects") {
-        val fromPath = HxLocation(Path("/items/1"), target = Some(HxTarget.This), swap = Some(HxSwap.Delete))
-        val fromUrl  = HxLocation(URL.parse("https://zio.dev/items/1").toOption.get, target = None, swap = None)
+        val fromPath =
+          HxLocation(Path("/items/1"), target = Maybe.present(HxTarget.This), swap = Maybe.present(HxSwap.Delete))
+        val fromUrl =
+          HxLocation(URL.parse("https://zio.dev/items/1").toOption.get, target = Maybe.absent, swap = Maybe.absent)
         assertTrue(fromPath.renderedValue == "{\"path\":\"/items/1\",\"target\":\"this\",\"swap\":\"delete\"}") &&
         assertTrue(fromUrl.renderedValue == "{\"path\":\"https://zio.dev/items/1\"}") &&
         assertTrue(HxLocation.parse("[]") == ParseError("HX-Location must be a JSON object"))

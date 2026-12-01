@@ -19,6 +19,7 @@ package zio.blocks.endpoint
 import zio.blocks.chunk.Chunk
 import zio.blocks.combinators.Tuples
 import zio.blocks.docs.Doc
+import zio.blocks.maybe.{Maybe, Present}
 import zio.http.Path
 
 /**
@@ -377,45 +378,47 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    */
   private[endpoint] def validateCombination(left: SegmentCodec[_], right: SegmentCodec[_]): Unit =
     (suffixBoundary(left), prefixBoundary(right)) match {
-      case (Some((leftKind, _)), Some((rightKind, _))) if leftKind == Kind.Trailing || rightKind == Kind.Trailing =>
+      case (Present((leftKind, _)), Present((rightKind, _)))
+          if leftKind == Kind.Trailing || rightKind == Kind.Trailing =>
         throw new IllegalArgumentException(
           s"Cannot combine trailing path segments with `~`: ${boundaryLabel(leftKind)} ~ ${boundaryLabel(rightKind)}"
         )
-      case (Some((Kind.String, leftName)), Some((Kind.String, rightName))) =>
+      case (Present((Kind.String, leftName)), Present((Kind.String, rightName))) =>
         throw new IllegalArgumentException(
           s"Cannot combine two string segments. Their names are $leftName and $rightName"
         )
-      case (Some((leftKind, leftName)), Some((rightKind, rightName))) if isNumeric(leftKind) && isNumeric(rightKind) =>
+      case (Present((leftKind, leftName)), Present((rightKind, rightName)))
+          if isNumeric(leftKind) && isNumeric(rightKind) =>
         throw new IllegalArgumentException(
           s"Cannot combine two numeric segments. Their names are $leftName and $rightName"
         )
       case _ => ()
     }
 
-  private def prefixBoundary(codec: SegmentCodec[_]): Option[(Kind, String)] =
+  private def prefixBoundary(codec: SegmentCodec[_]): Maybe[(Kind, String)] =
     codec match {
-      case Empty                    => None
-      case Literal(value, _, _)     => Some((Kind.Literal, value))
-      case BoolSeg(name, _, _)      => Some((Kind.Bool, name))
-      case IntSeg(name, _, _)       => Some((Kind.Int, name))
-      case LongSeg(name, _, _)      => Some((Kind.Long, name))
-      case StringSeg(name, _, _)    => Some((Kind.String, name))
-      case UUIDSeg(name, _, _)      => Some((Kind.UUID, name))
-      case Trailing                 => Some((Kind.Trailing, "trailing"))
+      case Empty                    => Maybe.absent
+      case Literal(value, _, _)     => Maybe.present((Kind.Literal, value))
+      case BoolSeg(name, _, _)      => Maybe.present((Kind.Bool, name))
+      case IntSeg(name, _, _)       => Maybe.present((Kind.Int, name))
+      case LongSeg(name, _, _)      => Maybe.present((Kind.Long, name))
+      case StringSeg(name, _, _)    => Maybe.present((Kind.String, name))
+      case UUIDSeg(name, _, _)      => Maybe.present((Kind.UUID, name))
+      case Trailing                 => Maybe.present((Kind.Trailing, "trailing"))
       case Combined(left, right, _) =>
         prefixBoundary(left).orElse(prefixBoundary(right))
     }
 
-  private def suffixBoundary(codec: SegmentCodec[_]): Option[(Kind, String)] =
+  private def suffixBoundary(codec: SegmentCodec[_]): Maybe[(Kind, String)] =
     codec match {
-      case Empty                    => None
-      case Literal(value, _, _)     => Some((Kind.Literal, value))
-      case BoolSeg(name, _, _)      => Some((Kind.Bool, name))
-      case IntSeg(name, _, _)       => Some((Kind.Int, name))
-      case LongSeg(name, _, _)      => Some((Kind.Long, name))
-      case StringSeg(name, _, _)    => Some((Kind.String, name))
-      case UUIDSeg(name, _, _)      => Some((Kind.UUID, name))
-      case Trailing                 => Some((Kind.Trailing, "trailing"))
+      case Empty                    => Maybe.absent
+      case Literal(value, _, _)     => Maybe.present((Kind.Literal, value))
+      case BoolSeg(name, _, _)      => Maybe.present((Kind.Bool, name))
+      case IntSeg(name, _, _)       => Maybe.present((Kind.Int, name))
+      case LongSeg(name, _, _)      => Maybe.present((Kind.Long, name))
+      case StringSeg(name, _, _)    => Maybe.present((Kind.String, name))
+      case UUIDSeg(name, _, _)      => Maybe.present((Kind.UUID, name))
+      case Trailing                 => Maybe.present((Kind.Trailing, "trailing"))
       case Combined(left, right, _) =>
         suffixBoundary(right).orElse(suffixBoundary(left))
     }
@@ -764,10 +767,10 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
 
   /**
    * Exact-window boolean check over `[from, end)`: does `codec` match exactly
-   * that slice? Leaves check the window by index, without a substring, a stdlib
-   * parser or exceptions (a boolean leaf allocates an `Option`); `Combined`
-   * tries every split point `mid` in `[from, end]` and accepts when both sides
-   * match exactly. It accepts the same windows that [[decodeCombined]] decodes.
+   * that slice? Leaves check the window by index, without a substring or a
+   * stdlib parser; `Combined` tries every split point `mid` in `[from, end]`
+   * and accepts when both sides match exactly. It accepts the same windows that
+   * [[decodeCombined]] decodes.
    */
   private def matchesWindow(codec: SegmentCodec[_], segment: String, from: Int, end: Int): Boolean =
     if (from < 0 || end > segment.length || from > end) false
@@ -792,11 +795,11 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
           found
       }
 
-  private def parseBoolWindow(segment: String, from: Int, end: Int): Option[Boolean] = {
+  private def parseBoolWindow(segment: String, from: Int, end: Int): Maybe[Boolean] = {
     val length = end - from
-    if (length == 4 && segment.startsWith("true", from)) Some(true)
-    else if (length == 5 && segment.startsWith("false", from)) Some(false)
-    else None
+    if (length == 4 && segment.startsWith("true", from)) Maybe.present(true)
+    else if (length == 5 && segment.startsWith("false", from)) Maybe.present(false)
+    else Maybe.absent
   }
 
   /**
@@ -855,8 +858,8 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * returns the decoded value for decode paths (which box into `Any` anyway),
    * while [[isIntWindow]] stays allocation-free for the boolean match paths.
    */
-  private[endpoint] def parseIntWindow(segment: String, from: Int, end: Int): Option[Int] =
-    if (from < 0 || end > segment.length || from >= end) None
+  private[endpoint] def parseIntWindow(segment: String, from: Int, end: Int): Maybe[Int] =
+    if (from < 0 || end > segment.length || from >= end) Maybe.absent
     else {
       var i        = from
       var negative = false
@@ -876,9 +879,9 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
           i += 1
         }
       }
-      if (!valid || (!negative && result == Int.MinValue)) None
-      else if (negative) Some(result)
-      else Some(-result)
+      if (!valid || (!negative && result == Int.MinValue)) Maybe.absent
+      else if (negative) Maybe.present(result)
+      else Maybe.present(-result)
     }
 
   /**
@@ -913,8 +916,8 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
   /**
    * Value-carrying counterpart to [[isLongWindow]] with identical acceptance.
    */
-  private[endpoint] def parseLongWindow(segment: String, from: Int, end: Int): Option[Long] =
-    if (from < 0 || end > segment.length || from >= end) None
+  private[endpoint] def parseLongWindow(segment: String, from: Int, end: Int): Maybe[Long] =
+    if (from < 0 || end > segment.length || from >= end) Maybe.absent
     else {
       var i        = from
       var negative = false
@@ -934,9 +937,9 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
           i += 1
         }
       }
-      if (!valid || (!negative && result == Long.MinValue)) None
-      else if (negative) Some(result)
-      else Some(-result)
+      if (!valid || (!negative && result == Long.MinValue)) Maybe.absent
+      else if (negative) Maybe.present(result)
+      else Maybe.present(-result)
     }
 
   /**
@@ -1034,10 +1037,11 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * greedy ASCII run (`scanNumericRun`) is walked back towards `from`, and each
    * prefix is validated by the allocation-free [[isIntWindow]] scanner and
    * decoded by [[parseIntWindow]] — same acceptance, value included. An
-   * overflowing full run is simply skipped (yields `None`) while shorter valid
-   * prefixes still decode, which is what lets `int("n") ~ string("s")` decode
-   * `"9999999999rest"` as `(999999999, "9rest")`. Never allocates a substring,
-   * never touches a stdlib parser.
+   * overflowing full run is simply skipped (yields `Maybe.absent`) while
+   * shorter valid prefixes still decode, which is what lets
+   * `int("n") ~ string("s")` decode `"9999999999rest"` as
+   * `(999999999, "9rest")`. Never allocates a substring, never touches a stdlib
+   * parser.
    */
   private def intCandidates(segment: String, from: Int): List[(Int, Int)] = {
     val runEnd = scanNumericRun(segment, from, segment.length)

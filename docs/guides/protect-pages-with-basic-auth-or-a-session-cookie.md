@@ -599,11 +599,10 @@ def logIn(request: Request): Response = {
   val user      = for {
     username <- submitted.get("username")
     password <- submitted.get("password")
-    user     <- Staff.authenticate(username, password)
-  } yield user
-  user match {
-    case Some(name) => Response.seeOther("/admin").addCookie(sessionCookie(Sessions.start(name)))
-    case None       => loginPage("Wrong username or password.").copy(status = Status.Forbidden)
+    name     <- Maybe.fromOption(Staff.authenticate(username, password))
+  } yield name
+  user.fold(loginPage("Wrong username or password.").copy(status = Status.Forbidden)) { name =>
+    Response.seeOther("/admin").addCookie(sessionCookie(Sessions.start(name)))
   }
 }
 ```

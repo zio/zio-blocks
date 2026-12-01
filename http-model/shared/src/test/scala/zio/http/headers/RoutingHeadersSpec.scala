@@ -20,16 +20,17 @@ import zio.http.HeaderCodecResultOps.*
 
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 import Header._
 
 object RoutingHeadersSpec extends ZIOSpecDefault {
   def spec: Spec[TestEnvironment, Any] = suite("RoutingHeaders")(
     suite("Host")(
       test("parse host only") {
-        assertTrue(Host.parse("example.com") == (Host("example.com", None)))
+        assertTrue(Host.parse("example.com") == (Host("example.com", Maybe.absent)))
       },
       test("parse host with port") {
-        assertTrue(Host.parse("example.com:8080") == (Host("example.com", Some(8080))))
+        assertTrue(Host.parse("example.com:8080") == (Host("example.com", Maybe.present(8080))))
       },
       test("parse empty returns Left") {
         assertTrue(Host.parse("").isLeft)
@@ -41,13 +42,13 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
         assertTrue(Host.parse("example.com:99999").isLeft)
       },
       test("render host only") {
-        assertTrue(Host.render(Host("example.com", None)) == "example.com")
+        assertTrue(Host.render(Host("example.com", Maybe.absent)) == "example.com")
       },
       test("render host with port") {
-        assertTrue(Host.render(Host("example.com", Some(443))) == "example.com:443")
+        assertTrue(Host.render(Host("example.com", Maybe.present(443))) == "example.com:443")
       },
       test("header name") {
-        assertTrue(Host("example.com", None).headerName == "host")
+        assertTrue(Host("example.com", Maybe.absent).headerName == "host")
       }
     ),
     suite("Location")(
@@ -67,11 +68,11 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
         assertTrue(Origin.parse("null") == (Origin.Null_))
       },
       test("parse scheme://host") {
-        assertTrue(Origin.parse("https://example.com") == (Origin.Value("https", "example.com", None)))
+        assertTrue(Origin.parse("https://example.com") == (Origin.Value("https", "example.com", Maybe.absent)))
       },
       test("parse scheme://host:port") {
         assertTrue(
-          Origin.parse("https://example.com:443") == (Origin.Value("https", "example.com", Some(443)))
+          Origin.parse("https://example.com:443") == (Origin.Value("https", "example.com", Maybe.present(443)))
         )
       },
       test("parse invalid returns Left") {
@@ -81,13 +82,13 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
         assertTrue(Origin.render(Origin.Null_) == "null")
       },
       test("render with port") {
-        assertTrue(Origin.render(Origin.Value("https", "example.com", Some(443))) == "https://example.com:443")
+        assertTrue(Origin.render(Origin.Value("https", "example.com", Maybe.present(443))) == "https://example.com:443")
       },
       test("render without port") {
-        assertTrue(Origin.render(Origin.Value("https", "example.com", None)) == "https://example.com")
+        assertTrue(Origin.render(Origin.Value("https", "example.com", Maybe.absent)) == "https://example.com")
       },
       test("round-trip") {
-        val original = Origin.Value("http", "localhost", Some(8080))
+        val original = Origin.Value("http", "localhost", Maybe.present(8080))
         val rendered = Origin.render(original)
         assertTrue(Origin.parse(rendered) == (original))
       },

@@ -17,6 +17,7 @@
 package zio.http
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 /**
  * One field of a multipart form: a [[FormField.Simple]] name and value, a
@@ -41,8 +42,8 @@ object FormField {
   final case class Text(
     name: String,
     value: String,
-    contentType: Option[ContentType] = None,
-    filename: Option[String] = None
+    contentType: Maybe[ContentType] = Maybe.absent,
+    filename: Maybe[String] = Maybe.absent
   ) extends FormField
 
   /**
@@ -53,6 +54,6 @@ object FormField {
     name: String,
     data: Chunk[Byte],
     contentType: ContentType,
-    filename: Option[String] = None
+    filename: Maybe[String] = Maybe.absent
   ) extends FormField
 }

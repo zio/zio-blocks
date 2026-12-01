@@ -23,6 +23,7 @@ import java.util.UUID
 import zio.blocks.chunk.Chunk
 import zio.blocks.docs.Doc
 import zio.blocks.endpoint.RoutePattern.*
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.Schema
 import zio.http.Header
 import zio.http.{Method, ParseError, Status}
@@ -173,7 +174,7 @@ object EndpointSpec extends ZIOSpecDefault {
       test("path string parses slash-separated segments") {
         val path = PathCodec("/users/posts")
         val tree = RouteTree.empty[String].add(RoutePattern(Method.GET, path), "handler")
-        assertTrue(tree.get(Method.GET, zio.http.Path("/users/posts")) == Some("handler"))
+        assertTrue(tree.get(Method.GET, zio.http.Path("/users/posts")).contains("handler"))
       },
       test("literal path") {
         val path = PathCodec.literal("users")
@@ -233,7 +234,7 @@ object EndpointSpec extends ZIOSpecDefault {
         val postRoute = Method.POST / "users"
         assertTrue(
           getRoute.method == Method.GET,
-          RouteTree.empty[String].add(getRoute, "handler").get(Method.GET, zio.http.Path("/users")) == Some("handler"),
+          RouteTree.empty[String].add(getRoute, "handler").get(Method.GET, zio.http.Path("/users")).contains("handler"),
           postRoute.method == Method.POST
         )
       },
@@ -245,7 +246,7 @@ object EndpointSpec extends ZIOSpecDefault {
         val route = Method.GET / "users" / PathCodec.int("id")
         val tree  = RouteTree.empty[String].add(route, "handler")
 
-        assertTrue(tree.get(Method.GET, zio.http.Path("/users/42")) == Some("handler"))
+        assertTrue(tree.get(Method.GET, zio.http.Path("/users/42")).contains("handler"))
       },
       test("method only") {
         val rp = RoutePattern(Method.POST)
@@ -275,7 +276,7 @@ object EndpointSpec extends ZIOSpecDefault {
         val nested = route.nest(PathCodec("/api/v1"))
         val tree   = RouteTree.empty[String].add(nested, "handler")
         assertTrue(
-          tree.get(Method.GET, zio.http.Path("/api/v1/users/42")) == Some("handler"),
+          tree.get(Method.GET, zio.http.Path("/api/v1/users/42")).contains("handler"),
           tree.get(Method.GET, zio.http.Path("/users/42")).isEmpty
         )
       },
@@ -317,7 +318,7 @@ object EndpointSpec extends ZIOSpecDefault {
           q == HttpCodec.Query("limit", Schema.int),
           h == HttpCodec.Header[CodecKind.Request, String]("Authorization", Schema.string),
           b == HttpCodec.Body[CodecKind.Response, String](Schema.string),
-          s == HttpCodec.StatusCodec(Some(Status.Created)),
+          s == HttpCodec.StatusCodec(Maybe.present(Status.Created)),
           a.isInstanceOf[HttpCodec[CodecKind.Request, zio.http.Header.Authorization.Bearer]]
         )
       },
@@ -358,7 +359,7 @@ object EndpointSpec extends ZIOSpecDefault {
         assertTrue(b.name.isEmpty)
       },
       test("status codec") {
-        val s = HttpCodec.StatusCodec(Some(Status.Ok))
+        val s = HttpCodec.StatusCodec(Maybe.present(Status.Ok))
         assertTrue(s.status.isDefined)
       },
       test("status codec stores metadata") {
@@ -366,15 +367,15 @@ object EndpointSpec extends ZIOSpecDefault {
           Status.Created,
           Doc.empty,
           examples = Chunk(Status.Created, Status.Accepted),
-          deprecated = Some(Doc.empty)
+          deprecated = Maybe.present(Doc.empty)
         )
 
         assertTrue(
           s == HttpCodec.StatusCodec(
-            Some(Status.Created),
+            Maybe.present(Status.Created),
             Doc.empty,
             Chunk(Status.Created, Status.Accepted),
-            Some(Doc.empty)
+            Maybe.present(Doc.empty)
           )
         )
       },
@@ -465,10 +466,11 @@ object EndpointSpec extends ZIOSpecDefault {
         assertZIO(
           typeCheck("""
             import zio.blocks.endpoint._
+            import zio.blocks.maybe.Maybe
             import zio.blocks.schema.Schema
             import zio.http.Status
 
-            val bad = HttpCodec.Query("name", Schema.string) ++ HttpCodec.StatusCodec(Some(Status.Ok))
+            val bad = HttpCodec.Query("name", Schema.string) ++ HttpCodec.StatusCodec(Maybe.present(Status.Ok))
           """)
         )(isLeft)
       },
@@ -487,7 +489,7 @@ object EndpointSpec extends ZIOSpecDefault {
         assertTrue(input.isInstanceOf[HttpCodec[CodecKind.Request, ?]])
       },
       test("combines response codecs") {
-        val output = HttpCodec.StatusCodec(Some(Status.Ok)) ++
+        val output = HttpCodec.StatusCodec(Maybe.present(Status.Ok)) ++
           HttpCodec.Body[CodecKind.Response, String](Schema.string)
         assertTrue(output.isInstanceOf[HttpCodec[CodecKind.Response, ?]])
       }
@@ -687,9 +689,11 @@ object EndpointSpec extends ZIOSpecDefault {
       },
       test("orOutError builds union-aware fallback codec") {
         val first: HttpCodec[CodecKind.Response, String] =
-          HttpCodec.responseBody(Schema.string, name = Some("error-response")) ++ HttpCodec.status(Status.BadRequest)
+          HttpCodec.responseBody(Schema.string, name = Maybe.present("error-response")) ++
+            HttpCodec.status(Status.BadRequest)
         val second: HttpCodec[CodecKind.Response, Int] =
-          HttpCodec.responseBody(Schema.int, name = Some("error-response")) ++ HttpCodec.status(Status.Conflict)
+          HttpCodec.responseBody(Schema.int, name = Maybe.present("error-response")) ++
+            HttpCodec.status(Status.Conflict)
         val builder = summon[EndpointUnionErrorBuilder.ErrorBuilder.WithOut[String, Int, String | Int]]
         val codec   = builder.add(first, second)
 

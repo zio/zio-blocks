@@ -117,7 +117,7 @@ def toRequest(exchange: HttpExchange): Either[Response, Request] = {
 
 Each part maps onto an http-model constructor:
 
-- **Method**: `Method.fromString` returns `None` for a method the model doesn't know, such as WebDAV's `PROPFIND`. `Method` is a closed set, so we answer 501 Not Implemented.
+- **Method**: `Method.fromString` returns `Maybe.absent` for a method the model doesn't know, such as WebDAV's `PROPFIND`. `Method` is a closed set, so we answer 501 Not Implemented.
 - **URL**: We pass the *raw* path and query (`URI#getRawPath`, `URI#getRawQuery`) to `URL.parse`, which percent-decodes every path segment and query value itself. The decoded `URI#getPath` would decode `%2F` into a `/` before the path is split into segments. `URL.parse` returns `Left` with a message instead of throwing, which becomes a 400.
 - **Headers**: `Headers#add` takes each name and value. Header names in `Headers` are case-insensitive and stored in lower case.
 - **Body**: `InputStream#readAllBytes` reads the whole body into memory, and `Body.fromArray` wraps it with the request's `Content-Type`. A body built from an array has a known length, so reading it later with `Body#toArray` or `Body#asString` never blocks.
@@ -354,17 +354,15 @@ Pattern matching keeps every route visible in one place and needs no extra modul
 
 ## Reading Query Parameters
 
-`Request#queryParams` returns the decoded query string. `QueryParams#getFirst` returns the first value of a key as an `Option[String]`, so a missing `limit` and a bad `limit` are two different cases. A bad value gets a 400 with a message that says what was wrong:
+`Request#queryParams` returns the decoded query string. `QueryParams#getFirst` returns the first value of a key as a `Maybe[String]`, so a missing `limit` and a bad `limit` are two different cases. A bad value gets a 400 with a message that says what was wrong:
 
 ```scala mdoc:silent
 def listBooks(request: Request): Response =
-  request.queryParams.getFirst("limit") match {
-    case None      => Response.json(bookListJson.encodeToString(books))
-    case Some(raw) =>
-      raw.toIntOption.filter(_ >= 0) match {
-        case Some(limit) => Response.json(bookListJson.encodeToString(books.take(limit)))
-        case None        => Response.text(Status.BadRequest, s"limit must be a non-negative integer, got '$raw'")
-      }
+  request.queryParams.getFirst("limit").fold(Response.json(bookListJson.encodeToString(books))) { raw =>
+    raw.toIntOption.filter(_ >= 0) match {
+      case Some(limit) => Response.json(bookListJson.encodeToString(books.take(limit)))
+      case None        => Response.text(Status.BadRequest, s"limit must be a non-negative integer, got '$raw'")
+    }
   }
 ```
 

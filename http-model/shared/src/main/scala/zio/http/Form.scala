@@ -17,6 +17,7 @@
 package zio.http
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 /**
  * A list of name and value pairs in the `application/x-www-form-urlencoded`
@@ -28,17 +29,17 @@ import zio.blocks.chunk.Chunk
 final case class Form(entries: Chunk[(String, String)]) {
 
   /**
-   * Returns the value of the first entry named `key`, or `None` if there is
+   * Returns the value of the first entry named `key`, or absent if there is
    * none. The name must match exactly, including letter case.
    */
-  def get(key: String): Option[String] = {
+  def get(key: String): Maybe[String] = {
     var i = 0
     while (i < entries.length) {
       val entry = entries(i)
-      if (entry._1 == key) return Some(entry._2)
+      if (entry._1 == key) return Maybe.present(entry._2)
       i += 1
     }
-    None
+    Maybe.absent
   }
 
   /** Returns the values of every entry named `key`, in order. */

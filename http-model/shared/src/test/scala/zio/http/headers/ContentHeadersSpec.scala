@@ -21,6 +21,7 @@ import zio.http.HeaderCodecResultOps.*
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
 import zio.blocks.mediatype.MediaTypes
+import zio.blocks.maybe.Maybe
 import Header._
 
 object ContentHeadersSpec extends ZIOSpecDefault {
@@ -111,66 +112,66 @@ object ContentHeadersSpec extends ZIOSpecDefault {
     suite("ContentDisposition")(
       test("parse attachment without filename") {
         assertTrue(
-          ContentDisposition.parse("attachment") == (ContentDisposition.Attachment(None))
+          ContentDisposition.parse("attachment") == (ContentDisposition.Attachment(Maybe.absent))
         )
       },
       test("parse attachment with filename") {
         assertTrue(
           ContentDisposition.parse("""attachment; filename="report.pdf"""") ==
-            (ContentDisposition.Attachment(Some("report.pdf")))
+            (ContentDisposition.Attachment(Maybe.present("report.pdf")))
         )
       },
       test("parse inline without filename") {
         assertTrue(
-          ContentDisposition.parse("inline") == (ContentDisposition.Inline(None))
+          ContentDisposition.parse("inline") == (ContentDisposition.Inline(Maybe.absent))
         )
       },
       test("parse inline with filename") {
         assertTrue(
           ContentDisposition.parse("""inline; filename="image.png"""") ==
-            (ContentDisposition.Inline(Some("image.png")))
+            (ContentDisposition.Inline(Maybe.present("image.png")))
         )
       },
       test("parse form-data with name only") {
         assertTrue(
           ContentDisposition.parse("""form-data; name="field1"""") ==
-            (ContentDisposition.FormData("field1", None))
+            (ContentDisposition.FormData("field1", Maybe.absent))
         )
       },
       test("parse form-data with name and filename") {
         assertTrue(
           ContentDisposition.parse("""form-data; name="file"; filename="upload.txt"""") ==
-            (ContentDisposition.FormData("file", Some("upload.txt")))
+            (ContentDisposition.FormData("file", Maybe.present("upload.txt")))
         )
       },
       test("parse invalid returns Left") {
         assertTrue(ContentDisposition.parse("invalid-value").isLeft)
       },
       test("render attachment") {
-        val h = ContentDisposition.Attachment(Some("file.txt"))
+        val h = ContentDisposition.Attachment(Maybe.present("file.txt"))
         assertTrue(ContentDisposition.render(h) == """attachment; filename="file.txt"""")
       },
       test("render inline no filename") {
-        assertTrue(ContentDisposition.render(ContentDisposition.Inline(None)) == "inline")
+        assertTrue(ContentDisposition.render(ContentDisposition.Inline(Maybe.absent)) == "inline")
       },
       test("render form-data") {
-        val h = ContentDisposition.FormData("field", Some("doc.pdf"))
+        val h = ContentDisposition.FormData("field", Maybe.present("doc.pdf"))
         assertTrue(ContentDisposition.render(h) == """form-data; name="field"; filename="doc.pdf"""")
       },
       test("round-trip attachment") {
-        val original = ContentDisposition.Attachment(Some("test.csv"))
+        val original = ContentDisposition.Attachment(Maybe.present("test.csv"))
         val rendered = ContentDisposition.render(original)
         assertTrue(ContentDisposition.parse(rendered) == (original))
       },
       test("render attachment no filename") {
-        assertTrue(ContentDisposition.render(ContentDisposition.Attachment(None)) == "attachment")
+        assertTrue(ContentDisposition.render(ContentDisposition.Attachment(Maybe.absent)) == "attachment")
       },
       test("render inline with filename") {
-        val h = ContentDisposition.Inline(Some("image.png"))
+        val h = ContentDisposition.Inline(Maybe.present("image.png"))
         assertTrue(ContentDisposition.render(h) == "inline; filename=\"image.png\"")
       },
       test("render form-data no filename") {
-        val h = ContentDisposition.FormData("field", None)
+        val h = ContentDisposition.FormData("field", Maybe.absent)
         assertTrue(ContentDisposition.render(h) == "form-data; name=\"field\"")
       },
       test("parse invalid form-data returns Left") {
@@ -178,12 +179,15 @@ object ContentHeadersSpec extends ZIOSpecDefault {
       },
       test("smart constructors mirror explicit variants") {
         assertTrue(
-          ContentDisposition.inline == ContentDisposition.Inline(None),
-          ContentDisposition.attachment == ContentDisposition.Attachment(None),
-          ContentDisposition.inline("image.png") == ContentDisposition.Inline(Some("image.png")),
-          ContentDisposition.attachment("file.txt") == ContentDisposition.Attachment(Some("file.txt")),
-          ContentDisposition.formData("field") == ContentDisposition.FormData("field", None),
-          ContentDisposition.formData("field", "doc.pdf") == ContentDisposition.FormData("field", Some("doc.pdf"))
+          ContentDisposition.inline == ContentDisposition.Inline(Maybe.absent),
+          ContentDisposition.attachment == ContentDisposition.Attachment(Maybe.absent),
+          ContentDisposition.inline("image.png") == ContentDisposition.Inline(Maybe.present("image.png")),
+          ContentDisposition.attachment("file.txt") == ContentDisposition.Attachment(Maybe.present("file.txt")),
+          ContentDisposition.formData("field") == ContentDisposition.FormData("field", Maybe.absent),
+          ContentDisposition.formData("field", "doc.pdf") == ContentDisposition.FormData(
+            "field",
+            Maybe.present("doc.pdf")
+          )
         )
       }
     ),
@@ -216,38 +220,38 @@ object ContentHeadersSpec extends ZIOSpecDefault {
     suite("ContentRange")(
       test("parse bytes start-end/total") {
         val result = ContentRange.parse("bytes 0-499/1234")
-        assertTrue(result == (ContentRange("bytes", Some((0L, 499L)), Some(1234L))))
+        assertTrue(result == (ContentRange("bytes", Maybe.present((0L, 499L)), Maybe.present(1234L))))
       },
       test("parse bytes start-end/*") {
         val result = ContentRange.parse("bytes 0-499/*")
-        assertTrue(result == (ContentRange("bytes", Some((0L, 499L)), None)))
+        assertTrue(result == (ContentRange("bytes", Maybe.present((0L, 499L)), Maybe.absent)))
       },
       test("parse bytes */total") {
         val result = ContentRange.parse("bytes */1234")
-        assertTrue(result == (ContentRange("bytes", None, Some(1234L))))
+        assertTrue(result == (ContentRange("bytes", Maybe.absent, Maybe.present(1234L))))
       },
       test("parse invalid returns Left") {
         assertTrue(ContentRange.parse("invalid").isLeft)
       },
       test("render start-end/total") {
-        val h = ContentRange("bytes", Some((0L, 499L)), Some(1234L))
+        val h = ContentRange("bytes", Maybe.present((0L, 499L)), Maybe.present(1234L))
         assertTrue(ContentRange.render(h) == "bytes 0-499/1234")
       },
       test("render start-end/*") {
-        val h = ContentRange("bytes", Some((0L, 499L)), None)
+        val h = ContentRange("bytes", Maybe.present((0L, 499L)), Maybe.absent)
         assertTrue(ContentRange.render(h) == "bytes 0-499/*")
       },
       test("render */total") {
-        val h = ContentRange("bytes", None, Some(1234L))
+        val h = ContentRange("bytes", Maybe.absent, Maybe.present(1234L))
         assertTrue(ContentRange.render(h) == "bytes */1234")
       },
       test("round-trip") {
-        val original = ContentRange("bytes", Some((100L, 200L)), Some(500L))
+        val original = ContentRange("bytes", Maybe.present((100L, 200L)), Maybe.present(500L))
         val rendered = ContentRange.render(original)
         assertTrue(ContentRange.parse(rendered) == (original))
       },
       test("render */*") {
-        val h = ContentRange("bytes", None, None)
+        val h = ContentRange("bytes", Maybe.absent, Maybe.absent)
         assertTrue(ContentRange.render(h) == "bytes */*")
       }
     ),

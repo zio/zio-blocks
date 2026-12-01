@@ -16,6 +16,8 @@
 
 package zio.blocks.mediatype
 
+import zio.blocks.maybe.Maybe
+
 /**
  * A media type such as `text/plain`, with its main type, subtype and
  * parameters.
@@ -83,17 +85,17 @@ object MediaType {
 
   /**
    * Returns the predefined media type that lists the file extension `ext`, or
-   * `None` when none does. When several predefined types list `ext`, a `text`
-   * type wins, and otherwise the last one in `MediaTypes.allMediaTypes` wins,
-   * so `xml` gives `text/xml` and `mp4` gives `video/mp4`. A leading `.` and
-   * letter case are ignored (`.PNG` and `png` both give `image/png`),
+   * `Maybe.absent` when none does. When several predefined types list `ext`, a
+   * `text` type wins, and otherwise the last one in `MediaTypes.allMediaTypes`
+   * wins, so `xml` gives `text/xml` and `mp4` gives `video/mp4`. A leading `.`
+   * and letter case are ignored (`.PNG` and `png` both give `image/png`),
    * surrounding spaces are not trimmed, and an empty string or a lone `.` gives
-   * `None`.
+   * `Maybe.absent`.
    */
-  def forFileExtension(ext: String): Option[MediaType] = {
-    if (ext.isEmpty) return None
+  def forFileExtension(ext: String): Maybe[MediaType] = {
+    if (ext.isEmpty) return Maybe.absent
     val normalized = ext.stripPrefix(".").toLowerCase
-    if (normalized.isEmpty) None else extensionMap.get(normalized)
+    if (normalized.isEmpty) Maybe.absent else Maybe.fromOption(extensionMap.get(normalized))
   }
 
   /**

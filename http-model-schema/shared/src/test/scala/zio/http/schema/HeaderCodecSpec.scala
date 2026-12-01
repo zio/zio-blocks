@@ -17,6 +17,7 @@
 package zio.http.schema
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.{DynamicValue, PrimitiveValue, Schema}
 import zio.blocks.schema.SchemaError
 import zio.blocks.typeid.TypeId
@@ -31,6 +32,16 @@ object HeaderCodecSpec extends ZIOSpecDefault {
   final case class SimpleHeaders(traceId: String, apiKey: String)
   object SimpleHeaders {
     implicit val schema: Schema[SimpleHeaders] = Schema.derived[SimpleHeaders]
+  }
+
+  final case class OptionalHeaders(page: Option[Int], note: Option[String])
+  object OptionalHeaders {
+    implicit val schema: Schema[OptionalHeaders] = Schema.derived[OptionalHeaders]
+  }
+
+  final case class MaybeHeaders(page: Maybe[Int], note: Maybe[String])
+  object MaybeHeaders {
+    implicit val schema: Schema[MaybeHeaders] = Schema.derived[MaybeHeaders]
   }
 
   final case class UserId(value: String) extends AnyVal
@@ -64,6 +75,37 @@ object HeaderCodecSpec extends ZIOSpecDefault {
   }
 
   def spec: Spec[TestEnvironment, Any] = suite("HeaderCodec")(
+    test("round-trips option fields with an absent header as None") {
+      val codec   = Schema[OptionalHeaders].derive(DefaultHeaderFormat)
+      val value   = OptionalHeaders(page = Some(7), note = None)
+      val encoded = codec.encodeToHeaders(value)
+
+      assertTrue(
+        encoded.rawGet("Page").contains("7"),
+        codec.decode(encoded) == Right(value),
+        codec.decode(Headers.empty) == Right(OptionalHeaders(None, None))
+      )
+    },
+    test("round-trips maybe fields with an absent header as Maybe.absent") {
+      val codec   = Schema[MaybeHeaders].derive(DefaultHeaderFormat)
+      val value   = MaybeHeaders(page = Maybe.present(7), note = Maybe.absent)
+      val encoded = codec.encodeToHeaders(value)
+
+      assertTrue(
+        encoded.rawGet("Page").contains("7"),
+        codec.decode(encoded) == Right(value),
+        codec.decode(Headers.empty) == Right(MaybeHeaders(Maybe.absent, Maybe.absent))
+      )
+    },
+    test("reports malformed maybe field values") {
+      val codec  = Schema[MaybeHeaders].derive(DefaultHeaderFormat)
+      val result = codec.decode(Headers("Page" -> "abc"))
+
+      assertTrue(
+        result.isLeft,
+        result.left.exists(_.message.contains("Cannot parse 'abc' as Int"))
+      )
+    },
     test("round-trips simple string record") {
       val codec   = Schema[SimpleHeaders].derive(DefaultHeaderFormat)
       val value   = SimpleHeaders("trace-1", "secret")

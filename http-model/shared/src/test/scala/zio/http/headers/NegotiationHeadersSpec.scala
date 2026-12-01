@@ -21,6 +21,7 @@ import zio.http.HeaderCodecResultOps.*
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
 import zio.blocks.mediatype.MediaTypes
+import zio.blocks.maybe.Maybe
 import Header._
 
 object NegotiationHeadersSpec extends ZIOSpecDefault {
@@ -84,25 +85,25 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
     ),
     suite("AcceptEncoding")(
       test("parse gzip") {
-        assertTrue(AcceptEncoding.parse("gzip") == (AcceptEncoding.GZip(None)))
+        assertTrue(AcceptEncoding.parse("gzip") == (AcceptEncoding.GZip(Maybe.absent)))
       },
       test("parse deflate") {
-        assertTrue(AcceptEncoding.parse("deflate") == (AcceptEncoding.Deflate(None)))
+        assertTrue(AcceptEncoding.parse("deflate") == (AcceptEncoding.Deflate(Maybe.absent)))
       },
       test("parse br") {
-        assertTrue(AcceptEncoding.parse("br") == (AcceptEncoding.Br(None)))
+        assertTrue(AcceptEncoding.parse("br") == (AcceptEncoding.Br(Maybe.absent)))
       },
       test("parse compress") {
-        assertTrue(AcceptEncoding.parse("compress") == (AcceptEncoding.Compress(None)))
+        assertTrue(AcceptEncoding.parse("compress") == (AcceptEncoding.Compress(Maybe.absent)))
       },
       test("parse identity") {
-        assertTrue(AcceptEncoding.parse("identity") == (AcceptEncoding.Identity(None)))
+        assertTrue(AcceptEncoding.parse("identity") == (AcceptEncoding.Identity(Maybe.absent)))
       },
       test("parse * (any)") {
-        assertTrue(AcceptEncoding.parse("*") == (AcceptEncoding.Any(None)))
+        assertTrue(AcceptEncoding.parse("*") == (AcceptEncoding.Any(Maybe.absent)))
       },
       test("parse with weight") {
-        assertTrue(AcceptEncoding.parse("gzip;q=0.8") == (AcceptEncoding.GZip(Some(0.8))))
+        assertTrue(AcceptEncoding.parse("gzip;q=0.8") == (AcceptEncoding.GZip(Maybe.present(0.8))))
       },
       test("parse multiple") {
         val result = AcceptEncoding.parse("gzip, br;q=0.5")
@@ -110,49 +111,49 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
           result == (
             AcceptEncoding.Multiple(
               Chunk(
-                AcceptEncoding.GZip(None),
-                AcceptEncoding.Br(Some(0.5))
+                AcceptEncoding.GZip(Maybe.absent),
+                AcceptEncoding.Br(Maybe.present(0.5))
               )
             )
           )
         )
       },
       test("render gzip") {
-        assertTrue(AcceptEncoding.render(AcceptEncoding.GZip(None)) == "gzip")
+        assertTrue(AcceptEncoding.render(AcceptEncoding.GZip(Maybe.absent)) == "gzip")
       },
       test("render with weight") {
-        assertTrue(AcceptEncoding.render(AcceptEncoding.Br(Some(0.7))) == "br;q=0.7")
+        assertTrue(AcceptEncoding.render(AcceptEncoding.Br(Maybe.present(0.7))) == "br;q=0.7")
       },
       test("render multiple") {
         val m = AcceptEncoding.Multiple(
           Chunk(
-            AcceptEncoding.GZip(None),
-            AcceptEncoding.Deflate(Some(0.5))
+            AcceptEncoding.GZip(Maybe.absent),
+            AcceptEncoding.Deflate(Maybe.present(0.5))
           )
         )
         assertTrue(AcceptEncoding.render(m) == "gzip, deflate;q=0.5")
       },
       test("round-trip") {
-        val rendered = AcceptEncoding.render(AcceptEncoding.Deflate(None))
-        assertTrue(AcceptEncoding.parse(rendered) == (AcceptEncoding.Deflate(None)))
+        val rendered = AcceptEncoding.render(AcceptEncoding.Deflate(Maybe.absent))
+        assertTrue(AcceptEncoding.parse(rendered) == (AcceptEncoding.Deflate(Maybe.absent)))
       },
       test("render all variants") {
         assertTrue(
-          AcceptEncoding.render(AcceptEncoding.Deflate(None)) == "deflate",
-          AcceptEncoding.render(AcceptEncoding.Br(None)) == "br",
-          AcceptEncoding.render(AcceptEncoding.Compress(None)) == "compress",
-          AcceptEncoding.render(AcceptEncoding.Identity(None)) == "identity",
-          AcceptEncoding.render(AcceptEncoding.Any(None)) == "*"
+          AcceptEncoding.render(AcceptEncoding.Deflate(Maybe.absent)) == "deflate",
+          AcceptEncoding.render(AcceptEncoding.Br(Maybe.absent)) == "br",
+          AcceptEncoding.render(AcceptEncoding.Compress(Maybe.absent)) == "compress",
+          AcceptEncoding.render(AcceptEncoding.Identity(Maybe.absent)) == "identity",
+          AcceptEncoding.render(AcceptEncoding.Any(Maybe.absent)) == "*"
         )
       },
       test("parse empty returns Left") {
         assertTrue(AcceptEncoding.parse("").isLeft)
       },
       test("header name") {
-        assertTrue(AcceptEncoding.GZip(None).headerName == "accept-encoding")
+        assertTrue(AcceptEncoding.GZip(Maybe.absent).headerName == "accept-encoding")
       },
       test("NoPreference convenience value matches wildcard encoding") {
-        assertTrue(AcceptEncoding.NoPreference == AcceptEncoding.Any(None))
+        assertTrue(AcceptEncoding.NoPreference == AcceptEncoding.Any(Maybe.absent))
       }
     ),
     suite("AcceptLanguage")(

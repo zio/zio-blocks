@@ -352,6 +352,7 @@ import java.util.concurrent.locks.LockSupport
 
 import scala.annotation.tailrec
 
+import zio.blocks.maybe.Maybe
 import zio.blocks.mux._
 
 // Reads frames off the socket and hands each one to its stream. It is the
@@ -399,20 +400,19 @@ final class ReaderLoop(
   }
 
   // The open stream for `id`, or a new one the first time the peer uses `id`.
-  private def streamFor(id: Int): Option[MessageStream] =
-    mux.get(id) match {
-      case found @ Some(_)                                      => found
-      case None if !acceptStreams || table.usedIds.contains(id) => None // a late frame for a finished stream: drop it
-      case None                                                 =>
+  private def streamFor(id: Int): Maybe[MessageStream] =
+    mux.get(id).orElse {
+      if (!acceptStreams || table.usedIds.contains(id)) Maybe.absent // a late frame for a finished stream: drop it
+      else
         mux.open(id) match {
           case stream: MessageStream =>
             table.track(stream)
             incoming.put(stream)
-            Some(stream)
+            Maybe.present(stream)
           case error: MuxError => // CapacityExceeded: refuse the stream
             table.usedIds.add(id)
             table.sendControl(Frame.Reset(id, s"refused: $error"))
-            None
+            Maybe.absent
         }
     }
 
@@ -697,7 +697,7 @@ println(s"after halfClose: send = ${transfer.send(Message.Text("more"))}")
 println(s"after halfClose: offerInbound = ${transfer.offerInbound(Message.Text("summary"))}")
 println(s"after halfClose: receive = ${transfer.receive()}")
 transfer.signalRemoteClose() // the peer finished too
-println(s"after both: isClosed = ${transfer.isClosed}, mux.get(3) = ${mux.get(3)}")
+println(s"after both: isClosed = ${transfer.isClosed}, stream 3 absent = ${mux.get(3).isAbsent}")
 println(s"after both: receive = ${transfer.receive()}")
 
 room.signalRemoteClose() // the peer finished first
@@ -708,7 +708,7 @@ println(s"peer finished first: send = ${room.send(Message.Text("still talking"))
 
 After `MuxStream#halfClose`, `MuxStream#send` fails with `StreamClosed`, while inbound messages are still accepted and received. Once both sides are done, the stream is closed and gone from the `Mux`, which frees its slot for a new stream, and `MuxStream#receive` returns the terminal error after the queue drains.
 
-The second stream shows why this guide sends `Message.End` in-band. When the peer finishes first, `MuxStream#receive` returns `None` once the queue is empty, exactly as it does when the next message has not arrived yet, and `MuxStream#isHalfClosed` is `true` whichever side finished. Nothing on the stream tells the application that the peer is done, so the reader loop delivers `Message.End` as the last inbound message before it calls `MuxStream#signalRemoteClose`. On the sending side, `MuxConnection#finish` sends `Message.End` through the same outbound queue as the data, so it can't overtake the data, and only then calls `MuxStream#halfClose`.
+The second stream shows why this guide sends `Message.End` in-band. When the peer finishes first, `MuxStream#receive` returns `MuxEmpty` once the queue is empty, exactly as it does when the next message has not arrived yet, and `MuxStream#isHalfClosed` is `true` whichever side finished. Nothing on the stream tells the application that the peer is done, so the reader loop delivers `Message.End` as the last inbound message before it calls `MuxStream#signalRemoteClose`. On the sending side, `MuxConnection#finish` sends `Message.End` through the same outbound queue as the data, so it can't overtake the data, and only then calls `MuxStream#halfClose`.
 
 Over the socket, the server's upload handler stores lines until it receives `Message.End`, then replies with a summary and finishes its own side. The client sends the file, finishes, and keeps receiving on the same stream:
 

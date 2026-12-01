@@ -19,11 +19,9 @@ import zio.http.QueryParams
 // Manual extraction (error-prone, repetitive)
 val params = QueryParams("userId" -> "550e8400-e29b-41d4-a716-446655440000")
 val userIdStr = params.getFirst("userId")
-val userId = userIdStr match {
-  case None => Left("Missing userId")
-  case Some(s) =>
-    try Right(java.util.UUID.fromString(s))
-    catch { case e: IllegalArgumentException => Left(s"Invalid UUID format: ${e.getMessage}") }
+val userId = userIdStr.fold[Either[String, java.util.UUID]](Left("Missing userId")) { s =>
+  try Right(java.util.UUID.fromString(s))
+  catch { case e: IllegalArgumentException => Left(s"Invalid UUID format: ${e.getMessage}") }
 }
 ```
 

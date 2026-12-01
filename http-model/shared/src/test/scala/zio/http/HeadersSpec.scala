@@ -130,7 +130,7 @@ object HeadersSpec extends HttpModelBaseSpec {
       test("parses Host header") {
         val h      = Headers("Host" -> "example.com:8080")
         val result = h.get(Header.Host)
-        assertTrue(result == Maybe.present(Header.Host("example.com", Some(8080))))
+        assertTrue(result == Maybe.present(Header.Host("example.com", Maybe.present(8080))))
       },
       test("returns None for missing header type") {
         val h = Headers("accept" -> "text/html")
@@ -237,7 +237,7 @@ object HeadersSpec extends HttpModelBaseSpec {
         val hosts = h.getAll(Header.Host)
         assertTrue(
           hosts.length == 1,
-          hosts(0) == Header.Host("example.com", None)
+          hosts(0) == Header.Host("example.com", Maybe.absent)
         )
       },
       test("returns all matching custom header codec values") {
@@ -379,13 +379,13 @@ object HeadersSpec extends HttpModelBaseSpec {
     ),
     suite("typed add/set")(
       test("add accepts a typed header") {
-        val h = Headers.empty.add(Header.Host("example.com", Some(8080)))
-        assertTrue(h.get(Header.Host) == Maybe.present(Header.Host("example.com", Some(8080))))
+        val h = Headers.empty.add(Header.Host("example.com", Maybe.present(8080)))
+        assertTrue(h.get(Header.Host) == Maybe.present(Header.Host("example.com", Maybe.present(8080))))
       },
       test("set accepts a typed header") {
-        val h = Headers("host" -> "old.example.com").set(Header.Host("example.com", Some(8080)))
+        val h = Headers("host" -> "old.example.com").set(Header.Host("example.com", Maybe.present(8080)))
         assertTrue(
-          h.get(Header.Host) == Maybe.present(Header.Host("example.com", Some(8080))),
+          h.get(Header.Host) == Maybe.present(Header.Host("example.com", Maybe.present(8080))),
           h.size == 1
         )
       }

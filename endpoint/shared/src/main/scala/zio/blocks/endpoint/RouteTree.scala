@@ -19,6 +19,7 @@ package zio.blocks.endpoint
 import scala.collection.immutable.ListMap
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 import zio.http.{Method, Path}
 
 /**
@@ -51,11 +52,11 @@ import zio.http.{Method, Path}
  *   .add(Method.GET / "notes" / PathCodec.int("id"), "note by id")
  *   .add(Method.GET / "notes" / PathCodec.string("slug"), "note by slug")
  *
- * routes.get(Method.GET, Path("/notes/latest")) // Some(latest note)
- * routes.get(Method.GET, Path("/notes/42"))     // Some(note by id)
- * routes.get(Method.GET, Path("/notes/hello"))  // Some(note by slug)
- * routes.get(Method.HEAD, Path("/notes/42"))    // Some(note by id)
- * routes.get(Method.POST, Path("/notes/42"))    // None
+ * routes.get(Method.GET, Path("/notes/latest")) // Maybe.present(latest note)
+ * routes.get(Method.GET, Path("/notes/42"))     // Maybe.present(note by id)
+ * routes.get(Method.GET, Path("/notes/hello"))  // Maybe.present(note by slug)
+ * routes.get(Method.HEAD, Path("/notes/42"))    // Maybe.present(note by id)
+ * routes.get(Method.POST, Path("/notes/42"))    // Maybe.absent
  * }}}
  *
  * @see
@@ -91,13 +92,14 @@ final case class RouteTree[A](
   }
 
   /**
-   * Finds the value for a request, or `None`. A `HEAD` request with no matching
-   * `HEAD` route falls back to the `GET` routes. `add` never stores
+   * Finds the value for a request, or `Maybe.absent`. A `HEAD` request with no
+   * matching `HEAD` route falls back to the `GET` routes. `add` never stores
    * `Method.ANY` as a key, so looking it up finds nothing.
    */
-  def get(method: Method, path: Path): Option[A] =
-    roots.get(method).flatMap(_.get(path.segments, 0)).orElse {
-      if (method == Method.HEAD) roots.get(Method.GET).flatMap(_.get(path.segments, 0)) else None
+  def get(method: Method, path: Path): Maybe[A] =
+    Maybe.fromOption(roots.get(method)).flatMap(_.get(path.segments, 0)).orElse {
+      if (method == Method.HEAD) Maybe.fromOption(roots.get(Method.GET)).flatMap(_.get(path.segments, 0))
+      else Maybe.absent
     }
 
   /**
@@ -151,7 +153,7 @@ object RouteTree {
 final case class SegmentSubtree[A](
   literals: Map[String, SegmentSubtree[A]],
   others: ListMap[SegmentCodec.Key, (SegmentCodec[_], SegmentSubtree[A])],
-  value: Option[A]
+  value: Maybe[A]
 ) { self =>
 
   /**
@@ -161,16 +163,20 @@ final case class SegmentSubtree[A](
    * it. When the segments run out, the value at this level is returned, or else
    * the value of a trailing branch below it.
    */
-  def get(segments: Chunk[String], index: Int): Option[A] =
+  def get(segments: Chunk[String], index: Int): Maybe[A] =
     if (index >= segments.length) {
-      value.orElse(others.get(SegmentCodec.Key.Trailing).flatMap(_._2.value))
+      value.orElse(Maybe.fromOption(others.get(SegmentCodec.Key.Trailing)).flatMap(_._2.value))
     } else {
       val segment = segments(index)
-      literals.get(segment).flatMap(_.get(segments, index + 1)).orElse {
-        others.iterator.flatMap { case (_, (codec, subtree)) =>
-          val consumed = SegmentCodec.matches(codec, segments, index)
-          if (consumed > 0) subtree.get(segments, index + consumed) else None
-        }.nextOption()
+      Maybe.fromOption(literals.get(segment)).flatMap(_.get(segments, index + 1)).orElse {
+        var result: Maybe[A] = Maybe.absent
+        val candidates       = others.iterator
+        while (result.isEmpty && candidates.hasNext) {
+          val (_, (codec, subtree)) = candidates.next()
+          val consumed              = SegmentCodec.matches(codec, segments, index)
+          if (consumed > 0) result = subtree.get(segments, index + consumed)
+        }
+        result
       }
     }
 
@@ -189,17 +195,16 @@ final case class SegmentSubtree[A](
     val mergedOthers = {
       val keys = (self.others.keySet ++ that.others.keySet).toList.distinct.sorted
       ListMap.from(keys.map { key =>
-        val leftEntry =
-          self.others.get(key).map { case (codec, subtree) => codec -> subtree.asInstanceOf[SegmentSubtree[A1]] }
-        val rightEntry = that.others.get(key)
-        val merged     = (leftEntry, rightEntry) match {
-          case (Some((leftCodec, leftSubtree)), Some((_, rightSubtree))) =>
-            leftCodec -> leftSubtree.merge(rightSubtree)
-          case (Some(entry), None) => entry
-          case (None, Some(entry)) => entry
-          case (None, None)        => throw new IllegalStateException(s"Missing route subtree for key: $key")
+        val leftEntry = Maybe.fromOption(self.others.get(key)).map { case (codec, subtree) =>
+          codec -> subtree.asInstanceOf[SegmentSubtree[A1]]
         }
-        key -> merged
+        val rightEntry = Maybe.fromOption(that.others.get(key))
+        val merged     = leftEntry.fold(rightEntry) { case (leftCodec, leftSubtree) =>
+          rightEntry.fold(Maybe.present(leftCodec -> leftSubtree)) { case (_, rightSubtree) =>
+            Maybe.present(leftCodec -> leftSubtree.merge(rightSubtree))
+          }
+        }
+        key -> merged.getOrElse(throw new IllegalStateException(s"Missing route subtree for key: $key"))
       })
     }
 
@@ -227,7 +232,7 @@ object SegmentSubtree {
   /**
    * A level with no branches and no value.
    */
-  def empty[A]: SegmentSubtree[A] = SegmentSubtree(Map.empty, ListMap.empty, None)
+  def empty[A]: SegmentSubtree[A] = SegmentSubtree(Map.empty, ListMap.empty, Maybe.absent)
 
   /**
    * Builds the chain of levels for one route: one level per segment, with
@@ -235,12 +240,12 @@ object SegmentSubtree {
    */
   def single[A](segments: Chunk[SegmentCodec[_]], value: A): SegmentSubtree[A] = {
     val filtered = segments.filter(_ != SegmentCodec.Empty)
-    filtered.foldRight(SegmentSubtree[A](Map.empty, ListMap.empty, Some(value))) { case (codec, child) =>
+    filtered.foldRight(SegmentSubtree[A](Map.empty, ListMap.empty, Maybe.present(value))) { case (codec, child) =>
       codec match {
         case SegmentCodec.Literal(value, _, _) =>
-          SegmentSubtree(Map(value -> child), ListMap.empty, None)
+          SegmentSubtree(Map(value -> child), ListMap.empty, Maybe.absent)
         case other =>
-          SegmentSubtree(Map.empty, ListMap(SegmentCodec.key(other) -> (other -> child)), None)
+          SegmentSubtree(Map.empty, ListMap(SegmentCodec.key(other) -> (other -> child)), Maybe.absent)
       }
     }
   }

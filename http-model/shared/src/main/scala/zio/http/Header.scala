@@ -19,6 +19,7 @@ package zio.http
 import java.util.Locale
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.{Absent, Maybe, Present}
 import zio.blocks.mediatype.MediaType
 
 /**
@@ -791,34 +792,34 @@ object Header {
     val name: String = "content-disposition"
 
     /** `inline` without a file name. */
-    val inline: ContentDisposition = Inline(None)
+    val inline: ContentDisposition = Inline(Maybe.absent)
 
     /** `attachment` without a file name. */
-    val attachment: ContentDisposition = Attachment(None)
+    val attachment: ContentDisposition = Attachment(Maybe.absent)
 
     /** `inline` with the given file name. */
-    def inline(filename: String): ContentDisposition = Inline(Some(filename))
+    def inline(filename: String): ContentDisposition = Inline(Maybe.present(filename))
 
     /** `attachment` with the given file name. */
-    def attachment(filename: String): ContentDisposition = Attachment(Some(filename))
+    def attachment(filename: String): ContentDisposition = Attachment(Maybe.present(filename))
 
     /** A `form-data` part for the field `name`, without a file name. */
-    def formData(name: String): ContentDisposition = FormData(name, None)
+    def formData(name: String): ContentDisposition = FormData(name, Maybe.absent)
 
     /** A `form-data` part for the field `name`, with the given file name. */
-    def formData(name: String, filename: String): ContentDisposition = FormData(name, Some(filename))
+    def formData(name: String, filename: String): ContentDisposition = FormData(name, Maybe.present(filename))
 
     /** A download, with an optional file name. */
-    final case class Attachment(filename: Option[String]) extends ContentDisposition
+    final case class Attachment(filename: Maybe[String]) extends ContentDisposition
 
     /** A body shown in place, with an optional file name. */
-    final case class Inline(filename: Option[String]) extends ContentDisposition
+    final case class Inline(filename: Maybe[String]) extends ContentDisposition
 
     /**
      * One part of a multipart form: the form field `name` and an optional file
      * name.
      */
-    final case class FormData(name: String, filename: Option[String]) extends ContentDisposition
+    final case class FormData(name: String, filename: Maybe[String]) extends ContentDisposition
 
     private val AttachmentRegex         = """attachment;\s*filename="(.*)"""".r
     private val InlineRegex             = """inline;\s*filename="(.*)"""".r
@@ -831,7 +832,7 @@ object Header {
      * is read only when the value is the type, `;` and `filename="..."`, ending
      * with the closing quote; an unquoted file name, a space before the `;`, or
      * an unquoted parameter after it, such as `filename*=`, gives a file name
-     * of `None`. A `form-data` value needs `name="..."` after the `;` and may
+     * of absent. A `form-data` value needs `name="..."` after the `;` and may
      * add `; filename="..."` after it; with `filename` first, or without a
      * name, it gives `ParseError("Invalid form-data content disposition")`. A
      * quoted parameter after the last name or file name is read as part of it,
@@ -843,18 +844,18 @@ object Header {
       val trimmed = value.trim
       if (trimmed.startsWith("attachment")) {
         (trimmed match {
-          case AttachmentRegex(filename) => Attachment(Some(filename))
-          case _                         => Attachment(None)
+          case AttachmentRegex(filename) => Attachment(Maybe.present(filename))
+          case _                         => Attachment(Maybe.absent)
         })
       } else if (trimmed.startsWith("inline")) {
         (trimmed match {
-          case InlineRegex(filename) => Inline(Some(filename))
-          case _                     => Inline(None)
+          case InlineRegex(filename) => Inline(Maybe.present(filename))
+          case _                     => Inline(Maybe.absent)
         })
       } else if (trimmed.startsWith("form-data")) {
         trimmed match {
-          case FormDataRegex(name, filename) => FormData(name, Some(filename))
-          case FormDataNoFileNameRegex(name) => FormData(name, None)
+          case FormDataRegex(name, filename) => FormData(name, Maybe.present(filename))
+          case FormDataNoFileNameRegex(name) => FormData(name, Maybe.absent)
           case _                             => ParseError("Invalid form-data content disposition")
         }
       } else {
@@ -868,12 +869,12 @@ object Header {
      * without escaping.
      */
     def render(h: ContentDisposition): String = h match {
-      case Attachment(Some(f))  => s"""attachment; filename=\"$f\""""
-      case Attachment(None)     => "attachment"
-      case Inline(Some(f))      => s"""inline; filename=\"$f\""""
-      case Inline(None)         => "inline"
-      case FormData(n, Some(f)) => s"""form-data; name=\"$n\"; filename=\"$f\""""
-      case FormData(n, None)    => s"""form-data; name=\"$n\""""
+      case Attachment(f) =>
+        f.fold("attachment")(name => s"""attachment; filename=\"$name\"""")
+      case Inline(f) =>
+        f.fold("inline")(name => s"""inline; filename=\"$name\"""")
+      case FormData(n, f) =>
+        f.fold(s"""form-data; name=\"$n\"""")(name => s"""form-data; name=\"$n\"; filename=\"$name\"""")
     }
   }
 
@@ -946,7 +947,7 @@ object Header {
    * is usually `bytes`, `range` is the first and last position when known, and
    * `size` is the total length when known.
    */
-  final case class ContentRange(unit: String, range: Option[(Long, Long)], size: Option[Long]) extends zio.http.Header {
+  final case class ContentRange(unit: String, range: Maybe[(Long, Long)], size: Maybe[Long]) extends zio.http.Header {
 
     /** Returns the name of this header, `ContentRange.name`. */
     def headerName: String = ContentRange.name
@@ -983,11 +984,11 @@ object Header {
     def parse(value: String): ContentRange | ParseError =
       value.trim match {
         case StartEndTotalRegex(unit, start, end, total) =>
-          (ContentRange(unit, Some((start.toLong, end.toLong)), Some(total.toLong)))
+          (ContentRange(unit, Maybe.present((start.toLong, end.toLong)), Maybe.present(total.toLong)))
         case StartEndRegex(unit, start, end) =>
-          (ContentRange(unit, Some((start.toLong, end.toLong)), None))
+          (ContentRange(unit, Maybe.present((start.toLong, end.toLong)), Maybe.absent))
         case TotalOnlyRegex(unit, total) =>
-          (ContentRange(unit, None, Some(total.toLong)))
+          (ContentRange(unit, Maybe.absent, Maybe.present(total.toLong)))
         case _ =>
           ParseError(s"Invalid content-range: $value")
       }
@@ -997,12 +998,10 @@ object Header {
      * a missing range. With neither it writes the unit, a space, an asterisk, a
      * slash and an asterisk, a form that `parse` does not accept.
      */
-    def render(h: ContentRange): String = (h.range, h.size) match {
-      case (Some((start, end)), Some(total)) => s"${h.unit} $start-$end/$total"
-      case (Some((start, end)), None)        => s"${h.unit} $start-$end/*"
-      case (None, Some(total))               => s"${h.unit} */$total"
-      case (None, None)                      => s"${h.unit} */*"
-    }
+    def render(h: ContentRange): String =
+      h.range.fold(h.size.fold(s"${h.unit} */*")(total => s"${h.unit} */$total")) { case (start, end) =>
+        h.size.fold(s"${h.unit} $start-$end/*")(total => s"${h.unit} $start-$end/$total")
+      }
   }
 
   /**
@@ -1173,7 +1172,7 @@ object Header {
    * The `Host` request header: the host name of the target, with an optional
    * port.
    */
-  final case class Host(host: String, port: Option[Int]) extends zio.http.Header {
+  final case class Host(host: String, port: Maybe[Int]) extends zio.http.Header {
 
     /** Returns the name of this header, `Host.name`. */
     def headerName: String = Host.name
@@ -1182,10 +1181,7 @@ object Header {
      * The value of this header as it is written on the wire, the same text
      * `Host.render` returns.
      */
-    def renderedValue: String = port match {
-      case Some(p) => host + ":" + p
-      case None    => host
-    }
+    def renderedValue: String = port.fold(host)(p => host + ":" + p)
   }
 
   /**
@@ -1208,7 +1204,7 @@ object Header {
     def parse(value: String): Host | ParseError = {
       if (value.isEmpty) return ParseError("Invalid host: cannot be empty")
       val colonIdx = value.lastIndexOf(':')
-      if (colonIdx < 0) (Host(value, None))
+      if (colonIdx < 0) (Host(value, Maybe.absent))
       else {
         val hostPart = value.substring(0, colonIdx)
         if (hostPart.isEmpty) return ParseError("Invalid host: cannot be empty")
@@ -1216,7 +1212,7 @@ object Header {
         try {
           val p = portStr.toInt
           if (p < 0 || p > 65535) ParseError(s"Invalid port: $p")
-          else Host(hostPart, Some(p))
+          else Host(hostPart, Maybe.present(p))
         } catch {
           case _: NumberFormatException => ParseError(s"Invalid port: $portStr")
         }
@@ -1291,7 +1287,7 @@ object Header {
     case object Null_ extends Origin
 
     /** An origin with a scheme, a host and an optional port. */
-    final case class Value(scheme: String, host: String, port: Option[Int]) extends Origin
+    final case class Value(scheme: String, host: String, port: Maybe[Int]) extends Origin
 
     /**
      * Parses `null` in any letter case, or `scheme://host` with an optional
@@ -1313,14 +1309,14 @@ object Header {
           val scheme   = trimmed.substring(0, schemeEnd)
           val rest     = trimmed.substring(schemeEnd + 3)
           val colonIdx = rest.lastIndexOf(':')
-          if (colonIdx < 0) (Value(scheme, rest, None))
+          if (colonIdx < 0) (Value(scheme, rest, Maybe.absent))
           else {
             val hostPart = rest.substring(0, colonIdx)
             val portStr  = rest.substring(colonIdx + 1)
             try {
               val p = portStr.toInt
               if (p < 0 || p > 65535) ParseError(s"Invalid origin port: $p")
-              else Value(scheme, hostPart, Some(p))
+              else Value(scheme, hostPart, Maybe.present(p))
             } catch {
               case _: NumberFormatException => ParseError(s"Invalid origin port: $portStr")
             }
@@ -1331,9 +1327,9 @@ object Header {
 
     /** Writes `null`, `scheme://host` or `scheme://host:port`. */
     def render(h: Origin): String = h match {
-      case Null_                           => "null"
-      case Value(scheme, host, Some(port)) => s"$scheme://$host:$port"
-      case Value(scheme, host, None)       => s"$scheme://$host"
+      case Null_                     => "null"
+      case Value(scheme, host, port) =>
+        port.fold(s"$scheme://$host")(p => s"$scheme://$host:$p")
     }
   }
 
@@ -1917,9 +1913,9 @@ object Header {
 
     /**
      * The `max-stale` directive, with an optional number of seconds; it renders
-     * as `max-stale` alone when `seconds` is `None`.
+     * as `max-stale` alone when `seconds` is absent.
      */
-    final case class MaxStale(seconds: Option[Long]) extends CacheControl
+    final case class MaxStale(seconds: Maybe[Long]) extends CacheControl
 
     /** The `min-fresh` directive, with a number of seconds. */
     final case class MinFresh(seconds: Long) extends CacheControl
@@ -1985,8 +1981,7 @@ object Header {
       case MustUnderstand          => "must-understand"
       case MaxAge(s)               => s"max-age=$s"
       case SMaxAge(s)              => s"s-maxage=$s"
-      case MaxStale(Some(s))       => s"max-stale=$s"
-      case MaxStale(None)          => "max-stale"
+      case MaxStale(s)             => s.fold("max-stale")(seconds => s"max-stale=$seconds")
       case MinFresh(s)             => s"min-fresh=$s"
       case StaleWhileRevalidate(s) => s"stale-while-revalidate=$s"
       case StaleIfError(s)         => s"stale-if-error=$s"
@@ -2007,7 +2002,7 @@ object Header {
           case "immutable"        => Immutable
           case "only-if-cached"   => OnlyIfCached
           case "must-understand"  => MustUnderstand
-          case "max-stale"        => MaxStale(None)
+          case "max-stale"        => MaxStale(Maybe.absent)
           case other              => ParseError(s"Unknown cache-control directive: $other")
         }
       } else {
@@ -2018,7 +2013,7 @@ object Header {
           key match {
             case "max-age"                => MaxAge(num)
             case "s-maxage"               => SMaxAge(num)
-            case "max-stale"              => MaxStale(Some(num))
+            case "max-stale"              => MaxStale(Maybe.present(num))
             case "min-fresh"              => MinFresh(num)
             case "stale-while-revalidate" => StaleWhileRevalidate(num)
             case "stale-if-error"         => StaleIfError(num)
@@ -2652,28 +2647,28 @@ object Header {
     val name: String = "accept-encoding"
 
     /** The `gzip` coding, with an optional weight. */
-    final case class GZip(weight: Option[Double] = None) extends AcceptEncoding
+    final case class GZip(weight: Maybe[Double] = Maybe.absent) extends AcceptEncoding
 
     /** The `deflate` coding, with an optional weight. */
-    final case class Deflate(weight: Option[Double] = None) extends AcceptEncoding
+    final case class Deflate(weight: Maybe[Double] = Maybe.absent) extends AcceptEncoding
 
     /** The `br` (Brotli) coding, with an optional weight. */
-    final case class Br(weight: Option[Double] = None) extends AcceptEncoding
+    final case class Br(weight: Maybe[Double] = Maybe.absent) extends AcceptEncoding
 
     /** The `compress` coding, with an optional weight. */
-    final case class Compress(weight: Option[Double] = None) extends AcceptEncoding
+    final case class Compress(weight: Maybe[Double] = Maybe.absent) extends AcceptEncoding
 
     /** The `identity` coding, with an optional weight. */
-    final case class Identity(weight: Option[Double] = None) extends AcceptEncoding
+    final case class Identity(weight: Maybe[Double] = Maybe.absent) extends AcceptEncoding
 
     /** Any coding, written with an asterisk, with an optional weight. */
-    final case class Any(weight: Option[Double] = None) extends AcceptEncoding
+    final case class Any(weight: Maybe[Double] = Maybe.absent) extends AcceptEncoding
 
     /** Several codings, in the order given. */
     final case class Multiple(values: Chunk[AcceptEncoding]) extends AcceptEncoding
 
     /** Any coding with no weight: an asterisk alone. */
-    val NoPreference: AcceptEncoding = Any(None)
+    val NoPreference: AcceptEncoding = Any(Maybe.absent)
 
     /**
      * Parses a comma-separated list. It trims each item and drops empty ones;
@@ -2681,11 +2676,11 @@ object Header {
      * item gives its case, several give `Multiple`. A weight is read only when
      * it is written as `;q=<number>` with no space; with a space, as in
      * `gzip; q=0` or `deflate; q=0.5`, the whole item is read as an unknown
-     * name and becomes `GZip(None)`. A weight that is not a number is dropped,
-     * and weights are not range-checked. A name other than `gzip`, `deflate`,
-     * `br`, `compress`, `identity` and an asterisk, matched in any letter case,
-     * becomes `GZip` with the item's weight. The spaced weight and the unknown
-     * name are a known bug.
+     * name and becomes `GZip` with an absent weight. A weight that is not a
+     * number is dropped, and weights are not range-checked. A name other than
+     * `gzip`, `deflate`, `br`, `compress`, `identity` and an asterisk, matched
+     * in any letter case, becomes `GZip` with the item's weight. The spaced
+     * weight and the unknown name are a known bug.
      *
      * The lower-casing uses the JVM's default locale, so under a Turkish or
      * Azerbaijani locale a name with an upper-case `I`, such as `IDENTITY`,
@@ -2717,10 +2712,10 @@ object Header {
       val (raw, weight) =
         if (qIdx >= 0) {
           val w =
-            try Some(s.substring(qIdx + 3).trim.toDouble)
-            catch { case _: NumberFormatException => None }
+            try Maybe.present(s.substring(qIdx + 3).trim.toDouble)
+            catch { case _: NumberFormatException => Maybe.absent }
           (s.substring(0, qIdx).trim, w)
-        } else (s.trim, None)
+        } else (s.trim, Maybe.absent)
 
       raw.toLowerCase match {
         case "gzip"     => GZip(weight)
@@ -2733,11 +2728,8 @@ object Header {
       }
     }
 
-    private def renderWithWeight(name: String, weight: Option[Double]): String =
-      weight match {
-        case Some(w) => s"$name;q=$w"
-        case None    => name
-      }
+    private def renderWithWeight(name: String, weight: Maybe[Double]): String =
+      weight.fold(name)(w => s"$name;q=$w")
   }
 
   /**
@@ -3016,8 +3008,8 @@ object Header {
       while (i < parts.length) {
         val name = parts(i).trim
         Method.fromString(name) match {
-          case Some(m) => methods += m
-          case None    => return ParseError(s"Unknown method: $name")
+          case Present(m) => methods += m
+          case Absent     => return ParseError(s"Unknown method: $name")
         }
         i += 1
       }
@@ -3307,8 +3299,8 @@ object Header {
     def parse(value: String): AccessControlRequestMethod | ParseError = {
       val trimmed = value.trim
       Method.fromString(trimmed) match {
-        case Some(m) => AccessControlRequestMethod(m)
-        case None    => ParseError(s"Unknown method: $trimmed")
+        case Present(m) => AccessControlRequestMethod(m)
+        case Absent     => ParseError(s"Unknown method: $trimmed")
       }
     }
 
@@ -3558,8 +3550,8 @@ object Header {
         var i       = 0
         while (i < parts.length) {
           Method.fromString(parts(i)) match {
-            case Some(m) => methods += m
-            case None    => return ParseError(s"Invalid method: ${parts(i)}")
+            case Present(m) => methods += m
+            case Absent     => return ParseError(s"Invalid method: ${parts(i)}")
           }
           i += 1
         }

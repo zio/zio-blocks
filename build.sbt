@@ -682,6 +682,7 @@ lazy val `http-model-benchmarks` = project
 
 lazy val mux = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
+  .dependsOn(maybe)
   .jvmConfigure(_.dependsOn(ringbuffer.jvm % "compile->compile;test->test"))
   .settings(stdSettings("zio-blocks-mux", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
   .settings(crossProjectSettings)
@@ -943,6 +944,7 @@ lazy val chunk = crossProject(JSPlatform, JVMPlatform)
 
 lazy val mediatype = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
+  .dependsOn(maybe)
   .settings(stdSettings("zio-blocks-mediatype"))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.blocks.mediatype"))

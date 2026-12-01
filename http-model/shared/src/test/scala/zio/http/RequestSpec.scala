@@ -32,7 +32,14 @@ object RequestSpec extends HttpModelBaseSpec {
     suite("construction")(
       test("can be constructed with all fields") {
         val url =
-          URL(Some(Scheme.HTTPS), Some("example.com"), Some(443), Path("/api/users"), QueryParams("page" -> "1"), None)
+          URL(
+            Maybe.present(Scheme.HTTPS),
+            Maybe.present("example.com"),
+            Maybe.present(443),
+            Path("/api/users"),
+            QueryParams("page" -> "1"),
+            Maybe.absent
+          )
         val headers = Headers("content-type" -> "application/json")
         val body    = Body.fromString("hello")
         val request = Request(Method.POST, url, headers, body, Version.`HTTP/1.1`)
@@ -85,7 +92,7 @@ object RequestSpec extends HttpModelBaseSpec {
         val headers = Headers("host" -> "example.com:8080")
         val request = Request(Method.GET, URL.fromPath(Path.root), headers, Body.empty, Version.`HTTP/1.1`)
         val host    = request.header(Header.Host)
-        assertTrue(host == Maybe.present(Header.Host("example.com", Some(8080))))
+        assertTrue(host == Maybe.present(Header.Host("example.com", Maybe.present(8080))))
       },
       test("returns None for missing header") {
         val request = Request.get(URL.fromPath(Path.root))
@@ -124,12 +131,19 @@ object RequestSpec extends HttpModelBaseSpec {
     ),
     suite("queryParams")(
       test("delegates to url.queryParams") {
-        val url     = URL(None, None, None, Path.root, QueryParams("key" -> "value", "foo" -> "bar"), None)
+        val url = URL(
+          Maybe.absent,
+          Maybe.absent,
+          Maybe.absent,
+          Path.root,
+          QueryParams("key" -> "value", "foo" -> "bar"),
+          Maybe.absent
+        )
         val request = Request.get(url)
         assertTrue(
           request.queryParams == url.queryParams,
-          request.queryParams.getFirst("key") == Some("value"),
-          request.queryParams.getFirst("foo") == Some("bar")
+          request.queryParams.getFirst("key").contains("value"),
+          request.queryParams.getFirst("foo").contains("bar")
         )
       }
     ),
@@ -192,8 +206,8 @@ object RequestSpec extends HttpModelBaseSpec {
         assertTrue(request.headers.rawGet("accept") == Maybe.present("text/html"))
       },
       test("adds a typed header to request") {
-        val request = Request.get(URL.fromPath(Path.root)).addHeader(Header.Host("example.com", Some(8080)))
-        assertTrue(request.header(Header.Host) == Maybe.present(Header.Host("example.com", Some(8080))))
+        val request = Request.get(URL.fromPath(Path.root)).addHeader(Header.Host("example.com", Maybe.present(8080)))
+        assertTrue(request.header(Header.Host) == Maybe.present(Header.Host("example.com", Maybe.present(8080))))
       }
     ),
     suite("addHeaders")(
@@ -226,8 +240,8 @@ object RequestSpec extends HttpModelBaseSpec {
       test("sets a typed header on request") {
         val request = Request
           .get(URL.fromPath(Path.root))
-          .setHeader(Header.Host("example.com", Some(8080)))
-        assertTrue(request.header(Header.Host) == Maybe.present(Header.Host("example.com", Some(8080))))
+          .setHeader(Header.Host("example.com", Maybe.present(8080)))
+        assertTrue(request.header(Header.Host) == Maybe.present(Header.Host("example.com", Maybe.present(8080))))
       }
     ),
     suite("cookies")(
@@ -273,23 +287,23 @@ object RequestSpec extends HttpModelBaseSpec {
         val request = Request
           .get(
             URL(
-              Some(Scheme.HTTPS),
-              Some("example.com"),
-              Some(443),
+              Maybe.present(Scheme.HTTPS),
+              Maybe.present("example.com"),
+              Maybe.present(443),
               Path("/old"),
               QueryParams("page" -> "1"),
-              Some("section")
+              Maybe.present("section")
             )
           )
           .path(Path("/new"))
         assertTrue(
           request.path == Path("/new"),
           request.url.path == Path("/new"),
-          request.url.scheme == Some(Scheme.HTTPS),
-          request.url.host == Some("example.com"),
-          request.url.port == Some(443),
+          request.url.scheme.contains(Scheme.HTTPS),
+          request.url.host.contains("example.com"),
+          request.url.port.contains(443),
           request.url.queryParams == QueryParams("page" -> "1"),
-          request.url.fragment == Some("section")
+          request.url.fragment.contains("section")
         )
       }
     ),

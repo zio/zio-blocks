@@ -18,6 +18,7 @@ package zio.http.schema
 
 import zio.blocks.chunk.Chunk
 import zio.blocks.docs.Doc
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.binding.{Binding, HasBinding, Register, SeqConstructor}
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
 import zio.blocks.schema.codec.Codec
@@ -65,6 +66,11 @@ private[schema] object ParamCodecDeriver {
   ): Either[String, FieldCodec] =
     buildFieldCodec(inner, fieldName).map(OptionalValue.apply)
 
+  def buildMaybeCodec[F[_, _], A](inner: Reflect[F, A], fieldName: String)(implicit
+    F: HasBinding[F]
+  ): Either[String, FieldCodec] =
+    buildFieldCodec(inner, fieldName).map(MaybeValue.apply)
+
   def buildSequenceCodec[F[_, _], C[_], A](
     element: Reflect[F, A],
     constructor: SeqConstructor[C],
@@ -84,6 +90,10 @@ private[schema] object ParamCodecDeriver {
       reflect.optionInnerType
         .map(_.asInstanceOf[Reflect[F, Any]])
         .flatMap(inner => buildOptionalCodec(inner, fieldName).toOption)
+    } else if (reflect.isMaybe) {
+      reflect.optionInnerType
+        .map(_.asInstanceOf[Reflect[F, Any]])
+        .flatMap(inner => buildMaybeCodec(inner, fieldName).toOption)
     } else None
 
   private def sequenceFieldCodec[F[_, _], A](reflect: Reflect[F, A], fieldName: String)(implicit
@@ -229,6 +239,22 @@ private[schema] final case class SinglePrimitive[A](primitiveType: PrimitiveType
           .decodePrimitive(fieldName, values(0), primitiveType, errorFactory)
           .asInstanceOf[Either[SchemaError, Any]]
       case _ => Left(SchemaError.missingField(Nil, fieldName))
+    }
+}
+
+private[schema] final case class MaybeValue(inner: FieldCodec) extends FieldCodec {
+  def encodeAny(value: Any): Chunk[String] =
+    value.asInstanceOf[Maybe[Any]].fold(Chunk.empty)(inner.encodeAny)
+
+  def decodeAny(
+    fieldName: String,
+    rawValues: Option[Chunk[String]],
+    errorFactory: DecodeErrorFactory
+  ): Either[SchemaError, Any] =
+    rawValues match {
+      case None                           => Right(Maybe.absent[Any])
+      case Some(values) if values.isEmpty => Right(Maybe.absent[Any])
+      case Some(values)                   => inner.decodeAny(fieldName, Some(Chunk.single(values(0))), errorFactory).map(Maybe.present(_))
     }
 }
 

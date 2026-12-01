@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.blocks.maybe.Maybe
+
 /**
  * A request target: the raw text from an HTTP request line, such as
  * `/api/orders/42?page=2` or the absolute form
@@ -35,8 +37,8 @@ package zio.http
  *
  * target.segmentCount                     // 3
  * target.segment(2)                       // 42
- * target.url.queryParams.getFirst("page") // Some(2)
- * target.fragment                         // Some(items)
+ * target.url.queryParams.getFirst("page") // Maybe.present(2)
+ * target.fragment                         // Maybe.present(items)
  * }}}
  *
  * @see
@@ -61,7 +63,7 @@ final class Target private (val raw: String) {
   def queryParams: QueryParams = url.queryParams
 
   /** The [[URL#fragment]] of [[url]], on first access. */
-  def fragment: Option[String] = url.fragment
+  def fragment: Maybe[String] = url.fragment
 
   /**
    * The number of decoded path segments, equal to `url.path.segments.length`.
