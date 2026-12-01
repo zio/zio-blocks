@@ -630,13 +630,21 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         },
         test("unsafeRunAsync_pending_completeBeforeCancel_invokesCallback") {
           ZIO.attemptBlocking {
-            val c       = new Completer[Int]
-            val invoked = new AtomicInteger(0)
-            val running = AsyncTestSupport.startTap(c.peek)(_ => invoked.incrementAndGet())
+            val c        = new Completer[Int]
+            val invoked  = new AtomicInteger(0)
+            val observed = new CountDownLatch(1)
+            val running  = AsyncTestSupport.startTap(c.peek) { _ =>
+              invoked.incrementAndGet()
+              observed.countDown()
+            }
             c.succeed(99)
-            Thread.sleep(100)
+            // Wait for the driver to publish the callback before cancelling.
+            // A fixed sleep makes this depend on ForkJoinPool scheduling: if
+            // the driver task has not run yet, cancel wins the terminal CAS and
+            // suppresses the callback (see AsyncRunner's cancel semantics).
+            val completed = observed.await(5, TimeUnit.SECONDS)
             running.cancel()
-            assertTrue(invoked.get() == 1)
+            assertTrue(completed, invoked.get() == 1)
           }
         }
       ),
