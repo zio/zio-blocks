@@ -20,7 +20,7 @@ import zio.ZIO
 import zio.blocks.async.internal.PlatformAsync
 import zio.test._
 
-import java.util.concurrent.{CountDownLatch, CyclicBarrier, ForkJoinPool, TimeUnit}
+import java.util.concurrent.{Callable, CountDownLatch, CyclicBarrier, ForkJoinPool, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 
 /**
@@ -48,6 +48,10 @@ object AsyncConcurrencySpec extends ZIOSpecDefault {
     t.setDaemon(true); t.start()
     c.peek
   }
+
+  // Runs `body` as a task on `ForkJoinPool.commonPool()` and waits for it.
+  private def onPool[A](body: => A): A =
+    ForkJoinPool.commonPool().submit(new Callable[A] { def call(): A = body }).get(5, TimeUnit.SECONDS)
 
   def spec = suite("AsyncConcurrencySpec")(
     test("interpreter scheduler enqueues instead of invoking recursively") {
@@ -272,6 +276,46 @@ object AsyncConcurrencySpec extends ZIOSpecDefault {
             !second.isAlive,
             running.block == 1
           )
+        }
+      },
+      test("a wake from a pool task that drives no run resumes the woken run inline") {
+        ZIO.attemptBlocking {
+          val lock     = new Object
+          val source   = new Completer[Int]
+          val heldLock = new AtomicBoolean(false)
+          // Started on a pool worker, the run polls `source` and registers its
+          // waker before `onPool` returns.
+          val woken = onPool(source.peek.map { v => heldLock.set(Thread.holdsLock(lock)); v }.start)
+          onPool(lock.synchronized(source.succeed(1)))
+          assertTrue(woken.block == 1, heldLock.get())
+        }
+      },
+      test("a wake from inside a driver schedules the woken run instead of nesting it") {
+        ZIO.attemptBlocking {
+          val lock     = new Object
+          val source   = new Completer[Int]
+          val gate     = new Completer[Unit]
+          val heldLock = new AtomicBoolean(true)
+          val woken    = onPool(source.peek.map { v => heldLock.set(Thread.holdsLock(lock)); v }.start)
+          val waker    = onPool(gate.peek.map(_ => lock.synchronized(source.succeed(1))).start)
+          gate.succeed(()) // not a pool thread: the waker's driver runs as a pool task
+          assertTrue(woken.block == 1, waker.block == (()), !heldLock.get())
+        }
+      },
+      test("a long chain of runs that wake each other completes") {
+        ZIO.attemptBlocking {
+          val n      = 5000
+          val cs     = Vector.fill(n + 1)(new Completer[Int])
+          val _      = onPool((0 until n).foreach(i => cs(i).peek.map(v => cs(i + 1).succeed(v + 1)).start))
+          val result = new AtomicInteger(-1)
+          // Nested drivers overflowed the stack and the chain hung; wait on a
+          // daemon thread so a regression fails instead of hanging the suite.
+          val waiter = new Thread(() => result.set(cs(n).peek.block))
+          waiter.setDaemon(true)
+          waiter.start()
+          ForkJoinPool.commonPool().execute(() => cs(0).succeed(0))
+          waiter.join(30000)
+          assertTrue(result.get() == n)
         }
       },
       test("bracket acquisition cancellation atomically hands off an in-flight replacement") {
