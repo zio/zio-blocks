@@ -18,6 +18,7 @@ package zio.blocks.async
 
 import java.util.concurrent.atomic.AtomicReference
 import scala.annotation.tailrec
+import scala.util.control.NonFatal
 
 /**
  * A pending [[Async]] that you complete yourself, once, typically from a
@@ -60,8 +61,8 @@ final class Completer[A] extends Pollable[A] {
   /**
    * Completes with the value `a` (which may be `null`) unless this completer is
    * already complete; a later call does nothing. A waiter whose wake-up throws
-   * does not stop the others from being woken, and the throw does not reach the
-   * caller.
+   * a non-fatal exception does not stop the others from being woken, and the
+   * exception does not reach the caller.
    *
    * {{{
    * val port = new Completer[Int]
@@ -113,7 +114,7 @@ final class Completer[A] extends Pollable[A] {
         var w = s.asInstanceOf[WaitingMarker]
         while (w ne null) {
           try w.onComplete.run()
-          catch { case _: Throwable => () }
+          catch { case NonFatal(_) => () }
           w = w.next
         }
       } else settle(value)
