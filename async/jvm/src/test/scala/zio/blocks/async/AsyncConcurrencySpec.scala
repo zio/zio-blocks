@@ -2124,6 +2124,15 @@ object AsyncConcurrencySpec extends ZIOSpecDefault {
           assertTrue(woke.await(5, TimeUnit.SECONDS), running.block == 42)
         }
       },
+      test("Completer lets a fatal error from a waker reach the caller") {
+        val c     = new Completer[Int]
+        val fatal = new StackOverflowError("waker")
+        c.poll(new Runnable { def run(): Unit = throw fatal })
+        val observed =
+          try { c.succeed(1); None }
+          catch { case e: StackOverflowError => Some(e) }
+        assertTrue(observed.contains(fatal))
+      },
       test("cancellation cleanup wakes after shared child publishes a completed replacement") {
         ZIO.attemptBlocking {
           val operationPolled      = new CountDownLatch(1)
