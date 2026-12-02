@@ -18,6 +18,8 @@ package zio.blocks.async.internal
 
 import java.util.concurrent.atomic.{AtomicInteger, AtomicLong, AtomicReference}
 
+import scala.util.control.NonFatal
+
 import zio.blocks.async.{Async, AsyncEncoding, Completer, Failure, Pollable}
 
 /**
@@ -387,7 +389,7 @@ private[async] object AsyncRunner {
      */
     private def runWaker(w: Runnable): Unit =
       try w.run()
-      catch { case _: Throwable => () }
+      catch { case NonFatal(_) => () }
   }
 
   private def driveCleanup(
