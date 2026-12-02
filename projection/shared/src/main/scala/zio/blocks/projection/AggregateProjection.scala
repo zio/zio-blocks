@@ -83,5 +83,5 @@ object AggregateProjection {
    * Puts `updates` in a `Chunk`, in order, for `HandlerBuilder.aggregate`. Any
    * kind of [[FieldUpdate]] can be in it.
    */
-  def counters(updates: FieldUpdate*): Chunk[FieldUpdate] = Chunk(updates: _*)
+  def counters(updates: FieldUpdate*): Chunk[FieldUpdate] = Chunk(updates*)
 }

@@ -139,7 +139,7 @@ object RouteSpecializationProofSpec extends StreamsBaseSpec {
   private def route[A: JvmType.Infer](lane: JvmType, value: A): ZIO[Any, Throwable, TestResult] = {
     def check(
       name: String,
-      build: Stream[Nothing, A] => Stream[_, A],
+      build: Stream[Nothing, A] => Stream[?, A],
       pulls: Int = 1
     ): ZIO[Any, Throwable, TestResult] = {
       val probe  = new Probe[A](lane, value)

@@ -149,10 +149,10 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         }
       }
       new ThriftCodec[A]() {
-        private[this] val fields        = fieldInfos
-        private[this] val constructor   = recordBinding.constructor
-        private[this] val deconstruct   = recordBinding.deconstructor
-        private[this] val usedRegisters = constructor.usedRegisters
+        private val fields        = fieldInfos
+        private val constructor   = recordBinding.constructor
+        private val deconstruct   = recordBinding.deconstructor
+        private val usedRegisters = constructor.usedRegisters
 
         def decodeValue(protocol: TProtocol): A = {
           val regs  = Registers(usedRegisters)
@@ -239,9 +239,9 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         idx += 1
       }
       new ThriftCodec[A]() {
-        private[this] val discriminator = variantBinding.discriminator
-        private[this] val caseCodecs    = codecs
-        private[this] val tTypes        = cases.map(c => getThriftType(c.value)).toArray
+        private val discriminator = variantBinding.discriminator
+        private val caseCodecs    = codecs
+        private val tTypes        = cases.map(c => getThriftType(c.value)).toArray
 
         def decodeValue(protocol: TProtocol): A = {
           val field   = protocol.readFieldBegin()
@@ -295,15 +295,15 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
         val tType      = getThriftType(element)
         new ThriftCodec[Col[Elem]]() {
-          private[this] val constructor     = seqBinding.constructor
-          private[this] val deconstructor   = seqBinding.deconstructor
-          private[this] val elementCodec    = codec.asInstanceOf[ThriftCodec[Elem]]
-          private[this] val elementTType    = tType
-          private[this] val elementClassTag = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+          private val constructor     = seqBinding.constructor
+          private val deconstructor   = seqBinding.deconstructor
+          private val elementCodec    = codec.asInstanceOf[ThriftCodec[Elem]]
+          private val elementTType    = tType
+          private val elementClassTag = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
           def decodeValue(protocol: TProtocol): Col[Elem] = {
             val size    = protocol.readListBegin().size
-            val builder = constructor.newBuilder[Elem](size)(elementClassTag)
+            val builder = constructor.newBuilder[Elem](size)(using elementClassTag)
             var idx     = 0
             try {
               while (idx < size) {
@@ -347,10 +347,10 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         val keyTType     = getThriftType(keyReflect)
         val valueTType   = getThriftType(valueReflect)
         new ThriftCodec[Map[Key, Value]]() {
-          private[this] val constructor   = mapBinding.constructor
-          private[this] val deconstructor = mapBinding.deconstructor
-          private[this] val keyCodec      = codec1.asInstanceOf[ThriftCodec[Key]]
-          private[this] val valueCodec    = codec2.asInstanceOf[ThriftCodec[Value]]
+          private val constructor   = mapBinding.constructor
+          private val deconstructor = mapBinding.deconstructor
+          private val keyCodec      = codec1.asInstanceOf[ThriftCodec[Key]]
+          private val valueCodec    = codec2.asInstanceOf[ThriftCodec[Value]]
 
           def decodeValue(protocol: TProtocol): Map[Key, Value] = {
             val size    = protocol.readMapBegin().size
@@ -415,9 +415,9 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
       D.instance(wrapped.metadata).map { codec =>
         val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, Wrapped]]
         new ThriftCodec[A] {
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val unwrap       = wrapperBinding.unwrap
-          private[this] val wrappedCodec = codec.asInstanceOf[ThriftCodec[Wrapped]]
+          private val wrap         = wrapperBinding.wrap
+          private val unwrap       = wrapperBinding.unwrap
+          private val wrappedCodec = codec.asInstanceOf[ThriftCodec[Wrapped]]
 
           def decodeValue(protocol: TProtocol): A =
             try wrap(wrappedCodec.decodeValue(protocol))
@@ -441,7 +441,7 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
     super.instanceOverrides
   }
 
-  private[this] def getThriftType[F[_, _]](reflect: Reflect[F, ?]): Byte =
+  private def getThriftType[F[_, _]](reflect: Reflect[F, ?]): Byte =
     if (reflect.isPrimitive) {
       val primitive = reflect.asPrimitive.get
       primitive.primitiveType match {
@@ -466,11 +466,11 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
     else TType.STRUCT
 
   // Thread-local cache for recursive type handling
-  private[this] val recursiveRecordCache =
+  private val recursiveRecordCache =
     new ThreadLocal[java.util.HashMap[TypeId[?], Array[FieldInfo]]] {
       override def initialValue: java.util.HashMap[TypeId[?], Array[FieldInfo]] = new java.util.HashMap
     }
-  private[this] val dynamicValueCodec = new ThriftCodec[DynamicValue]() {
+  private val dynamicValueCodec = new ThriftCodec[DynamicValue]() {
     def decodeValue(protocol: TProtocol): DynamicValue = error("Cannot decode DynamicValue without schema")
 
     def encodeValue(value: DynamicValue, protocol: TProtocol): Unit = value match {

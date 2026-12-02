@@ -305,7 +305,7 @@ class DbCodecDeriver(
             var ti = 0
             while (ti < len) {
               if (fieldTransient(ti)) {
-                fields(ti).value.getDefaultValue(F) match {
+                fields(ti).value.getDefaultValue(using F) match {
                   case Some(dv) => registers(ti).set(regs, 0, dv)
                   case None     =>
                 }
@@ -332,7 +332,7 @@ class DbCodecDeriver(
             var ti = 0
             while (ti < len) {
               if (fieldTransient(ti)) {
-                fields(ti).value.getDefaultValue(F) match {
+                fields(ti).value.getDefaultValue(using F) match {
                   case Some(dv) => registers(ti).set(regs, 0, dv)
                   case None     =>
                 }

@@ -135,7 +135,7 @@ object MediaType {
     }
   }
 
-  private[this] def parseParameters(s: String): Map[String, String] = {
+  private def parseParameters(s: String): Map[String, String] = {
     if (s.isEmpty) return Map.empty
 
     s.split(';')

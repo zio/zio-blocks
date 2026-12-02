@@ -213,7 +213,7 @@ object RoutePattern {
   def apply(method: Method, path: Path): RoutePattern[Unit] =
     path.segments.foldLeft(fromMethod(method))((acc, segment) =>
       acc.copy(pathCodec =
-        PathCodec.combineUnrefined(acc.pathCodec, PathCodec(SegmentCodec.literalValidated(segment)))(
+        PathCodec.combineUnrefined(acc.pathCodec, PathCodec(SegmentCodec.literalValidated(segment)))(using
           Tuples.Tuples.leftUnit[Unit]
         )
       )
@@ -273,6 +273,6 @@ object RoutePattern {
     def /[B, C](that: PathCodec[B])(implicit
       combiner: Tuples.Tuples.WithOut[A, B, C]
     ): RoutePattern[C] =
-      self.copy(pathCodec = PathCodec.combineUnrefined(self.pathCodec, that)(combiner))
+      self.copy(pathCodec = PathCodec.combineUnrefined(self.pathCodec, that)(using combiner))
   }
 }

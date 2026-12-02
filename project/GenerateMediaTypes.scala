@@ -2,7 +2,6 @@ import sbt._
 import sbt.Keys._
 import scala.io.Source
 import scala.util.Using
-import java.net.URL
 
 object GenerateMediaTypes {
 
@@ -79,7 +78,7 @@ object GenerateMediaTypes {
 
   def fetchMimeDb(): Map[String, MimeDetails] = {
     val url  = "https://raw.githubusercontent.com/jshttp/mime-db/master/db.json"
-    val json = Using(Source.fromURL(new URL(url)))(_.mkString).get
+    val json = Using(Source.fromURL(java.net.URI.create(url).toURL))(_.mkString).get
     parseJson(json)
   }
 

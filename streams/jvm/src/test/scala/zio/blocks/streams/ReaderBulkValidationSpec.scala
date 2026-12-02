@@ -27,7 +27,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.Channels
 
 object ReaderBulkValidationSpec extends StreamsBaseSpec {
-  private def invalidCalls(reader: Reader.SyncReader[_]): List[() => Any] = reader.jvmType match {
+  private def invalidCalls(reader: Reader.SyncReader[?]): List[() => Any] = reader.jvmType match {
     case JvmType.Byte =>
       val r = reader.asInstanceOf[Reader.SyncReader[Byte]]
       List(
@@ -76,7 +76,7 @@ object ReaderBulkValidationSpec extends StreamsBaseSpec {
     case other => throw new IllegalArgumentException(s"Unsupported bulk lane: $other")
   }
 
-  private def allInvalid(reader: Reader.SyncReader[_]): Boolean =
+  private def allInvalid(reader: Reader.SyncReader[?]): Boolean =
     invalidCalls(reader).forall(call =>
       Try(call()).failed.toOption.exists {
         case _: NullPointerException      => true
@@ -85,7 +85,7 @@ object ReaderBulkValidationSpec extends StreamsBaseSpec {
       }
     )
 
-  private def invalidAsyncCalls(reader: Reader.AsyncReader[_]): List[() => Async[Int]] = reader.jvmType match {
+  private def invalidAsyncCalls(reader: Reader.AsyncReader[?]): List[() => Async[Int]] = reader.jvmType match {
     case JvmType.Byte =>
       val r = reader.asInstanceOf[Reader.AsyncReader[Byte]]
       List(() => r.readBytes(null, 0, 0), () => r.readBytes(new Array[Byte](1), Int.MaxValue, 2))
@@ -104,7 +104,7 @@ object ReaderBulkValidationSpec extends StreamsBaseSpec {
     case other => throw new IllegalArgumentException(s"Unsupported bulk lane: $other")
   }
 
-  private def allInvalidAsync(reader: Reader.AsyncReader[_]): Boolean =
+  private def allInvalidAsync(reader: Reader.AsyncReader[?]): Boolean =
     invalidAsyncCalls(reader).forall(call =>
       Try(call()).toOption.exists(_.either.block.left.exists {
         case _: NullPointerException      => true

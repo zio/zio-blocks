@@ -29,7 +29,7 @@ object AsyncNativeBoundaryCoverageSpec extends StreamsBaseSpec {
     Reader.fromChunk(Chunk.fromIterable(values)).toAsync
 
   private def buffered[A: JvmType.Infer](values: A*): Reader.AsyncReader[A] =
-    AsyncStatefulReader.buffered(source(values: _*), 3)
+    AsyncStatefulReader.buffered(source(values*), 3)
 
   def spec = suite("native async reader boundaries")(
     test("buffered primitive readers implement scalar, bulk, cached, empty, and closed reads") {

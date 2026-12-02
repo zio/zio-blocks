@@ -505,7 +505,7 @@ object HxLocation extends Header.Typed[HxLocation] {
     val fields = scala.collection.mutable.ListBuffer[(String, Json)]("path" -> Json.String(path))
     target.foreach(v => fields += (("target", Json.String(v.render))))
     swap.foreach(v => fields += (("swap", Json.String(v.render))))
-    new HxLocation(Json.Object(fields.toList: _*))
+    new HxLocation(Json.Object(fields.toList*))
   }
 
   /**

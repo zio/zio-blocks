@@ -106,7 +106,7 @@ final class Target private (val raw: String) {
   /** A hash consistent with `equals`. */
   override def hashCode: Int = raw.hashCode
 
-  private[this] lazy val parsed: Either[String, URL] = URL.parse(raw)
+  private lazy val parsed: Either[String, URL] = URL.parse(raw)
 
   private def parsedURL: URL =
     parsed match {
@@ -114,7 +114,7 @@ final class Target private (val raw: String) {
       case Left(err)  => throw new IllegalStateException(s"Invalid target '$raw': $err")
     }
 
-  private[this] lazy val decodedSegments: Array[String] = Target.segmentsOf(raw)
+  private lazy val decodedSegments: Array[String] = Target.segmentsOf(raw)
 }
 
 /**
@@ -140,9 +140,9 @@ object Target {
 
   /**
    * Creates a target from `url` by rendering it with [[URL#encode]]. The target
-   * holds the rendered text, not `url`, so [[url]] may give a different URL
-   * back: a host with an empty path gains `/`, and a URL that renders as the
-   * empty string is not accepted by [[URL.parse]], so the URL views throw.
+   * holds the rendered text, not `url`, so the argument may give a different
+   * URL back: a host with an empty path gains `/`, and a URL that renders as
+   * the empty string is not accepted by [[URL.parse]], so the URL views throw.
    */
   def fromURL(url: URL): Target = new Target(url.encode)
 
