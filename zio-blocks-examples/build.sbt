@@ -1,7 +1,7 @@
 ThisBuild / version      := "0.1.0"
 ThisBuild / scalaVersion := "3.9.0"
 
-val zioBlocksVersion = "0.0.56"
+val zioBlocksVersion = "0.0.57"
 
 // For Scala 3.10+, artifacts are published as `zio-blocks-next-*`; older Scala versions use `zio-blocks-*`.
 def zioBlocks(module: String) = Def.setting {
@@ -25,7 +25,10 @@ lazy val commonSettings = Seq(
   publish / skip := true,
   run / fork     := true,
   scalacOptions ++= Seq("-deprecation", "-encoding", "UTF-8", "-feature", "-unchecked"),
-  scalacOptions ++= (if (scalaVersion.value.startsWith("3.")) Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s") else Nil), // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
+  scalacOptions ++= (if (scalaVersion.value.startsWith("3."))
+                       Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s")
+                     else
+                       Nil), // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
   // Scala 3.8+ artifacts are published with `@experimental` APIs, which consumers must opt into.
   scalacOptions ++= {
     CrossVersion.partialVersion(scalaVersion.value) match {

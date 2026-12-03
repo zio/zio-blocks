@@ -6,7 +6,10 @@ publish / skip := true
 run / fork     := true
 
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-encoding", "UTF-8", "-feature", "-unchecked")
-ThisBuild / scalacOptions ++= (if (scalaVersion.value.startsWith("3.")) Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s") else Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
+ThisBuild / scalacOptions ++= (if (scalaVersion.value.startsWith("3."))
+                                 Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s")
+                               else
+                                 Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
 
 // Scala 3.8+ artifacts are published with `@experimental` APIs, which consumers must opt into.
 ThisBuild / scalacOptions ++= {
@@ -16,7 +19,7 @@ ThisBuild / scalacOptions ++= {
   }
 }
 
-val zioBlocksVersion = "0.0.56"
+val zioBlocksVersion = "0.0.57"
 
 // Scala 3.9+ uses the `zio-blocks-next-*` artifacts (built with Scala 3.9.0, unreadable by older Scala 3 compilers); older Scala versions use `zio-blocks-*`.
 def zioBlocks(module: String) = Def.setting {
@@ -77,8 +80,8 @@ lazy val bookstoreApp = (project in file("bookstore-app"))
 // package `com.example.bookstore`. Like the apps above, nothing in this project is compiled on Scala 2.13.
 lazy val serviceApp = (project in file("service-app"))
   .settings(
-    publish / skip := true,
-    run / fork     := true,
+    publish / skip    := true,
+    run / fork        := true,
     Compile / sources := {
       CrossVersion.partialVersion(scalaVersion.value) match {
         case Some((2, _)) => Seq.empty

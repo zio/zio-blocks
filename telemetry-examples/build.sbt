@@ -6,7 +6,10 @@ publish / skip := true
 run / fork     := true
 
 scalacOptions ++= Seq("-deprecation", "-encoding", "UTF-8", "-feature", "-unchecked")
-scalacOptions ++= (if (scalaVersion.value.startsWith("3.")) Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s") else Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
+scalacOptions ++= (if (scalaVersion.value.startsWith("3."))
+                     Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s")
+                   else
+                     Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
 
 // Scala 3.9+ artifacts are published with `@experimental` APIs, which consumers must opt into.
 scalacOptions ++= {
@@ -16,7 +19,7 @@ scalacOptions ++= {
   }
 }
 
-val zioBlocksVersion = "0.0.56"
+val zioBlocksVersion = "0.0.57"
 
 // Scala 3.9+ artifacts are published as `zio-blocks-next-*`; older Scala versions use `zio-blocks-*`.
 def zioBlocks(module: String) = Def.setting {
@@ -65,4 +68,6 @@ Compile / unmanagedSources := skipOnScala2(
 Test / unmanagedSources := skipOnScala2(
   skipBelowJdk21((Test / unmanagedSources).value, streams.value.log),
   scalaVersion.value
-).filterNot(f => CrossVersion.partialVersion(scalaVersion.value).exists(_._1 == 2) && f.getName == "GlobalTelemetrySpec.scala")
+).filterNot(f =>
+  CrossVersion.partialVersion(scalaVersion.value).exists(_._1 == 2) && f.getName == "GlobalTelemetrySpec.scala"
+)

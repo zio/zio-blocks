@@ -6,7 +6,10 @@ publish / skip := true
 run / fork     := true
 
 scalacOptions ++= Seq("-deprecation", "-encoding", "UTF-8", "-feature", "-unchecked")
-scalacOptions ++= (if (scalaVersion.value.startsWith("3.")) Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s") else Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
+scalacOptions ++= (if (scalaVersion.value.startsWith("3."))
+                     Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s")
+                   else
+                     Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
 
 // Scala 3.8+ artifacts are published with `@experimental` APIs, which consumers must opt into.
 scalacOptions ++= {
@@ -16,13 +19,13 @@ scalacOptions ++= {
   }
 }
 
-val zioBlocksVersion = "0.0.56"
+val zioBlocksVersion = "0.0.57"
 
 // For Scala 3.10+, artifacts are published as `zio-blocks-next-*`; older Scala versions use `zio-blocks-*`.
 def zioBlocks(module: String) = Def.setting {
   val prefix = CrossVersion.partialVersion(scalaVersion.value) match {
     case Some((3, minor)) if minor >= 10 => "zio-blocks-next"
-    case _                              => "zio-blocks"
+    case _                               => "zio-blocks"
   }
   "dev.zio" %% s"$prefix-$module" % zioBlocksVersion
 }
@@ -43,7 +46,9 @@ Compile / unmanagedSources := {
   val sources = (Compile / unmanagedSources).value
   CrossVersion.partialVersion(scalaVersion.value) match {
     case Some((2, _)) =>
-      sources.filterNot(f => scala3OnlyPackages(f.getParentFile.getName) || scala3OnlySyntax.findFirstIn(IO.read(f)).isDefined)
-    case _            => sources
+      sources.filterNot(f =>
+        scala3OnlyPackages(f.getParentFile.getName) || scala3OnlySyntax.findFirstIn(IO.read(f)).isDefined
+      )
+    case _ => sources
   }
 }
