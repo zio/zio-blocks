@@ -252,9 +252,9 @@ sealed trait Optic[S, A] { self =>
 
   /**
    * Builds a [[SchemaExpr]] that is true where the focus of this optic equals
-   * the literal `that`. Evaluate it on an `S` with `SchemaExpr#eval`.
-   * The literal is encoded with this optic's focus schema; a `Schema[A]` in
-   * scope at the call site is not used.
+   * the literal `that`. Evaluate it on an `S` with `SchemaExpr#eval`. The
+   * literal is encoded with this optic's focus schema; a `Schema[A]` in scope
+   * at the call site is not used.
    */
   final def ===(that: A): SchemaExpr[S, Boolean] =
     SchemaExpr.relational(
@@ -287,9 +287,8 @@ sealed trait Optic[S, A] { self =>
 
   /**
    * Builds a [[SchemaExpr]] that is true where the focus of this optic is
-   * greater than the literal `that`.
-   * The literal is encoded with this optic's focus schema; a `Schema[A]` in
-   * scope at the call site is not used.
+   * greater than the literal `that`. The literal is encoded with this optic's
+   * focus schema; a `Schema[A]` in scope at the call site is not used.
    */
   final def >(that: A): SchemaExpr[S, Boolean] = SchemaExpr.relational(
     SchemaExpr.optic(this.toDynamic, this.sourceSchema),
@@ -309,9 +308,9 @@ sealed trait Optic[S, A] { self =>
 
   /**
    * Builds a [[SchemaExpr]] that is true where the focus of this optic is
-   * greater than or equal to the literal `that`.
-   * The literal is encoded with this optic's focus schema; a `Schema[A]` in
-   * scope at the call site is not used.
+   * greater than or equal to the literal `that`. The literal is encoded with
+   * this optic's focus schema; a `Schema[A]` in scope at the call site is not
+   * used.
    */
   final def >=(that: A): SchemaExpr[S, Boolean] = SchemaExpr.relational(
     SchemaExpr.optic(this.toDynamic, this.sourceSchema),
@@ -332,9 +331,8 @@ sealed trait Optic[S, A] { self =>
 
   /**
    * Builds a [[SchemaExpr]] that is true where the focus of this optic is less
-   * than the literal `that`.
-   * The literal is encoded with this optic's focus schema; a `Schema[A]` in
-   * scope at the call site is not used.
+   * than the literal `that`. The literal is encoded with this optic's focus
+   * schema; a `Schema[A]` in scope at the call site is not used.
    */
   final def <(that: A): SchemaExpr[S, Boolean] = SchemaExpr.relational(
     SchemaExpr.optic(this.toDynamic, this.sourceSchema),
@@ -355,9 +353,8 @@ sealed trait Optic[S, A] { self =>
 
   /**
    * Builds a [[SchemaExpr]] that is true where the focus of this optic is less
-   * than or equal to the literal `that`.
-   * The literal is encoded with this optic's focus schema; a `Schema[A]` in
-   * scope at the call site is not used.
+   * than or equal to the literal `that`. The literal is encoded with this
+   * optic's focus schema; a `Schema[A]` in scope at the call site is not used.
    */
   final def <=(that: A): SchemaExpr[S, Boolean] = SchemaExpr.relational(
     SchemaExpr.optic(this.toDynamic, this.sourceSchema),
@@ -378,9 +375,8 @@ sealed trait Optic[S, A] { self =>
 
   /**
    * Builds a [[SchemaExpr]] that is true where the focus of this optic differs
-   * from the literal `that`.
-   * The literal is encoded with this optic's focus schema; a `Schema[A]` in
-   * scope at the call site is not used.
+   * from the literal `that`. The literal is encoded with this optic's focus
+   * schema; a `Schema[A]` in scope at the call site is not used.
    */
   final def !=(that: A): SchemaExpr[S, Boolean] =
     SchemaExpr.relational(

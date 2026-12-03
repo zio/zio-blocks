@@ -29,17 +29,17 @@ object OpticLiteralSchemaSpec extends SchemaBaseSpec {
   case class Item(tag: Tag, qty: Int, limit: Int, levels: List[Int], scores: Map[String, Int])
 
   object Item extends CompanionOptics[Item] {
-    implicit val schema: Schema[Item]  = Schema.derived
-    val tag: Lens[Item, Tag]           = $(_.tag)
-    val qty: Lens[Item, Int]           = $(_.qty)
-    val limit: Lens[Item, Int]         = $(_.limit)
-    val level: Traversal[Item, Int]    = $(_.levels.each)
-    val scoreA: Optional[Item, Int]    = $(_.scores.atKey("a"))
+    implicit val schema: Schema[Item] = Schema.derived
+    val tag: Lens[Item, Tag]          = $(_.tag)
+    val qty: Lens[Item, Int]          = $(_.qty)
+    val limit: Lens[Item, Int]        = $(_.limit)
+    val level: Traversal[Item, Int]   = $(_.levels.each)
+    val scoreA: Optional[Item, Int]   = $(_.scores.atKey("a"))
   }
 
   private def literal(expr: SchemaExpr[Item, Boolean]): Option[DynamicSchemaExpr.Literal] = expr.dynamic match {
     case DynamicSchemaExpr.Relational(_, l: DynamicSchemaExpr.Literal, _) => Some(l)
-    case _                                                               => None
+    case _                                                                => None
   }
 
   private def usesFocusSchema(expr: SchemaExpr[Item, Boolean], focus: Reflect.Bound[_]): Boolean =
