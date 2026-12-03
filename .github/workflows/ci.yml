@@ -269,7 +269,11 @@ jobs:
       uses: coursier/cache-action@v8
     - name: Publish local modules for example projects
       run: |-
-        VERSION=$(sbt -batch "print version" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+-[0-9a-f]+[^ )]*' | tail -1)
+        VERSION=$(sbt -batch -error "print schemaJVM/version" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z][0-9A-Za-z.+-]*)?' | tail -1)
+        case "$VERSION" in
+          [0-9]*.[0-9]*.[0-9]*) ;;
+          *) echo "::error::could not determine zio-blocks version (got '$VERSION')"; exit 1 ;;
+        esac
         echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
         sbt "++3.9.0; publishLocal"
     - name: Compile and test example projects
