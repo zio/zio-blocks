@@ -48,12 +48,12 @@ Sink is the terminal piece in the streaming architecture. A [Stream](./stream.md
                                               └──────────────┘
 ```
 
-When you call `stream.run(sink)`:
-1. The stream compiles into a `Reader` (a low-level pull-based source)
-2. The sink's internal `Sink#drain` method pulls elements in a tight loop until end-of-stream
-3. On success, the result wraps in `Right(z)`
-4. Typed errors (`E`) surface as `Left(e)`, while untyped defects propagate as exceptions
-5. The reader's `close()` runs after the drain whether it succeeded or threw, and a failure from `close()` is attached to the drain's own error rather than replacing it, ensuring resource safety
+When you call `stream.run(sink)`, the stream is compiled into a `Reader` (a low-level pull-based source), the sink drains it, and the reader is closed:
+
+![Caller calls run with the sink. run compiles the stream into a Reader, then the Sink drains it in a loop: it reads, and the Reader returns an element, until the stream ends or the sink has enough. The Sink returns its result or a typed error to run, run closes the Reader, and the caller receives Right(z) or Left(e).](./img/run-sequence-light.svg#gh-light-mode-only)
+![Caller calls run with the sink. run compiles the stream into a Reader, then the Sink drains it in a loop: it reads, and the Reader returns an element, until the stream ends or the sink has enough. The Sink returns its result or a typed error to run, run closes the Reader, and the caller receives Right(z) or Left(e).](./img/run-sequence-dark.svg#gh-dark-mode-only)
+
+The reader is closed after the drain, whether the drain succeeded or threw, and only then does a typed error become `Left(e)`. The sink's internal `Sink#drain` method pulls elements in a tight loop until end-of-stream. Untyped defects propagate as exceptions.
 
 ### Physical Input Lanes and Ownership
 

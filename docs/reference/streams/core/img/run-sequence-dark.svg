@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="500" viewBox="0 0 700 500" role="img" aria-labelledby="title desc">
+<title id="title">What stream.run(sink) does, step by step</title>
+<desc id="desc">Four lanes: Caller, run, Reader and Sink. Caller calls run with the sink. run compiles the stages into a Reader, which acquires resources. run then asks the Sink to drain the Reader. Inside a loop that repeats until end of stream or until the sink has enough, the Sink reads and the Reader returns an element. The Sink returns a result or a typed error to run. run closes the Reader, which releases resources. run returns Right or Left to the Caller.</desc>
+<line x1="95" y1="70" x2="95" y2="440" stroke="#4a5470" stroke-width="1" stroke-dasharray="4 4"/>
+<line x1="265" y1="70" x2="265" y2="440" stroke="#4a5470" stroke-width="1" stroke-dasharray="4 4"/>
+<line x1="435" y1="70" x2="435" y2="440" stroke="#4a5470" stroke-width="1" stroke-dasharray="4 4"/>
+<line x1="605" y1="70" x2="605" y2="440" stroke="#4a5470" stroke-width="1" stroke-dasharray="4 4"/>
+<rect x="25" y="16" width="140" height="52" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="95" y="48" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#f3f5fc" text-anchor="middle" font-weight="700">Caller</text>
+<rect x="195" y="16" width="140" height="52" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="265" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#f3f5fc" text-anchor="middle">run</text>
+<rect x="365" y="16" width="140" height="52" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="435" y="38" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#f3f5fc" text-anchor="middle" font-weight="700">Reader</text>
+<text x="435" y="56" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#a9b1ce" text-anchor="middle">compiled stages</text>
+<rect x="535" y="16" width="140" height="52" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="605" y="48" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#f3f5fc" text-anchor="middle" font-weight="700">Sink</text>
+<rect x="340" y="208" width="350" height="92" fill="none" stroke="#9aa3c0" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="350" y="224" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#a9b1ce" text-anchor="start">loop: until end of stream or the sink has enough</text>
+<line x1="95" y1="110" x2="257" y2="110" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/><path d="M265 110 L257 105 L257 115 Z" fill="#9aa3c0"/>
+<text x="180" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#f3f5fc" text-anchor="middle">stream.run(sink)</text>
+<line x1="265" y1="150" x2="427" y2="150" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/><path d="M435 150 L427 145 L427 155 Z" fill="#9aa3c0"/>
+<text x="350" y="142" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#f3f5fc" text-anchor="middle">compile</text>
+<line x1="265" y1="190" x2="597" y2="190" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/><path d="M605 190 L597 185 L597 195 Z" fill="#9aa3c0"/>
+<text x="435" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#f3f5fc" text-anchor="middle">drain(reader)</text>
+<line x1="605" y1="252" x2="443" y2="252" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/><path d="M435 252 L443 247 L443 257 Z" fill="#9aa3c0"/>
+<text x="520" y="244" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#f3f5fc" text-anchor="middle">read</text>
+<line x1="435" y1="290" x2="597" y2="290" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/><path d="M605 290 L597 285 L597 295 Z" fill="#9aa3c0"/>
+<text x="520" y="282" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#f3f5fc" text-anchor="middle">element</text>
+<line x1="605" y1="336" x2="273" y2="336" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/><path d="M265 336 L273 331 L273 341 Z" fill="#9aa3c0"/>
+<text x="435" y="328" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#f3f5fc" text-anchor="middle">result z, or typed error</text>
+<line x1="265" y1="372" x2="427" y2="372" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/><path d="M435 372 L427 367 L427 377 Z" fill="#9aa3c0"/>
+<text x="350" y="364" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#f3f5fc" text-anchor="middle">close: release</text>
+<line x1="265" y1="412" x2="103" y2="412" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/><path d="M95 412 L103 407 L103 417 Z" fill="#9aa3c0"/>
+<text x="180" y="404" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#f3f5fc" text-anchor="middle">Right(z) or Left(e)</text>
+<text x="20" y="470" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#a9b1ce" text-anchor="start">runAsync runs the same steps inside Async. run is JVM only.</text>
+</svg>
