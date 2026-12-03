@@ -34,7 +34,7 @@ type to adopt:
 
 ```scala
 // ZIO Blocks schema module
-libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.56"
+libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.57"
 ```
 
 That line is for Scala 2.13 and Scala 3.9. On Scala 3.10 and newer, use `zio-blocks-next-schema` and add `scalacOptions += "-experimental"`. See [How to Add ZIO Blocks to Your Build](docs/./getting-started/installation.md) for Scala.js, scala-cli, and cross-building.
@@ -68,7 +68,36 @@ on **JVM and Scala.js**. The five foundation modules — `chunk`, `typeid`, `may
 `schema` — additionally build for **Scala 2.13, on the JVM only**; every other module is Scala 3
 only. Each row records its own versions.
 
-### Meta Programming
+### Web & APIs
+
+| Block | Artifact | Platform | Scala | Description |
+|-------|----------|----------|-------|-------------|
+| [MediaType](docs/./reference/media-type.md) | `zio-blocks-mediatype` | JVM · JS | 3.x | Type-safe IANA media types with 2,600+ predefined types |
+| [HTTP Model](docs/./reference/http-model/index.md) | `zio-blocks-http-model` | JVM · JS | 3.x | Pure HTTP data model with URL parsing, headers, cookies, and forms |
+| [HTTP Model Schema](docs/./reference/http-model/schema.md) | `zio-blocks-http-model-schema` | JVM · JS | 3.x | Schema-based typed access to the HTTP model |
+| [Endpoint](docs/./reference/endpoint/index.md) | `zio-blocks-endpoint` | JVM · JS | 3.x | Type-safe HTTP endpoint descriptors with composable codecs and typed auth |
+| [OpenAPI](docs/./reference/openapi.md) | `zio-blocks-openapi` | JVM · JS | 3.x | Type-safe OpenAPI 3.1 specification generation and rendering |
+| [JWT](docs/./reference/jwt.md) | `zio-blocks-jwt` | JVM · JS | 3.x | Zero-dependency JWT signing and verification with HMAC, RSA, ECDSA and EdDSA support |
+| [HTML](docs/./reference/html.md) | `zio-blocks-html` | JVM · JS | 3.x | Type-safe HTML templating with XSS protection |
+| [Datastar](docs/./reference/datastar/index.md) | `zio-blocks-datastar` | JVM · JS | 3.x | Typed Datastar attribute and signal DSL, plus the SSE events that patch a live page |
+| [HTMX](docs/./reference/htmx/index.md) | `zio-blocks-http-htmx` | JVM · JS | 3.x | Typed HTMX DSL for compile-time-checked HTMX attributes |
+
+### Data Access
+
+| Block | Artifact | Platform | Scala | Description |
+|-------|----------|----------|-------|-------------|
+| [SQL Module](docs/./reference/sql/index.md) | `zio-blocks-sql` | JVM · JS | 3.x | Type-safe JDBC wrapper with schema-derived codecs and a CRUD repository |
+| [ZIO Integration](docs/./reference/sql-zio.md) | `zio-blocks-sql-zio` | JVM | 3.x | ZIO integration with `ZIO.attemptBlocking` and `ZLayer` |
+| [Data Migration](docs/./reference/data-migration.md) | `zio-blocks-data-migration` | JVM · JS | 3.x | Typed, online database schema migrations in three execution models, with no hand-written SQL |
+| [Projection](docs/./reference/projection/index.md) | `zio-blocks-projection` | JVM | 3.x | Event-sourced projections with per-entity SQLite storage |
+
+### Streaming & Messaging
+
+| Block | Artifact | Platform | Scala | Description |
+|-------|----------|----------|-------|-------------|
+| [Streams](docs/./reference/streams/index.md) | `zio-blocks-streams` | JVM · JS | 3.x | Pull-based streaming with typed errors, zero boxing, and synchronous or asynchronous execution |
+
+### Schemas & Serialization
 
 JSON support is built into `zio-blocks-schema`; the modules below add further formats.
 
@@ -83,7 +112,22 @@ JSON support is built into `zio-blocks-schema`; the modules below add further fo
 | [TOON Codec](docs/./reference/schema/built-in-codecs/toon.md) | `zio-blocks-schema-toon` | JVM · JS | 3.x | Token-oriented notation 30–60% smaller than JSON, tuned for LLM prompts |
 | [XML Codec](docs/./reference/schema/built-in-codecs/xml.md) | `zio-blocks-schema-xml` | JVM · JS | 3.x | Zero-dependency XML serialization with fluent navigation and patching |
 | [YAML Codec](docs/./reference/schema/built-in-codecs/yaml.md) | `zio-blocks-schema-yaml` | JVM · JS | 3.x | Human-readable YAML serialization with JSON interop |
-| [TypeId](docs/./reference/typeid.md) | `zio-blocks-typeid` | JVM · JS | 2.13 (JVM) · 3.x | Compile-time type identity with rich metadata |
+
+### Observability
+
+| Block | Artifact | Platform | Scala | Description |
+|-------|----------|----------|-------|-------------|
+| [Telemetry](docs/./reference/telemetry/index.md) | `zio-blocks-telemetry` | JVM · JS | 3.x | Zero-dependency OpenTelemetry-aligned tracing, logging, and metrics |
+| [OTLP Export](docs/./reference/telemetry/otel/index.md) | `zio-blocks-telemetry-otel` | JVM | 3.x | OTLP exporters bridging telemetry signals to an OpenTelemetry collector |
+
+### Configuration & CLI
+
+| Block | Artifact | Platform | Scala | Description |
+|-------|----------|----------|-------|-------------|
+| [Configuration](docs/./reference/config/index.md) | `zio-blocks-config` | JVM · JS | 3.x | Typed configuration loading, feature flags, and rollout rules |
+| [Config YAML](docs/./reference/config/formats.md) | `zio-blocks-config-yaml` | JVM · JS | 3.x | YAML source adapter for `ConfigSource` |
+| [Config JSON](docs/./reference/config/formats.md) | `zio-blocks-config-json` | JVM · JS | 3.x | JSON source adapter for `ConfigSource` |
+| [Config HOCON](docs/./reference/config/formats.md) | `zio-blocks-config-hocon` | JVM · JS | 3.x | HOCON source adapter for `ConfigSource` |
 
 ### Resource Management
 
@@ -105,38 +149,7 @@ All of these ship in `zio-blocks-scope`.
 | [Wire](docs/./reference/resource-management/wire.md) | `zio-blocks-scope` | JVM · JS | 3.x | Compile-time safe recipes for constructing a service and its dependencies |
 | [Context](docs/./reference/context.md) | `zio-blocks-context` | JVM · JS | 3.x | Type-indexed heterogeneous collections |
 
-### Configuration & Feature Flags
-
-| Block | Artifact | Platform | Scala | Description |
-|-------|----------|----------|-------|-------------|
-| [Configuration](docs/./reference/config/index.md) | `zio-blocks-config` | JVM · JS | 3.x | Typed configuration loading, feature flags, and rollout rules |
-| [Config YAML](docs/./reference/config/formats.md) | `zio-blocks-config-yaml` | JVM · JS | 3.x | YAML source adapter for `ConfigSource` |
-| [Config JSON](docs/./reference/config/formats.md) | `zio-blocks-config-json` | JVM · JS | 3.x | JSON source adapter for `ConfigSource` |
-| [Config HOCON](docs/./reference/config/formats.md) | `zio-blocks-config-hocon` | JVM · JS | 3.x | HOCON source adapter for `ConfigSource` |
-
-### Web & HTTP
-
-| Block | Artifact | Platform | Scala | Description |
-|-------|----------|----------|-------|-------------|
-| [MediaType](docs/./reference/media-type.md) | `zio-blocks-mediatype` | JVM · JS | 3.x | Type-safe IANA media types with 2,600+ predefined types |
-| [HTTP Model](docs/./reference/http-model/index.md) | `zio-blocks-http-model` | JVM · JS | 3.x | Pure HTTP data model with URL parsing, headers, cookies, and forms |
-| [HTTP Model Schema](docs/./reference/http-model/schema.md) | `zio-blocks-http-model-schema` | JVM · JS | 3.x | Schema-based typed access to the HTTP model |
-| [Endpoint](docs/./reference/endpoint/index.md) | `zio-blocks-endpoint` | JVM · JS | 3.x | Type-safe HTTP endpoint descriptors with composable codecs and typed auth |
-| [OpenAPI](docs/./reference/openapi.md) | `zio-blocks-openapi` | JVM · JS | 3.x | Type-safe OpenAPI 3.1 specification generation and rendering |
-| [JWT](docs/./reference/jwt.md) | `zio-blocks-jwt` | JVM · JS | 3.x | Zero-dependency JWT signing and verification with HMAC, RSA, ECDSA and EdDSA support |
-| [HTML](docs/./reference/html.md) | `zio-blocks-html` | JVM · JS | 3.x | Type-safe HTML templating with XSS protection |
-| [Datastar](docs/./reference/datastar/index.md) | `zio-blocks-datastar` | JVM · JS | 3.x | Typed Datastar attribute and signal DSL, plus the SSE events that patch a live page |
-| [HTMX](docs/./reference/htmx/index.md) | `zio-blocks-http-htmx` | JVM · JS | 3.x | Typed HTMX DSL for compile-time-checked HTMX attributes |
-
-### Data Types
-
-| Block | Artifact | Platform | Scala | Description |
-|-------|----------|----------|-------|-------------|
-| [Chunk](docs/./reference/chunk.md) | `zio-blocks-chunk` | JVM · JS | 2.13 (JVM) · 3.x | High-performance immutable indexed sequences with zero-boxing builders |
-| [Maybe](docs/./reference/maybe.md) | `zio-blocks-maybe` | JVM · JS | 2.13 (JVM) · 3.x | Optional values that store a present reference as is, without a wrapper object (Scala 3) |
-| [Combinators](docs/./reference/combinators.md) | `zio-blocks-combinators` | JVM · JS | 3.x | Compile-time composition and decomposition of tuples, eithers, and unions |
-
-### Concurrency
+### Concurrency & Resilience
 
 | Block | Artifact | Platform | Scala | Description |
 |-------|----------|----------|-------|-------------|
@@ -144,29 +157,16 @@ All of these ship in `zio-blocks-scope`.
 | [Mux](docs/./reference/mux.mdx) | `zio-blocks-mux` | JVM · JS | 3.x | Thread-safe multiplexer for HTTP/2, QUIC, and WebSocket-style protocols |
 | [RingBuffer](docs/./reference/ringbuffer/index.mdx) | `zio-blocks-ringbuffer` | JVM · JS | 3.x | Lock-free bounded ring buffers (SPSC, SPMC, MPSC, MPMC) |
 
-### Streams
+### Types & Abstractions
 
 | Block | Artifact | Platform | Scala | Description |
 |-------|----------|----------|-------|-------------|
-| [Streams](docs/./reference/streams/index.md) | `zio-blocks-streams` | JVM · JS | 3.x | Pull-based streaming with typed errors, zero boxing, and synchronous or asynchronous execution |
+| [Chunk](docs/./reference/chunk.md) | `zio-blocks-chunk` | JVM · JS | 2.13 (JVM) · 3.x | High-performance immutable indexed sequences with zero-boxing builders |
+| [Maybe](docs/./reference/maybe.md) | `zio-blocks-maybe` | JVM · JS | 2.13 (JVM) · 3.x | Optional values that store a present reference as is, without a wrapper object (Scala 3) |
+| [Combinators](docs/./reference/combinators.md) | `zio-blocks-combinators` | JVM · JS | 3.x | Compile-time composition and decomposition of tuples, eithers, and unions |
+| [TypeId](docs/./reference/typeid.md) | `zio-blocks-typeid` | JVM · JS | 2.13 (JVM) · 3.x | Compile-time type identity with rich metadata |
 
-### Telemetry
-
-| Block | Artifact | Platform | Scala | Description |
-|-------|----------|----------|-------|-------------|
-| [Telemetry](docs/./reference/telemetry/index.md) | `zio-blocks-telemetry` | JVM · JS | 3.x | Zero-dependency OpenTelemetry-aligned tracing, logging, and metrics |
-| [OTLP Export](docs/./reference/telemetry/otel/index.md) | `zio-blocks-telemetry-otel` | JVM | 3.x | OTLP exporters bridging telemetry signals to an OpenTelemetry collector |
-
-### Persistence
-
-| Block | Artifact | Platform | Scala | Description |
-|-------|----------|----------|-------|-------------|
-| [SQL Module](docs/./reference/sql/index.md) | `zio-blocks-sql` | JVM · JS | 3.x | Type-safe JDBC wrapper with schema-derived codecs and a CRUD repository |
-| [ZIO Integration](docs/./reference/sql-zio.md) | `zio-blocks-sql-zio` | JVM | 3.x | ZIO integration with `ZIO.attemptBlocking` and `ZLayer` |
-| [Data Migration](docs/./reference/data-migration.md) | `zio-blocks-data-migration` | JVM · JS | 3.x | Typed, online database schema migrations in three execution models, with no hand-written SQL |
-| [Projection](docs/./reference/projection/index.md) | `zio-blocks-projection` | JVM | 3.x | Event-sourced projections with per-entity SQLite storage |
-
-### Tooling & Codegen
+### Tooling & Testing
 
 | Block | Artifact | Platform | Scala | Description |
 |-------|----------|----------|-------|-------------|
@@ -220,10 +220,10 @@ val thriftCodec  = Schema[Person].derive(ThriftFormat)      // Thrift
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.56"
+libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.57"
 ```
 
-See the [Meta Programming](#meta-programming) rows above for the optional format modules.
+See the [Schemas & Serialization](#schemas--serialization) rows above for the optional format modules.
 
 ### Example
 
@@ -319,7 +319,7 @@ Scope.global.scoped { scope =>
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-scope" % "0.0.56"
+libraryDependencies += "dev.zio" %% "zio-blocks-scope" % "0.0.57"
 ```
 
 ### Example
@@ -381,7 +381,6 @@ import zio.blocks.async._
 // Constructors collapse to bare values; transformers inline with no allocation
 val computed: Int =
   Async.succeed(20).map(_ + 1).flatMap(n => Async.succeed(n * 2)).block
-// computed: Int = 42
 ```
 
 ### Key Features
@@ -394,7 +393,7 @@ val computed: Int =
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-async" % "0.0.56"
+libraryDependencies += "dev.zio" %% "zio-blocks-async" % "0.0.57"
 ```
 
 ### Example
@@ -460,10 +459,10 @@ val frag = sql"SELECT * FROM user WHERE email = ${"alice@example.com"}"
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "0.0.56"
+libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "0.0.57"
 
 // Optional ZIO integration
-libraryDependencies += "dev.zio" %% "zio-blocks-sql-zio" % "0.0.56"
+libraryDependencies += "dev.zio" %% "zio-blocks-sql-zio" % "0.0.57"
 ```
 
 ### Example
