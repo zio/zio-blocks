@@ -76,15 +76,19 @@ inThisBuild(
     ciDeployPreviewMode   := DeployPreviewMode.OnDemand,
     ciBuildJobs           := Seq(CiWorkflow.buildDocs.value, CiWorkflow.landing.value),
     ciLintJobs            := Seq(CiWorkflow.lint.value),
-    ciTestJobs            := Seq(CiWorkflow.testJVM.value, CiWorkflow.testJS.value),
-    ciReleaseJobs         := Seq(
+    ciTestJobs            := Seq(
+      CiWorkflow.testJVM.value,
+      CiWorkflow.testJS.value,
+      CiWorkflow.testExamples.value
+    ),
+    ciReleaseJobs := Seq(
       CiWorkflow.release.value,
       CiWorkflow.releaseSnapshot213.value,
       CiWorkflow.releaseSnapshot39.value,
       CiWorkflow.releaseSnapshot310.value
     ),
     ciPostReleaseJobs         := Seq(CiWorkflow.releaseDocs.value),
-    ciPullRequestApprovalJobs := Seq("lint", "testJVM", "testJS", "buildDocs")
+    ciPullRequestApprovalJobs := Seq("lint", "testJVM", "testJS", "testExamples", "buildDocs")
   )
 )
 

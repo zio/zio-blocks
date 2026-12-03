@@ -364,25 +364,6 @@ object CiWorkflow {
           name = "Run benchmarks tests",
           condition = Some(expr("matrix.scala == '3.9.x'")),
           run = Some("sbt ++3.9.0 benchmarks/test")
-        ),
-        SingleStep(
-          name = "Publish local modules for example projects",
-          condition = Some(expr("matrix.scala == '3.9.x'") && expr("matrix.java == '25'")),
-          run = Some(
-            """|VERSION=$(sbt -batch "print version" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+-[0-9a-f]+[^ )]*' | tail -1)
-               |echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
-               |sbt "++3.9.0; publishLocal"""".stripMargin
-          )
-        ),
-        SingleStep(
-          name = "Compile and test example projects",
-          condition = Some(expr("matrix.scala == '3.9.x'") && expr("matrix.java == '25'")),
-          run = Some(
-            """|for dir in *-examples; do
-               |  [ -f "$dir/build.sbt" ] || continue
-               |  (cd "$dir" && sbt -Dzio.blocks.version="$ZIO_BLOCKS_VERSION" test) || exit 1
-               |done""".stripMargin
-          )
         )
       )
     )
@@ -406,6 +387,49 @@ object CiWorkflow {
         SingleStep(
           name = "Run Scala JS tests and compile docs",
           run = Some("sbt ++${{ matrix.scala }} testJS docJS")
+        )
+      )
+    )
+  )
+
+  /**
+   * The example projects are standalone sbt builds that consume the artifacts
+   * published by `publishLocal`. They used to run at the end of the JDK 25 /
+   * Scala 3.9 `testJVM` cell, which put ~19 example builds on the critical path
+   * of a job that already runs coverage, the scoped config and JWT coverage and
+   * the benchmarks. A slow runner then exhausted the job budget there even
+   * though every test had passed. Give them their own job so they overlap with
+   * the test matrix instead of extending it.
+   */
+  lazy val testExamples: Def.Initialize[Job] = Def.setting(
+    Job(
+      id = "testExamples",
+      name = "testExamples",
+      jobTimeout = Some(30),
+      steps = Seq(
+        CheckoutCurrentBranch,
+        SingleStep(
+          name = "Set JVM options for JDK 25+",
+          run = Some("""echo "JAVA_TOOL_OPTIONS=-XX:+UseCompactObjectHeaders" >> $GITHUB_ENV""")
+        ),
+        SetupCoursier("25"),
+        CacheScalaDependencies,
+        SingleStep(
+          name = "Publish local modules for example projects",
+          run = Some(
+            """|VERSION=$(sbt -batch "print version" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+-[0-9a-f]+[^ )]*' | tail -1)
+               |echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
+               |sbt "++3.9.0; publishLocal"""".stripMargin
+          )
+        ),
+        SingleStep(
+          name = "Compile and test example projects",
+          run = Some(
+            """|for dir in *-examples; do
+               |  [ -f "$dir/build.sbt" ] || continue
+               |  (cd "$dir" && sbt -Dzio.blocks.version="$ZIO_BLOCKS_VERSION" test) || exit 1
+               |done""".stripMargin
+          )
         )
       )
     )
