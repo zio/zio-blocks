@@ -62,7 +62,10 @@ final class Completer[A] extends Pollable[A] {
    * Completes with the value `a` (which may be `null`) unless this completer is
    * already complete; a later call does nothing. A waiter whose wake-up throws
    * a non-fatal exception does not stop the others from being woken, and the
-   * exception does not reach the caller.
+   * exception does not reach the caller. On the JVM, on a
+   * `ForkJoinPool.commonPool()` worker that is not already driving a started
+   * run, a run that waits for this completer may resume on the calling thread
+   * before `succeed` returns.
    *
    * {{{
    * val port = new Completer[Int]
