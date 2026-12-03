@@ -217,19 +217,6 @@ jobs:
     - name: Run benchmarks tests
       if: ${{ matrix.scala == '3.9.x' }}
       run: sbt ++3.9.0 benchmarks/test
-    - name: Publish local modules for example projects
-      if: ${{ (matrix.scala == '3.9.x') && (matrix.java == '25') }}
-      run: |-
-        VERSION=$(sbt -batch "print version" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+-[0-9a-f]+[^ )]*' | tail -1)
-        echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
-        sbt "++3.9.0; publishLocal"
-    - name: Compile and test example projects
-      if: ${{ (matrix.scala == '3.9.x') && (matrix.java == '25') }}
-      run: |-
-        for dir in *-examples; do
-          [ -f "$dir/build.sbt" ] || continue
-          (cd "$dir" && sbt -Dzio.blocks.version="$ZIO_BLOCKS_VERSION" test) || exit 1
-        done
   testJS:
     name: testJS
     runs-on: ubuntu-latest
@@ -260,6 +247,37 @@ jobs:
       uses: coursier/cache-action@v8
     - name: Run Scala JS tests and compile docs
       run: sbt ++${{ matrix.scala }} testJS docJS
+  testExamples:
+    name: testExamples
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: false
+    steps:
+    - name: Checkout current branch
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - name: Set JVM options for JDK 25+
+      run: echo "JAVA_TOOL_OPTIONS=-XX:+UseCompactObjectHeaders" >> $GITHUB_ENV
+    - name: Setup Action
+      uses: coursier/setup-action@v3
+      with:
+        jvm: temurin:25
+        jvm-index: https://raw.githubusercontent.com/coursier/jvm-index/refs/heads/master/index.json
+        apps: sbt
+    - name: Cache scala dependencies
+      uses: coursier/cache-action@v8
+    - name: Publish local modules for example projects
+      run: |-
+        VERSION=$(sbt -batch "print version" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+-[0-9a-f]+[^ )]*' | tail -1)
+        echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
+        sbt "++3.9.0; publishLocal"
+    - name: Compile and test example projects
+      run: |-
+        for dir in *-examples; do
+          [ -f "$dir/build.sbt" ] || continue
+          (cd "$dir" && sbt -Dzio.blocks.version="$ZIO_BLOCKS_VERSION" test) || exit 1
+        done
   update-readme:
     name: Update README
     runs-on: ubuntu-latest
@@ -328,6 +346,7 @@ jobs:
     - lint
     - testJVM
     - testJS
+    - testExamples
     - buildDocs
     if: always()
     steps:
