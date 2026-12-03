@@ -18,27 +18,37 @@ package zio.blocks.schema
 
 import zio.test._
 
-// Opaque types with no Schema of their own: the record's derived schema describes them.
-opaque type OpticLiteralUnits = Int
+// Opaque types with no Schema of their own: the record's derived schema describes them. They are declared in an inner
+// object so that they are opaque where the record and the comparisons are written.
+object OpticOpaqueLiteralFixtures {
 
-object OpticLiteralUnits {
-  def apply(n: Int): OpticLiteralUnits = n
-}
+  object Types {
+    opaque type OpticLiteralUnits = Int
 
-opaque type OpticLiteralRef = String
+    object OpticLiteralUnits {
+      def apply(n: Int): OpticLiteralUnits = n
+    }
 
-object OpticLiteralRef {
-  def apply(s: String): OpticLiteralRef = s
-}
+    opaque type OpticLiteralRef = String
 
-case class OpticLiteralOrder(ref: OpticLiteralRef, units: OpticLiteralUnits) derives Schema
+    object OpticLiteralRef {
+      def apply(s: String): OpticLiteralRef = s
+    }
+  }
 
-object OpticLiteralOrder extends CompanionOptics[OpticLiteralOrder] {
-  val ref: Lens[OpticLiteralOrder, OpticLiteralRef]     = $(_.ref)
-  val units: Lens[OpticLiteralOrder, OpticLiteralUnits] = $(_.units)
+  import Types._
+
+  case class OpticLiteralOrder(ref: OpticLiteralRef, units: OpticLiteralUnits) derives Schema
+
+  object OpticLiteralOrder extends CompanionOptics[OpticLiteralOrder] {
+    val ref: Lens[OpticLiteralOrder, OpticLiteralRef]     = $(_.ref)
+    val units: Lens[OpticLiteralOrder, OpticLiteralUnits] = $(_.units)
+  }
 }
 
 object OpticOpaqueLiteralSpec extends SchemaBaseSpec {
+  import OpticOpaqueLiteralFixtures._
+  import OpticOpaqueLiteralFixtures.Types._
 
   private val order = OpticLiteralOrder(OpticLiteralRef("A-1"), OpticLiteralUnits(2))
   private val one   = OpticLiteralUnits(1)

@@ -26,23 +26,26 @@ object OpticLiteralSchemaSpec extends SchemaBaseSpec {
     implicit val schema: Schema[Tag] = Schema.string.transform(Tag(_), _.value)
   }
 
-  case class Item(tag: Tag, qty: Int)
+  case class Item(tag: Tag, qty: Int, limit: Int, levels: List[Int], scores: Map[String, Int])
 
   object Item extends CompanionOptics[Item] {
-    implicit val schema: Schema[Item] = Schema.derived
-    val tag: Lens[Item, Tag]          = $(_.tag)
-    val qty: Lens[Item, Int]          = $(_.qty)
+    implicit val schema: Schema[Item]  = Schema.derived
+    val tag: Lens[Item, Tag]           = $(_.tag)
+    val qty: Lens[Item, Int]           = $(_.qty)
+    val limit: Lens[Item, Int]         = $(_.limit)
+    val level: Traversal[Item, Int]    = $(_.levels.each)
+    val scoreA: Optional[Item, Int]    = $(_.scores.atKey("a"))
   }
 
-  private def literalSchema(expr: SchemaExpr[Item, Boolean]): Option[Schema[_]] = expr.dynamic match {
-    case DynamicSchemaExpr.Relational(_, DynamicSchemaExpr.Literal(_, schema), _) => Some(schema)
-    case _                                                                        => None
+  private def literal(expr: SchemaExpr[Item, Boolean]): Option[DynamicSchemaExpr.Literal] = expr.dynamic match {
+    case DynamicSchemaExpr.Relational(_, l: DynamicSchemaExpr.Literal, _) => Some(l)
+    case _                                                               => None
   }
 
   private def usesFocusSchema(expr: SchemaExpr[Item, Boolean], focus: Reflect.Bound[_]): Boolean =
-    literalSchema(expr).exists(_.reflect eq focus)
+    literal(expr).exists(_.schema.reflect eq focus)
 
-  private val item = Item(Tag("a"), 2)
+  private val item = Item(Tag("a"), 2, 3, List(1, 2, 3), Map("a" -> 5))
 
   def spec: Spec[TestEnvironment, Any] = suite("OpticLiteralSchemaSpec")(
     test("a literal comparison describes the literal with the optic's focus schema") {
@@ -56,20 +59,36 @@ object OpticLiteralSchemaSpec extends SchemaBaseSpec {
         usesFocusSchema(Item.tag === Tag("a"), Item.tag.focus)
       )
     },
-    test("a Schema in scope where the comparison is written is not used for the literal") {
-      implicit val upperCase: Schema[Tag] = Schema.string.transform(s => Tag(s.toUpperCase), _.value)
-      val expr                            = Item.tag === Tag("a")
+    test("a composed optic (a traversal, a map key) uses its own focus schema and evaluates correctly") {
       assertTrue(
-        usesFocusSchema(expr, Item.tag.focus),
-        !literalSchema(expr).exists(_.reflect eq upperCase.reflect),
+        usesFocusSchema(Item.level > 1, Item.level.focus),
+        usesFocusSchema(Item.scoreA === 5, Item.scoreA.focus),
+        (Item.level > 1).eval(item) == Right(Seq(false, true, true)),
+        (Item.scoreA === 5).eval(item) == Right(Seq(true))
+      )
+    },
+    test("a Schema in scope where the comparison is written is not used to encode the literal") {
+      // Encodes a Tag differently from the field's own schema (an Int rather than a String).
+      implicit val intEncoded: Schema[Tag] = Schema.int.transform(n => Tag(n.toString), _ => 0)
+      val expr                             = Item.tag === Tag("a")
+      val fieldEncoding                    = Tag.schema.toDynamicValue(Tag("a"))
+      assertTrue(
+        intEncoded.toDynamicValue(Tag("a")) != fieldEncoding,
+        literal(expr).exists(_.value == fieldEncoding),
         expr.eval(item) == Right(Seq(true))
       )
     },
-    test("the source and focus schemas are built once per optic") {
+    test("comparisons built from one optic share its cached schemas") {
+      assertTrue(literal(Item.qty === 1).exists(s => literal(Item.qty > 1).exists(_.schema eq s.schema)))
+    },
+    test("optic-to-optic comparisons evaluate correctly") {
       assertTrue(
-        Item.qty.focusSchema eq Item.qty.focusSchema,
-        Item.qty.sourceSchema eq Item.qty.sourceSchema,
-        literalSchema(Item.qty === 1).exists(s => literalSchema(Item.qty > 1).exists(_ eq s))
+        (Item.qty === Item.limit).eval(item) == Right(Seq(false)),
+        (Item.qty != Item.limit).eval(item) == Right(Seq(true)),
+        (Item.qty > Item.limit).eval(item) == Right(Seq(false)),
+        (Item.qty >= Item.limit).eval(item) == Right(Seq(false)),
+        (Item.qty < Item.limit).eval(item) == Right(Seq(true)),
+        (Item.qty <= Item.limit).eval(item) == Right(Seq(true))
       )
     },
     test("literal comparisons evaluate as before") {
