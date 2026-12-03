@@ -3,8 +3,6 @@ id: index
 title: "Streams"
 ---
 
-import ThemedImage from '@theme/ThemedImage';
-
 `zio.blocks.streams` is a **pull-based** streaming library for **Scala 3.9 and 3.10** with synchronous and asynchronous readers, typed errors, resource safety, and primitive specialization. Streams are lazy descriptions -- nothing executes until a terminal operation is driven. Cross-platform terminals ending in `Async` return `Async[Either[E, Z]]`; the JVM also provides blocking terminals returning `Either[E, Z]`. The library has zero runtime dependencies beyond ZIO Blocks modules, and avoids boxing on primitive element types through JVM-type-specialized internal readers.
 
 ZIO Blocks Streams is built on three composable primitives:
@@ -101,13 +99,8 @@ To understand ZIO Blocks Streams fully, it's helpful to see how the three primit
 
 A `Pipeline` turns a `Stream` into a new `Stream`, and running a `Stream` into a `Sink` gives a result:
 
-<ThemedImage
-  alt="Stream[E, A] goes through .via(pipe), where pipe is a Pipeline[A, B], and becomes Stream[E, B]. Stream[E, B] then splits in two: .run(sink), JVM only, returns Either[E3, Z], and .runAsync(sink) returns Async[Either[E3, Z]]; in both, sink is a Sink[ES, B, Z]. Footnotes: map, filter and flatMap return a Stream directly, with no Pipeline; pipe.andThenSink(sink) plugs the pipeline into the sink instead and returns a Sink; E3 combines the stream's error type E with the sink's ES."
-  sources={{
-    light: require('./img/stream-calls-light.svg').default,
-    dark: require('./img/stream-calls-dark.svg').default,
-  }}
-/>
+![Stream[E, A] goes through .via(pipe), where pipe is a Pipeline[A, B], and becomes Stream[E, B]. Stream[E, B] then splits in two: .run(sink), JVM only, returns Either[E3, Z], and .runAsync(sink) returns Async[Either[E3, Z]]; in both, sink is a Sink[ES, B, Z]. Footnotes: map, filter and flatMap return a Stream directly, with no Pipeline; pipe.andThenSink(sink) plugs the pipeline into the sink instead and returns a Sink; E3 combines the stream's error type E with the sink's ES.](./img/stream-calls-light.svg#gh-light-mode-only)
+![Stream[E, A] goes through .via(pipe), where pipe is a Pipeline[A, B], and becomes Stream[E, B]. Stream[E, B] then splits in two: .run(sink), JVM only, returns Either[E3, Z], and .runAsync(sink) returns Async[Either[E3, Z]]; in both, sink is a Sink[ES, B, Z]. Footnotes: map, filter and flatMap return a Stream directly, with no Pipeline; pipe.andThenSink(sink) plugs the pipeline into the sink instead and returns a Sink; E3 combines the stream's error type E with the sink's ES.](./img/stream-calls-dark.svg#gh-dark-mode-only)
 
 `Stream#via` turns one `Stream` into another; nothing runs until a terminal such as `Stream#run` or `Stream#runAsync` feeds the stream into a `Sink` and returns its result.
 
