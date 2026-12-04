@@ -18,16 +18,16 @@
 <text x="190" y="247.5" text-anchor="middle" fill="#dfe5fa">Add fields with defaults, drop</text>
 <text x="190" y="266.5" text-anchor="middle" fill="#dfe5fa">fields, or convert with a rule that</text>
 <text x="190" y="285.5" text-anchor="middle" fill="#dfe5fa">cannot be reversed.</text>
-<rect x="366.5" y="176.5" width="268" height="130" fill="#2d3f8f" stroke="#1b2a6b" stroke-width="1"/>
+<rect x="366.5" y="176.5" width="268" height="130" fill="#0e6a67" stroke="#08413f" stroke-width="1"/>
 <text x="500" y="217" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="700" fill="#ffffff">As[A, B]</text>
 <text x="500" y="237" text-anchor="middle" font-size="13.5" font-weight="700" fill="#ffffff">both ways, same names</text>
-<text x="500" y="257" text-anchor="middle" fill="#dfe5fa">Fields keep their names, and a field</text>
-<text x="500" y="276" text-anchor="middle" fill="#dfe5fa">on one side only is an <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#ffffff">Option</tspan>.</text>
-<rect x="676.5" y="176.5" width="268" height="130" fill="#2d3f8f" stroke="#1b2a6b" stroke-width="1"/>
+<text x="500" y="257" text-anchor="middle" fill="#d6efec">Fields keep their names, and a field</text>
+<text x="500" y="276" text-anchor="middle" fill="#d6efec">on one side only is an <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#ffffff">Option</tspan>.</text>
+<rect x="676.5" y="176.5" width="268" height="130" fill="#8f5200" stroke="#5c3500" stroke-width="1"/>
 <text x="810" y="217" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="700" fill="#ffffff">Migration[A, B]</text>
 <text x="810" y="237" text-anchor="middle" font-size="13.5" font-weight="700" fill="#ffffff">explicit steps</text>
-<text x="810" y="257" text-anchor="middle" fill="#dfe5fa">A rename, or changes you want to</text>
-<text x="810" y="276" text-anchor="middle" fill="#dfe5fa">inspect and have <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#ffffff">build</tspan> check.</text>
+<text x="810" y="257" text-anchor="middle" fill="#fbe8cc">A rename, or changes you want to</text>
+<text x="810" y="276" text-anchor="middle" fill="#fbe8cc">inspect and have <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#ffffff">build</tspan> check.</text>
 <text x="64" y="366">As rejects a default value on a one-sided field; a one-sided <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">Option</tspan> field comes back as <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">None</tspan>.</text>
 <text x="64" y="390"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">Migration#reverse</tspan> fails at run time for <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">TransformField</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">ChangeFieldType</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">OptionalizeField</tspan> and collection transforms.</text>
 <text x="64" y="414">The compile-time completeness check in <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">build</tspan> works on Scala 3 only.</text>
