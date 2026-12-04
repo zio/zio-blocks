@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="540" viewBox="0 24 1000 540" role="img" aria-labelledby="title desc">
+<title id="title">One schema feeds every format and feature</title>
+<desc id="desc">A case class Customer leads, through Schema.derived, to one box, Schema of Customer, a single description of the type. Four arrows lead down from it to four boxes: JSON, with toJsonString and fromJson built into the schema block; other formats, YAML, Avro, BSON, CSV, MessagePack, Thrift, TOON and XML, each derived with derive(Format) in its own block; schema features, optics, patches, schema evolution and toJsonSchema; and other blocks, SQL rows and Config files. Three footnotes sit below.</desc>
+<g font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#a9b1ce">
+<rect x="390.5" y="40.5" width="220" height="64" fill="#12182e" stroke="#9aa3c0" stroke-width="1"/>
+<text x="500" y="78" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">case class <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">Customer</tspan></text>
+<path d="M500 104 L500 141" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M500 151 L495 141 L505 141 Z" fill="#9aa3c0"/>
+<text x="512" y="132"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">Schema.derived</tspan></text>
+<rect x="370.5" y="152.5" width="260" height="80" fill="#3b4fb8" stroke="#7f90e8" stroke-width="1"/>
+<text x="500" y="186" text-anchor="middle" font-size="15" font-weight="700" fill="#ffffff">Schema[Customer]</text>
+<text x="500" y="208" text-anchor="middle" fill="#dfe5fa">one description of the type</text>
+<path d="M500 232 L500 264" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M156 264 L846 264" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M156 264 L156 285" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M156 295 L151 285 L161 285 Z" fill="#9aa3c0"/>
+<rect x="56.5" y="296.5" width="200" height="150" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="156" y="345" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">JSON</text>
+<text x="156" y="367" text-anchor="middle" fill="#a9b1ce"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">toJsonString</tspan> and <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">fromJson</tspan>,</text>
+<text x="156" y="387" text-anchor="middle" fill="#a9b1ce">built into the schema</text>
+<text x="156" y="407" text-anchor="middle" fill="#a9b1ce">block</text>
+<path d="M386 264 L386 285" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M386 295 L381 285 L391 285 Z" fill="#9aa3c0"/>
+<rect x="286.5" y="296.5" width="200" height="150" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="386" y="325" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Other formats</text>
+<text x="386" y="347" text-anchor="middle" fill="#a9b1ce">YAML, Avro, BSON, CSV,</text>
+<text x="386" y="367" text-anchor="middle" fill="#a9b1ce">MessagePack, Thrift,</text>
+<text x="386" y="387" text-anchor="middle" fill="#a9b1ce">TOON, XML:</text>
+<text x="386" y="407" text-anchor="middle" fill="#a9b1ce"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">derive(Format)</tspan>, each in</text>
+<text x="386" y="427" text-anchor="middle" fill="#a9b1ce">its own block</text>
+<path d="M616 264 L616 285" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M616 295 L611 285 L621 285 Z" fill="#9aa3c0"/>
+<rect x="516.5" y="296.5" width="200" height="150" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="616" y="345" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Schema features</text>
+<text x="616" y="367" text-anchor="middle" fill="#a9b1ce">optics, patches,</text>
+<text x="616" y="387" text-anchor="middle" fill="#a9b1ce">schema evolution,</text>
+<text x="616" y="407" text-anchor="middle" fill="#a9b1ce"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">toJsonSchema</tspan></text>
+<path d="M846 264 L846 285" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M846 295 L841 285 L851 285 Z" fill="#9aa3c0"/>
+<rect x="746.5" y="296.5" width="200" height="150" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="846" y="355" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Other blocks</text>
+<text x="846" y="377" text-anchor="middle" fill="#a9b1ce">SQL rows,</text>
+<text x="846" y="397" text-anchor="middle" fill="#a9b1ce">Config files</text>
+<text x="64" y="494">Change the case class and every box follows, because each is derived from the same schema.</text>
+<text x="64" y="518">Each format except JSON is a separate block you add to the build, such as <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">zio-blocks-schema-yaml</tspan>.</text>
+<text x="64" y="542"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">Schema.derived</tspan> reads the fields at compile time; on Scala 3 you can write <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">derives Schema</tspan> instead.</text>
+</g>
+</svg>
