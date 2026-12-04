@@ -18,6 +18,8 @@ package zio.blocks.async.internal
 
 import zio.blocks.async.{Async, AsyncEncoding, Completer, Failure, Pollable}
 
+import scala.util.control.NonFatal
+
 /**
  * Scala.js implementation of `fa.start` and `Async.start(body)`.
  *
@@ -231,10 +233,11 @@ private[async] object AsyncRunner {
         hasTerminal = true
         val ws = waiters
         waiters = Nil
-        // A throwing waker must not starve the remaining waiters.
+        // A non-fatal error from a waker must not starve the remaining
+        // waiters. A fatal error propagates.
         ws.foreach { w =>
           try w.run()
-          catch { case _: Throwable => () }
+          catch { case NonFatal(_) => () }
         }
       }
 
