@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="440" viewBox="0 24 1000 440" role="img" aria-labelledby="title desc">
+<title id="title">Choosing between Into, As and Migration</title>
+<desc id="desc">One question, what do you need from the change, leads to three boxes. Into[A, B]: one way, add fields with defaults, drop fields, or convert with a rule that cannot be reversed. As[A, B]: both ways with the same names, fields keep their names and a field on one side only is an Option. Migration[A, B]: explicit steps, for a rename or for changes you want to inspect and have build check. Three footnotes sit below.</desc>
+<g font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#a9b1ce">
+<rect x="330.5" y="40.5" width="340" height="64" fill="#12182e" stroke="#9aa3c0" stroke-width="1"/>
+<text x="500" y="77" text-anchor="middle" font-size="14" fill="#a9b1ce">What do you need from the change?</text>
+<path d="M500 104 L500 136" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M190 136 L810 136" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M190 136 L190 166" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M190 176 L185 166 L195 166 Z" fill="#9aa3c0"/>
+<path d="M500 136 L500 166" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M500 176 L495 166 L505 166 Z" fill="#9aa3c0"/>
+<path d="M810 136 L810 166" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M810 176 L805 166 L815 166 Z" fill="#9aa3c0"/>
+<rect x="56.5" y="176.5" width="268" height="130" fill="#3b4fb8" stroke="#7f90e8" stroke-width="1"/>
+<text x="190" y="207.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="700" fill="#ffffff">Into[A, B]</text>
+<text x="190" y="227.5" text-anchor="middle" font-size="13.5" font-weight="700" fill="#ffffff">one way</text>
+<text x="190" y="247.5" text-anchor="middle" fill="#dfe5fa">Add fields with defaults, drop</text>
+<text x="190" y="266.5" text-anchor="middle" fill="#dfe5fa">fields, or convert with a rule that</text>
+<text x="190" y="285.5" text-anchor="middle" fill="#dfe5fa">cannot be reversed.</text>
+<rect x="366.5" y="176.5" width="268" height="130" fill="#3b4fb8" stroke="#7f90e8" stroke-width="1"/>
+<text x="500" y="217" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="700" fill="#ffffff">As[A, B]</text>
+<text x="500" y="237" text-anchor="middle" font-size="13.5" font-weight="700" fill="#ffffff">both ways, same names</text>
+<text x="500" y="257" text-anchor="middle" fill="#dfe5fa">Fields keep their names, and a field</text>
+<text x="500" y="276" text-anchor="middle" fill="#dfe5fa">on one side only is an <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#ffffff">Option</tspan>.</text>
+<rect x="676.5" y="176.5" width="268" height="130" fill="#3b4fb8" stroke="#7f90e8" stroke-width="1"/>
+<text x="810" y="217" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5" font-weight="700" fill="#ffffff">Migration[A, B]</text>
+<text x="810" y="237" text-anchor="middle" font-size="13.5" font-weight="700" fill="#ffffff">explicit steps</text>
+<text x="810" y="257" text-anchor="middle" fill="#dfe5fa">A rename, or changes you want to</text>
+<text x="810" y="276" text-anchor="middle" fill="#dfe5fa">inspect and have <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#ffffff">build</tspan> check.</text>
+<text x="64" y="366">As rejects a default value on a one-sided field; a one-sided <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">Option</tspan> field comes back as <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">None</tspan>.</text>
+<text x="64" y="390"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">Migration#reverse</tspan> fails at run time for <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">TransformField</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">ChangeFieldType</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">OptionalizeField</tspan> and collection transforms.</text>
+<text x="64" y="414">The compile-time completeness check in <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">build</tspan> works on Scala 3 only.</text>
+</g>
+</svg>
