@@ -100,7 +100,8 @@ private[async] trait AsyncCompanionVersionSpecific {
    */
   inline def attempt[A](inline body: A): Async[A] =
     try Async.succeed(body)
-    catch { case t: Throwable => Async.fail(t) }
+    // Not `case t: Throwable`: from Scala 3.10.1 that warns in the caller's inlined code.
+    catch { case t => Async.fail(t) }
 
   /**
    * Writes asynchronous code in direct style: inside `body`, `fa.await` waits
