@@ -2177,6 +2177,21 @@ object AsyncConcurrencySpec extends ZIOSpecDefault {
           catch { case e: StackOverflowError => Some(e) }
         assertTrue(observed.contains(fatal))
       },
+      test("runner lets a fatal error from a completion observer reach the driver") {
+        ZIO.attemptBlocking {
+          val source = new Completer[Int]
+          // Started on a pool worker, the run drives inline and suspends on `source`.
+          val running = onPool(source.peek.start)
+          val fatal   = new StackOverflowError("waker")
+          running.poll(new Runnable { def run(): Unit = throw fatal })
+          // Completing on a pool worker drives the run inline, so the waker runs here.
+          val observed = onPool {
+            try { source.succeed(42); None }
+            catch { case e: StackOverflowError => Some(e) }
+          }
+          assertTrue(observed.contains(fatal))
+        }
+      },
       test("cancellation cleanup wakes after shared child publishes a completed replacement") {
         ZIO.attemptBlocking {
           val operationPolled      = new CountDownLatch(1)
