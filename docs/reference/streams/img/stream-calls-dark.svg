@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="704" height="552" viewBox="0 0 704 552" role="img" aria-labelledby="title desc">
+<title id="title">What each stream call returns</title>
+<desc id="desc">Stream[E, A] goes through .via(pipe), where pipe is a Pipeline[A, B], and becomes Stream[E, B]. Stream[E, B] then splits in two: .run(sink) returns Either[E3, Z] and is JVM only; .runAsync(sink) returns Async[Either[E3, Z]]. In both, sink is a Sink[ES, B, Z]. map, filter and flatMap return a Stream directly; no Pipeline is needed. pipe.andThenSink(sink) plugs the pipeline into the sink instead, and returns a Sink. E3 combines the stream's error type E with the sink's ES.</desc>
+<g font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" fill="#f3f5fc">
+<line x1="352" y1="80" x2="352" y2="166" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/>
+<path d="M352 175 L347 165 L357 165 Z" fill="#9aa3c0"/>
+<line x1="352" y1="224" x2="352" y2="272" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/>
+<line x1="232" y1="272" x2="472" y2="272" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/>
+<line x1="232" y1="272" x2="232" y2="334" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/>
+<path d="M232 343 L227 333 L237 333 Z" fill="#9aa3c0"/>
+<line x1="472" y1="272" x2="472" y2="334" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/>
+<path d="M472 343 L467 333 L477 333 Z" fill="#9aa3c0"/>
+<rect x="264.5" y="32.5" width="175" height="47" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="352" y="61" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Stream[E, A]</text>
+<rect x="264.5" y="176.5" width="175" height="47" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="352" y="205" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Stream[E, B]</text>
+<rect x="152.5" y="344.5" width="159" height="47" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="232" y="373" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Either[E3, Z]</text>
+<rect x="368.5" y="344.5" width="207" height="47" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="472" y="373" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Async[Either[E3, Z]]</text>
+<text x="364" y="123"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3" fill="#f3f5fc">.via(pipe)</tspan></text>
+<text x="364" y="143" fill="#a9b1ce"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">pipe: Pipeline[A, B]</tspan></text>
+<text x="244" y="303"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3" fill="#f3f5fc">.run(sink)</tspan></text>
+<text x="244" y="323" fill="#a9b1ce"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">sink: Sink[ES, B, Z]</tspan></text>
+<text x="484" y="303"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3" fill="#f3f5fc">.runAsync(sink)</tspan></text>
+<text x="484" y="323" fill="#a9b1ce"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">sink: Sink[ES, B, Z]</tspan></text>
+<text x="232" y="413" text-anchor="middle" font-size="13" fill="#a9b1ce">JVM only</text>
+<g fill="#a9b1ce">
+<text x="48" y="464"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">map</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">filter</tspan> and <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">flatMap</tspan> return a <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Stream</tspan> directly; no <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Pipeline</tspan> is needed.</text>
+<text x="48" y="488"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">pipe.andThenSink(sink)</tspan> plugs the pipeline into the sink instead, and returns a <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Sink</tspan>.</text>
+<text x="48" y="512"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">E3</tspan> combines the stream’s error type <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">E</tspan> with the sink’s <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">ES</tspan>.</text>
+</g>
+</g>
+</svg>

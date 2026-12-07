@@ -155,18 +155,23 @@ object Table {
    * @see
    *   [[https://zioblocks.com/reference/sql/table/ Table]]
    */
-  def derived[A](implicit schema: Schema[A]): Table[A] =
+  def derived[A](implicit schema: Schema[A], codec: DbCodec[A]): Table[A] =
     derived[A](defaultNamingPolicy)
 
   /**
    * Derives a [[Table]] from `A`'s schema with the name `tableName`, ignoring
    * the naming policy and any `sql.table_name` annotation.
    */
-  def derived[A](tableName: String)(implicit schema: Schema[A]): Table[A] = {
-    val codec   = schema.deriving(DbCodecDeriver).derive
-    val columns = TableMetadata.columnsFor(schema)
-    Table(tableName, codec, columns)
-  }
+  def derived[A](tableName: String)(implicit schema: Schema[A], codec: DbCodec[A]): Table[A] =
+    derived[A](tableName, codec)
+
+  /**
+   * Derives a [[Table]] from `A`'s schema with the name `tableName`, using
+   * `codec` for the row; the codec's `representativeColumns` shape the DDL.
+   * Prefer a `given DbCodec[A]` in scope, which the other overloads pick up.
+   */
+  def derived[A](tableName: String, codec: DbCodec[A])(implicit schema: Schema[A]): Table[A] =
+    Table(tableName, codec, TableMetadata.columnsFor(schema, codec))
 
   /**
    * Derives a [[Table]] from `A`'s schema, named by `namingPolicy` unless `A`
@@ -181,12 +186,8 @@ object Table {
    * val name = Table.derived[Category](TableNamingPolicy.Plural).name // categories
    * }}}
    */
-  def derived[A](namingPolicy: TableNamingPolicy)(implicit schema: Schema[A]): Table[A] = {
-    val codec     = schema.deriving(DbCodecDeriver).derive
-    val tableName = deriveTableName(schema, namingPolicy)
-    val columns   = TableMetadata.columnsFor(schema)
-    Table(tableName, codec, columns)
-  }
+  def derived[A](namingPolicy: TableNamingPolicy)(implicit schema: Schema[A], codec: DbCodec[A]): Table[A] =
+    derived[A](deriveTableName(schema, namingPolicy))
 
   /**
    * Returns the `sql.table_name` annotation, or the name `namingPolicy` gives.

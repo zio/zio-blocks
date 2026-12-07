@@ -226,7 +226,7 @@ abstract class MessagePackCodec[A] extends BinaryCodec[A] {
       throw new MessagePackCodecError(span :: Nil, msg)
   }
 
-  private[this] def toError(error: Throwable): SchemaError = new SchemaError(
+  private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
       ExpectationMismatch(
         error match {

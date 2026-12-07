@@ -274,7 +274,7 @@ abstract class YamlCodec[A] extends BinaryCodec[A] {
   /** Reads and decodes `input`, throwing on failure. */
   private[yaml] def decodeUnsafe(input: String): A = decodeValue(YamlReader.read(input))
 
-  private[this] def toError(error: Throwable): SchemaError = new SchemaError(
+  private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
       new ExpectationMismatch(
         error match {

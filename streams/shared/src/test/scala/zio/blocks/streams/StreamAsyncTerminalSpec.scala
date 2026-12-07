@@ -580,7 +580,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         case _: Reader.SyncReader[_]                    => throw new AssertionError("Expected native AsyncReader")
       }
       val effect    = stream.runCollectAsync
-      val suspended = fold(compiledAsync.read(-1)).isInstanceOf[Pending[_]]
+      val suspended = fold(compiledAsync.read(-1)).isInstanceOf[Pending[?]]
       source1.resume()
       for {
         _      <- run(compiledAsync.close())
@@ -641,7 +641,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _           <- run(read.started)
         cleanup     <- ZIO.succeed(Async.cancelWithCleanup(running))
-        waitsForRead = fold(cleanup).isInstanceOf[Pending[_]]
+        waitsForRead = fold(cleanup).isInstanceOf[Pending[?]]
         _            = read.cleanup.succeed(())
         _           <- run(cleanup)
       } yield assertTrue(read.polls.get() > 0, waitsForRead, read.cancelled.get == 1, closeCount.get == 1)
@@ -758,7 +758,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _           <- run(pendingRead.started)
         cleanup     <- ZIO.succeed(Async.cancelWithCleanup(running))
-        waitsForRead = fold(cleanup).isInstanceOf[Pending[_]]
+        waitsForRead = fold(cleanup).isInstanceOf[Pending[?]]
         _            = pendingRead.cleanup.succeed(())
         _           <- run(cleanup)
       } yield assertTrue(waitsForRead, pendingRead.cancelled.get == 1, closes.get == 1)
@@ -864,7 +864,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _           <- run(pendingRead.started)
         cleanup     <- ZIO.succeed(Async.cancelWithCleanup(running))
-        waitsForRead = fold(cleanup).isInstanceOf[Pending[_]]
+        waitsForRead = fold(cleanup).isInstanceOf[Pending[?]]
         _            = pendingRead.cleanup.succeed(())
         _           <- run(cleanup)
       } yield assertTrue(waitsForRead, pendingRead.cancelled.get == 1, closes.get == 1)
@@ -1156,7 +1156,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _                <- run(pendingPredicate.started)
         cleanup          <- ZIO.succeed(Async.cancelWithCleanup(running))
-        waitsForPredicate = fold(cleanup).isInstanceOf[Pending[_]]
+        waitsForPredicate = fold(cleanup).isInstanceOf[Pending[?]]
         _                 = pendingPredicate.cleanup.succeed(())
         _                <- run(cleanup)
         closed           <- run(source.isClosed)
@@ -1214,7 +1214,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         }
         def readable(): Async[Boolean] = Async.succeed(true)
       }
-      val callbackSource  = new HostileIntReader((0 until 1026): _*)
+      val callbackSource  = new HostileIntReader((0 until 1026)*)
       val callbackFailure = new StreamError("foreach-callback-after-yield")
       val useFailure      = StreamError.source("foreach-use")
       val closeFailure    = new RuntimeException("foreach-close")
@@ -1275,7 +1275,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _               <- run(pendingCallback.started)
         cleanup         <- ZIO.succeed(Async.cancelWithCleanup(running))
-        waitsForCallback = fold(cleanup).isInstanceOf[Pending[_]]
+        waitsForCallback = fold(cleanup).isInstanceOf[Pending[?]]
         _                = pendingCallback.cleanup.succeed(())
         _               <- run(cleanup)
         closed          <- run(source.isClosed)
@@ -1394,7 +1394,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _              <- run(pendingMap.started)
         cleanup        <- ZIO.succeed(Async.cancelWithCleanup(running))
-        waitsForMap     = fold(cleanup).isInstanceOf[Pending[_]]
+        waitsForMap     = fold(cleanup).isInstanceOf[Pending[?]]
         closedBeforeMap = closes.get
         _               = pendingMap.cleanup.succeed(())
         _              <- run(cleanup)
@@ -1561,7 +1561,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         _             <- run(pendingRead.started)
         _              = pendingRead.resume()
         pendingResult <- run(readPending)
-        fairResult    <- run(continuation(new HostileIntReader((0 until 1025): _*)))
+        fairResult    <- run(continuation(new HostileIntReader((0 until 1025)*)))
       } yield assertTrue(
         ready == Right(6L),
         readFailed == Left(readFailure),
@@ -1592,7 +1592,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       def child(acquires: AtomicInteger, closeCounter: AtomicInteger, values: Int*): Stream[Nothing, Int] =
         Stream.fromReaderAsync[Nothing, Int] {
           acquires.incrementAndGet()
-          Async.succeed(new SkipCapableIntReader(Async.succeed(false), values: _*) {
+          Async.succeed(new SkipCapableIntReader(Async.succeed(false), values*) {
             override def close(): Async[Unit] = { closeCounter.incrementAndGet(); super.close() }
           }: Reader[Int])
         }
@@ -1739,7 +1739,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct native asynchronous concat preserves fold defects after a fairness yield") {
-      val first          = new HostileIntReader((0 until 1026): _*)
+      val first          = new HostileIntReader((0 until 1026)*)
       val secondAcquires = new AtomicInteger
       val forged         = new StreamError("concat-fold-after-yield")
       val effect         = (
@@ -2004,7 +2004,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _           <- run(pending.started)
         cleanup      = Async.cancelWithCleanup(running)
-        waiting      = fold(cleanup).isInstanceOf[Pending[_]]
+        waiting      = fold(cleanup).isInstanceOf[Pending[?]]
         _            = pending.cleanup.succeed(())
         _           <- run(cleanup)
         outerClosed <- run(outer.isClosed)
@@ -2198,7 +2198,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
     },
     test("direct native asynchronous flatMap yields while scalar-folding ready singleton children") {
       val count  = 1026
-      val outer  = new HostileIntReader((0 until count): _*)
+      val outer  = new HostileIntReader((0 until count)*)
       val result = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(outer: Reader[Int]))
         .flatMap(Stream.succeed)
@@ -2381,7 +2381,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         fair          <- run(
                   nested(
                     Stream.fromReaderAsync[Nothing, Int](
-                      Async.succeed(new HostileIntReader((0 until count): _*): Reader[Int])
+                      Async.succeed(new HostileIntReader((0 until count)*): Reader[Int])
                     ),
                     (sum, value) => Async.succeed(sum + value)
                   )
@@ -2724,7 +2724,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _             <- run(pendingFold.started)
         cleanup        = Async.cancelWithCleanup(running)
-        cleanupPending = fold(cleanup).isInstanceOf[Pending[_]]
+        cleanupPending = fold(cleanup).isInstanceOf[Pending[?]]
         _              = pendingFold.cleanup.succeed(())
         _             <- run(cleanup)
       } yield assertTrue(
@@ -2780,7 +2780,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _           <- run(childRead.started)
         cleanup      = Async.cancelWithCleanup(running)
-        pending      = fold(cleanup).isInstanceOf[Pending[_]]
+        pending      = fold(cleanup).isInstanceOf[Pending[?]]
         _            = childRead.cleanup.succeed(())
         _           <- run(cleanup)
         outerClosed <- run(outer.isClosed)
@@ -2792,7 +2792,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct native asynchronous flatMap preserves fold defects and closes every owner after a fairness yield") {
-      val outer         = new HostileIntReader((0 until 1026): _*)
+      val outer         = new HostileIntReader((0 until 1026)*)
       val childAcquires = new AtomicInteger
       val childCloses   = new AtomicInteger
       val forged        = new StreamError("flatMap-fold-after-yield")
@@ -2840,7 +2840,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       ).map(result => assertTrue(result == Right(3L), source.specializedReads.get == 3))
     },
     test("direct native asynchronous take supports a generic accumulator without over-reading") {
-      val source  = new HostileIntReader((1 to 12): _*)
+      val source  = new HostileIntReader((1 to 12)*)
       val pending = new Completer[String]
       val running = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -2931,7 +2931,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _               <- run(pendingCallback.started)
         cleanup         <- ZIO.succeed(Async.cancelWithCleanup(running))
-        waitsForCallback = fold(cleanup).isInstanceOf[Pending[_]]
+        waitsForCallback = fold(cleanup).isInstanceOf[Pending[?]]
         _                = pendingCallback.cleanup.succeed(())
         _               <- run(cleanup)
         closed          <- run(source.isClosed)
@@ -2946,7 +2946,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       val zeroSource    = new HostileIntReader(1)
       val readSource    = new NativePendingReader
       val foldSource    = new HostileIntReader(1, 2, 3)
-      val fairSource    = new GatedIntReader(1025, (0 until 2049): _*)
+      val fairSource    = new GatedIntReader(1025, (0 until 2049)*)
       val zeroCallbacks = new AtomicInteger
       val foldCallbacks = new AtomicInteger
       val fairCallbacks = new AtomicInteger
@@ -3002,7 +3002,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         foldCallbacks.get == 2,
         foldSource.specializedReads.get == 2,
         foldClosed,
-        firstPoll.isInstanceOf[Pending[_]],
+        firstPoll.isInstanceOf[Pending[?]],
         callbacksAtFirstYield == 1024,
         fairResult == Right(2098176L),
         fairCallbacks.get == 2049,
@@ -3010,7 +3010,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct native asynchronous take preserves fold defects after a fairness yield") {
-      val source = new HostileIntReader((0 until 1026): _*)
+      val source = new HostileIntReader((0 until 1026)*)
       val forged = new StreamError("take-fold-after-yield")
       val effect = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -3041,7 +3041,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       val readSource      = new NativePendingReader
       val foldSource      = new HostileIntReader(1, 2, 3, 4)
       val exhaustedSource = new HostileIntReader(1, 2)
-      val fairSource      = new GatedIntReader(1025, (0 until 2049): _*)
+      val fairSource      = new GatedIntReader(1025, (0 until 2049)*)
       val scalarCallbacks = new AtomicInteger
       val foldCallbacks   = new AtomicInteger
       val fairCallbacks   = new AtomicInteger
@@ -3142,7 +3142,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         foldSource.specializedReads.get == 3,
         exhaustedResult == Right(0L),
         exhaustedSource.specializedReads.get == 3,
-        firstPoll.isInstanceOf[Pending[_]],
+        firstPoll.isInstanceOf[Pending[?]],
         callbacksAtFirstYield == 0,
         fairResult == Right(1574400L),
         fairCallbacks.get == 1025,
@@ -3150,7 +3150,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct native asynchronous takeDrop preserves fold defects after a fairness yield") {
-      val source = new HostileIntReader((0 until 2050): _*)
+      val source = new HostileIntReader((0 until 2050)*)
       val forged = new StreamError("takeDrop-fold-after-yield")
       val effect = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -3234,7 +3234,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
     test("direct native asynchronous takeWhile stops at the first false and preserves suspension fairness") {
       val readSource     = new NativePendingReader
       val foldSource     = new HostileIntReader(1, 2, 3, 4)
-      val fairSource     = new GatedIntReader(1025, (0 until 2049): _*)
+      val fairSource     = new GatedIntReader(1025, (0 until 2049)*)
       val predicates     = new AtomicInteger
       val foldCallbacks  = new AtomicInteger
       val fairPredicates = new AtomicInteger
@@ -3280,7 +3280,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         foldCallbacks.get == 2,
         foldSource.specializedReads.get == 3,
         foldClosed,
-        firstPoll.isInstanceOf[Pending[_]],
+        firstPoll.isInstanceOf[Pending[?]],
         predicatesAtFirstYield == 1024,
         fairResult == Right(2098176L),
         fairPredicates.get == 2049,
@@ -3288,8 +3288,8 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct native asynchronous takeWhile preserves predicate and fold defects after a fairness yield") {
-      val predicateSource = new HostileIntReader((0 until 1026): _*)
-      val foldSource      = new HostileIntReader((0 until 1026): _*)
+      val predicateSource = new HostileIntReader((0 until 1026)*)
+      val foldSource      = new HostileIntReader((0 until 1026)*)
       val predicateForged = new StreamError("takeWhile-predicate-after-yield")
       val foldForged      = new StreamError("takeWhile-fold-after-yield")
       val predicateEffect = Stream
@@ -3392,7 +3392,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         failedResult  <- run(failed.either)
         _             <- run(callback.started)
         cleanup        = Async.cancelWithCleanup(cancelled)
-        waitsForUse    = fold(cleanup).isInstanceOf[Pending[_]]
+        waitsForUse    = fold(cleanup).isInstanceOf[Pending[?]]
         _              = callback.cleanup.succeed(())
         _             <- run(cleanup)
       } yield assertTrue(
@@ -4104,8 +4104,8 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
     },
     test("direct async map Long fold resumes pending callbacks after a fairness yield") {
       val values      = 0 until 1026
-      val mapSource   = new HostileIntReader(values: _*)
-      val foldSource  = new HostileIntReader(values: _*)
+      val mapSource   = new HostileIntReader(values*)
+      val foldSource  = new HostileIntReader(values*)
       val mapStarted  = new Completer[Unit]
       val foldStarted = new Completer[Unit]
       val pendingMap  = new Completer[Int]
@@ -4151,7 +4151,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _      <- run(callback.started)
         cleanup = Async.cancelWithCleanup(running)
-        pending = fold(cleanup).isInstanceOf[Pending[_]]
+        pending = fold(cleanup).isInstanceOf[Pending[?]]
         _       = callback.cleanup.succeed(())
         _      <- run(cleanup)
         closed <- run(source.isClosed)
@@ -4258,7 +4258,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct synchronous map Long fold preserves callback defects after a fairness yield") {
-      val source = new HostileIntReader((0 until 1026): _*)
+      val source = new HostileIntReader((0 until 1026)*)
       val forged = new StreamError("sync-map-after-yield")
       val effect = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -4324,7 +4324,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct Int to Long map preserves transform defects after a fairness yield") {
-      val source = new HostileIntReader((0 until 1026): _*)
+      val source = new HostileIntReader((0 until 1026)*)
       val forged = new StreamError("int-long-map-after-yield")
       val effect = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -4375,9 +4375,9 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct Int to Long asynchronous map classifies callback defects after fairness yields") {
-      val transformSource  = new HostileIntReader((0 until 1026): _*)
-      val mapSource        = new HostileIntReader((0 until 1026): _*)
-      val foldSource       = new HostileIntReader((0 until 1026): _*)
+      val transformSource  = new HostileIntReader((0 until 1026)*)
+      val mapSource        = new HostileIntReader((0 until 1026)*)
+      val foldSource       = new HostileIntReader((0 until 1026)*)
       val transformFailure = new StreamError("long-callback-transform-after-yield")
       val mapFailure       = new StreamError("long-callback-map-after-yield")
       val foldFailure      = new StreamError("long-callback-fold-after-yield")
@@ -4524,7 +4524,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct Int to Double map preserves transform defects after a fairness yield") {
-      val source = new HostileIntReader((0 until 1026): _*)
+      val source = new HostileIntReader((0 until 1026)*)
       val forged = new StreamError("int-double-map-after-yield")
       val effect = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -4575,9 +4575,9 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct Int to Double asynchronous map classifies callback defects after fairness yields") {
-      val transformSource  = new HostileIntReader((0 until 1026): _*)
-      val mapSource        = new HostileIntReader((0 until 1026): _*)
-      val foldSource       = new HostileIntReader((0 until 1026): _*)
+      val transformSource  = new HostileIntReader((0 until 1026)*)
+      val mapSource        = new HostileIntReader((0 until 1026)*)
+      val foldSource       = new HostileIntReader((0 until 1026)*)
       val transformFailure = new StreamError("double-callback-transform-after-yield")
       val mapFailure       = new StreamError("double-callback-map-after-yield")
       val foldFailure      = new StreamError("double-callback-fold-after-yield")
@@ -4685,7 +4685,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct Int to Float map preserves transform defects after a fairness yield") {
-      val source = new HostileIntReader((0 until 1026): _*)
+      val source = new HostileIntReader((0 until 1026)*)
       val forged = new StreamError("int-float-map-after-yield")
       val effect = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -4736,9 +4736,9 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct Int to Float asynchronous map classifies callback defects after fairness yields") {
-      val transformSource  = new HostileIntReader((0 until 1026): _*)
-      val mapSource        = new HostileIntReader((0 until 1026): _*)
-      val foldSource       = new HostileIntReader((0 until 1026): _*)
+      val transformSource  = new HostileIntReader((0 until 1026)*)
+      val mapSource        = new HostileIntReader((0 until 1026)*)
+      val foldSource       = new HostileIntReader((0 until 1026)*)
       val transformFailure = new StreamError("float-callback-transform-after-yield")
       val mapFailure       = new StreamError("float-callback-map-after-yield")
       val foldFailure      = new StreamError("float-callback-fold-after-yield")
@@ -4843,8 +4843,8 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct Int accumulator mapped fold preserves defects after fairness and unprotected acquisition") {
-      val transformSource  = new HostileIntReader((0 until 1026): _*)
-      val foldSource       = new HostileIntReader((0 until 1026): _*)
+      val transformSource  = new HostileIntReader((0 until 1026)*)
+      val foldSource       = new HostileIntReader((0 until 1026)*)
       val transformFailure = new StreamError("int-accumulator-transform-after-yield")
       val foldFailure      = new StreamError("int-accumulator-fold-after-yield")
       val foldCalls        = new AtomicInteger
@@ -4908,7 +4908,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       pendingFold.succeed(20L)
       run(running).map(result =>
         assertTrue(
-          firstPoll.isInstanceOf[Pending[_]],
+          firstPoll.isInstanceOf[Pending[?]],
           beforeResume == ((2, 4, 0)),
           result == Right(20L),
           folds.get == 2,
@@ -4961,7 +4961,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       } yield assertTrue(
         mapResult == Right(9L),
         foldResult == Right(9L),
-        firstPoll.isInstanceOf[Pending[_]],
+        firstPoll.isInstanceOf[Pending[?]],
         callbacksAtFirstYield == 1024,
         yielded == Right(2100225L)
       )
@@ -4977,7 +4977,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _      <- run(callback.started)
         cleanup = Async.cancelWithCleanup(running)
-        pending = fold(cleanup).isInstanceOf[Pending[_]]
+        pending = fold(cleanup).isInstanceOf[Pending[?]]
         _       = callback.cleanup.succeed(())
         _      <- run(cleanup)
       } yield assertTrue(pending, callback.cancelled.get == 1, closes.get == 1)
@@ -4993,7 +4993,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       for {
         _      <- run(callback.started)
         cleanup = Async.cancelWithCleanup(running)
-        pending = fold(cleanup).isInstanceOf[Pending[_]]
+        pending = fold(cleanup).isInstanceOf[Pending[?]]
         _       = callback.cleanup.succeed(())
         _      <- run(cleanup)
       } yield assertTrue(pending, callback.cancelled.get == 1, closes.get == 1)
@@ -5033,7 +5033,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       val trueSource     = new HostileIntReader(1, 2, 3)
       val falseSource    = new HostileIntReader(1, 2, 3)
       val foldSource     = new HostileIntReader(1, 2, 3)
-      val rejectedSource = new HostileIntReader((0 until 2049): _*)
+      val rejectedSource = new HostileIntReader((0 until 2049)*)
       val pendingTrue    = new Completer[Boolean]
       val pendingFalse   = new Completer[Boolean]
       val pendingFold    = new Completer[Long]
@@ -5162,7 +5162,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct synchronous filter Long fold uses specialized reads and yields across rejections") {
-      val source    = new HostileIntReader((0 until 2049): _*)
+      val source    = new HostileIntReader((0 until 2049)*)
       val callbacks = new AtomicInteger
       val stream    = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -5176,7 +5176,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct synchronous filter Long fold preserves callback defects after a fairness yield") {
-      val source = new HostileIntReader((0 until 1026): _*)
+      val source = new HostileIntReader((0 until 1026)*)
       val forged = new StreamError("sync-filter-after-yield")
       val effect = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -5218,7 +5218,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("direct synchronous filter-map Long fold preserves map defects after a fairness yield") {
-      val source = new HostileIntReader((0 until 1026): _*)
+      val source = new HostileIntReader((0 until 1026)*)
       val forged = new StreamError("filter-map-after-yield")
       val effect = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -5327,7 +5327,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       } yield assertTrue(result == Right(13L), maps.get == 10, source.specializedReads.get == 3)
     },
     test("direct chained synchronous maps Long fold preserve callback defects after a fairness yield") {
-      val source                       = new HostileIntReader((0 until 1026): _*)
+      val source                       = new HostileIntReader((0 until 1026)*)
       val forged                       = new StreamError("sync-map-chain-after-yield")
       var stream: Stream[Nothing, Int] = Stream
         .fromReaderAsync[Nothing, Int](Async.succeed(source: Reader[Int]))
@@ -6101,7 +6101,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         Stream
           .fail("typed")
           .asInstanceOf[Stream[String, Int]]
-          .catchAll[Nothing, Long, Int | Long](_ => Stream.succeed(2L))(values, output)
+          .catchAll[Nothing, Long, Int | Long](_ => Stream.succeed(2L))(using values, output)
       run(stream.runCollectAsync).map(result => assertTrue(result == Right(Chunk(values.right(2L)))))
     },
     test("empty bottom recovery preserves the primitive output lane") {
@@ -6357,7 +6357,7 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
       )
     },
     test("mapParAsync preserves the full signed byte domain") {
-      val values = Chunk(Byte.MinValue, -1.toByte, 0.toByte, 1.toByte, Byte.MaxValue)
+      val values = Chunk(Byte.MinValue, (-1).toByte, 0.toByte, 1.toByte, Byte.MaxValue)
       for {
         result <- run(Stream.fromIterable(values).mapParAsync(3)(Async.succeed).runCollectAsync)
       } yield assertTrue(result.exists(_.toList.sorted == values.toList.sorted))

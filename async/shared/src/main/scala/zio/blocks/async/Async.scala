@@ -495,7 +495,7 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
     }
 
   /** Join the cleanup performed when cancellation wins a pending operation. */
-  private[blocks] def cancelWithCleanup(pollable: Pollable[_]): Async[Unit] =
+  private[blocks] def cancelWithCleanup(pollable: Pollable[?]): Async[Unit] =
     pollable.cancelWithCleanup()
 
   private[blocks] def currentExecutionOwner: AnyRef   = PlatformAsync.currentExecutionOwner
@@ -1648,7 +1648,7 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
       if (child.asInstanceOf[AnyRef] ne RescheduledUnset) child.asInstanceOf[Async[A]]
       else {
         val readiness = ready.poll(onComplete)
-        if (readiness.isInstanceOf[Pollable[_]]) this
+        if (readiness.isInstanceOf[Pollable[?]]) this
         else {
           val published = claimResult()
           if (published.asInstanceOf[AnyRef] eq RescheduledUnset) this
@@ -1731,7 +1731,7 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
     private var scheduled                     = false
     private var constructing                  = false
     private var cancelled                     = false
-    private var running: Running[_]           = null
+    private var running: Running[?]           = null
     private var cancellation: Cancellation    = null
     private var cancellationJoin: Async[Unit] = null
 
@@ -1748,7 +1748,7 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
       if (child ne null) child.asInstanceOf[Running[A]].poll(onComplete)
       else {
         val result = ready.poll(onComplete)
-        if (result.isInstanceOf[Pollable[_]]) this
+        if (result.isInstanceOf[Pollable[?]]) this
         else {
           val registered = synchronized(running)
           if (registered eq null) this else registered.asInstanceOf[Running[A]].poll(onComplete)
@@ -1957,7 +1957,7 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
     while (it.hasNext) {
       val any = it.next().asInstanceOf[Any]
       if (any.isInstanceOf[Failure]) return any.asInstanceOf[Async[List[A]]]
-      else if (any.isInstanceOf[Pollable[_]])
+      else if (any.isInstanceOf[Pollable[?]])
         return new CollectAllPollable[A](any.asInstanceOf[Pollable[A]], it, buf)
       else buf += AsyncEncoding.deliverSuccess[A](any)
     }
@@ -2259,7 +2259,7 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
                 done = any.asInstanceOf[Async[List[A]]]
                 if (finishContinuation(continuation, done)) return this
                 return done
-              } else if (any.isInstanceOf[Pollable[_]]) cur = any.asInstanceOf[Pollable[A]]
+              } else if (any.isInstanceOf[Pollable[?]]) cur = any.asInstanceOf[Pollable[A]]
               else buf += AsyncEncoding.deliverSuccess[A](any)
             }
             if (cur eq null) {

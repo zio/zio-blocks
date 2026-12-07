@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="676" viewBox="0 24 860 676" role="img" aria-labelledby="title desc">
+<title id="title">What Transactor#transact does</title>
+<desc id="desc">A flowchart from top to bottom. Open the connection, then turn auto-commit off; the two-arg form first sets the isolation level and the read-only flag. Run the block with a DbTx. If the block returns, commit. If the block throws, roll back and rethrow. Both paths end at: restore the settings and close the connection. Three footnotes sit below.</desc>
+<g font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#a9b1ce">
+<rect x="150.5" y="40.5" width="360" height="56" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="330" y="72" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Open the connection</text>
+<rect x="150.5" y="144.5" width="360" height="72" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="330" y="164" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Turn auto-commit off</text>
+<text x="330" y="186" text-anchor="middle">the two-arg form first sets</text>
+<text x="330" y="206" text-anchor="middle"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">isolation</tspan> and <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">readOnly</tspan></text>
+<rect x="150.5" y="264.5" width="360" height="56" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="330" y="286" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Run the block</text>
+<text x="330" y="308" text-anchor="middle">with a <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">DbTx</tspan></text>
+<rect x="80.5" y="384.5" width="230" height="64" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="195" y="420" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Commit</text>
+<rect x="350.5" y="384.5" width="230" height="64" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="465" y="410" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Roll back</text>
+<text x="465" y="432" text-anchor="middle">then rethrow</text>
+<rect x="150.5" y="512.5" width="360" height="56" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="330" y="544" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Restore the settings and close</text>
+<path d="M330 96 L330 133" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M330 143 L325 133 L335 133 Z" fill="#9aa3c0"/>
+<path d="M330 216 L330 253" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M330 263 L325 253 L335 253 Z" fill="#9aa3c0"/>
+<path d="M330 320 L330 352" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M195 352 L465 352" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M195 352 L195 373" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M195 383 L190 373 L200 373 Z" fill="#9aa3c0"/>
+<path d="M465 352 L465 373" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M465 383 L460 373 L470 373 Z" fill="#9aa3c0"/>
+<path d="M195 448 L195 480" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M465 448 L465 480" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M195 480 L465 480" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M330 480 L330 501" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M330 511 L325 501 L335 501 Z" fill="#9aa3c0"/>
+<text x="207" y="372">block returns</text><text x="477" y="372">block throws</text>
+<text x="64" y="618">Before the block runs, a failed isolation or auto-commit step is thrown; a failed read-only step is ignored.</text>
+<text x="64" y="642">If commit throws, the transaction is rolled back and the commit error is thrown. A rollback error is added as suppressed.</text>
+<text x="64" y="666"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">connect</tspan> has the same shape without auto-commit, commit and rollback: open, run the block with a <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#f3f5fc">DbCon</tspan>, close.</text>
+</g>
+</svg>

@@ -17,6 +17,7 @@
 package zio.http
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 /**
  * An HTTP request method. The nine standard methods of RFC 9110 and RFC 5789
@@ -27,8 +28,8 @@ import zio.blocks.chunk.Chunk
  * for a method outside the nine, such as `PROPFIND`.
  *
  * {{{
- * Method.fromString("POST")    // Some(POST)
- * Method.fromString("post")    // None
+ * Method.fromString("POST")    // Maybe.present(POST)
+ * Method.fromString("post")    // Maybe.absent
  * Method.PATCH.ordinal         // 4
  *
  * val writes = Method.POST #| Method.PUT
@@ -158,18 +159,18 @@ object Method {
 
   /**
    * Returns the standard method named exactly `s`. Matching is case-sensitive
-   * and does not trim, so `get`, `" GET"`, `*` and unknown methods give `None`.
+   * and does not trim, so `get`, `" GET"`, `*` and unknown methods are absent.
    *
    * {{{
-   * Method.fromString("DELETE")   // Some(DELETE)
-   * Method.fromString("delete")   // None
-   * Method.fromString("PROPFIND") // None
+   * Method.fromString("DELETE")   // Maybe.present(DELETE)
+   * Method.fromString("delete")   // Maybe.absent
+   * Method.fromString("PROPFIND") // Maybe.absent
    * }}}
    *
    * @see
    *   [[https://zioblocks.com/reference/http-model/model/#parsing-methods Parsing Methods]]
    */
-  def fromString(s: String): Option[Method] = byName.get(s)
+  def fromString(s: String): Maybe[Method] = Maybe.fromOption(byName.get(s))
 
   /** Returns `*` for [[ANY]] and the `name` of any other method. */
   def render(method: Method): String = method match {

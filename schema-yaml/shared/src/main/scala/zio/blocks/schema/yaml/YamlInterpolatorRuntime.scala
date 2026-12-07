@@ -66,7 +66,7 @@ private[schema] object YamlInterpolatorRuntime {
     YamlReader.read(sb.toString)
   }
 
-  private[this] def writeKeyValue(sb: java.lang.StringBuilder, key: Any): Unit = key match {
+  private def writeKeyValue(sb: java.lang.StringBuilder, key: Any): Unit = key match {
     case s: String             => appendYamlScalar(sb, s)
     case c: Char               => sb.append(c)
     case b: Boolean            => sb.append(b)
@@ -103,7 +103,7 @@ private[schema] object YamlInterpolatorRuntime {
       )
   }
 
-  private[this] def writeValue(sb: java.lang.StringBuilder, value: Any): Unit = value match {
+  private def writeValue(sb: java.lang.StringBuilder, value: Any): Unit = value match {
     case y: Yaml               => sb.append(YamlWriter.write(y, YamlOptions.default))
     case s: String             => appendYamlScalar(sb, s)
     case b: Boolean            => sb.append(b)
@@ -162,7 +162,7 @@ private[schema] object YamlInterpolatorRuntime {
     case x => appendYamlScalar(sb, x.toString)
   }
 
-  private[this] def writeInString(sb: java.lang.StringBuilder, value: Any): Unit = value match {
+  private def writeInString(sb: java.lang.StringBuilder, value: Any): Unit = value match {
     case s: String             => sb.append(s)
     case c: Char               => sb.append(c)
     case b: Boolean            => sb.append(b)
@@ -199,7 +199,7 @@ private[schema] object YamlInterpolatorRuntime {
       )
   }
 
-  private[this] def appendYamlScalar(sb: java.lang.StringBuilder, value: String): Unit =
+  private def appendYamlScalar(sb: java.lang.StringBuilder, value: String): Unit =
     if (needsQuoting(value)) {
       sb.append('"')
       var idx = 0
@@ -221,7 +221,7 @@ private[schema] object YamlInterpolatorRuntime {
       sb.append('"')
     } else sb.append(value)
 
-  private[this] def needsQuoting(value: String): Boolean = {
+  private def needsQuoting(value: String): Boolean = {
     if (value.isEmpty) return true
     if (isSpecialValue(value)) return true
     val c0 = value.charAt(0)
@@ -242,7 +242,7 @@ private[schema] object YamlInterpolatorRuntime {
     false
   }
 
-  private[this] def isSpecialValue(value: String): Boolean = value match {
+  private def isSpecialValue(value: String): Boolean = value match {
     case "null" | "~" | "Null" | "NULL"                         => true
     case "true" | "false" | "True" | "False" | "TRUE" | "FALSE" => true
     case "yes" | "no" | "Yes" | "No" | "YES" | "NO"             => true
@@ -252,7 +252,7 @@ private[schema] object YamlInterpolatorRuntime {
     case _                                                      => false
   }
 
-  private[this] def looksNumeric(value: String): Boolean = {
+  private def looksNumeric(value: String): Boolean = {
     val c0 = value.charAt(0)
     if (c0 >= '0' && c0 <= '9') return true
     if ((c0 == '+' || c0 == '-') && value.length > 1) {

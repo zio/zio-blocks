@@ -36,6 +36,9 @@ object CiWorkflow {
 
   private val Scalas = List("2.13.x", "3.9.x", "3.10.x")
 
+  // 2.13 is a JVM-only legacy lane (see `BuildHelper.Scala213FoundationVersions`), so Scala.js starts at 3.9.
+  private val JsScalas = Scalas.filterNot(_.startsWith("2."))
+
   // Locale data must be installed before sbt starts, or tests that format dates disagree with the
   // expectations recorded on developer machines.
   private val InstallLocaleData = SingleStep(
@@ -361,13 +364,6 @@ object CiWorkflow {
           name = "Run benchmarks tests",
           condition = Some(expr("matrix.scala == '3.9.x'")),
           run = Some("sbt ++3.9.0 benchmarks/test")
-        ),
-        SingleStep(
-          name = "Compile and test example projects",
-          condition = Some(expr("matrix.scala == '3.9.x'")),
-          run = Some(
-            """for dir in *-examples; do [ -f "$dir/build.sbt" ] || continue; (cd "$dir" && sbt test) || exit 1; done"""
-          )
         )
       )
     )
@@ -380,7 +376,7 @@ object CiWorkflow {
       jobTimeout = Some(50),
       strategy = Some(
         Strategy(
-          matrix = Map("java" -> List("17"), "platform" -> List("JS"), "scala" -> Scalas),
+          matrix = Map("java" -> List("17"), "platform" -> List("JS"), "scala" -> JsScalas),
           failFast = false
         )
       ),
@@ -391,6 +387,60 @@ object CiWorkflow {
         SingleStep(
           name = "Run Scala JS tests and compile docs",
           run = Some("sbt ++${{ matrix.scala }} testJS docJS")
+        )
+      )
+    )
+  )
+
+  /**
+   * The example projects are standalone sbt builds that consume the artifacts
+   * published by `publishLocal`. They used to run at the end of the JDK 25 /
+   * Scala 3.9 `testJVM` cell, which put ~19 example builds on the critical path
+   * of a job that already runs coverage, the scoped config and JWT coverage and
+   * the benchmarks. A slow runner then exhausted the job budget there even
+   * though every test had passed. Give them their own job so they overlap with
+   * the test matrix instead of extending it.
+   */
+  lazy val testExamples: Def.Initialize[Job] = Def.setting(
+    Job(
+      id = "testExamples",
+      name = "testExamples",
+      jobTimeout = Some(30),
+      steps = Seq(
+        CheckoutCurrentBranch,
+        SingleStep(
+          name = "Set JVM options for JDK 25+",
+          run = Some("""echo "JAVA_TOOL_OPTIONS=-XX:+UseCompactObjectHeaders" >> $GITHUB_ENV""")
+        ),
+        SetupCoursier("25"),
+        CacheScalaDependencies,
+        // Resolve the version through sbt instead of matching the shape of a snapshot version:
+        // on a tagged release `version` is `0.0.57`, while on main it is
+        // `0.0.56+258-f2d111cb-SNAPSHOT`. A snapshot-only regex silently yields an empty
+        // version on a release, and the example builds then fail with
+        // "Revision cannot be empty". SBT_OPTS enables -XX:+PrintCommandLineFlags, so the JVM
+        // banner and sbt's trailing terminal escape also reach stdout; strip the escape and
+        // pull out the version token explicitly. Validate it before using it.
+        SingleStep(
+          name = "Publish local modules for example projects",
+          run = Some(
+            """|VERSION=$(sbt -batch -error "print schemaJVM/version" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z][0-9A-Za-z.+-]*)?' | tail -1)
+               |case "$VERSION" in
+               |  [0-9]*.[0-9]*.[0-9]*) ;;
+               |  *) echo "::error::could not determine zio-blocks version (got '$VERSION')"; exit 1 ;;
+               |esac
+               |echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
+               |sbt "++3.9.0; publishLocal"""".stripMargin
+          )
+        ),
+        SingleStep(
+          name = "Compile and test example projects",
+          run = Some(
+            """|for dir in *-examples; do
+               |  [ -f "$dir/build.sbt" ] || continue
+               |  (cd "$dir" && sbt -Dzio.blocks.version="$ZIO_BLOCKS_VERSION" test) || exit 1
+               |done""".stripMargin
+          )
         )
       )
     )
@@ -448,6 +498,14 @@ object CiWorkflow {
             "command"            -> Json.Str("sbt ci-release")
           ),
           env = Map(
+            // `sbt ci-release` defaults to `+publishSigned`, which expands the *root* project's
+            // crossScalaVersions (3.9 only) — 3.10 and the 2.13 foundation modules would never be
+            // released. Publish each lane explicitly; on 2.13 only the five JVM modules.
+            "CI_RELEASE" -> (s"++${BuildHelper.Scala3}; publishSigned; ++${BuildHelper.Scala3Next}; publishSigned; " +
+              s"++${BuildHelper.Scala213}; " +
+              Seq("chunkJVM", "typeidJVM", "maybeJVM", "markdownJVM", "schemaJVM")
+                .map(_ + "/publishSigned")
+                .mkString("; ")),
             "PGP_PASSPHRASE"    -> "${{ secrets.PGP_PASSPHRASE }}",
             "PGP_SECRET"        -> "${{ secrets.PGP_SECRET }}",
             "SONATYPE_PASSWORD" -> "${{ secrets.SONATYPE_PASSWORD }}",
@@ -463,12 +521,18 @@ object CiWorkflow {
    * `sbt ci-release` honours `CI_SNAPSHOT_RELEASE` instead of its default
    * `+publish`, so each job publishes exactly its lane; versions come from
    * `BuildHelper` so Scala bumps cannot desync the workflow.
+   *
+   * `publishTargets` scopes a lane that does not cover the whole build. The
+   * 2.13 lane needs it because only the foundation modules cross-build it: a
+   * bare `publish` would publish every aggregate project with a `_2.13` suffix,
+   * regardless of `crossScalaVersions`.
    */
   private def snapshotLane(
     id: String,
     name: String,
     scalaVersion: String,
-    needs: Seq[String]
+    needs: Seq[String],
+    publishTargets: Seq[String] = Seq.empty
   ): Def.Initialize[Job] = Def.setting(
     Job(
       id = id,
@@ -493,11 +557,12 @@ object CiWorkflow {
             "command"            -> Json.Str("sbt ci-release")
           ),
           env = Map(
-            "CI_SNAPSHOT_RELEASE" -> s"++$scalaVersion publish",
-            "PGP_PASSPHRASE"      -> "${{ secrets.PGP_PASSPHRASE }}",
-            "PGP_SECRET"          -> "${{ secrets.PGP_SECRET }}",
-            "SONATYPE_PASSWORD"   -> "${{ secrets.SONATYPE_PASSWORD }}",
-            "SONATYPE_USERNAME"   -> "${{ secrets.SONATYPE_USERNAME }}"
+            "CI_SNAPSHOT_RELEASE" -> (if (publishTargets.isEmpty) s"++$scalaVersion publish"
+                                      else s"++$scalaVersion; " + publishTargets.map(_ + "/publish").mkString("; ")),
+            "PGP_PASSPHRASE"    -> "${{ secrets.PGP_PASSPHRASE }}",
+            "PGP_SECRET"        -> "${{ secrets.PGP_SECRET }}",
+            "SONATYPE_PASSWORD" -> "${{ secrets.SONATYPE_PASSWORD }}",
+            "SONATYPE_USERNAME" -> "${{ secrets.SONATYPE_USERNAME }}"
           )
         )
       )
@@ -505,7 +570,15 @@ object CiWorkflow {
   )
 
   lazy val releaseSnapshot213: Def.Initialize[Job] =
-    snapshotLane("release-213", "release (Scala 2.13 snapshots)", BuildHelper.Scala213, Seq("ci"))
+    snapshotLane(
+      "release-213",
+      "release (Scala 2.13 snapshots)",
+      BuildHelper.Scala213,
+      Seq("ci"),
+      // The 2.13 lane is JVM-only and limited to the foundation modules (see
+      // `BuildHelper.Scala213FoundationVersions`); `publish` here must not touch anything else.
+      Seq("chunkJVM", "typeidJVM", "maybeJVM", "markdownJVM", "schemaJVM")
+    )
 
   lazy val releaseSnapshot39: Def.Initialize[Job] =
     snapshotLane("release-39", "release (Scala 3.9 snapshots)", BuildHelper.Scala3, Seq("release-213"))

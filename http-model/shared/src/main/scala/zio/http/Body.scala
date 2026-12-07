@@ -20,6 +20,7 @@ import zio.blocks.chunk.Chunk
 import zio.blocks.async.Async
 import zio.blocks.async._
 import zio.blocks.mediatype.MediaTypes
+import zio.blocks.maybe.Maybe
 import zio.blocks.streams.Stream
 
 /**
@@ -38,7 +39,7 @@ import zio.blocks.streams.Stream
  * val body = Body.fromString("order 42 shipped")
  *
  * body.contentType.render // text/plain; charset=UTF-8
- * body.length             // Some(16)
+ * body.length             // Maybe.present(16)
  * body.text               // order 42 shipped
  * }}}
  *
@@ -102,7 +103,7 @@ final class Body private (val stream: Stream[Nothing, Byte], val contentType: Co
    *
    * val body = Body.fromStream(Stream.fromIterable(List[Byte](104, 105)))
    *
-   * body.length // None
+   * body.length // Maybe.absent
    * val bytes = body.toChunkAsync // an Async that completes with Chunk(104,105)
    * }}}
    */
@@ -116,10 +117,10 @@ final class Body private (val stream: Stream[Nothing, Byte], val contentType: Co
   def toArrayAsync: Async[Array[Byte]] = toChunkAsync.map(_.toArray)
 
   /**
-   * Returns the known length of this body in bytes, or `None` if the length is
+   * Returns the known length of this body in bytes, or absent if the length is
    * not known without consuming the stream.
    */
-  def length: Option[Long] = stream.knownLength
+  def length: Maybe[Long] = Maybe.fromOption(stream.knownLength)
 
   /**
    * Whether the body is known to have zero bytes. A stream body of unknown
@@ -198,7 +199,7 @@ object Body {
    *
    * val body = Body.fromChunk(Chunk[Byte](1, 2, 3), ContentType.`application/json`)
    *
-   * body.length             // Some(3)
+   * body.length             // Maybe.present(3)
    * body.contentType.render // application/json
    * }}}
    */
@@ -229,20 +230,20 @@ object Body {
    * type, or replace the header afterwards.
    *
    * {{{
-   * Body.fromString("café").length                                // Some(5)
+   * Body.fromString("café").length                                // Maybe.present(5)
    * Body.fromString("café", Charset.ISO_8859_1).contentType.render // text/plain; charset=ISO-8859-1
    * }}}
    */
   def fromString(s: String, charset: Charset = Charset.UTF8): Body = {
     val bytes = s.getBytes(charset.name)
-    val ct    = ContentType(MediaTypes.text.`plain`, charset = Some(charset))
+    val ct    = ContentType(MediaTypes.text.`plain`, charset = Maybe.present(charset))
     new Body(Stream.fromChunk(Chunk.fromArray(bytes)), ct)
   }
 
   /**
    * Creates a body from `stream`, `application/octet-stream` unless
    * `contentType` says otherwise. The body knows its bytes or length only when
-   * the stream does (`knownChunk`, `knownLength`); otherwise `length` is `None`
+   * the stream does (`knownChunk`, `knownLength`); otherwise `length` is absent
    * and `equals` compares by instance. Reading the bytes runs the stream.
    */
   def fromStream(

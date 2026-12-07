@@ -32,17 +32,10 @@ Each block is published as its own artifact under the `dev.zio` organization, an
 
 The blocks form layers. Small foundation blocks at the bottom hold the shared data types; three hub blocks in the middle describe data, own resources and move data; the application blocks at the top combine them. Each arrow means "builds on":
 
-```text
- Application blocks   sql      config    endpoint    html     telemetry
-                        │         │          │          │          │
-                        ▼         ▼          ▼          ▼          │
- Hub blocks          schema ◄──────────── describes your data      │
-                     streams ◄─────────── moves data in pieces     │
-                     scope ◄───────────── owns resources           │
-                        │                                          │
-                        ▼                                          ▼
- Foundation blocks   chunk    maybe    typeid    context    async  combinators
-```
+![Layer map: the Application Blocks sql, config, endpoint, html and telemetry on top; the hub blocks schema, streams and scope in the middle, with streams building on scope; and the Foundation Blocks chunk, maybe, typeid, markdown, context, combinators, async and ringbuffer at the bottom.](./img/block-layers-light.svg#gh-light-mode-only)
+![Layer map: the Application Blocks sql, config, endpoint, html and telemetry on top; the hub blocks schema, streams and scope in the middle, with streams building on scope; and the Foundation Blocks chunk, maybe, typeid, markdown, context, combinators, async and ringbuffer at the bottom.](./img/block-layers-dark.svg#gh-dark-mode-only)
+
+Each arrow reads "builds on": the application blocks use one or more hubs, streams builds on scope, and the hubs build on the foundation blocks.
 
 For example, the SQL block uses Schema to map case classes to rows, Streams to read large results and Scope to close connections; the Config block decodes your configuration into case classes through Schema.
 
@@ -60,7 +53,7 @@ The blocks avoid work that slows down common Scala code. [Chunk](../reference/ch
 
 ## The Same Code on Every Platform
 
-Most blocks build for Scala 2.13 and Scala 3, on the JVM and on Scala.js, from the same source code. You can move a project from Scala 2.13 to Scala 3 without changing how you call a block. The few blocks that are narrower, such as SQL, which needs Scala 3, say so in the catalog on the [overview](../index.md).
+Most blocks build for Scala 3.9 and 3.10, on the JVM and on Scala.js, from the same source code; the five foundation modules (`chunk`, `typeid`, `maybe`, `markdown`, `schema`) also build for Scala 2.13, on the JVM only. The few blocks that are narrower, such as SQL, which needs Scala 3, say so in the catalog on the [overview](../index.md).
 
 ## Putting the Ideas Together
 

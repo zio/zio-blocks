@@ -19,6 +19,8 @@ package zio.blocks.sql
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 
+import scala.annotation.nowarn
+
 import zio.test.*
 import zio.blocks.schema.Schema
 import zio.blocks.sql.query.{SortOrder => QSortOrder, SqlQuery => Qry, Rel}
@@ -132,6 +134,9 @@ private object IrInEmptyFixture {
     Qry.from(userTable).filter(Frag.literal("t0.\"id\" IN (NULL)"))
   Dump.dumpQuery(query)
 }
+// The dynamic IN list is exactly what this fixture exercises, so the macro's compile-time
+// "IN placeholder" warning is expected here (it stays a non-fatal warning for users).
+@nowarn("msg=IN placeholder")
 private object IrDynamicFixture {
   case class DynUser(id: Int, name: String)
   object DynUser { implicit val schema: Schema[DynUser] = Schema.derived }

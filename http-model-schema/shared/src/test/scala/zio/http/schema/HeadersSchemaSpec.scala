@@ -22,9 +22,19 @@ import zio.test._
 
 object HeadersSchemaSpec extends ZIOSpecDefault {
   private object TraceIdHeader extends zio.http.Header.Codec[String] {
-    def name: String                                 = "x-trace-id"
-    def parse(value: String): Either[String, String] =
-      if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+    def name: String                                       = "x-trace-id"
+    def parse(value: String): String | zio.http.ParseError =
+      if (value.startsWith("trace-")) value else zio.http.ParseError("trace id must start with trace-")
+    def render(value: String): String = value
+  }
+
+  /**
+   * Echoes the raw value in its parse message, like the built-in header codecs.
+   */
+  private object EchoingHeader extends zio.http.Header.Codec[String] {
+    def name: String                                       = "x-echo"
+    def parse(value: String): String | zio.http.ParseError =
+      if (value.startsWith("ok-")) value else zio.http.ParseError(s"bad value: $value")
     def render(value: String): String = value
   }
 
@@ -68,6 +78,17 @@ object HeadersSchemaSpec extends ZIOSpecDefault {
             HeaderError.Malformed("x-trace-id", "invalid", "trace id must start with trace-")
           )
         )
+      },
+      test("bounds an echoing codec parse message") {
+        val longRaw = "9" * 1000
+        val error   = Headers("x-echo" -> longRaw).header(EchoingHeader).left.toOption.collect {
+          case e: HeaderError.Malformed => e
+        }
+        assertTrue(
+          error.exists(e =>
+            !e.message.contains(longRaw) && !e.cause.contains(longRaw) && e.value.endsWith("(1000 chars)")
+          )
+        )
       }
     ),
     suite("headerAll[T]")(
@@ -97,6 +118,13 @@ object HeadersSchemaSpec extends ZIOSpecDefault {
             HeaderError.Malformed("x-trace-id", "invalid", "trace id must start with trace-")
           )
         )
+      },
+      test("bounds an echoing codec parse message in headerAll") {
+        val longRaw = "9" * 1000
+        val error   = Headers("x-echo" -> "ok-1", "x-echo" -> longRaw).headerAll(EchoingHeader).left.toOption.collect {
+          case e: HeaderError.Malformed => e
+        }
+        assertTrue(error.exists(e => !e.message.contains(longRaw) && !e.cause.contains(longRaw)))
       }
     ),
     suite("headerOrElse[T]")(

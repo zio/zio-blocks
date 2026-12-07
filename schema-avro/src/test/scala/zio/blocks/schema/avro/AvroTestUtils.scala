@@ -29,9 +29,9 @@ import java.util.concurrent.ConcurrentHashMap
 import scala.collection.immutable.ArraySeq
 
 object AvroTestUtils {
-  private[this] val codecs = new ConcurrentHashMap[Schema[?], AvroCodec[?]]()
+  private val codecs = new ConcurrentHashMap[Schema[?], AvroCodec[?]]()
 
-  private[this] def codec[A](schema: Schema[A]): AvroCodec[A] =
+  private def codec[A](schema: Schema[A]): AvroCodec[A] =
     codecs
       .computeIfAbsent(schema, (s: Schema[?]) => s.deriving(AvroFormat.deriver).derive)
       .asInstanceOf[AvroCodec[A]]
@@ -93,15 +93,15 @@ object AvroTestUtils {
       assert(codec.decode(toHeapByteBuffer(bytes)))(isLeft(hasError(error))) &&
       assert(codec.decode(toDirectByteBuffer(bytes)))(isLeft(hasError(error)))
 
-  private[this] def hasError(message: String) =
+  private def hasError(message: String) =
     hasField[SchemaError, String]("getMessage", _.getMessage, containsString(message))
 
-  private[this] def toInputStream(bs: Array[Byte]): java.io.InputStream = new java.io.ByteArrayInputStream(bs)
+  private def toInputStream(bs: Array[Byte]): java.io.InputStream = new java.io.ByteArrayInputStream(bs)
 
-  private[this] def toHeapByteBuffer(bs: Array[Byte]): ByteBuffer = ByteBuffer.wrap(bs)
+  private def toHeapByteBuffer(bs: Array[Byte]): ByteBuffer = ByteBuffer.wrap(bs)
 
-  private[this] def toDirectByteBuffer(bs: Array[Byte]): ByteBuffer =
+  private def toDirectByteBuffer(bs: Array[Byte]): ByteBuffer =
     ByteBuffer.allocateDirect(maxBufSize).put(bs).position(0).limit(bs.length)
 
-  private[this] val maxBufSize = 1024
+  private val maxBufSize = 1024
 }
