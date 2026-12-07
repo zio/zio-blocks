@@ -17,6 +17,7 @@
 package zio.http.htmx
 
 import _root_.zio.blocks.html.CssSelector
+import _root_.zio.blocks.maybe.Maybe
 
 /**
  * An element reference in htmx's extended selector syntax: `this`, a relative
@@ -88,7 +89,7 @@ object HxTarget {
    * with one, the first element after this one in document order, not counting
    * its descendants, that matches it.
    */
-  final case class Next private[htmx] (selector: Option[String]) extends HxTarget {
+  final case class Next private[htmx] (selector: Maybe[String]) extends HxTarget {
 
     /** Renders `next`, followed by the selector when there is one. */
     def render: String = selector.fold("next")(s => "next " + s)
@@ -99,7 +100,7 @@ object HxTarget {
    * sibling element; with one, the nearest element before this one in document
    * order, not counting its ancestors, that matches it.
    */
-  final case class Previous private[htmx] (selector: Option[String]) extends HxTarget {
+  final case class Previous private[htmx] (selector: Maybe[String]) extends HxTarget {
 
     /** Renders `previous`, followed by the selector when there is one. */
     def render: String = selector.fold("previous")(s => "previous " + s)
@@ -129,7 +130,7 @@ object HxTarget {
   def find(selector: String): HxTarget = new Find(HtmxSupport.requireNonBlank(selector, "HTMX find selector"))
 
   /** Creates a bare `next` target: the next sibling element. */
-  def next: HxTarget = new Next(None)
+  def next: HxTarget = new Next(Maybe.absent)
 
   /**
    * Creates a `next <selector>` target: the first element after this one in
@@ -139,10 +140,11 @@ object HxTarget {
    * @throws java.lang.IllegalArgumentException
    *   if `selector` is blank
    */
-  def next(selector: String): HxTarget = new Next(Some(HtmxSupport.requireNonBlank(selector, "HTMX next selector")))
+  def next(selector: String): HxTarget =
+    new Next(Maybe.present(HtmxSupport.requireNonBlank(selector, "HTMX next selector")))
 
   /** Creates a bare `previous` target: the previous sibling element. */
-  def previous: HxTarget = new Previous(None)
+  def previous: HxTarget = new Previous(Maybe.absent)
 
   /**
    * Creates a `previous <selector>` target: the nearest element before this one
@@ -153,7 +155,7 @@ object HxTarget {
    *   if `selector` is blank
    */
   def previous(selector: String): HxTarget =
-    new Previous(Some(HtmxSupport.requireNonBlank(selector, "HTMX previous selector")))
+    new Previous(Maybe.present(HtmxSupport.requireNonBlank(selector, "HTMX previous selector")))
 
   /**
    * Creates a CSS selector target from a string, which is trimmed and otherwise

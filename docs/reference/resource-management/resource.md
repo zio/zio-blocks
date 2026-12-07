@@ -36,16 +36,18 @@ Without Resources, managing complex initialization and cleanup is tedious and er
 Add the ZIO Blocks Scope module to your `build.sbt`:
 
 ```scala
+// ZIO Blocks scope module
 libraryDependencies += "dev.zio" %% "zio-blocks-scope" % "@VERSION@"
 ```
 
 For cross-platform (Scala.js):
 
 ```scala
+// ZIO Blocks scope module
 libraryDependencies += "dev.zio" %%% "zio-blocks-scope" % "@VERSION@"
 ```
 
-Supported Scala versions: 2.13.x and 3.x.
+Supported Scala versions: 3.9.x and 3.10.x.
 
 ## Shared and Unique Resources
 

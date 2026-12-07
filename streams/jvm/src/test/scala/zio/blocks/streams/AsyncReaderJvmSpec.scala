@@ -900,7 +900,7 @@ object AsyncReaderJvmSpec extends StreamsBaseSpec {
       val closing      = reader.close().start
       val closeEntered = closeCalled.await(5, TimeUnit.SECONDS)
       Thread.sleep(20)
-      val closeWaited = closing.poll(new Runnable { def run(): Unit = () }).isInstanceOf[Pollable[_]]
+      val closeWaited = closing.poll(new Runnable { def run(): Unit = () }).isInstanceOf[Pollable[?]]
       allowReturn.countDown()
       val closeFailure = try { closing.block; null }
       catch { case cause: Throwable => cause }
@@ -1391,7 +1391,7 @@ object AsyncReaderJvmSpec extends StreamsBaseSpec {
       val entered      = resetStarted.await(5, TimeUnit.SECONDS)
       val closeRunning = reader.close().start
       Thread.sleep(20)
-      val closeWaited = closeRunning.poll(new Runnable { def run(): Unit = () }).isInstanceOf[Pollable[_]]
+      val closeWaited = closeRunning.poll(new Runnable { def run(): Unit = () }).isInstanceOf[Pollable[?]]
       resetDone.succeed(())
       closeRunning.block
       val resetResult = resetRunning.either.block
@@ -1572,7 +1572,7 @@ object AsyncReaderJvmSpec extends StreamsBaseSpec {
       val resetting    = reader.reset().start
       firstAcquire.succeed(tail(firstTailCloseStarted, firstTailClose))
       val firstCleaning = firstTailCloseStarted.await(5, TimeUnit.SECONDS)
-      val resetWaited   = resetting.poll(new Runnable { def run(): Unit = () }).isInstanceOf[Pollable[_]]
+      val resetWaited   = resetting.poll(new Runnable { def run(): Unit = () }).isInstanceOf[Pollable[?]]
       firstTailClose.succeed(())
       resetting.block
       val secondRead    = reader.readInt(-1L).start

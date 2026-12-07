@@ -138,7 +138,7 @@ class AsyncBench {
     IO.pure(x).map(_ + 1).unsafeRunSync()
 
   @Benchmark def fut_map1(): Int =
-    Future.successful(x).map(_ + 1)(ExecutionContext.parasitic).value.get.get
+    Future.successful(x).map(_ + 1)(using ExecutionContext.parasitic).value.get.get
 
   // ---- flatMap1: lift + 1 flatMap + run ------------------------------------
 
@@ -156,7 +156,7 @@ class AsyncBench {
   @Benchmark def fut_flatMap1(): Int =
     Future
       .successful(x)
-      .flatMap(v => Future.successful(v + 1))(ExecutionContext.parasitic)
+      .flatMap(v => Future.successful(v + 1))(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -224,7 +224,7 @@ class AsyncChainBench {
     var fa = Future.successful(x)
     var i  = 0
     while (i < n) {
-      fa = fa.map(_ + 1)(ExecutionContext.parasitic)
+      fa = fa.map(_ + 1)(using ExecutionContext.parasitic)
       i += 1
     }
     fa.value.get.get
@@ -266,7 +266,7 @@ class AsyncChainBench {
     var fa = Future.successful(x)
     var i  = 0
     while (i < n) {
-      fa = fa.flatMap(v => Future.successful(v + 1))(ExecutionContext.parasitic)
+      fa = fa.flatMap(v => Future.successful(v + 1))(using ExecutionContext.parasitic)
       i += 1
     }
     fa.value.get.get
@@ -327,7 +327,7 @@ class AsyncErrorBench {
       .transform {
         case scala.util.Success(v) => Try(Right(v): Either[Throwable, Int])
         case scala.util.Failure(e) => Try(Left(e): Either[Throwable, Int])
-      }(ExecutionContext.parasitic)
+      }(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -354,7 +354,7 @@ class AsyncErrorBench {
   @Benchmark def fut_catchAllOnFail(): Int =
     Future
       .failed[Int](boom)
-      .recoverWith { case _ => Future.successful(x) }(ExecutionContext.parasitic)
+      .recoverWith { case _ => Future.successful(x) }(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -381,7 +381,7 @@ class AsyncErrorBench {
   @Benchmark def fut_catchAllOnSuccess(): Int =
     Future
       .successful(x)
-      .recoverWith { case _ => Future.successful(0) }(ExecutionContext.parasitic)
+      .recoverWith { case _ => Future.successful(0) }(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -427,11 +427,11 @@ class AsyncErrorBench {
     val ec = ExecutionContext.parasitic
     Future
       .failed[Int](boom)
-      .transform(identity, t => new RuntimeException("wrapped", t))(ec)
+      .transform(identity, t => new RuntimeException("wrapped", t))(using ec)
       .transform {
         case scala.util.Success(v) => Try(Right(v): Either[Throwable, Int])
         case scala.util.Failure(e) => Try(Left(e): Either[Throwable, Int])
-      }(ec)
+      }(using ec)
       .value
       .get
       .get
@@ -459,7 +459,7 @@ class AsyncErrorBench {
   @Benchmark def fut_orElseRecovers(): Int =
     Future
       .failed[Int](boom)
-      .recoverWith { case _ => Future.successful(x) }(ExecutionContext.parasitic)
+      .recoverWith { case _ => Future.successful(x) }(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -491,7 +491,7 @@ class AsyncErrorBench {
       .transform {
         case scala.util.Success(v) => Try(v + 1)
         case scala.util.Failure(_) => Try(0)
-      }(ExecutionContext.parasitic)
+      }(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -521,7 +521,7 @@ class AsyncErrorBench {
       .transform {
         case scala.util.Success(v) => Try(v)
         case scala.util.Failure(_) => Try(x)
-      }(ExecutionContext.parasitic)
+      }(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -554,7 +554,7 @@ class AsyncErrorBench {
       .transform {
         case scala.util.Success(v) => Try(Right(v): Either[Throwable, Int])
         case scala.util.Failure(e) => Try(Left(e): Either[Throwable, Int])
-      }(ExecutionContext.parasitic)
+      }(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -583,7 +583,7 @@ class AsyncErrorBench {
       .transform {
         case scala.util.Success(v) => Try(Right(v): Either[Throwable, Int])
         case scala.util.Failure(e) => Try(Left(e): Either[Throwable, Int])
-      }(ExecutionContext.parasitic)
+      }(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -639,7 +639,7 @@ class AsyncCombinatorBench {
   @Benchmark def fut_zipWith(): Int =
     Future
       .successful(x)
-      .zipWith(Future.successful(x + 1))(_ + _)(ExecutionContext.parasitic)
+      .zipWith(Future.successful(x + 1))(_ + _)(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -664,7 +664,7 @@ class AsyncCombinatorBench {
       .successful(x)
       .zip(Future.successful(x + 1))
       .zip(Future.successful(x + 2))
-      .map { case ((a, b), c) => (a, b, c) }(ExecutionContext.parasitic)
+      .map { case ((a, b), c) => (a, b, c) }(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -703,7 +703,7 @@ class AsyncCombinatorBench {
   @Benchmark def fut_sequence(): Int = fut_collectAll()
 
   @Benchmark def fut_collectAll(): Int =
-    Future.sequence(futInputs)(implicitly, ExecutionContext.parasitic).value.get.get.size
+    Future.sequence(futInputs)(using implicitly, ExecutionContext.parasitic).value.get.get.size
 
   // ---- tap, ensuring -------------------------------------------------------
   // Kyo's bare `<` carrier has no built-in `.tap`/`.ensuring`. The closest
@@ -731,7 +731,7 @@ class AsyncCombinatorBench {
 
   @Benchmark def fut_tap(): Int = {
     var sink = 0
-    Future.successful(x).map { v => sink = v; v }(ExecutionContext.parasitic).value.get.get + sink
+    Future.successful(x).map { v => sink = v; v }(using ExecutionContext.parasitic).value.get.get + sink
   }
 
   @Benchmark def zb_ensuring(): Int = {
@@ -752,7 +752,7 @@ class AsyncCombinatorBench {
 
   @Benchmark def fut_ensuring(): Int = {
     var sink = 0
-    Future.successful(x).andThen { case _ => sink = 1 }(ExecutionContext.parasitic).value.get.get + sink
+    Future.successful(x).andThen { case _ => sink = 1 }(using ExecutionContext.parasitic).value.get.get + sink
   }
 
   // ---- as, unit, *>, <* ----------------------------------------------------
@@ -769,7 +769,7 @@ class AsyncCombinatorBench {
   }
 
   @Benchmark def fut_as(): String =
-    Future.successful(x).map(_ => "k")(ExecutionContext.parasitic).value.get.get
+    Future.successful(x).map(_ => "k")(using ExecutionContext.parasitic).value.get.get
 
   @Benchmark def zb_unit(): Unit =
     Async.succeed(x).unit.block
@@ -783,7 +783,7 @@ class AsyncCombinatorBench {
   }
 
   @Benchmark def fut_unit(): Unit =
-    Future.successful(x).map(_ => ())(ExecutionContext.parasitic).value.get.get
+    Future.successful(x).map(_ => ())(using ExecutionContext.parasitic).value.get.get
 
   @Benchmark def zb_zipRight(): Int =
     (Async.succeed(x) *> Async.succeed(x + 1)).block
@@ -800,7 +800,7 @@ class AsyncCombinatorBench {
   @Benchmark def fut_zipRight(): Int =
     Future
       .successful(x)
-      .zipWith(Future.successful(x + 1))((_, b) => b)(ExecutionContext.parasitic)
+      .zipWith(Future.successful(x + 1))((_, b) => b)(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -820,7 +820,7 @@ class AsyncCombinatorBench {
   @Benchmark def fut_zipLeft(): Int =
     Future
       .successful(x)
-      .zipWith(Future.successful(x + 1))((a, _) => a)(ExecutionContext.parasitic)
+      .zipWith(Future.successful(x + 1))((a, _) => a)(using ExecutionContext.parasitic)
       .value
       .get
       .get
@@ -967,16 +967,16 @@ class AsyncHybridBench {
     val ec              = ExecutionContext.parasitic
     var fa: Future[Int] = Future.successful(x)
     var i               = 0
-    while (i < n) { fa = fa.flatMap(v => Future.successful(v + 1))(ec); i += 1 }
+    while (i < n) { fa = fa.flatMap(v => Future.successful(v + 1))(using ec); i += 1 }
     // Inline async hop: a Promise completed synchronously inside the body,
     // mirroring `IO.async_` and ZB's `promiseInternal`.
     fa = fa.flatMap { v =>
       val p = scala.concurrent.Promise[Int]()
       p.success(v + 1)
       p.future
-    }(ec)
+    }(using ec)
     i = 0
-    while (i < n) { fa = fa.flatMap(v => Future.successful(v + 1))(ec); i += 1 }
+    while (i < n) { fa = fa.flatMap(v => Future.successful(v + 1))(using ec); i += 1 }
     fa.value.get.get
   }
 }

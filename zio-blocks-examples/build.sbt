@@ -25,6 +25,7 @@ lazy val commonSettings = Seq(
   publish / skip := true,
   run / fork     := true,
   scalacOptions ++= Seq("-deprecation", "-encoding", "UTF-8", "-feature", "-unchecked"),
+  scalacOptions ++= (if (scalaVersion.value.startsWith("3.")) Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s") else Nil), // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
   // Scala 3.8+ artifacts are published with `@experimental` APIs, which consumers must opt into.
   scalacOptions ++= {
     CrossVersion.partialVersion(scalaVersion.value) match {
@@ -35,7 +36,15 @@ lazy val commonSettings = Seq(
 )
 
 lazy val root = (project in file("."))
-  .aggregate(effectIntegration, gettingStarted, ironRefinedTypes, paginatedApi, jsonLines, shareOneModelJVM, shareOneModelJS)
+  .aggregate(
+    effectIntegration,
+    gettingStarted,
+    ironRefinedTypes,
+    paginatedApi,
+    jsonLines,
+    shareOneModelJVM,
+    shareOneModelJS
+  )
   .settings(
     commonSettings,
     name := "zio-blocks-examples",
@@ -60,7 +69,7 @@ lazy val effectIntegration = (project in file("effect-integration"))
       "dev.zio"       %% "zio"         % "2.1.27",
       "dev.zio"       %% "zio-streams" % "2.1.27",
       "org.typelevel" %% "cats-effect" % "3.7.1",
-      "co.fs2"        %% "fs2-core"    % "3.14.0"
+      "co.fs2"        %% "fs2-core"    % "3.16.0"
     )
   )
 
@@ -84,7 +93,7 @@ lazy val ironRefinedTypes = (project in file("iron-refined-types"))
     commonSettings,
     name := "iron-refined-types",
     libraryDependencies ++= Seq(
-      "dev.zio"            %% "zio-blocks-next-schema" % zioBlocksVersion,
+      "dev.zio"             %% "zio-blocks-next-schema" % zioBlocksVersion,
       ("io.github.iltotore" %% "iron-zio-blocks-schema" % "3.4.1").exclude("dev.zio", "zio-blocks-schema_3")
     )
   )

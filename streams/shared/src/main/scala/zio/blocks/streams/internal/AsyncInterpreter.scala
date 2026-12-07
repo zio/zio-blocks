@@ -51,12 +51,12 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
   private var sealedOutputRemaining: Long      = Long.MaxValue
 
   private val deferred        = new scala.collection.mutable.ArrayBuffer[() => Unit]
-  private val acquired        = new scala.collection.mutable.ArrayBuffer[Reader[_]]
+  private val acquired        = new scala.collection.mutable.ArrayBuffer[Reader[?]]
   private val asyncErrorMaps  = new scala.collection.mutable.ArrayBuffer[Any => Async[Any]]
   private val asyncRecoveries = new scala.collection.mutable.ArrayBuffer[AsyncRecovery]
   private val asyncFinalizers = new scala.collection.mutable.ArrayBuffer[() => Async[Unit]]
 
-  private var active: ReadOperation[_]                      = null
+  private var active: ReadOperation[?]                      = null
   private var epoch                                         = 0L
   private var nextGeneration                                = 0L
   private var transitionFailure: Throwable                  = null
@@ -65,7 +65,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
   private var exhausted                                     = false
   private var closed                                        = false
   private var closing                                       = false
-  private var activeControl: ControlOperation[_]            = null
+  private var activeControl: ControlOperation[?]            = null
   private var ownedClose: Async[Unit]                       = null
   private var rootCloseOwner: RootClose                     = null
   private var beforeAsyncErrorMapCommitHook: () => Unit     = null
@@ -96,7 +96,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
   private[streams] def finalizerReaderForTest(finalizer: () => Async[Unit]): Reader.AsyncReader[Any] =
     new FinalizerReader(finalizer)
   private[streams] def closeReadersForTest(readers: Reader.AsyncReader[Any]*): Async[Unit] =
-    closeReaders(scala.collection.mutable.ArrayBuffer(readers: _*))
+    closeReaders(scala.collection.mutable.ArrayBuffer(readers*))
   private[streams] def combineCleanupForTest(first: Async[Unit], second: Async[Unit]): Async[Unit] =
     combineCleanup(first, second)
   private[streams] def beforePushMaterializationFailureForTest(hook: () => Unit): Unit = synchronized {
@@ -144,7 +144,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
 
   private[streams] def deferReader(
-    make: () => Reader.SyncReader[_],
+    make: () => Reader.SyncReader[?],
     knownType: JvmType
   ): Unit = deferred += (() => {
     val owner = make()
@@ -152,7 +152,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     appendRead(new InterpreterSyncReader(owner.asInstanceOf[Reader.SyncReader[Any]]), knownType)
   })
 
-  private[streams] def deferReaderRoot(make: () => Reader[_]): Unit = deferred += (() =>
+  private[streams] def deferReaderRoot(make: () => Reader[?]): Unit = deferred += (() =>
     make() match {
       case owner: Reader.SyncReader[_] =>
         acquired += owner
@@ -163,7 +163,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   )
 
-  private[streams] def deferOwnedReaderRoot(owner: Reader[_]): Unit = {
+  private[streams] def deferOwnedReaderRoot(owner: Reader[?]): Unit = {
     acquired += owner
     deferred += (() =>
       owner match {
@@ -178,7 +178,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
    * Enqueues construction of an already-stable async boundary without driving
    * it.
    */
-  private[streams] def deferAsyncReader(make: () => Reader.AsyncReader[_]): Unit = deferred += (() => {
+  private[streams] def deferAsyncReader(make: () => Reader.AsyncReader[?]): Unit = deferred += (() => {
     val owner = make()
     acquired += owner
     appendRead(owner, owner.jvmType)
@@ -306,7 +306,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
    * API is exposed.
    */
   private[streams] def addAsyncCatchAll[E](
-    f: E => Async[Stream[_, Any]],
+    f: E => Async[Stream[?, Any]],
     allowReferenceRecovery: Boolean = false
   ): Unit = synchronized {
     if (f eq null) throw new NullPointerException("async recovery callback is null")
@@ -322,7 +322,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
 
   /** White-box defect-recovery boundary. */
   private[streams] def addAsyncCatchDefect(
-    pf: PartialFunction[Throwable, Async[Option[Stream[_, Any]]]],
+    pf: PartialFunction[Throwable, Async[Option[Stream[?, Any]]]],
     allowReferenceRecovery: Boolean = false
   ): Unit = synchronized {
     if (pf eq null) throw new NullPointerException("async recovery callback is null")
@@ -446,7 +446,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
   }
 
   private def bulkArray(length: Int)(
-    pull: (ControlOperation[_], Int, () => Unit) => Async[Boolean]
+    pull: (ControlOperation[?], Int, () => Unit) => Async[Boolean]
   ): Async[Int] = {
     var committed = 0
     bulkControl[Int](() => if (committed == 0) -1 else committed) { owner =>
@@ -637,7 +637,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     operation
   }
 
-  private def skipEffect(owner: ControlOperation[_], n: Long): Async[Unit] = {
+  private def skipEffect(owner: ControlOperation[?], n: Long): Async[Unit] = {
     def afterPull(left: Long, count: Int): Async[Unit] =
       if (exhausted) Async.succeed(())
       else continueBulk(count)(loop(left - 1L, count))
@@ -711,7 +711,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     closeRoot()
   }
 
-  private def resetEffect(owner: ControlOperation[_]): Async[Unit] = {
+  private def resetEffect(owner: ControlOperation[?]): Async[Unit] = {
     val (root, nested, priorFailure, priorFailureSet) = synchronized {
       val readers = new scala.collection.mutable.ArrayBuffer[Reader.AsyncReader[Any]]
       var i       = 1
@@ -1070,7 +1070,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     new ReadOperation[A](nextGeneration, kind, sentinel, null, null)
   }
 
-  private def operation[A](kind: Int, sentinel: A, owner: ControlOperation[_]): Async[A] = synchronized {
+  private def operation[A](kind: Int, sentinel: A, owner: ControlOperation[?]): Async[A] = synchronized {
     nextGeneration += 1L
     new ReadOperation[A](nextGeneration, kind, sentinel, owner, null)
   }
@@ -1091,7 +1091,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def bulkPull[A](kind: Int, sentinel: A, owner: ControlOperation[_]): Async[(A, Boolean)] = {
+  private def bulkPull[A](kind: Int, sentinel: A, owner: ControlOperation[?]): Async[(A, Boolean)] = {
     val operation = synchronized {
       nextGeneration += 1L
       new ReadOperation[A](nextGeneration, kind, sentinel, owner, null)
@@ -1228,7 +1228,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def failScanInitial(op: ReadOperation[_], operationEpoch: Long, cause: Throwable): Boolean = synchronized {
+  private def failScanInitial(op: ReadOperation[?], operationEpoch: Long, cause: Throwable): Boolean = synchronized {
     if ((active eq op) && epoch == operationEpoch && op.state != Cancelling) {
       val failure = StreamError.callbackFailure(cause)
       active = null
@@ -1241,7 +1241,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     } else false
   }
 
-  private def invokeRead(op: ReadOperation[_]): Async[Any] =
+  private def invokeRead(op: ReadOperation[?]): Async[Any] =
     if (
       (op.terminalFold ne null) && op.readTag == OpTag.READ_I &&
       op.reader.isInstanceOf[InterpreterSyncReader]
@@ -1267,12 +1267,12 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
         case OpTag.READ_R  => op.reader.read[Any](EndOfStream)
       }
 
-  private def appendRead(reader: Reader.AsyncReader[_]): Unit = {
+  private def appendRead(reader: Reader.AsyncReader[?]): Unit = {
     val logicalType = reader.jvmType
     appendRead(reader, logicalType)
   }
 
-  private def appendRead(reader: Reader.AsyncReader[_], logicalType: JvmType): Unit = {
+  private def appendRead(reader: Reader.AsyncReader[?], logicalType: JvmType): Unit = {
     val lane = SyncInterpreter.laneOf(logicalType)
     val idx  = ensureIncoming()
     incomingPrim(idx) = OpTag.readTag(logicalType).toLong
@@ -2122,9 +2122,9 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
       return op.resultOrSelf
     }
     val stream =
-      if (claim.boundary.typed) raw.asInstanceOf[Stream[_, Any]]
+      if (claim.boundary.typed) raw.asInstanceOf[Stream[?, Any]]
       else {
-        val option = raw.asInstanceOf[Option[Stream[_, Any]]]
+        val option = raw.asInstanceOf[Option[Stream[?, Any]]]
         if (option eq null) null
         else
           option match {
@@ -2184,7 +2184,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def invokeAsyncErrorMap(op: ReadOperation[_]): Async[Any] = {
+  private def invokeAsyncErrorMap(op: ReadOperation[?]): Async[Any] = {
     val result =
       try asyncErrorMaps(op.asyncErrorMapIndex)(op.asyncErrorMapOriginal.value)
       catch { case cause: Throwable => Async.fail(cause) }
@@ -2254,7 +2254,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def invokeAsyncMap(op: ReadOperation[_], tag: Int, fn: AnyRef): Async[Any] = {
+  private def invokeAsyncMap(op: ReadOperation[?], tag: Int, fn: AnyRef): Async[Any] = {
     val inLane = (tag - OpTag.ASYNC_MAP_II) / 5
     val result =
       try
@@ -2270,7 +2270,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     else result
   }
 
-  private def invokeAsyncFilter(op: ReadOperation[_], tag: Int, fn: AnyRef): Async[Any] = {
+  private def invokeAsyncFilter(op: ReadOperation[?], tag: Int, fn: AnyRef): Async[Any] = {
     val lane   = tag - OpTag.ASYNC_FILTER_I
     val result =
       try
@@ -2286,7 +2286,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     else result.asInstanceOf[Async[Any]]
   }
 
-  private def invokeAsyncTakeWhile(op: ReadOperation[_], tag: Int, fn: AnyRef): Async[Any] = {
+  private def invokeAsyncTakeWhile(op: ReadOperation[?], tag: Int, fn: AnyRef): Async[Any] = {
     val lane   = tag - OpTag.ASYNC_TAKE_WHILE_I
     val result =
       try
@@ -2303,7 +2303,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     else result.asInstanceOf[Async[Any]]
   }
 
-  private def invokeAsyncCollect(op: ReadOperation[_], tag: Int, fn: AnyRef): Async[Any] = {
+  private def invokeAsyncCollect(op: ReadOperation[?], tag: Int, fn: AnyRef): Async[Any] = {
     val lane   = (tag - OpTag.ASYNC_COLLECT_II) / 5
     val result =
       try
@@ -2320,7 +2320,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     else result.asInstanceOf[Async[Any]]
   }
 
-  private def invokeAsyncTap(op: ReadOperation[_], tag: Int, fn: AnyRef): Async[Any] = {
+  private def invokeAsyncTap(op: ReadOperation[?], tag: Int, fn: AnyRef): Async[Any] = {
     val lane   = tag - OpTag.ASYNC_TAP_I
     val result =
       try
@@ -2336,7 +2336,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     else result.asInstanceOf[Async[Any]]
   }
 
-  private def invokeAsyncDistinctKey(op: ReadOperation[_], tag: Int, fn: AnyRef): Async[Any] = {
+  private def invokeAsyncDistinctKey(op: ReadOperation[?], tag: Int, fn: AnyRef): Async[Any] = {
     val lane   = tag - OpTag.ASYNC_DISTINCT_KEY_I
     val result =
       try
@@ -2353,7 +2353,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     else result
   }
 
-  private def invokeAsyncAccum(op: ReadOperation[_], tag: Int): Async[Any] = {
+  private def invokeAsyncAccum(op: ReadOperation[?], tag: Int): Async[Any] = {
     val lane   = (tag - OpTag.ASYNC_MAP_ACCUM_II) / 5
     val fn     = op.asyncAccum.fn
     val result =
@@ -2371,7 +2371,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     else result
   }
 
-  private def commitAsyncAccumResult(op: ReadOperation[_], operationEpoch: Long, raw: Any): Boolean = {
+  private def commitAsyncAccumResult(op: ReadOperation[?], operationEpoch: Long, raw: Any): Boolean = {
     val (nextState, converted) =
       try {
         val (state, value) =
@@ -2407,7 +2407,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def setConvertedAccumValue(op: ReadOperation[_], tag: Int, converted: Any): Unit =
+  private def setConvertedAccumValue(op: ReadOperation[?], tag: Int, converted: Any): Unit =
     OpTag.storageLaneOfAsyncMapAccumTag(tag) match {
       case 0 => op.vi = converted.asInstanceOf[Int]
       case 1 => op.vl = converted.asInstanceOf[Long]
@@ -2418,7 +2418,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
 
   /** -1 stale, 0 duplicate, 1 newly committed. */
   private def acceptAsyncDistinctKey(
-    op: ReadOperation[_],
+    op: ReadOperation[?],
     operationEpoch: Long,
     distinct: AsyncDistinctKey,
     key: Any
@@ -2438,7 +2438,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
   }
 
   private def commitAsyncMapResult(
-    op: ReadOperation[_],
+    op: ReadOperation[?],
     operationEpoch: Long,
     tag: Int,
     outType: JvmType,
@@ -2459,7 +2459,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
   }
 
   private def commitAsyncCollectResult(
-    op: ReadOperation[_],
+    op: ReadOperation[?],
     operationEpoch: Long,
     tag: Int,
     outType: JvmType,
@@ -2479,7 +2479,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def applyMap(op: ReadOperation[_], operationEpoch: Long, tag: Int, fn: AnyRef): Boolean =
+  private def applyMap(op: ReadOperation[?], operationEpoch: Long, tag: Int, fn: AnyRef): Boolean =
     (tag: @scala.annotation.switch) match {
       case 0  => commitI(op, operationEpoch, fn.asInstanceOf[Int => Int](op.vi))
       case 1  => commitL(op, operationEpoch, fn.asInstanceOf[Int => Long](op.vi))
@@ -2509,7 +2509,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
 
   private def installPush(
-    op: ReadOperation[_],
+    op: ReadOperation[?],
     operationEpoch: Long,
     produced: AnyRef,
     targetType: JvmType,
@@ -2533,7 +2533,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
     if (!mayMaterialize) return false
 
-    AsyncInterpreter.materializeDetached(produced.asInstanceOf[Stream[_, _]]) match {
+    AsyncInterpreter.materializeDetached(produced.asInstanceOf[Stream[?, ?]]) match {
       case Left(failure) =>
         val primary = StreamError.callbackFailure(failure.primary)
         val current = synchronized {
@@ -2593,7 +2593,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def invokeInlineIntPush(op: ReadOperation[_], fn: Int => AnyRef): AnyRef = {
+  private def invokeInlineIntPush(op: ReadOperation[?], fn: Int => AnyRef): AnyRef = {
     val produced = fn(op.vi)
     produced match {
       case singleton: Stream.SingletonInt => op.vi = singleton.value; InlineScalarPush
@@ -2601,7 +2601,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def inlineScalarPush(op: ReadOperation[_], produced: AnyRef, targetType: JvmType): AnyRef =
+  private def inlineScalarPush(op: ReadOperation[?], produced: AnyRef, targetType: JvmType): AnyRef =
     produced match {
       case scalar: Stream.ScalarNode if scalar.scalarType eq targetType =>
         targetType match {
@@ -2619,7 +2619,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
       case _ => produced
     }
 
-  private def invokeReadyTerminalFold(op: ReadOperation[_]): Async[Any] = {
+  private def invokeReadyTerminalFold(op: ReadOperation[?]): Async[Any] = {
     val result = op.terminalFold.invoke(op)
     op.terminalFold.observe(result, op)
     if (op.foldKind == FoldSuccess) {
@@ -2638,14 +2638,14 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     while (required > incomingPrim.length) growIncoming()
   }
 
-  private def handoffClaimedPushCleanup(op: ReadOperation[_], cleanup: => Async[Unit]): Unit = {
+  private def handoffClaimedPushCleanup(op: ReadOperation[?], cleanup: => Async[Unit]): Unit = {
     val effect =
       try cleanup.catchAll(cause => Async.fail(StreamError.callbackFailure(cause)))
       catch { case cause: Throwable => Async.fail(StreamError.callbackFailure(cause)) }
     handoffClaimedCleanup(op, effect)
   }
 
-  private def claimPushInvocation(op: ReadOperation[_], operationEpoch: Long): Boolean = synchronized {
+  private def claimPushInvocation(op: ReadOperation[?], operationEpoch: Long): Boolean = synchronized {
     val current = (active eq op) && epoch == operationEpoch && op.state == PushInstalled
     if (current) op.state = Invoking
     current
@@ -2828,7 +2828,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     private val completion                       = new Completer[A]
     private var started                          = false
     private var cancelled                        = false
-    private var running: Async.Running[_]        = null
+    private var running: Async.Running[?]        = null
     private var cancellation: Async.Cancellation = null
     private var cancellationJoin: Async[Unit]    = null
     private var constructingThread: Thread       = null
@@ -3013,7 +3013,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     def poll(onComplete: Runnable): Async[Unit] = {
       var activeReadReentrant                   = false
       var bulkControlReentrant                  = false
-      var abandonedControl: ControlOperation[_] = null
+      var abandonedControl: ControlOperation[?] = null
       val lifecycleReentrant                    = AsyncInterpreter.this.synchronized {
         ((active ne null) && active.isDriverThread) ||
         ((activeControl ne null) && activeControl.isDriverThread) ||
@@ -3510,7 +3510,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def bindProgram(op: ReadOperation[_]): Unit = {
+  private def bindProgram(op: ReadOperation[?]): Unit = {
     val readIdx = StreamState.stageStart(state)
     op.reader = activeReader
     op.readTag = (incomingPrim(readIdx) & 0xff).toInt
@@ -3524,16 +3524,16 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     op.resultLane = outputLane
   }
 
-  private def bindOperation(op: ReadOperation[_]): Unit = {
+  private def bindOperation(op: ReadOperation[?]): Unit = {
     bindProgram(op)
     op.state = Invoking
   }
 
-  private def operationCurrent(op: ReadOperation[_], operationEpoch: Long): Boolean = synchronized {
+  private def operationCurrent(op: ReadOperation[?], operationEpoch: Long): Boolean = synchronized {
     (active eq op) && epoch == operationEpoch && op.state != Cancelling
   }
 
-  private def yieldRead(op: ReadOperation[_], operationEpoch: Long): Boolean = {
+  private def yieldRead(op: ReadOperation[?], operationEpoch: Long): Boolean = {
     var schedule       = false
     var forceMacrotask = false
     val yielded        = synchronized {
@@ -3549,43 +3549,43 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     yielded
   }
 
-  private def clearProgram(op: ReadOperation[_]): Unit = {
+  private def clearProgram(op: ReadOperation[?]): Unit = {
     op.reader = null
     op.programPrim = null
     op.programRef = null
   }
 
-  private def commitI(op: ReadOperation[_], operationEpoch: Long, value: Int): Boolean = synchronized {
+  private def commitI(op: ReadOperation[?], operationEpoch: Long, value: Int): Boolean = synchronized {
     val current = (active eq op) && epoch == operationEpoch && op.state != Cancelling
     if (current) op.vi = value
     current
   }
 
-  private def commitL(op: ReadOperation[_], operationEpoch: Long, value: Long): Boolean = synchronized {
+  private def commitL(op: ReadOperation[?], operationEpoch: Long, value: Long): Boolean = synchronized {
     val current = (active eq op) && epoch == operationEpoch && op.state != Cancelling
     if (current) op.vl = value
     current
   }
 
-  private def commitF(op: ReadOperation[_], operationEpoch: Long, value: Float): Boolean = synchronized {
+  private def commitF(op: ReadOperation[?], operationEpoch: Long, value: Float): Boolean = synchronized {
     val current = (active eq op) && epoch == operationEpoch && op.state != Cancelling
     if (current) op.vf = value
     current
   }
 
-  private def commitD(op: ReadOperation[_], operationEpoch: Long, value: Double): Boolean = synchronized {
+  private def commitD(op: ReadOperation[?], operationEpoch: Long, value: Double): Boolean = synchronized {
     val current = (active eq op) && epoch == operationEpoch && op.state != Cancelling
     if (current) op.vd = value
     current
   }
 
-  private def commitR(op: ReadOperation[_], operationEpoch: Long, value: AnyRef): Boolean = synchronized {
+  private def commitR(op: ReadOperation[?], operationEpoch: Long, value: AnyRef): Boolean = synchronized {
     val current = (active eq op) && epoch == operationEpoch && op.state != Cancelling
     if (current) op.vr = value
     current
   }
 
-  private def scalarResult(op: ReadOperation[_]): Any = {
+  private def scalarResult(op: ReadOperation[?]): Any = {
     val value: Any = op.resultLane match {
       case SyncInterpreter.LANE_I =>
         op.resultType match {
@@ -3624,7 +3624,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
    * synchronously signalled and joined; a terminal or same-pending result
    * closes the replacement side of the handoff.
    */
-  private def handoffCancelled(op: ReadOperation[_], polled: Pollable[Any]): Unit = {
+  private def handoffCancelled(op: ReadOperation[?], polled: Pollable[Any]): Unit = {
     val cancellation = op.cancellation
     if (cancellation ne null) {
       val deferred = takeDeferredPushCleanup(op)
@@ -3640,13 +3640,13 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def takeDeferredPushCleanup(op: ReadOperation[_]): Async[Unit] = synchronized {
+  private def takeDeferredPushCleanup(op: ReadOperation[?]): Async[Unit] = synchronized {
     val cleanup = op.deferredPushCleanup
     op.deferredPushCleanup = null
     cleanup
   }
 
-  private def handoffNoReplacement(op: ReadOperation[_]): Unit = {
+  private def handoffNoReplacement(op: ReadOperation[?]): Unit = {
     val cancellation = synchronized(op.cancellation)
     if (cancellation ne null) {
       val deferred = takeDeferredPushCleanup(op)
@@ -3655,7 +3655,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def handoffClaimedCleanup(op: ReadOperation[_], cleanup: Async[Unit]): Unit = {
+  private def handoffClaimedCleanup(op: ReadOperation[?], cleanup: Async[Unit]): Unit = {
     val cancellation = synchronized(op.cancellation)
     if (cancellation ne null) {
       val deferred = takeDeferredPushCleanup(op)
@@ -3664,7 +3664,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private def wake(op: ReadOperation[_], operationEpoch: Long): Unit = {
+  private def wake(op: ReadOperation[?], operationEpoch: Long): Unit = {
     var schedule       = false
     var forceMacrotask = false
     synchronized {
@@ -3679,7 +3679,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     if (schedule) Async.schedule(op, forceMacrotask)
   }
 
-  private def claimSchedule(op: ReadOperation[_]): Boolean =
+  private def claimSchedule(op: ReadOperation[?]): Boolean =
     if (op.scheduled) false
     else {
       op.scheduled = true
@@ -3723,7 +3723,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     pollInnerClose(claim, leaf, ReadyBudget)
   }
 
-  private def resume(op: ReadOperation[_]): Unit = {
+  private def resume(op: ReadOperation[?]): Unit = {
     var leaf: Pollable[Any] = null
     var operationEpoch      = 0L
     var cooperativeYield    = false
@@ -3934,7 +3934,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
       }
     }
 
-  private def repairCancelledRecovery(op: ReadOperation[_]): Unit = {
+  private def repairCancelledRecovery(op: ReadOperation[?]): Unit = {
     val claim = op.recovery
     if ((claim ne null) && (incomingRef(claim.readSlot) eq null)) {
       if (claim.readSlot == 0) {
@@ -3961,9 +3961,9 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
    * without boxing primitive accumulators between ready steps.
    */
   private sealed trait TerminalFold {
-    def invoke(op: ReadOperation[_]): Async[Any]
-    def observe(result: Async[Any], op: ReadOperation[_]): Unit
-    def commit(op: ReadOperation[_]): Unit
+    def invoke(op: ReadOperation[?]): Async[Any]
+    def observe(result: Async[Any], op: ReadOperation[?]): Unit
+    def commit(op: ReadOperation[?]): Unit
     def result: Any
   }
 
@@ -3979,7 +3979,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
         new DoubleTerminalFold(zero.asInstanceOf[Double], step.asInstanceOf[AnyRef])
       else new RefTerminalFold(zero.asInstanceOf[Any], step.asInstanceOf[(Any, Any) => Async[Any]])
 
-    private def input(op: ReadOperation[_]): Any = op.resultLane match {
+    private def input(op: ReadOperation[?]): Any = op.resultLane match {
       case SyncInterpreter.LANE_I =>
         op.resultType match {
           case JvmType.Boolean => op.vi != 0
@@ -3995,7 +3995,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
 
     private final class IntTerminalFold(private var acc: Int, step: AnyRef) extends TerminalFold {
-      def invoke(op: ReadOperation[_]): Async[Any] = {
+      def invoke(op: ReadOperation[?]): Async[Any] = {
         val effect = op.resultLane match {
           case SyncInterpreter.LANE_I =>
             op.resultType match {
@@ -4012,14 +4012,14 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
         }
         effect.asInstanceOf[Async[Any]]
       }
-      def observe(result: Async[Any], op: ReadOperation[_]): Unit =
+      def observe(result: Async[Any], op: ReadOperation[?]): Unit =
         Async.foldIntStep(result.asInstanceOf[Async[Int]])(op)
-      def commit(op: ReadOperation[_]): Unit = acc = op.foldIntValue
+      def commit(op: ReadOperation[?]): Unit = acc = op.foldIntValue
       def result: Any                        = acc
     }
 
     private final class LongTerminalFold(private var acc: Long, step: AnyRef) extends TerminalFold {
-      def invoke(op: ReadOperation[_]): Async[Any] = {
+      def invoke(op: ReadOperation[?]): Async[Any] = {
         val effect = op.resultLane match {
           case SyncInterpreter.LANE_I =>
             op.resultType match {
@@ -4036,14 +4036,14 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
         }
         effect.asInstanceOf[Async[Any]]
       }
-      def observe(result: Async[Any], op: ReadOperation[_]): Unit =
+      def observe(result: Async[Any], op: ReadOperation[?]): Unit =
         Async.foldLongStep(result.asInstanceOf[Async[Long]])(op)
-      def commit(op: ReadOperation[_]): Unit = acc = op.foldLongValue
+      def commit(op: ReadOperation[?]): Unit = acc = op.foldLongValue
       def result: Any                        = acc
     }
 
     private final class FloatTerminalFold(private var acc: Float, step: AnyRef) extends TerminalFold {
-      def invoke(op: ReadOperation[_]): Async[Any] = {
+      def invoke(op: ReadOperation[?]): Async[Any] = {
         val effect = op.resultLane match {
           case SyncInterpreter.LANE_I =>
             op.resultType match {
@@ -4060,14 +4060,14 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
         }
         effect.asInstanceOf[Async[Any]]
       }
-      def observe(result: Async[Any], op: ReadOperation[_]): Unit =
+      def observe(result: Async[Any], op: ReadOperation[?]): Unit =
         Async.foldFloatStep(result.asInstanceOf[Async[Float]])(op)
-      def commit(op: ReadOperation[_]): Unit = acc = op.foldFloatValue
+      def commit(op: ReadOperation[?]): Unit = acc = op.foldFloatValue
       def result: Any                        = acc
     }
 
     private final class DoubleTerminalFold(private var acc: Double, step: AnyRef) extends TerminalFold {
-      def invoke(op: ReadOperation[_]): Async[Any] = {
+      def invoke(op: ReadOperation[?]): Async[Any] = {
         val effect = op.resultLane match {
           case SyncInterpreter.LANE_I =>
             op.resultType match {
@@ -4084,16 +4084,16 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
         }
         effect.asInstanceOf[Async[Any]]
       }
-      def observe(result: Async[Any], op: ReadOperation[_]): Unit =
+      def observe(result: Async[Any], op: ReadOperation[?]): Unit =
         Async.foldDoubleStep(result.asInstanceOf[Async[Double]])(op)
-      def commit(op: ReadOperation[_]): Unit = acc = op.foldDoubleValue
+      def commit(op: ReadOperation[?]): Unit = acc = op.foldDoubleValue
       def result: Any                        = acc
     }
 
     private final class RefTerminalFold(private var acc: Any, step: (Any, Any) => Async[Any]) extends TerminalFold {
-      def invoke(op: ReadOperation[_]): Async[Any]                = step(acc, input(op))
-      def observe(result: Async[Any], op: ReadOperation[_]): Unit = Async.foldStep(result)(op)
-      def commit(op: ReadOperation[_]): Unit                      = acc = op.foldValue
+      def invoke(op: ReadOperation[?]): Async[Any]                = step(acc, input(op))
+      def observe(result: Async[Any], op: ReadOperation[?]): Unit = Async.foldStep(result)(op)
+      def commit(op: ReadOperation[?]): Unit                      = acc = op.foldValue
       def result: Any                                             = acc
     }
   }
@@ -4102,7 +4102,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     val generation: Long,
     val kind: Int,
     val sentinel: A,
-    val controlOwner: ControlOperation[_],
+    val controlOwner: ControlOperation[?],
     val terminalFold: TerminalFold
   ) extends Async.Operation[A]
       with Async.StepFold[Any, Unit]
@@ -4320,8 +4320,8 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     val expectedType: JvmType,
     val allowReferenceRecovery: Boolean,
     val typed: Boolean,
-    val defects: PartialFunction[Throwable, Async[Option[Stream[_, Any]]]],
-    val typedHandler: Any => Async[Stream[_, Any]]
+    val defects: PartialFunction[Throwable, Async[Option[Stream[?, Any]]]],
+    val typedHandler: Any => Async[Stream[?, Any]]
   ) {
     var switched = false
   }
@@ -4338,7 +4338,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     val boundaryIndex: Int,
     val trigger: Throwable,
     val trusted: Boolean,
-    val operation: ReadOperation[_]
+    val operation: ReadOperation[?]
   ) {
     var phase                          = RecoveryClosing
     var closeOwner: RecoveryOwnerClose = if (failed eq null) null else new RecoveryOwnerClose(failed)
@@ -4369,7 +4369,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
         Async.startRegistered(publish)(_ => ())
       }
       val result = done.poll(onComplete)
-      if (result.isInstanceOf[Pollable[_]]) this else result
+      if (result.isInstanceOf[Pollable[?]]) this else result
     }
 
     protected def cancelOperation(): Async[Unit] = {
@@ -4414,7 +4414,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     var readSlot: Int                                   = 0
     var outerState: StreamState                         = StreamState.empty
     var outerType: JvmType                              = null
-    var operation: ReadOperation[_]                     = null
+    var operation: ReadOperation[?]                     = null
     var notifyObserver: Boolean                         = false
     private var completion: Completer[Unit]             = null
     var pending: Pollable[Any]                          = null
@@ -4441,7 +4441,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
       nextReadSlot: Int,
       nextOuterState: StreamState,
       nextOuterType: JvmType,
-      nextOperation: ReadOperation[_],
+      nextOperation: ReadOperation[?],
       nextNotifyObserver: Boolean
     ): Unit = {
       reader = nextReader
@@ -4509,7 +4509,7 @@ private[streams] object AsyncInterpreter {
       }
 
   private[streams] def fuseAsyncMap[A, B](
-    source: Reader.AsyncReader[_],
+    source: Reader.AsyncReader[?],
     inType: JvmType,
     outType: JvmType,
     f: A => Async[B]
@@ -4520,7 +4520,7 @@ private[streams] object AsyncInterpreter {
   }
 
   private[streams] def fuseFilter[A](
-    source: Reader.AsyncReader[_],
+    source: Reader.AsyncReader[?],
     inType: JvmType,
     f: A => Boolean
   ): Reader.AsyncReader[A] = source match {
@@ -4530,7 +4530,7 @@ private[streams] object AsyncInterpreter {
   }
 
   private[streams] def fuseMap[A, B](
-    source: Reader.AsyncReader[_],
+    source: Reader.AsyncReader[?],
     inType: JvmType,
     outType: JvmType,
     f: A => B
@@ -4622,13 +4622,13 @@ private[streams] object AsyncInterpreter {
   }
 
   private def materializeDetached(
-    stream: Stream[_, _],
+    stream: Stream[?, ?],
     expectedRecoveryType: JvmType = null,
     allowReferenceRecovery: Boolean = false
   ): Either[DetachedFailure, AsyncInterpreter] = {
     val interpreter = new AsyncInterpreter(null)
     try {
-      var current: Stream[_, _] = stream
+      var current: Stream[?, ?] = stream
       while (current ne null) {
         current match {
           case _: Stream.MaterializationBoundary =>
@@ -4680,7 +4680,7 @@ private[streams] object AsyncInterpreter {
     }
   }
 
-  private[streams] def fromStream(stream: Stream[_, _]): AsyncInterpreter =
+  private[streams] def fromStream(stream: Stream[?, ?]): AsyncInterpreter =
     materializeDetached(stream) match {
       case Right(interpreter) => interpreter
       case Left(failure)      => new AsyncInterpreter(new RejectedMaterializationReader(failure))
@@ -4720,7 +4720,7 @@ private[streams] object AsyncInterpreter {
 
   /** White-box construction path; deliberately not wired to public Stream. */
   private[streams] def fromStreamWithAsyncMapForTest[A, B](
-    stream: Stream[_, A],
+    stream: Stream[?, A],
     inType: JvmType,
     outType: JvmType
   )(f: A => Async[B]): AsyncInterpreter = {
@@ -4732,7 +4732,7 @@ private[streams] object AsyncInterpreter {
 
   /** White-box construction path; deliberately not wired to public Stream. */
   private[streams] def fromStreamWithAsyncCollectForTest[A, B](
-    stream: Stream[_, A],
+    stream: Stream[?, A],
     inType: JvmType,
     outType: JvmType
   )(f: A => Async[Option[B]]): AsyncInterpreter = {
@@ -4744,7 +4744,7 @@ private[streams] object AsyncInterpreter {
 
   /** White-box construction path; deliberately not wired to public Stream. */
   private[streams] def fromStreamWithAsyncTapForTest[A](
-    stream: Stream[_, A],
+    stream: Stream[?, A],
     inType: JvmType
   )(f: A => Async[Unit]): AsyncInterpreter = {
     val interpreter = fromStream(stream)
@@ -4755,7 +4755,7 @@ private[streams] object AsyncInterpreter {
 
   /** White-box construction path; deliberately not wired to public Stream. */
   private[streams] def fromStreamWithAsyncTakeWhileForTest[A](
-    stream: Stream[_, A],
+    stream: Stream[?, A],
     inType: JvmType
   )(f: A => Async[Boolean]): AsyncInterpreter = {
     val interpreter = fromStream(stream)
@@ -4769,7 +4769,7 @@ private[streams] object AsyncInterpreter {
    * to public Stream.
    */
   private[streams] def fromStreamWithAsyncScanForTest[S, A](
-    stream: Stream[_, A],
+    stream: Stream[?, A],
     init: S,
     inType: JvmType,
     stateType: JvmType

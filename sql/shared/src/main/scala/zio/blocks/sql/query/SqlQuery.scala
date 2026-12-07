@@ -150,20 +150,20 @@ final case class SqlQuery[A] private[query] (
       val fk = SqlIdentifier.validate("column", rel.fkColumn)
       val pk = SqlIdentifier.validate("column", rel.pkColumn)
       val on = Frag.literal(s"""t0."$fk" = $nextAlias."$pk"""")
-      (rel.toTable.asInstanceOf[Table[_]], on)
+      (rel.toTable.asInstanceOf[Table[?]], on)
     } else {
       val fromOpt          = aliasOf(rel.fromTable)
       val toOpt            = aliasOf(rel.toTable)
-      var target: Table[_] = null.asInstanceOf[Table[_]]
+      var target: Table[?] = null.asInstanceOf[Table[?]]
       var fkAlias: String  = ""
       var pkAlias: String  = ""
       (fromOpt, toOpt) match {
         case (Some(fa), None) =>
-          target = rel.toTable.asInstanceOf[Table[_]]
+          target = rel.toTable.asInstanceOf[Table[?]]
           fkAlias = fa
           pkAlias = nextAlias
         case (None, Some(ta)) =>
-          target = rel.fromTable.asInstanceOf[Table[_]]
+          target = rel.fromTable.asInstanceOf[Table[?]]
           fkAlias = nextAlias
           pkAlias = ta
         case (None, None) =>
@@ -173,30 +173,30 @@ final case class SqlQuery[A] private[query] (
           // Determine by checking if source name equals fromTable name -> then from is existing.
           // Otherwise treat to as existing if source matches toTable.
           if (source.name == rel.fromTable.name) {
-            target = rel.toTable.asInstanceOf[Table[_]]
+            target = rel.toTable.asInstanceOf[Table[?]]
             fkAlias = "t0"
             pkAlias = nextAlias
           } else if (source.name == rel.toTable.name) {
-            target = rel.fromTable.asInstanceOf[Table[_]]
+            target = rel.fromTable.asInstanceOf[Table[?]]
             fkAlias = nextAlias
             pkAlias = "t0"
           } else if (joins.nonEmpty && joins.last.table.name == rel.fromTable.name) {
-            target = rel.toTable.asInstanceOf[Table[_]]
+            target = rel.toTable.asInstanceOf[Table[?]]
             fkAlias = joins.last.alias
             pkAlias = nextAlias
           } else if (joins.nonEmpty && joins.last.table.name == rel.toTable.name) {
-            target = rel.fromTable.asInstanceOf[Table[_]]
+            target = rel.fromTable.asInstanceOf[Table[?]]
             fkAlias = nextAlias
             pkAlias = joins.last.alias
           } else {
             // default: from is existing (t0), to is new
-            target = rel.toTable.asInstanceOf[Table[_]]
+            target = rel.toTable.asInstanceOf[Table[?]]
             fkAlias = "t0"
             pkAlias = nextAlias
           }
         case (Some(_), Some(_)) =>
           // Both sides already present — treat as joining duplicate alias for target? Use from as existing and create new alias for target duplicate.
-          target = rel.toTable.asInstanceOf[Table[_]]
+          target = rel.toTable.asInstanceOf[Table[?]]
           fkAlias = fromOpt.get
           pkAlias = nextAlias
       }
@@ -410,7 +410,7 @@ final case class SqlQuery[A] private[query] (
     }
   }
 
-  private def aliasOf(table: Table[_]): Option[String] =
+  private def aliasOf(table: Table[?]): Option[String] =
     if (table.name == source.name) Some("t0")
     else joins.find(_.table.name == table.name).map(_.alias)
 }
@@ -444,6 +444,7 @@ object SqlQuery {
     case _: DbValue.DbFloat         => "Float"
     case _: DbValue.DbBoolean       => "Boolean"
     case _: DbValue.DbString        => "String"
+    case _: DbValue.DbJsonb         => "Jsonb"
     case _: DbValue.DbBigDecimal    => "BigDecimal"
     case _: DbValue.DbBytes         => "Bytes"
     case _: DbValue.DbShort         => "Short"
@@ -456,6 +457,7 @@ object SqlQuery {
     case _: DbValue.DbDuration      => "Duration"
     case _: DbValue.DbUUID          => "UUID"
     case _: DbValue.DbArray         => "Array"
+    case r: DbValue.Raw             => r.sqlType
   }
 }
 
@@ -463,7 +465,7 @@ object SqlQuery {
  * One join of a [[SqlQuery]]: the joined table, its alias, kind and condition.
  */
 private[sql] final case class JoinNode(
-  table: Table[_],
+  table: Table[?],
   alias: String,
   kind: JoinKind,
   on: Frag

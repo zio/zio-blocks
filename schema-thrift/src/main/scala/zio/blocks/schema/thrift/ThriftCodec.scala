@@ -222,7 +222,7 @@ abstract class ThriftCodec[A] extends BinaryCodec[A] {
     transport.getOutput.toByteArray
   }
 
-  private[this] def toError(error: Throwable): SchemaError = new SchemaError(
+  private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
       error match {
         case e: ThriftCodecError =>
@@ -241,7 +241,7 @@ abstract class ThriftCodec[A] extends BinaryCodec[A] {
     )
   )
 
-  private[this] def getMessage(error: Throwable): String = error match {
+  private def getMessage(error: Throwable): String = error match {
     case _: java.io.EOFException         => "Unexpected end of input"
     case _: org.apache.thrift.TException => s"Thrift protocol error: ${error.getMessage}"
     case _                               =>
@@ -376,10 +376,10 @@ object ThriftCodec {
    * with `BigDecimal(java.math.BigDecimal)`, comes back rounded.
    */
   val bigDecimalCodec: ThriftCodec[BigDecimal] = new ThriftCodec[BigDecimal] {
-    private[this] val mantissaField     = new TField("mantissa", TType.STRING, 1)
-    private[this] val scaleField        = new TField("scale", TType.I32, 2)
-    private[this] val precisionField    = new TField("precision", TType.I32, 3)
-    private[this] val roundingModeField = new TField("roundingMode", TType.BYTE, 4)
+    private val mantissaField     = new TField("mantissa", TType.STRING, 1)
+    private val scaleField        = new TField("scale", TType.I32, 2)
+    private val precisionField    = new TField("precision", TType.I32, 3)
+    private val roundingModeField = new TField("roundingMode", TType.BYTE, 4)
 
     def decodeValue(protocol: TProtocol): BigDecimal = {
       protocol.readFieldBegin()

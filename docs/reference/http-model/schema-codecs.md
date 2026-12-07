@@ -421,9 +421,11 @@ val prefixedInt = new QueryCodec[Int] {
     output.add("value", s"custom-$value")
 
   def decode(input: QueryParams): Either[SchemaError, Int] =
-    input.getFirst("value") match {
-      case Some(s) if s.startsWith("custom-") => Right(s.stripPrefix("custom-").toInt)
-      case other                              => Left(SchemaError(s"Expected custom- prefix, got: $other"))
+    input.getFirst("value").fold[Either[SchemaError, Int]](
+      Left(SchemaError("Expected custom- prefix, got: Maybe.absent"))
+    ) { s =>
+      if (s.startsWith("custom-")) Right(s.stripPrefix("custom-").toInt)
+      else Left(SchemaError(s"Expected custom- prefix, got: $s"))
     }
 }
 

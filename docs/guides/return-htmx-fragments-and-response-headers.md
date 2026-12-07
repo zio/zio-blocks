@@ -52,10 +52,10 @@ In this guide, we replace each string with a typed value: the request headers `H
 The HTMX module is for Scala 3 only. Add it to your `build.sbt`:
 
 ```scala
-// Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-http-htmx" % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
 libraryDependencies += "dev.zio" %% "zio-blocks-next-http-htmx" % "@VERSION@"
 ```
 
@@ -259,7 +259,7 @@ def catalogPage(request: Request): Response = {
 
 The code above:
 
-- `request.header(HxRequest)` parses the `HX-Request` header into an `HxRequest`, and `exists(_.enabled)` is `true` only for the value `true`. A missing header and a malformed one both give `None`, so both count as "not htmx".
+- `request.header(HxRequest)` parses the `HX-Request` header into an `HxRequest`, and `exists(_.enabled)` is `true` only for the value `true`. A missing header and a malformed one both give `Maybe.absent`, so both count as "not htmx".
 - `pageOrFragment` takes the fragment and the main content as by-name parameters, so only the one it needs is built.
 - `addHeader("vary", ...)` tells browsers and caches that the answer depends on these three headers, so a cached fragment is never shown as a page.
 
@@ -270,10 +270,10 @@ println(wantsFragment(get("/?category=Green")))
 println(wantsFragment(get("/?category=Green", HxRequest(true))))
 println(wantsFragment(get("/cart", HxRequest(true), HxBoosted(true))))
 println(wantsFragment(get("/?category=Green", HxRequest(true), HxHistoryRestoreRequest(true))))
-println(get("/", Header.Custom("hx-request", "yes")).header(HxRequest))
+println(get("/", Header.Custom("hx-request", "yes")).header(HxRequest).isAbsent)
 ```
 
-Only the category link gets a fragment. The last line shows that `HX-Request: yes` does not parse, so `Request#header` returns `None` and that request gets the full page. Send the category link's request to the handler:
+Only the category link gets a fragment. The last line prints `true` because `HX-Request: yes` does not parse, so `Request#header` returns `Maybe.absent` and that request gets the full page. Send the category link's request to the handler:
 
 ```scala mdoc
 show(catalogPage(get("/?category=Green", HxRequest(true))))
@@ -385,12 +385,14 @@ htmx has three response headers for this instead. Each one makes htmx skip the s
 | Header        | Typed value              | What the browser does                                                       |
 | ------------- | ------------------------ | --------------------------------------------------------------------------- |
 | `HX-Redirect` | `HxRedirect("/")`        | A full page load of the new URL, without `HX-*` request headers             |
-| `HX-Location` | `HxLocation("/orders/1001", Some(...))` | An htmx `GET` of the new URL into a target, then pushes the URL |
+| `HX-Location` | `HxLocation("/orders/1001", Maybe.present(...))` | An htmx `GET` of the new URL into a target, then pushes the URL |
 | `HX-Refresh`  | `HxRefresh(true)`        | A full reload of the current page                                           |
 
 `HX-Location` keeps the page and its scripts and is the smooth choice when the next view fits into the current layout. `HX-Redirect` is the right choice when the next page has another layout, or when the reader leaves the htmx part of the site. The cart page and the three handlers look like this:
 
 ```scala mdoc:silent
+import zio.blocks.maybe.Maybe
+
 val orderNumbers = new AtomicInteger(1000)
 
 def cartContent: Dom.Element =
@@ -418,7 +420,7 @@ def checkout(): Response =
     val number = orderNumbers.incrementAndGet()
     cart.clear()
     htmlResponse("")
-      .addHeader(HxLocation(s"/orders/$number", target = Some(HxTarget.css("#main"))))
+      .addHeader(HxLocation(s"/orders/$number", target = Maybe.present(HxTarget.css("#main"))))
       .addHeader(HxTriggerHeader(HxEventPayload.Event("cart-updated")))
   }
 
@@ -508,11 +510,11 @@ The category links push their URL with the `hxPushUrl` attribute, so each catego
 ```scala mdoc:silent
 def catalogRoute(request: Request): Response = {
   val response = catalogPage(request)
-  request.queryParams.getFirst("sort") match {
-    case Some(sort) if wantsFragment(request) =>
+  request.queryParams.getFirst("sort").fold(response) { sort =>
+    if (wantsFragment(request)) {
       val category = request.queryParams.getFirst("category").getOrElse("")
       response.addHeader(HxReplaceUrl(HxUrlUpdate(catalogUrl(category, sort))))
-    case _ => response
+    } else response
   }
 }
 ```

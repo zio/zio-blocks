@@ -49,7 +49,7 @@ object DeriveShowExample extends App {
       }
 
     override def deriveRecord[F[_, _], A](
-      fields: IndexedSeq[Term[F, A, _]],
+      fields: IndexedSeq[Term[F, A, ?]],
       typeId: TypeId[A],
       binding: Binding.Record[A],
       doc: Doc,
@@ -60,7 +60,7 @@ object DeriveShowExample extends App {
       // Pre-compute structural setup outside Lazy — none of this touches Deferred nodes
       val fieldNames = fields.map(_.name)
       // Cast fields to use Binding as F (we are going to create Reflect.Record with Binding as F)
-      val recordFields = fields.asInstanceOf[IndexedSeq[Term[Binding, A, _]]]
+      val recordFields = fields.asInstanceOf[IndexedSeq[Term[Binding, A, ?]]]
       // Cast to Binding.Record to access constructor/deconstructor
       val recordBinding = binding
       // Build a Reflect.Record to get access to the computed registers for each field
@@ -92,7 +92,7 @@ object DeriveShowExample extends App {
     }
 
     override def deriveVariant[F[_, _], A](
-      cases: IndexedSeq[Term[F, A, _]],
+      cases: IndexedSeq[Term[F, A, ?]],
       typeId: TypeId[A],
       binding: Binding.Variant[A],
       doc: Doc,

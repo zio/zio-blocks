@@ -62,16 +62,18 @@ TypeId takes a different approach: the `TypeId.of` macro captures type metadata 
 TypeId is included in the `zio-blocks-typeid` module. Add it to your build:
 
 ```scala
+// ZIO Blocks typeid module
 libraryDependencies += "dev.zio" %% "zio-blocks-typeid" % "@VERSION"
 ```
 
 For cross-platform (Scala.js):
 
 ```scala
+// ZIO Blocks typeid module
 libraryDependencies += "dev.zio" %%% "zio-blocks-typeid" % "@VERSION"
 ```
 
-Supported Scala versions: 2.13.x and 3.x.
+Supported Scala versions: 2.13.x (JVM only) and 3.x.
 
 ## Creating Instances
 
