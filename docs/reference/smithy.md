@@ -10,10 +10,11 @@ title: "Smithy"
 Add the library to your build configuration:
 
 ```scala
+// ZIO Blocks smithy module
 libraryDependencies += "dev.zio" %% "zio-blocks-smithy" % "@VERSION@"
 ```
 
-Supported Scala versions: 2.13.x and 3.x
+Supported Scala versions: 3.9.x and 3.10.x
 
 ## Quick Start
 
@@ -380,7 +381,7 @@ object ShapeId {
 }
 ```
 
-`ShapeRef` exists to give `ShapeId` and `ShapeId.Member` a common supertype without a Scala 3 union type, so the same signatures compile on 2.13.
+`ShapeRef` exists to give `ShapeId` and `ShapeId.Member` a common supertype, so the signatures do not depend on a union type.
 
 Rendering follows the IDL: a shape is `namespace#name`, and a member appends `$` and the member name:
 
@@ -729,7 +730,7 @@ val verbose = model.prettyPrint(indent = 8)
 
 ## Common Use-Cases
 
-See how to apply Smithy parsing and querying to real-world workflows: code generation, validation, and model transformation.
+See how to apply Smithy parsing and querying to real-world workflows: code generation, validation, and model transformation. For a complete, compiled walk-through of code generation, see [Generate Scala Code from a Smithy Model](../guides/generate-scala-code-from-smithy.md).
 
 ### Use-Case 1: Code Generation
 
@@ -847,7 +848,7 @@ cd zio-blocks
 Parse Smithy IDL text, find shapes by name, and access their structure and metadata:
 
 ```bash
-sbt "smithy-examples/runMain smithyexample.BasicParsingAndQuerying"
+cd smithy-examples && sbt "runMain smithyexample.BasicParsingAndQuerying"
 ```
 
 ### Step 2: Building Models Programmatically
@@ -855,7 +856,7 @@ sbt "smithy-examples/runMain smithyexample.BasicParsingAndQuerying"
 Construct Smithy models in code by creating shapes, adding traits, and assembling them into a complete model:
 
 ```bash
-sbt "smithy-examples/runMain smithyexample.BuildingModelsAndTraits"
+cd smithy-examples && sbt "runMain smithyexample.BuildingModelsAndTraits"
 ```
 
 ### Step 3: Validation and Analysis
@@ -863,7 +864,7 @@ sbt "smithy-examples/runMain smithyexample.BuildingModelsAndTraits"
 Analyze Smithy models for completeness, find deprecated shapes, check for documentation, and validate API contracts:
 
 ```bash
-sbt "smithy-examples/runMain smithyexample.ValidationAndAnalysis"
+cd smithy-examples && sbt "runMain smithyexample.ValidationAndAnalysis"
 ```
 
 ### Step 4: Complete Example — Book Store API
@@ -871,11 +872,11 @@ sbt "smithy-examples/runMain smithyexample.ValidationAndAnalysis"
 A comprehensive end-to-end workflow showing a complete book store API model with parsing, entity analysis, error handling, code generation, and statistics:
 
 ```bash
-sbt "smithy-examples/runMain smithyexample.BookStoreAPI"
+cd smithy-examples && sbt "runMain smithyexample.BookStoreAPI"
 ```
 
 **3. Or compile all examples at once:**
 
 ```bash
-sbt "smithy-examples/compile"
+cd smithy-examples && sbt "compile"
 ```

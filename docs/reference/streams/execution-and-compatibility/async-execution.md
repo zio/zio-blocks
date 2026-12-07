@@ -36,6 +36,7 @@ Every asynchronous addition follows one naming convention: the synchronous name 
 The streams module carries the asynchronous effect type with it — `zio-blocks-streams` depends on `zio-blocks-async`, so one coordinate is all you add:
 
 ```scala
+// ZIO Blocks streams module
 libraryDependencies += "dev.zio" %%% "zio-blocks-streams" % "@VERSION@"
 ```
 
@@ -602,7 +603,7 @@ SourceFile.print("streams-examples/src/main/scala/stream/StreamAsyncTerminalsExa
 Run it with:
 
 ```bash
-sbt "streams-examples/runMain stream.StreamAsyncTerminalsExample"
+cd streams-examples && sbt "runMain stream.StreamAsyncTerminalsExample"
 ```
 
 ### Ownership: `startAsync` Versus `useReaderAsync`
@@ -618,7 +619,7 @@ SourceFile.print("streams-examples/src/main/scala/stream/StreamAsyncOwnershipExa
 Run it with:
 
 ```bash
-sbt "streams-examples/runMain stream.StreamAsyncOwnershipExample"
+cd streams-examples && sbt "runMain stream.StreamAsyncOwnershipExample"
 ```
 
 ### A Mixed Synchronous and Asynchronous Pipeline
@@ -634,7 +635,7 @@ SourceFile.print("streams-examples/src/main/scala/stream/StreamMixedKindExample.
 Run it with:
 
 ```bash
-sbt "streams-examples/runMain stream.StreamMixedKindExample"
+cd streams-examples && sbt "runMain stream.StreamMixedKindExample"
 ```
 
 ### A Composed Asynchronous Pipeline
@@ -650,7 +651,7 @@ SourceFile.print("streams-examples/src/main/scala/stream/StreamAsyncOrderPipelin
 Run it with:
 
 ```bash
-sbt "streams-examples/runMain stream.StreamAsyncOrderPipelineExample"
+cd streams-examples && sbt "runMain stream.StreamAsyncOrderPipelineExample"
 ```
 
 ## See Also
@@ -659,4 +660,5 @@ sbt "streams-examples/runMain stream.StreamAsyncOrderPipelineExample"
 - [Bounded Concurrency](../core/stream.md#bounded-concurrency) — `mapPar`, `mapParAsync`, `mergeAll`, and `flatMapPar`
 - [Platform Differences](./platform-differences.md) — what exists on the JVM, what exists on Scala.js, and what throws
 - [Async](../../async.md) — `Async[A]`, `Pollable`, `Completer`, `Async.Running`, and cancellation
+- [How to Run Streams Without Blocking](../../../guides/run-streams-without-blocking.md) — swapping blocking terminals for their `Async` twins, with a Scala.js run and a `ReadableStream` source
 - [Zero-Boxing Optimization](./zero-boxing.md) — primitive lanes, and why async is lane-aware rather than end-to-end allocation-free

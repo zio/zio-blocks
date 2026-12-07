@@ -15,7 +15,7 @@ trait Header {
 object Header {
   trait Codec[A] {
     def name: String
-    def parse(value: String): Either[String, A]
+    def parse(value: String): A | ParseError
     def render(value: A): String
   }
 
@@ -29,7 +29,7 @@ object Header {
 
 An HTTP message is a bag of strings, and treating it that way pushes the same three mistakes into every handler. `headers.rawGet("content-length").map(_.toInt)` throws on a malformed value. `headers.rawGet("Content-Length")` works only because someone remembered the casing rules. `cache-control: max-age=600, no-store` has to be split, trimmed, and matched by hand at each call site.
 
-A typed header replaces all three with one lookup. `Header.ContentLength` knows its wire name is `content-length`, that the value is a `Long`, and that a non-numeric value is a parse failure rather than an exception. Reading it is `headers.get(Header.ContentLength)`, and the result is an `Option[ContentLength]` with a `length: Long` inside.
+A typed header replaces all three with one lookup. `Header.ContentLength` knows its wire name is `content-length`, that the value is a `Long`, and that a non-numeric value is a parse failure rather than an exception. Reading it is `headers.get(Header.ContentLength)`, and the result is a `Maybe[ContentLength]` with a `length: Long` inside.
 
 Parsing stays lazy because most handlers read two or three headers out of fifteen. `Headers` keeps the raw strings and only parses an entry when a typed read asks for it, caching the parsed value per entry so a header read twice is parsed once.
 
@@ -74,7 +74,7 @@ headers.has("Content-Length")
 ```scala
 trait Codec[A] {
   def name: String
-  def parse(value: String): Either[String, A]
+  def parse(value: String): A | ParseError
   def render(value: A): String
 }
 ```
@@ -108,7 +108,7 @@ Header.CacheControl.MaxAge(600).renderedValue
 
 ## Reading Headers
 
-Six methods read from a `Headers` collection: three typed, three raw. Which you want depends on whether you need the domain value or the exact bytes.
+Eight methods read from a `Headers` collection: five typed, three raw. Which you want depends on whether you need the domain value or the exact bytes.
 
 ### `Headers#get` — first parseable match
 
@@ -116,11 +116,11 @@ Six methods read from a `Headers` collection: three typed, three raw. Which you 
 
 ```scala
 final class Headers {
-  def get[A](headerCodec: Header.Codec[A]): Option[A]
+  def get[A](headerCodec: Header.Codec[A]): Maybe[A]
 }
 ```
 
-A present, well-formed header parses; an absent one is `None`:
+A present, well-formed header parses; an absent one is `Maybe.absent`:
 
 ```scala mdoc:silent:reset
 import zio.http.{Header, Headers}
@@ -135,8 +135,8 @@ headers.get(Header.ContentLength)
 headers.get(Header.ETag)
 ```
 
-:::warning[Unparseable headers are skipped, not reported]
-`Headers#get` treats a parse failure exactly like a name mismatch: it discards the error and keeps scanning. A malformed header therefore reads as `None` — or as the *next* entry with the same name that does parse. There is no method that surfaces the parse error from a collection read.
+:::warning[Unparseable headers are skipped by `get`]
+`Headers#get` treats a parse failure exactly like a name mismatch: it discards the error and keeps scanning. A malformed header therefore reads as `Maybe.absent` — or as the *next* entry with the same name that does parse. When the error matters, use [`Headers#getStrict`](#strict-reads) or [`Headers#getAllStrict`](#strict-reads), which return it in `Left`.
 :::
 
 That behaviour is worth seeing, because it is the one place a typed read can mislead you:
@@ -155,7 +155,14 @@ malformed.get(Header.ContentLength)
 shadowing.get(Header.ContentLength)
 ```
 
-To tell "missing" from "malformed", read the raw value and parse it explicitly:
+To tell "missing" from "malformed" on a single read, use `Headers#getStrict`, which keeps the parse error instead of discarding it:
+
+```scala mdoc
+malformed.getStrict(Header.ContentLength)
+shadowing.getStrict(Header.ContentLength)
+```
+
+Reading the raw value and parsing it yourself still works, and yields the same message through the codec:
 
 ```scala mdoc
 malformed.rawGet("content-length").map(Header.ContentLength.parse)
@@ -207,7 +214,7 @@ Header.AcceptEncoding.parse("!!!")
 
 ```scala
 final class Headers {
-  def getLast[H <: Header](headerType: Header.Typed[H]): Option[H]
+  def getLast[H <: Header](headerType: Header.Typed[H]): Maybe[H]
 }
 ```
 
@@ -226,14 +233,73 @@ overridden.get(Header.ContentLength)
 overridden.getLast(Header.ContentLength)
 ```
 
+### Strict reads
+
+`Headers#get` and `Headers#getAll` throw the parse error away. Two strict variants keep it, so a malformed header is distinguishable from a missing one:
+
+```scala
+final class Headers {
+  def getStrict[A](headerCodec: Header.Codec[A]): Either[String, Maybe[A]]
+  def getAllStrict[A](headerCodec: Header.Codec[A]): Either[String, Chunk[A]]
+}
+```
+
+The result shapes are:
+
+| Read           | Missing header        | Parsed                    | Unparseable     |
+| -------------- | --------------------- | ------------------------- | --------------- |
+| `getStrict`    | `Right(Maybe.absent)` | `Right(Maybe.present(a))` | `Left(message)` |
+| `getAllStrict` | `Right(Chunk.empty)`  | `Right(Chunk(a, ...))`    | `Left(message)` |
+
+`getStrict` stays tolerant like `get`: it skips a malformed entry and keeps scanning, so a later entry that parses still wins. It returns `Left` only when entries with that name exist and none parses, and then it carries the message from the first parse error:
+
+```scala mdoc:silent:reset
+import zio.http.{Header, Headers}
+
+val tolerant = Headers("content-length" -> "huge", "content-length" -> "512")
+val failed   = Headers("content-length" -> "huge", "content-length" -> "nope")
+val missing  = Headers.empty
+```
+
+A missing header is `Right(absent)`, a recoverable one is `Right(present)`, and only an unrecoverable one is `Left`:
+
+```scala mdoc
+missing.getStrict(Header.ContentLength)
+tolerant.getStrict(Header.ContentLength)
+failed.getStrict(Header.ContentLength)
+```
+
+`getAllStrict` differs in one way: it fails fast. The first entry that does not parse produces `Left`, and entries after it are not returned, whereas `getAll` would skip that entry and keep collecting:
+
+```scala mdoc:silent:reset
+import zio.http.{Header, Headers}
+
+val collected = Headers("content-length" -> "100", "content-length" -> "300")
+val mixed     = Headers("content-length" -> "100", "content-length" -> "oops", "content-length" -> "300")
+val none      = Headers.empty
+```
+
+The same collection yields every parseable value under `getAll` but stops at the bad entry under `getAllStrict`; a name with no entries is an empty `Chunk`, not an error:
+
+```scala mdoc
+collected.getAllStrict(Header.ContentLength)
+mixed.getAll(Header.ContentLength)
+mixed.getAllStrict(Header.ContentLength)
+none.getAllStrict(Header.ContentLength)
+```
+
+Both strict reads share the parse cache described below: a successful parse is reused, while a failed one is retried on the next read.
+
+Use the strict variants when the value decides request framing or security — `content-length`, `transfer-encoding`, authentication or CORS headers — and a malformed value must be rejected rather than treated as absent. Use `get` and `getAll` when a missing value and a malformed one lead to the same fallback. Prefer `getAllStrict` when silently dropping an entry would change the meaning of the list, as with `set-cookie` or `via`.
+
 ### Raw Access
 
 Three methods bypass parsing entirely and hand back the stored string. Use them for headers with no typed model, for pass-through proxying, and for telling a malformed value from an absent one:
 
 | Method                    | Returns             | Picks                        |
 | ------------------------- | ------------------- | ---------------------------- |
-| `Headers#rawGet`          | `Option[String]`    | First entry with that name    |
-| `Headers#rawGetLast`      | `Option[String]`    | Last entry with that name     |
+| `Headers#rawGet`          | `Maybe[String]`     | First entry with that name    |
+| `Headers#rawGetLast`      | `Maybe[String]`     | Last entry with that name     |
 | `Headers#rawGetAll`       | `Chunk[String]`     | Every entry, in header order  |
 
 All three validate the name before scanning and are case-insensitive:
@@ -311,7 +377,7 @@ base.remove("content-length").toList
 (base ++ Headers("content-length" -> "300")).toList
 ```
 
-Every method returns a new `Headers`; the class is immutable and the arrays are never mutated in place.
+Every method returns a new `Headers`; the header names and values are never changed in place. The only in-place write is the parse cache slot that a typed read fills (see [The Parse Cache](#the-parse-cache)).
 
 ### `Headers.apply` and `Headers.empty`
 
@@ -446,6 +512,8 @@ All 75 built-in headers, grouped the way the module's own test suites group them
 
 `Unparsed` is the escape hatch: a scheme the ADT does not model is preserved rather than rejected, so an unknown authentication scheme survives a parse-render round trip.
 
+[How to Protect Pages with Basic Auth or a Session Cookie](../../guides/protect-pages-with-basic-auth-or-a-session-cookie.md) reads `Header.Authorization.Basic` from requests and answers with a `Header.WWWAuthenticate` challenge.
+
 ### Content
 
 | Type                               | Wire name                   | Shape                                                      |
@@ -456,13 +524,13 @@ All 75 built-in headers, grouped the way the module's own test suites group them
 | `Header.ContentDisposition`        | `content-disposition`       | ADT: `Attachment`, `Inline`, `FormData`                       |
 | `Header.ContentLanguage`           | `content-language`          | `language: String`                                           |
 | `Header.ContentLocation`           | `content-location`          | `location: String`                                           |
-| `Header.ContentRange`              | `content-range`             | `unit: String`, `range: Option[(Long, Long)]`, `size: Option[Long]` |
+| `Header.ContentRange`              | `content-range`             | `unit: String`, `range: Maybe[(Long, Long)]`, `size: Maybe[Long]` |
 | `Header.ContentSecurityPolicy`     | `content-security-policy`   | `directives: String`                                         |
 | `Header.ContentTransferEncoding`   | `content-transfer-encoding` | ADT: `SevenBit`, `EightBit`, `Binary`, `QuotedPrintable`, `Base64` |
 | `Header.ContentMd5`                | `content-md5`               | `value: String`                                              |
 | `Header.ContentBase`               | `content-base`              | `uri: String`                                                |
 
-`Multiple` on `ContentEncoding` carries a `Chunk` of the others, which is how a comma-separated list becomes one value rather than several entries.
+`Multiple` on `ContentEncoding` carries a `Chunk` of the others, which is how a comma-separated list becomes one value rather than several entries. The `Attachment`, `Inline`, and `FormData` variants of `ContentDisposition` each carry an optional `filename: Maybe[String]`, absent when the header names no file.
 
 ### Caching
 
@@ -481,7 +549,7 @@ All 75 built-in headers, grouped the way the module's own test suites group them
 | `Header.Pragma`             | `pragma`              | `directives: String`                      |
 | `Header.Vary`               | `vary`                | ADT: `Any`, `Headers`                     |
 
-`CacheControl` is the largest ADT in the module. Ten variants are flag directives with no argument — `NoCache`, `NoStore`, `NoTransform`, `Public`, `Private`, `MustRevalidate`, `ProxyRevalidate`, `Immutable`, `OnlyIfCached`, `MustUnderstand` — and six take a duration: `MaxAge`, `SMaxAge`, `MinFresh`, `StaleWhileRevalidate`, and `StaleIfError` each hold a `Long`, while `MaxStale` holds an `Option[Long]` because `max-stale` is valid with or without a value. `Multiple` wraps a `Chunk[CacheControl]` for comma-separated directive lists.
+`CacheControl` is the largest ADT in the module. Ten variants are flag directives with no argument — `NoCache`, `NoStore`, `NoTransform`, `Public`, `Private`, `MustRevalidate`, `ProxyRevalidate`, `Immutable`, `OnlyIfCached`, `MustUnderstand` — and six take a duration: `MaxAge`, `SMaxAge`, `MinFresh`, `StaleWhileRevalidate`, and `StaleIfError` each hold a `Long`, while `MaxStale` holds a `Maybe[Long]` because `max-stale` is valid with or without a value. `Multiple` wraps a `Chunk[CacheControl]` for comma-separated directive lists.
 
 Parsing splits on `=` to decide between the two families, so an unknown directive name and a non-numeric duration produce different messages:
 
@@ -503,7 +571,7 @@ Header.CacheControl.parse("max-age=soon")
 | Type                      | Wire name          | Shape                                                            |
 | ------------------------- | ------------------ | ---------------------------------------------------------------- |
 | `Header.Accept`           | `accept`           | `mediaRanges: Chunk[Accept.MediaRange]`                           |
-| `Header.AcceptEncoding`   | `accept-encoding`  | ADT: `GZip`, `Deflate`, `Br`, `Compress`, `Identity`, `Any`, `Multiple` |
+| `Header.AcceptEncoding`   | `accept-encoding`  | ADT: `GZip`, `Deflate`, `Br`, `Compress`, `Identity`, `Any`, `Multiple`; each carries `weight: Maybe[Double]` |
 | `Header.AcceptLanguage`   | `accept-language`  | `languages: Chunk[AcceptLanguage.LanguageRange]`                  |
 | `Header.AcceptRanges`     | `accept-ranges`    | ADT: `Bytes`, `None_`                                             |
 | `Header.AcceptPatch`      | `accept-patch`     | `mediaTypes: Chunk[MediaType]`                                    |
@@ -524,13 +592,13 @@ Header.CacheControl.parse("max-age=soon")
 | `Header.AccessControlRequestMethod`      | `access-control-request-method`     | `method: Method`                   |
 | `Header.Origin`                          | `origin`                           | ADT: `Null_`, `Value`              |
 
-`AccessControlAllowMethods` and `AccessControlRequestMethod` hold `Method` values rather than strings, so an unrecognized verb fails at parse time instead of reaching your CORS logic.
+`AccessControlAllowMethods` and `AccessControlRequestMethod` hold `Method` values rather than strings, so an unrecognized verb fails at parse time instead of reaching your CORS logic. `Origin.Value` holds `scheme`, `host`, and an optional `port: Maybe[Int]`.
 
 ### Routing and Identity
 
 | Type                    | Wire name       | Shape                                |
 | ----------------------- | --------------- | ------------------------------------ |
-| `Header.Host`           | `host`          | `host: String`, `port: Option[Int]`   |
+| `Header.Host`           | `host`          | `host: String`, `port: Maybe[Int]`   |
 | `Header.Location`       | `location`      | `uri: String`                         |
 | `Header.Referer`        | `referer`       | `uri: String`                         |
 | `Header.Via`            | `via`           | `entries: Chunk[String]`              |
@@ -546,7 +614,7 @@ Header.CacheControl.parse("max-age=soon")
 | `Header.Expect`         | `expect`        | `value: String`                       |
 | `Header.Range`          | `range`         | `unit: String`, `ranges: String`      |
 
-`Host` splits the port out as an `Option[Int]`, so `example.com` and `example.com:8080` both parse and render back to their original form.
+`Host` splits the port out as a `Maybe[Int]`, so `example.com` and `example.com:8080` both parse and render back to their original form.
 
 ### Cookies
 
@@ -564,7 +632,7 @@ Both model the header as an unparsed string; structured cookie handling lives in
 | `Header.Connection`        | `connection`         | ADT: `Close`, `KeepAlive`, `Other`                                       |
 | `Header.Upgrade`           | `upgrade`            | `protocol: String`                                                      |
 | `Header.Te`                | `te`                 | `value: String`                                                         |
-| `Header.Trailer`           | `trailer`            | `value: String`                                                         |
+| `Header.Trailer`           | `trailer`            | `headers: Chunk[String]`                                                |
 | `Header.TransferEncoding`  | `transfer-encoding`  | ADT: `Chunked`, `Compress`, `Deflate`, `GZip`, `Identity`, `Multiple`    |
 
 ### Security
@@ -616,16 +684,16 @@ Headers.empty.add(custom).toList
 Implementing `Header.Codec[A]` gives a header both a domain type and typed reads. Nothing requires `A` to extend `Header` unless you also want `Headers#getLast`:
 
 ```scala mdoc:silent:reset
-import zio.http.{Header, Headers}
+import zio.http.{Header, Headers, ParseError}
 
 final case class TenantId(value: String)
 
 val tenantIdCodec: Header.Codec[TenantId] = new Header.Codec[TenantId] {
   def name: String = "x-tenant-id"
 
-  def parse(value: String): Either[String, TenantId] =
-    if (value.isEmpty) Left("x-tenant-id must not be empty")
-    else Right(TenantId(value))
+  def parse(value: String): TenantId | ParseError =
+    if (value.isEmpty) ParseError("x-tenant-id must not be empty")
+    else TenantId(value)
 
   def render(value: TenantId): String = value.value
 }
@@ -638,7 +706,7 @@ val headers = Headers("x-tenant-id" -> "acme-42")
 headers.get(tenantIdCodec)
 ```
 
-A rejected value is skipped like any other parse failure, so the collection read is `None` rather than the error message:
+A rejected value is skipped like any other parse failure, so the collection read is `Maybe.absent` rather than the error message:
 
 ```scala mdoc
 Headers("x-tenant-id" -> "").get(tenantIdCodec)
@@ -657,4 +725,4 @@ The parse cache compares codec identity by reference. A codec constructed inline
 
 Several headers hold values from elsewhere in the module rather than strings: `Allow`, `AccessControlAllowMethods`, and `AccessControlRequestMethod` hold `Method`, and `Chunk` is the sequence type throughout.
 
-For deriving header codecs from a `Schema[A]` instead of writing them by hand, see [HTTP model schema](./schema.md), which builds `HeaderCodec` and `QueryCodec` instances from schemas. `ServerSentEvent` uses `Headers` indirectly through `Response`, and is documented in [Server-Sent Events](./server-sent-event.md).
+For deriving header codecs from a `Schema[A]` instead of writing them by hand, see [HTTP model schema](./schema.md), which builds `HeaderCodec` and `QueryCodec` instances from schemas. `ServerSentEvent` does not use `Headers` or `Response`: it renders a `String`, which you put in a `Response` body with a `text/event-stream` content type yourself; see [Server-Sent Events](./server-sent-event.md) and the guide [How to Send Server-Sent Events with http-model](../../guides/send-server-sent-events.md).

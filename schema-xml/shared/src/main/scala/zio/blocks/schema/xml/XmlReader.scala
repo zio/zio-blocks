@@ -18,7 +18,40 @@ package zio.blocks.schema.xml
 
 import zio.blocks.chunk.{Chunk, ChunkBuilder}
 
+/**
+ * Parses XML text into an [[Xml]] tree.
+ *
+ * The parser accepts one root element, optionally preceded by one processing
+ * instruction such as the XML declaration (which it drops), and stops after the
+ * root element: content that follows it is ignored. Known limits in 0.0.56:
+ *   - A comment, a second processing instruction or `<!DOCTYPE ...>` before the
+ *     root element fails with `Invalid element name`.
+ *   - Only the five predefined entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`,
+ *     `&apos;`) are replaced; a character reference such as `&#233;` fails with
+ *     `Unknown entity reference` (a known bug).
+ *   - Names must start with an ASCII letter, `_` or `:`.
+ *   - Namespaces are not resolved: a prefix stays in [[XmlName]]'s `prefix`,
+ *     `namespace` stays empty, and `xmlns` declarations stay attributes. A
+ *     closing tag is matched by local name only.
+ *
+ * @see
+ *   [[https://zioblocks.com/reference/schema/built-in-codecs/xml/ XML]]
+ */
 object XmlReader {
+
+  /**
+   * Parses an XML string. With the default `config`, text is trimmed and
+   * whitespace-only text is dropped; see [[ReaderConfig]].
+   *
+   * {{{
+   * XmlReader.read("<?xml version=\"1.0\"?><greeting lang=\"en\">  hi  </greeting>")
+   * // Element(greeting,Chunk((lang,en)),Chunk(Text(hi)))
+   * }}}
+   *
+   * @throws zio.blocks.schema.xml.XmlCodecError
+   *   if the input is malformed or exceeds a limit of `config`; the message
+   *   ends with `(line: L, column: C)`
+   */
   def read(input: String, config: ReaderConfig = ReaderConfig.default): Xml =
     new XmlReaderImpl(input, config).parse()
 
@@ -27,15 +60,18 @@ object XmlReader {
    *
    * Note: This method always decodes bytes as UTF-8. For other encodings,
    * decode the bytes to a String first and use the `read` method.
+   *
+   * @throws zio.blocks.schema.xml.XmlCodecError
+   *   if the input is malformed or exceeds a limit of `config`
    */
   def readFromBytes(input: Array[Byte], config: ReaderConfig = ReaderConfig.default): Xml =
     read(new String(input, "UTF-8"), config)
 
   private class XmlReaderImpl(input: String, config: ReaderConfig) {
-    private[this] var pos    = 0
-    private[this] var line   = 1
-    private[this] var column = 1
-    private[this] var depth  = 0
+    private var pos    = 0
+    private var line   = 1
+    private var column = 1
+    private var depth  = 0
 
     def parse(): Xml = {
       skipWhitespace()
@@ -48,16 +84,16 @@ object XmlReader {
       parseElement()
     }
 
-    private[this] def current: Char =
+    private def current: Char =
       if (pos < input.length) input.charAt(pos)
       else '\u0000'
 
-    private[this] def peek(offset: Int = 1): Char = {
+    private def peek(offset: Int = 1): Char = {
       val p = pos + offset
       if (p < input.length) input.charAt(p) else '\u0000'
     }
 
-    private[this] def advance(): Unit =
+    private def advance(): Unit =
       if (pos < input.length) {
         if (current == '\n') {
           line += 1
@@ -66,23 +102,23 @@ object XmlReader {
         pos += 1
       }
 
-    private[this] def error(msg: String): Nothing =
+    private def error(msg: String): Nothing =
       throw new XmlCodecError(Nil, s"$msg (line: $line, column: $column)")
 
-    private[this] def isWhitespace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+    private def isWhitespace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\n' || c == '\r'
 
-    private[this] def skipWhitespace(): Unit =
+    private def skipWhitespace(): Unit =
       while (isWhitespace(current)) advance()
 
-    private[this] def isNameStartChar(c: Char): Boolean = {
+    private def isNameStartChar(c: Char): Boolean = {
       val a = c | 0x20
       (a >= 'a' && a <= 'z') || c == '_' || c == ':'
     }
 
-    private[this] def isNameChar(c: Char): Boolean =
+    private def isNameChar(c: Char): Boolean =
       isNameStartChar(c) || (c >= '0' && c <= '9') || c == '-' || c == '.'
 
-    private[this] def parseElement(): Xml.Element = {
+    private def parseElement(): Xml.Element = {
       if (current != '<') error("Expected '<'")
       advance()
       val name       = parseName()
@@ -103,7 +139,7 @@ object XmlReader {
       new Xml.Element(name, attributes, children)
     }
 
-    private[this] def parseName(): XmlName = {
+    private def parseName(): XmlName = {
       if (!isNameStartChar(current)) error("Invalid element name")
       val sb = new java.lang.StringBuilder
       while (isNameChar(current)) {
@@ -117,7 +153,7 @@ object XmlReader {
       } else new XmlName(fullName)
     }
 
-    private[this] def parseAttributes(): Chunk[(XmlName, String)] = {
+    private def parseAttributes(): Chunk[(XmlName, String)] = {
       val attrs = ChunkBuilder.make[(XmlName, String)]()
       while (true) {
         skipWhitespace()
@@ -137,7 +173,7 @@ object XmlReader {
       attrs.result()
     }
 
-    private[this] def parseAttributeValue(quote: Char): String = {
+    private def parseAttributeValue(quote: Char): String = {
       val sb       = new java.lang.StringBuilder
       var ch: Char = 0
       while ({
@@ -155,7 +191,7 @@ object XmlReader {
       sb.toString
     }
 
-    private[this] def parseChildren(parentName: XmlName): Chunk[Xml] = {
+    private def parseChildren(parentName: XmlName): Chunk[Xml] = {
       val children = ChunkBuilder.make[Xml]()
       while (true) {
         if (!config.preserveWhitespace) skipWhitespace()
@@ -185,7 +221,7 @@ object XmlReader {
       children.result()
     }
 
-    private[this] def parseClosingTag(expectedName: XmlName): Unit = {
+    private def parseClosingTag(expectedName: XmlName): Unit = {
       if (current != '<') error("Expected '<'")
       advance()
       if (current != '/') error("Expected '/'")
@@ -199,7 +235,7 @@ object XmlReader {
       advance()
     }
 
-    private[this] def parseText(): String = {
+    private def parseText(): String = {
       val sb       = new java.lang.StringBuilder
       var ch: Char = 0
       while ({
@@ -218,7 +254,7 @@ object XmlReader {
       sb.toString
     }
 
-    private[this] def parseEntityReference(): String = {
+    private def parseEntityReference(): String = {
       if (current != '&') error("Expected '&'")
       advance()
       val sb       = new java.lang.StringBuilder
@@ -243,7 +279,7 @@ object XmlReader {
       }
     }
 
-    private[this] def parseCommentAfterOpenMarker(): Xml.Comment = {
+    private def parseCommentAfterOpenMarker(): Xml.Comment = {
       advance()
       advance()
       val sb = new java.lang.StringBuilder
@@ -263,7 +299,7 @@ object XmlReader {
       new Xml.Comment("") // not reachable
     }
 
-    private[this] def parseCDataAfterOpenBracket(): Xml.CData = {
+    private def parseCDataAfterOpenBracket(): Xml.CData = {
       if (current != '[') error("Expected '['")
       advance()
       if (!matchString("CDATA[")) error("Expected 'CDATA['")
@@ -284,13 +320,13 @@ object XmlReader {
       new Xml.CData("") // not reachable
     }
 
-    private[this] def parseProcessingInstructionAfterOpen(): Xml.ProcessingInstruction = {
+    private def parseProcessingInstructionAfterOpen(): Xml.ProcessingInstruction = {
       advance()
       advance()
       parseProcessingInstructionContent()
     }
 
-    private[this] def parseProcessingInstructionContent(): Xml.ProcessingInstruction = {
+    private def parseProcessingInstructionContent(): Xml.ProcessingInstruction = {
       val target            = parseName()
       val sb                = new java.lang.StringBuilder
       var seenNonWhitespace = false
@@ -315,7 +351,7 @@ object XmlReader {
       new Xml.ProcessingInstruction("", "") // not reachable
     }
 
-    private[this] def matchString(s: String): Boolean = {
+    private def matchString(s: String): Boolean = {
       val len = s.length
       var idx = 0
       while (idx < len) {

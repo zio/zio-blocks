@@ -93,7 +93,9 @@ object AsyncMappedPrimitiveRouteSpec extends StreamsBaseSpec {
     def render: String                                                       = "failing-compile"
   }
 
-  def spec: Spec[TestEnvironment with Scope, Any] = suite("AsyncMapped primitive routes")(
+  // Note: no explicit Spec ascription so the Env intersection compiles on both
+  // Scala 2.13 (`with`) and Scala 3.10 (`&`, where `with` is an error).
+  def spec = suite("AsyncMapped primitive routes")(
     test("routes synchronous Int maps through asynchronous Float, Double, and Long folds") {
       val floatReader  = ready(1, 2, 3)
       val doubleReader = ready(1, 2, 3)
@@ -512,7 +514,7 @@ object AsyncMappedPrimitiveRouteSpec extends StreamsBaseSpec {
       val foldThrow                                                         = new StreamError("fold-throw")
       val mapFailure                                                        = new StreamError("map-fail")
       val foldTyped                                                         = StreamError.source("fold-typed")
-      def isProtected(result: Either[Throwable, _], value: String): Boolean = result.left.exists {
+      def isProtected(result: Either[Throwable, ?], value: String): Boolean = result.left.exists {
         case error: StreamError => (error.value == value) && !error.isTrusted
         case _                  => false
       }
@@ -581,7 +583,7 @@ object AsyncMappedPrimitiveRouteSpec extends StreamsBaseSpec {
       )
     },
     test("yields after 1024 ready elements and resumes all primitive routes") {
-      def values = ready((0 to 1024): _*)
+      def values = ready((0 to 1024)*)
       for {
         float <- run(
                    source[Nothing](values)
@@ -890,7 +892,7 @@ object AsyncMappedPrimitiveRouteSpec extends StreamsBaseSpec {
     test("unprotected direct take drop and concatenation routes preserve results") {
       def unprotected(values: Int*): Stream[Nothing, Int] =
         new Stream.GenericAsyncSource[Nothing, Int](
-          () => Async.succeed(ready(values: _*): Reader[Int]),
+          () => Async.succeed(ready(values*): Reader[Int]),
           "unprotected",
           ElementRepresentation.fromJvmType(JvmType.Int),
           protectedAcquisition = false

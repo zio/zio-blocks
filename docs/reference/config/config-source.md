@@ -60,7 +60,7 @@ source.get("db.user")
 
 ### From the Environment
 
-`EnvSource` reads environment variables. It performs its own key translation: a dotted lookup becomes an upper-snake environment variable name, so `get("db.host")` reads `DB_HOST`:
+`EnvSource` reads environment variables. It performs its own key translation: dots become underscores and the result is upper-cased, so `get("db.host")` reads `DB_HOST`. It does not split camelCase, so a `databaseUrl` field needs the mapping described in [Applying a Mapper to a Source](#applying-a-mapper-to-a-source):
 
 ```scala mdoc:compile-only
 import zio.blocks.config._
@@ -74,7 +74,7 @@ An unset variable is absent. An empty string is present — `FOO=""` resolves to
 `SysPropSource` reads JVM system properties using the dotted path directly, with no translation.
 
 :::info[Scala.js behavior]
-On Scala.js, `EnvSource` reads `process.env` when it is available and returns absent for everything when it is not. `SysPropSource` always returns empty results, since JS has no system properties.
+On Scala.js, `EnvSource` reads `process.env` when it is available and returns absent for everything when it is not. `SysPropSource` always returns empty results, even for properties set with `System.setProperty`, which Scala.js emulates: the source never reads them.
 :::
 
 ### From a File Format
@@ -225,8 +225,8 @@ canonical.get("databaseUrl")
 
 `ConfigSource#keyMapper` is the general form, taking an explicit `KeyMapper` as well as the target format, for sources whose naming convention the default mapper does not cover. Both operations compose with `ConfigSource#orElse` and `ConfigSource#prefix`.
 
-:::note[EnvSource already maps keys]
-`EnvSource` performs dot-to-underscore uppercasing internally, so it does not need `ConfigSource#keyFormat`. Use `ConfigSource#keyFormat` for sources that hold environment-style keys without being the environment — a `Map` scraped from an env file, for instance.
+:::note[EnvSource and camelCase fields]
+`EnvSource` already replaces dots with underscores and upper-cases the result, so dotted keys of lowercase field names need nothing more: `db.host` reads `DB_HOST`. It does not split camelCase, though — a `databaseUrl` field is looked up as `DATABASEURL`. For case classes with camelCase fields, wrap the environment as `EnvSource.keyFormat(KeyFormat.UpperSnakeCase)`, which reads `DATABASE_URL` for `databaseUrl` and `DB_MAX_POOL_SIZE` for `db.maxPoolSize`. `ConfigSource#keyFormat` works the same way for sources that hold environment-style keys without being the environment — a `Map` scraped from an env file, for instance.
 :::
 
 ## Provenance
@@ -311,7 +311,7 @@ println(ProvenanceMap((), withSecret).dump())
 ```
 
 :::warning[Redaction is name-based only]
-`ProvenanceMap#dump` redacts by key name, not by type. A secret stored under a key like `db.credentials_blob` is redacted; the same secret under `db.blob` is printed in full. For values that must never be printed regardless of key, use `Secret`.
+`ProvenanceMap#dump` redacts by key name, not by type. A secret stored under a key like `db.credentials_blob` is redacted; the same secret under `db.blob` is printed in full, even when the field it decodes into is a `Secret`. `ProvenanceMap#provenanceOf` returns the raw value inside its `Provenance` whatever the key. In 0.0.56 this is a known bug: give secret keys a name that contains one of the words above, and don't log their provenance.
 :::
 
 ## Secrets
@@ -341,6 +341,33 @@ Reading the value back requires the explicit `Secret.unwrap`, which makes every 
 
 ```scala mdoc
 Secret.unwrap(token)
+```
+
+### Schema Decoding
+
+`Secret` carries its own `Schema[Secret]`, derived by transforming `Schema[String]` rather than reflecting over a case class. That means a `Secret` field decodes like any other primitive wherever `Schema.derived` is used — no per-field annotation or special-casing at the call site:
+
+```scala mdoc:silent:reset
+import zio.blocks.config._
+import zio.blocks.schema.Schema
+
+case class Db(host: String, password: Secret)
+
+object Db {
+  implicit val schema: Schema[Db] = Schema.derived[Db]
+}
+```
+
+The raw string is read from the source exactly like any other field, then wrapped:
+
+```scala mdoc
+Config.load[Db](ConfigSource.fromMap(Map("host" -> "localhost", "password" -> "hunter2"), "defaults"))
+```
+
+The decoded `password` is a `Secret`, so the value never appears in a `toString` of the loaded record even though the source held it as a plain string:
+
+```scala mdoc
+Config.load[Db](ConfigSource.fromMap(Map("host" -> "localhost", "password" -> "hunter2"), "defaults")).map(_.password)
 ```
 
 ### Displayable
@@ -390,3 +417,5 @@ Keep `rawValue` as the original string even when `value` is transformed. Provena
 `ConfigSource` is the input to every other part of the module: `ConfigDecoder#decode` takes one, `Config.wire` injects one, and `FlagSource.Registry` accepts one because `ConfigSource` extends `FlagSource`. It depends only on `Maybe` from `zio-blocks-maybe`.
 
 See [Config Decoder](./config-decoder.md) for how a source becomes a typed value, [Errors](./errors.md) for what a failed lookup produces, and [File Formats](./formats.md) for the YAML, JSON, and HOCON constructors.
+
+See also the [Build a Typed Configuration Loader](../../guides/typed-config-loader.md) tutorial, which composes sources into a layered chain and prints where each value came from.

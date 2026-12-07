@@ -3,15 +3,17 @@ id: toon
 title: "TOON Codec Module"
 ---
 
-`zio-blocks-schema-toon` is a **schema-driven TOON codec module** for serializing and deserializing Scala types to and from TOON format. It provides comprehensive encoding and decoding with support for 27 primitive types, records, variants, sequences, maps, and recursive types. Core types: `ToonCodec`, `ToonCodecDeriver`, `ToonFormat`, `ToonReader`, `ToonWriter`.
+`zio-blocks-schema-toon` is a **schema-driven TOON codec module** for serializing and deserializing Scala types to and from TOON format. It provides comprehensive encoding and decoding with support for 30 primitive types, records, variants, sequences, maps, and recursive types. Core types: `ToonCodec`, `ToonCodecDeriver`, `ToonFormat`, `ToonReader`, `ToonWriter`.
 
 The module integrates with a pure-Scala TOON parser and writer to provide line-oriented, indentation-based serialization that is 30-60% more compact than JSON. TOON (Token-Oriented Object Notation) appears widely across LLM prompts, configuration files, and data exchange where compactness and human readability matter equally.
+
+See also the [How to Send Compact Data to an LLM with TOON and Parse the Reply](../../../guides/llm-data-with-toon.md) guide, which encodes records as tabular TOON for a prompt and decodes the model's reply into case classes.
 
 ## Motivation
 
 TOON is a compact, line-oriented text format that encodes the JSON data model with explicit structure and minimal quoting. It appears widely in modern LLM applications, configuration management, and streaming data scenarios where bandwidth and readability are both critical. Manually writing TOON encoders and decoders is error-prone and repetitive, especially for complex types with records, nested structures, and recursive definitions. `zio-blocks-schema-toon` eliminates this friction by deriving codec instances directly from your Scala types using ZIO Schema. You describe your data shape once, and the module handles:
 - Full TOON type support (records, sequences, primitives, null)
-- Three array formats: inline (`tags[3]: a,b,c`), tabular (`users[2]{id,name}:`), and list (`- item`)
+- Four array formats: inline (`tags[3]: a,b,c`), tabular (`users[2]{id,name}:`), list (`- item`), and auto, the default, which picks inline or list from the element type
 - Automatic schema generation from Scala types
 - Customizable field/case name mapping (identity, snake_case, kebab-case, etc.)
 - Configurable discriminator strategies for algebraic data types
@@ -28,16 +30,18 @@ Rather than hand-writing TOON parsing logic or relying on external libraries wit
 Add the module to your `build.sbt`:
 
 ```sbt
+// ZIO Blocks schema toon module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-toon" % "@VERSION@"
 ```
 
 For Scala.js, use `%%%` instead of `%%`:
 
 ```sbt
+// ZIO Blocks schema toon module
 libraryDependencies += "dev.zio" %%% "zio-blocks-schema-toon" % "@VERSION@"
 ```
 
-Supported Scala versions: 2.13.x and 3.x
+Supported Scala versions: 3.9.x and 3.10.x
 
 ## Introduction
 
@@ -46,10 +50,10 @@ The module provides a complete pipeline for TOON codec derivation and usage:
 1. **Define your type** — Any Scala type with a `Schema` instance
 2. **Derive a codec** — Use `Schema[A].derive(ToonFormat)` to obtain a `ToonCodec[A]`
 3. **Encode or decode** — Call `codec.encode(value)` or `codec.decode(toonBytes)`
-4. **Handle errors** — Catch `SchemaError` with location traces showing where the error occurred
+4. **Handle errors** — `decode` returns the `SchemaError`, with the path to the bad value, in a `Left`
 5. **Customize output** — Use `WriterConfig` for indentation and formatting, `ReaderConfig` for parsing behavior
 
-The derivation process is automatic for all supported types (all 27 primitives, records, variants, sequences, maps). The module automatically generates TOON-compatible formats and handles encoding/decoding without manual configuration.
+The derivation process is automatic for all supported types (all 30 primitives, records, variants, sequences, maps). The module automatically generates TOON-compatible formats and handles encoding/decoding without manual configuration.
 
 ## How They Work Together
 
@@ -64,7 +68,7 @@ The TOON codec pipeline flows through these layers:
    - For primitives: type-specific TOON scalar encoders/decoders
    - For records: field-by-field composition with indented nesting
    - For variants: union encoding with optional discriminators
-   - For sequences: one of three formats (inline, tabular, list)
+   - For sequences: one of four formats (auto, inline, tabular, list)
    - For maps: record-like encoding with key-value pairs
                  ↓
 4. ToonCodec provides multiple encoding paths
@@ -81,18 +85,15 @@ The TOON codec pipeline flows through these layers:
                  ↓
 6. WriterConfig controls output formatting
    - Indentation (default: 2 spaces per level)
-   - Key folding strategy (flatten nested keys or expand)
-   - Discriminator field for variants
-   - Array format selection
+   - Key folding strategy, delimiter and discriminator field (DynamicValue codec only)
                  ↓
 7. ReaderConfig controls parsing behavior
-   - Path expansion (parse dot-separated keys as nested)
-   - Delimiter selection for inline arrays
    - Strict parsing mode (enforce TOON compliance)
-   - Discriminator field recognition
+   - Path expansion and discriminator field recognition (DynamicValue codec only)
+   - Array delimiters come from each array's header, not from ReaderConfig
                  ↓
 8. Errors include location traces
-   Shows path (.field[index].nested) to error location
+   Shows path (.field.at(index).nested) to error location
 ```
 
 A user type flows through the derivation and encoding pipeline as follows:
@@ -115,8 +116,8 @@ Handle SchemaError with location trace on failure
 - **`ToonCodec[A]`** — Main public API; contains encoder and decoder for bidirectional serialization
 - **`ToonCodecDeriver`** — Configuration and derivation system; generates codecs from Schema
 - **`ToonFormat`** — Integration with ZIO Schema format system; enables `Schema[A].derive(ToonFormat)`
-- **`WriterConfig`** — Output formatting configuration (indentation, delimiters, discriminators)
-- **`ReaderConfig`** — Input parsing configuration (path expansion, strict mode, delimiters)
+- **`WriterConfig`** — Output formatting configuration (indentation for every codec; delimiter, key folding and discriminator field for the `DynamicValue` codec)
+- **`ReaderConfig`** — Input parsing configuration (indentation and strict mode for every codec; path expansion and discriminator field for the `DynamicValue` codec)
 - **`ToonReader`, `ToonWriter`** — Low-level TOON parsing and serialization
 - **`NameMapper`** — Field and case name transformation strategies
 - **`ArrayFormat`** — Controls sequence encoding (Inline, Tabular, List, Auto)
@@ -186,11 +187,9 @@ result match {
 
 ### Pattern 3: Work with Arrays in Different Formats
 
-TOON supports three formats for encoding sequences, selectable via `ArrayFormat`.
+TOON has four formats for encoding sequences, selectable via `ArrayFormat` (see [ArrayFormat](#arrayformat)). With the default, `ArrayFormat.Auto`, an array of primitive values is written inline:
 
-To encode arrays using inline format (compact representation):
-
-```scala
+```scala mdoc:reset
 import zio.blocks.schema._
 import zio.blocks.schema.toon._
 
@@ -200,18 +199,12 @@ object Tags {
   implicit val schema: Schema[Tags] = Schema.derived
 }
 
-// Default format: auto (inline for primitives)
-val codec = Tags.schema.derive(ToonFormat)
-val tags = Tags(List("scala", "zio", "functional"))
-
-val toonBytes = codec.encodeToString(tags)
-// Output:
-// items[3]: scala,zio,functional
+println(Tags.schema.derive(ToonFormat).encodeToString(Tags(List("scala", "zio", "functional"))))
 ```
 
-To encode objects using tabular format for compact representation:
+To encode an array of records as a table, derive the codec with `ArrayFormat.Tabular`:
 
-```scala
+```scala mdoc:reset
 import zio.blocks.schema._
 import zio.blocks.schema.toon._
 
@@ -226,16 +219,11 @@ object Team {
   implicit val schema: Schema[Team] = Schema.derived
 }
 
-// Tabular format for uniform object arrays
-val tabularDeriver = ToonCodecDeriver.withArrayFormat(ArrayFormat.Tabular)
-val codec = Team.schema.derive(tabularDeriver)
-val team = Team(List(User(1, "Alice"), User(2, "Bob")))
-
-val toonBytes = codec.encodeToString(team)
-// Output:
-// members[2]{id,name}:
-//   1,Alice
-//   2,Bob
+println(
+  Team.schema
+    .derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.Tabular))
+    .encodeToString(Team(List(User(1, "Alice"), User(2, "Bob"))))
+)
 ```
 
 ### Pattern 4: Customize Field Names and Discriminators
@@ -323,8 +311,13 @@ case class Person(name: String, email: String)
 object Person {
   implicit val schema: Schema[Person] = Schema.derived
 }
+```
 
+```scala mdoc:silent
 val codec = Person.schema.derive(ToonFormat)
+```
+
+```scala mdoc
 val person = Person("Alice", "alice@example.com")
 val bytes = codec.encode(person)
 ```
@@ -443,7 +436,7 @@ Configuration and derivation system for creating `ToonCodec[A]` instances from `
 
 ### Overview
 
-`ToonCodecDeriver` implements the schema-driven derivation of TOON codecs. It automatically handles 27 primitive types and complex types (records, variants, sequences, maps), generating appropriate TOON encoders and decoders with comprehensive customization options.
+`ToonCodecDeriver` implements the schema-driven derivation of TOON codecs. It automatically handles 30 primitive types and complex types (records, variants, sequences, maps), generating appropriate TOON encoders and decoders with comprehensive customization options.
 
 ### How Derivation Works
 
@@ -464,7 +457,7 @@ val codec = User.schema.derive(ToonFormat)
 
 ### Primitive Type Support
 
-All 27 ZIO Schema primitives are supported:
+All 30 primitives of ZIO Blocks Schema are supported:
 - Numeric: `Byte`, `Short`, `Int`, `Long`, `Float`, `Double`, `BigInt`, `BigDecimal`
 - Logical: `Boolean`, `Char`, `String`
 - Temporal: `Instant`, `LocalDate`, `LocalDateTime`, `LocalTime`, `Duration`, `Period`, `Year`, `YearMonth`, `MonthDay`, `Month`, `DayOfWeek`, `ZonedDateTime`, `OffsetDateTime`, `OffsetTime`, `ZoneId`, `ZoneOffset`
@@ -486,6 +479,10 @@ object Address {
 
 val codec = Address.schema.derive(ToonFormat)
 ```
+
+:::caution[Known bug in 0.0.56]
+With the default deriver (`withTransientEmptyCollection(true)`), a record field of type `Array[...]` is never written, even when the array has elements, so decoding the output gives an empty array and the data is lost silently. `List`, `Vector` and `Map` fields are written as expected, and so is an `Array` field once you set `withTransientEmptyCollection(false)`. Prefer `List` or `Vector` for fields that you encode with this codec.
+:::
 
 ### Variant Type Support
 
@@ -566,11 +563,11 @@ val codec = Sensor.schema.derive(ToonFormat)
 
 ## WriterConfig
 
-Configuration for TOON output formatting. Controls indentation, key folding, and discriminator field naming.
+Configuration for TOON output formatting. Controls indentation for every codec, and key folding, the delimiter and the discriminator field for the `DynamicValue` codec.
 
 ### Overview
 
-`WriterConfig` provides predefined configurations and factory methods for customizing TOON serialization output. It controls how records are nested, whether keys are flattened, and how variant discriminators are named.
+`WriterConfig` provides predefined configurations and factory methods for customizing TOON serialization output. Every codec reads its indentation; the other settings (key folding, flatten depth, delimiter and discriminator field) apply only to the `DynamicValue` codec, `Schema[DynamicValue].derive(ToonFormat)`. A codec derived for your own type takes them from `ToonCodecDeriver` instead.
 
 ### Indentation Configuration
 
@@ -585,57 +582,49 @@ val config = WriterConfig.withIndent(4)
 
 ### Key Folding Strategy
 
-Flatten nested keys for shallow records or keep them separate:
+`WriterConfig.withKeyFolding` folds a chain of nested single-field records into one dot-separated key. Only the `DynamicValue` codec reads it; a codec derived for a case class ignores it (see [KeyFolding](#keyfolding)):
 
-```scala
+```scala mdoc:compile-only
 import zio.blocks.schema.toon._
 
 val config = WriterConfig.withKeyFolding(KeyFolding.Safe)
-// Converts nested keys to dot-separated paths for shallow nesting
 ```
+
+`WriterConfig.withDelimiter` likewise applies only to the `DynamicValue` codec; a derived codec takes its delimiter from `ToonCodecDeriver.withDelimiter` (see [Delimiter](#delimiter)).
 
 ### Discriminator Field Configuration
 
-Configure how variant discriminators appear in output:
+`WriterConfig.withDiscriminatorField` makes the `DynamicValue` codec write a variant as a record with a discriminator field (`_type: Running`) instead of a key. A derived codec ignores it; choose its discriminator with `ToonCodecDeriver.withDiscriminatorKind` (see [DiscriminatorKind](#discriminatorkind)):
 
-```scala
+```scala mdoc:compile-only
 import zio.blocks.schema.toon._
 
 val config = WriterConfig.withDiscriminatorField(Some("_type"))
-// Variants use "_type" field instead of default key discriminator
 ```
 
 ---
 
 ## ReaderConfig
 
-Configuration for TOON input parsing. Controls path expansion, delimiter selection, and strict parsing mode.
+Configuration for TOON input parsing. Controls path expansion and strict parsing mode.
 
 ### Overview
 
-`ReaderConfig` provides factory methods for customizing TOON deserialization behavior. It controls whether dot-separated keys expand to nested records, which delimiters separate inline array elements, and whether parsing is strict.
+`ReaderConfig` provides factory methods for customizing TOON deserialization behavior. It controls whether dot-separated keys expand to nested records and whether parsing is strict.
 
 ### Path Expansion Configuration
 
-Parse dot-separated keys as nested records:
+`ReaderConfig.withExpandPaths` makes the reader turn a dot-separated key such as `settings.server.port` into nested records. Only the `DynamicValue` codec reads it; a codec derived for a case class ignores it (see [PathExpansion](#pathexpansion)):
 
-```scala
+```scala mdoc:compile-only
 import zio.blocks.schema.toon._
 
 val config = ReaderConfig.withExpandPaths(PathExpansion.Safe)
-// Interprets "user.name" as nested {user: {name: value}}
 ```
 
 ### Delimiter Configuration
 
-Specify separator for inline arrays:
-
-```scala
-import zio.blocks.schema.toon._
-
-val config = ReaderConfig.withDelimiter(Delimiter.Tab)
-// Expects tab characters instead of commas in inline arrays
-```
+`ReaderConfig.withDelimiter` exists, but it has no effect on decoding arrays: the reader takes the delimiter of each array from the array's header, where the writer records any delimiter other than the comma (see [Delimiter](#delimiter)).
 
 ### Strict Parsing Mode
 
@@ -656,104 +645,104 @@ Controls how sequences are encoded in TOON output.
 
 ### Overview
 
-`ArrayFormat` selects from three distinct strategies for representing sequences in TOON format: compact inline representation, tabular grid format, or list-style items.
+`ArrayFormat` selects one of four strategies for writing sequences: `Auto` (the default), `Inline`, `Tabular` and `List`. Set it on the deriver with `ToonCodecDeriver.withArrayFormat`. `Inline` and `Tabular` each suit one kind of element; for other elements the codec writes list form instead. Every format keeps the length in the header, so the decoder can check it.
+
+The examples in this section encode the same list of strings and list of records with each format:
+
+```scala mdoc:reset:silent
+import zio.blocks.schema._
+import zio.blocks.schema.toon._
+
+case class Tags(items: List[String])
+object Tags { implicit val schema: Schema[Tags] = Schema.derived }
+
+case class User(id: Int, name: String)
+object User { implicit val schema: Schema[User] = Schema.derived }
+
+case class Team(members: List[User])
+object Team { implicit val schema: Schema[Team] = Schema.derived }
+
+val tags = Tags(List("scala", "zio", "functional"))
+val team = Team(List(User(1, "Alice"), User(2, "Bob")))
+
+def encodeBoth(format: ArrayFormat): Unit = {
+  val deriver = ToonCodecDeriver.withArrayFormat(format)
+  println(Tags.schema.derive(deriver).encodeToString(tags))
+  println(Team.schema.derive(deriver).encodeToString(team))
+}
+```
 
 ### Inline Format
 
-Encode arrays as comma-separated values on a single line:
+`ArrayFormat.Inline` writes an array of primitive values on one line, separated by the delimiter. An array of records is still written in list form:
 
-```scala
-import zio.blocks.schema.toon._
-
-val deriver = ToonCodecDeriver.withArrayFormat(ArrayFormat.Inline)
-// tags[3]: scala,zio,functional
+```scala mdoc
+encodeBoth(ArrayFormat.Inline)
 ```
 
 ### Tabular Format
 
-Encode uniform object arrays as compact tables with headers:
+`ArrayFormat.Tabular` writes an array of records as a table: a header with the field names, then one row per record. An array of primitive values is written in list form:
 
-```scala
-import zio.blocks.schema.toon._
-
-val deriver = ToonCodecDeriver.withArrayFormat(ArrayFormat.Tabular)
-// users[2]{id,name}:
-//   1,Alice
-//   2,Bob
+```scala mdoc
+encodeBoth(ArrayFormat.Tabular)
 ```
+
+:::caution[Known bugs in 0.0.56]
+Three known bugs affect tables in 0.0.56. A record with a non-primitive field, such as `tags: List[String]`, is not written in list form as the `ArrayFormat.Tabular` Scaladoc says; the codec writes a row that it cannot decode ([#1778](https://github.com/zio/zio-blocks/issues/1778)). A top-level `List` of records written as a table cannot be decoded, even when the same codec wrote it ([#1779](https://github.com/zio/zio-blocks/issues/1779)). And `ToonCodecDeriver.withFieldNameMapper` is not applied to the field names in a table header ([#1780](https://github.com/zio/zio-blocks/issues/1780)).
+:::
 
 ### List Format
 
-Encode arrays using list-style items with dashes:
+`ArrayFormat.List` writes every element as a `- ` item on its own line, under a header that keeps the length, such as `items[3]:`:
 
-```scala
-import zio.blocks.schema.toon._
-
-val deriver = ToonCodecDeriver.withArrayFormat(ArrayFormat.List)
-// items:
-//   - item1
-//   - item2
+```scala mdoc
+encodeBoth(ArrayFormat.List)
 ```
 
 ### Auto Format
 
-Let the encoder select the best format based on content:
+`Auto` is the default. It chooses the format from the element type: arrays of primitive values are written inline, and arrays of records are written as lists. The one exception is an array of flat records (records whose fields are all primitives) nested inside a list item, which is written as a table. To write record arrays as tables everywhere, use `ArrayFormat.Tabular`:
 
-```scala
-import zio.blocks.schema.toon._
-
-val deriver = ToonCodecDeriver.withArrayFormat(ArrayFormat.Auto)
-// Inline for primitives, tabular for uniform objects, list for mixed
+```scala mdoc
+encodeBoth(ArrayFormat.Auto)
 ```
 
 ---
 
 ## Delimiter
 
-Specifies the separator character for inline array elements.
+Specifies the separator character for inline arrays and table rows.
 
 ### Overview
 
-`Delimiter` controls which character separates elements in inline array format.
+`Delimiter` has three values for writing: `Comma` (the default), `Tab` and `Pipe`; a fourth, `Delimiter.None`, matches no character and is used inside the reader. For a derived codec, set the delimiter with `ToonCodecDeriver.withDelimiter`. `WriterConfig.withDelimiter` applies only to the `DynamicValue` codec, and `ReaderConfig.withDelimiter` has no effect on decoding arrays.
 
 ### Available Delimiters
 
-Use comma as the default separator:
+To encode the same tags with each of the three delimiters:
 
-```scala
-import zio.blocks.schema.toon._
-
-val deriver = ToonCodecDeriver.withDelimiter(Delimiter.Comma)
-// tags[3]: scala,zio,functional
+```scala mdoc
+List(Delimiter.Comma, Delimiter.Tab, Delimiter.Pipe).foreach { delimiter =>
+  println(Tags.schema.derive(ToonCodecDeriver.withDelimiter(delimiter)).encodeToString(tags))
+}
 ```
 
-Use tab for wider compatibility with tab-separated values:
+A delimiter other than the comma is written into the array header, as in `items[3|]:`. The reader takes the delimiter from there, so a codec with the default settings decodes the pipe-separated output:
 
-```scala
-import zio.blocks.schema.toon._
-
-val deriver = ToonCodecDeriver.withDelimiter(Delimiter.Tab)
-// tags[3]: scala	zio	functional
-```
-
-Use pipe for visibility in complex inline arrays:
-
-```scala
-import zio.blocks.schema.toon._
-
-val deriver = ToonCodecDeriver.withDelimiter(Delimiter.Pipe)
-// tags[3]: scala|zio|functional
+```scala mdoc
+Tags.schema.derive(ToonFormat).decode("items[3|]: scala|zio|functional")
 ```
 
 ---
 
 ## ToonReader
 
-Low-level binary parser implementing TOON format with state management and efficient token scanning.
+Low-level, line-oriented text parser implementing TOON format with state management and efficient token scanning.
 
 ### Overview
 
-`ToonReader` provides stateful reading of TOON-encoded data with automatic token recognition and error reporting at the byte level. It handles indentation tracking, quoted string parsing, and numeric value extraction.
+`ToonReader` provides stateful reading of TOON-encoded data with automatic token recognition and error reporting by path (for example `at: .port`). It handles indentation tracking, quoted string parsing, and numeric value extraction.
 
 ### Reading from Byte Array
 
@@ -795,11 +784,11 @@ val result = codec.decode(toonString)
 
 ## ToonWriter
 
-Low-level binary encoder implementing TOON format with optimization for compact representation.
+Low-level, line-oriented text writer implementing TOON format with optimization for compact representation.
 
 ### Overview
 
-`ToonWriter` provides efficient writing of Scala values into TOON binary format with automatic formatting, indentation, and type-specific encoding.
+`ToonWriter` provides efficient writing of Scala values into TOON text with automatic formatting, indentation, and type-specific encoding.
 
 ### Writing to Byte Array
 
@@ -825,7 +814,7 @@ import zio.blocks.schema.toon._
 // val writer = new ToonWriter()  // private constructor
 // For primitives: direct scalar encoding
 // For records: indented key-value pairs
-// For arrays: one of three formats based on ArrayFormat configuration
+// For arrays: one of four formats based on ArrayFormat configuration
 // For variants: discriminator + nested value
 ```
 
@@ -919,39 +908,58 @@ val deriver = ToonCodecDeriver.withDiscriminatorKind(DiscriminatorKind.None)
 // pid: 42
 ```
 
+:::caution[Known bugs in 0.0.56]
+Two known bugs affect `DiscriminatorKind.Field` and `DiscriminatorKind.None`. With `DiscriminatorKind.Field`, a case object of a sealed trait that also has case classes is written as an empty string, with no `type: Idle` line, so decoding the output fails with `Missing discriminator field: type`. And a variant stored in a record field is written with its first line on the key's line and its other fields at the level of the parent record, so decoding treats every field after it as part of the variant, and a later field fails with `Missing required field`. The default `DiscriminatorKind.Key` round-trips both cases.
+:::
+
 ---
 
 ## KeyFolding
 
-Strategy for flattening nested record keys into dot-separated paths during encoding.
+Strategy for folding chains of nested single-field records into dot-separated keys during encoding.
 
 ### Overview
 
-`KeyFolding` controls whether deeply nested fields are flattened using dot notation or kept as indented structures. This is useful when generating TOON for consumption by systems expecting flat key-value pairs.
+`KeyFolding` is set with `WriterConfig.withKeyFolding`. Only the `DynamicValue` codec, `Schema[DynamicValue].derive(ToonFormat)`, reads it; a codec derived for a case class ignores it and always writes nested records as indented blocks. Folding follows records that have exactly one field: below, `settings` holds a record whose only field is `server`, which holds a record whose only field is `port`, so the three nested lines become `settings.server.port: 8080`. A field whose record has two or more fields stays an indented block.
 
-### Off (No Flattening)
+The examples in this section use a shop whose settings nest single-field records:
 
-Keep nested structure as indented records:
-
-```scala
+```scala mdoc:reset:silent
+import zio.blocks.schema._
 import zio.blocks.schema.toon._
 
-val config = WriterConfig.withKeyFolding(KeyFolding.Off)
-// address:
-//   street: Main St
-//   city: Springfield
+case class Server(port: Int)
+object Server { implicit val schema: Schema[Server] = Schema.derived }
+
+case class Settings(server: Server)
+object Settings { implicit val schema: Schema[Settings] = Schema.derived }
+
+case class Shop(name: String, settings: Settings)
+object Shop { implicit val schema: Schema[Shop] = Schema.derived }
+
+val shop                    = Shop("bookshop", Settings(Server(8080)))
+val shopValue: DynamicValue = Shop.schema.toDynamicValue(shop)
+
+val dynamicCodec = Schema[DynamicValue].derive(ToonFormat)
+val shopCodec    = Shop.schema.derive(ToonFormat)
 ```
 
-### Safe Flattening
+### Off (No Folding)
 
-Flatten shallow nesting with dot-separated keys:
+`KeyFolding.Off`, the default, writes every nested record as an indented block:
 
-```scala
-import zio.blocks.schema.toon._
+```scala mdoc
+println(dynamicCodec.encodeToString(shopValue, WriterConfig.withKeyFolding(KeyFolding.Off)))
+```
 
-val config = WriterConfig.withKeyFolding(KeyFolding.Safe)
-// address.street: Main St
-// address.city: Springfield
+### Safe Folding
+
+`KeyFolding.Safe` folds the chain into one dotted key when the `DynamicValue` codec writes it, while the codec derived for `Shop` ignores the setting:
+
+```scala mdoc
+println(dynamicCodec.encodeToString(shopValue, WriterConfig.withKeyFolding(KeyFolding.Safe)))
+
+println(shopCodec.encodeToString(shop, WriterConfig.withKeyFolding(KeyFolding.Safe)))
 ```
 
 ---
@@ -962,28 +970,32 @@ Strategy for parsing dot-separated keys as nested records during decoding.
 
 ### Overview
 
-`PathExpansion` controls whether TOON keys like `user.name` are interpreted as nested structures or literal key names. This enables reading flat TOON data as deeply nested types.
+`PathExpansion` is set with `ReaderConfig.withExpandPaths` and controls whether a key such as `settings.server.port` is read as nested records or as one key with dots in its name. Like key folding, only the `DynamicValue` codec reads it. To decode folded TOON into a case class, decode it as a `DynamicValue` with path expansion, then convert the result with `Schema#fromDynamicValue`.
+
+The examples below decode this folded document:
+
+```scala mdoc
+val folded = "name: bookshop\nsettings.server.port: 8080"
+```
 
 ### Off (No Expansion)
 
-Treat dots in keys as literal characters:
+`PathExpansion.Off`, the default, keeps the dotted key as one field name:
 
-```scala
-import zio.blocks.schema.toon._
-
-val config = ReaderConfig.withExpandPaths(PathExpansion.Off)
-// Literal key "user.name" stays flat
+```scala mdoc
+println(dynamicCodec.decode(folded, ReaderConfig.withExpandPaths(PathExpansion.Off)))
 ```
 
 ### Safe Expansion
 
-Expand dot-separated keys to nested records:
+`PathExpansion.Safe` expands the dotted key into nested records. The codec derived for `Shop` ignores the setting and fails, but the expanded `DynamicValue` converts to a `Shop`:
 
-```scala
-import zio.blocks.schema.toon._
+```scala mdoc
+println(dynamicCodec.decode(folded, ReaderConfig.withExpandPaths(PathExpansion.Safe)))
 
-val config = ReaderConfig.withExpandPaths(PathExpansion.Safe)
-// Key "user.name" expands to {user: {name: value}}
+println(shopCodec.decode(folded, ReaderConfig.withExpandPaths(PathExpansion.Safe)))
+
+println(dynamicCodec.decode(folded, ReaderConfig.withExpandPaths(PathExpansion.Safe)).flatMap(Shop.schema.fromDynamicValue))
 ```
 
 ---
@@ -998,11 +1010,11 @@ The TOON codec module integrates seamlessly with ZIO Schema and other ZIO Blocks
 - Integrates through the standard `BinaryFormat` mechanism
 
 **Internal Type Relationships:**
-- `ToonCodecDeriver` drives all codec derivation via `ToonCodecDeriver.derive(schema)`
+- `ToonCodecDeriver` drives all codec derivation, through `Schema#derive(ToonCodecDeriver)` or `Schema#derive(ToonFormat)`
 - `WriterConfig` controls `ToonWriter` behavior during encoding
 - `ReaderConfig` controls `ToonReader` behavior during decoding
 - `NameMapper`, `ArrayFormat`, `Delimiter`, `DiscriminatorKind` all flow through `ToonCodecDeriver` configuration
-- `KeyFolding` and `PathExpansion` affect how nested structures are serialized/deserialized
+- `KeyFolding` and `PathExpansion` affect how the `DynamicValue` codec writes and reads nested records
 
 **With Other Modules:**
 - TOON codecs work alongside other codec modules (JSON, Thrift, YAML, MessagePack) via the format system
@@ -1017,9 +1029,9 @@ TOON decoding errors include location traces showing the path through nested str
 
 ### Understanding Error Traces
 
-Errors render as paths like `.field[0].nested.value` showing exactly where decoding failed:
+Errors render as `DynamicOptic` paths such as `.field.at(0).nested.value`: a record field is `.name`, a sequence index is `.at(0)`, a map value is `.atKey(...)` and a variant case is `.when[Case]`. The path shows exactly where decoding failed. Here a list field holds a plain value instead of an array:
 
-```scala
+```scala mdoc:reset
 import zio.blocks.schema._
 import zio.blocks.schema.toon._
 
@@ -1029,19 +1041,14 @@ object Team {
   implicit val schema: Schema[Team] = Schema.derived
 }
 
-val codec = Team.schema.derive(ToonFormat)
 val invalidToon = """
 name: Engineering
 members: invalid
 """
 
-val result = codec.decode(invalidToon)
-
-result match {
+Team.schema.derive(ToonFormat).decode(invalidToon) match {
   case Right(team) => println(s"Loaded: $team")
-  case Left(error) =>
-    println(s"Error: ${error.getMessage}")
-    // Error: Expected sequence, got: invalid at: .members
+  case Left(error) => println(s"Error: ${error.getMessage}")
 }
 ```
 

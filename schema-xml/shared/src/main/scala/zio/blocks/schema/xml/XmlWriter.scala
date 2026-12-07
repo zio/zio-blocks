@@ -21,7 +21,13 @@ import zio.blocks.chunk.Chunk
 import java.nio.charset.Charset
 
 /**
- * JVM implementation of XmlWriter for serializing Xml AST nodes to XML strings.
+ * Serializes [[Xml]] trees to XML strings and bytes, on the JVM and Scala.js.
+ * `Xml#print` and the encoding methods of [[XmlCodec]] call it.
+ *
+ * In text it escapes `&`, `<` and `>`; in attribute values `&`, `<`, `"` and
+ * `'`. It writes CDATA, comments and processing instructions as they are,
+ * without checking them, so a CDATA value containing `]]>` or a comment
+ * containing `--` produces malformed XML (a known bug).
  */
 object XmlWriter {
 
@@ -48,17 +54,26 @@ object XmlWriter {
   /**
    * Writes an XML node to a byte array.
    *
+   * {{{
+   * val bytes = XmlWriter.writeToBytes(Xml.Element("ok"))
+   * new String(bytes, "UTF-8") // <ok/>
+   * }}}
+   *
    * @param xml
    *   The XML node to write
    * @param config
    *   Writer configuration
    * @return
    *   XML byte array in the specified encoding
+   * @throws java.nio.charset.UnsupportedCharsetException
+   *   if `config.encoding` names a charset the platform does not support
+   * @throws java.nio.charset.IllegalCharsetNameException
+   *   if `config.encoding` is not a legal charset name
    */
   def writeToBytes(xml: Xml, config: WriterConfig = WriterConfig.default): Array[Byte] =
     write(xml, config).getBytes(Charset.forName(config.encoding))
 
-  private[this] def writeNode(xml: Xml, sb: java.lang.StringBuilder, depth: Int, config: WriterConfig): Unit =
+  private def writeNode(xml: Xml, sb: java.lang.StringBuilder, depth: Int, config: WriterConfig): Unit =
     xml match {
       case t: Xml.Text                   => sb.append(escapeText(t.value))
       case cd: Xml.CData                 => sb.append("<![CDATA[").append(cd.value).append("]]>")
@@ -72,7 +87,7 @@ object XmlWriter {
       case e: Xml.Element => writeElement(e.name, e.attributes, e.children, sb, depth, config)
     }
 
-  private[this] def writeElement(
+  private def writeElement(
     name: XmlName,
     attributes: Chunk[(XmlName, String)],
     children: Chunk[Xml],
@@ -124,12 +139,12 @@ object XmlWriter {
     }
   }
 
-  private[this] def writeName(name: XmlName, sb: java.lang.StringBuilder): Unit = {
+  private def writeName(name: XmlName, sb: java.lang.StringBuilder): Unit = {
     name.prefix.foreach(p => sb.append(p).append(':'))
     sb.append(name.localName)
   }
 
-  private[this] def writeIndent(sb: java.lang.StringBuilder, depth: Int, indentStep: Int): Unit = {
+  private def writeIndent(sb: java.lang.StringBuilder, depth: Int, indentStep: Int): Unit = {
     val total = depth * indentStep
     var idx   = 0
     while (idx < total) {
@@ -138,7 +153,7 @@ object XmlWriter {
     }
   }
 
-  private[this] def escapeText(text: String): String =
+  private def escapeText(text: String): String =
     if (needsEscaping(text)) {
       val len = text.length
       val sb  = new java.lang.StringBuilder(len + 16)
@@ -155,7 +170,7 @@ object XmlWriter {
       sb.toString
     } else text
 
-  private[this] def escapeAttribute(attr: String): String =
+  private def escapeAttribute(attr: String): String =
     if (needsAttributeEscaping(attr)) {
       val len = attr.length
       val sb  = new java.lang.StringBuilder(len + 16)
@@ -173,7 +188,7 @@ object XmlWriter {
       sb.toString
     } else attr
 
-  private[this] def needsEscaping(text: String): Boolean = {
+  private def needsEscaping(text: String): Boolean = {
     val len = text.length
     var idx = 0
     while (idx < len) {
@@ -185,7 +200,7 @@ object XmlWriter {
     false
   }
 
-  private[this] def needsAttributeEscaping(attr: String): Boolean = {
+  private def needsAttributeEscaping(attr: String): Boolean = {
     val len = attr.length
     var idx = 0
     while (idx < len) {

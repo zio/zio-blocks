@@ -300,7 +300,7 @@ val asLong = stream.map(_.toLong)
 
 ### Sink[E, A, Z]
 
-Accepts elements via unboxed `write` methods matched to the detected type:
+Pulls elements from the run's [`Reader`](../primitives/reader.md) with the read that matches the lane (`Reader#readInt`, `Reader#readFloat`, or the count-returning `Reader#readLongs` and `Reader#readDoubles`), so the elements a built-in sink reads never box. A known bug in 0.0.56: `Sink.sumLong`, `Sink.sumDouble`, `Sink.sumInt`, `Sink.sumFloat`, `Sink.count` and `Stream#runFold(z: Double)` over a `Long` or `Double` stream still box their accumulator for every element, while `Stream#runFold(0L)` does not. Custom sinks built with `Sink.create` or `Sink.createBoth` can use the same reads. To fold an `Int` stream through the unboxed `Int` lane:
 
 ```scala mdoc:compile-only
 import zio.blocks.streams.*
@@ -391,3 +391,5 @@ The result is specialized hot paths without `@specialized` class proliferation, 
 - [Pipeline](../core/pipeline.md) — why the transforming factories ask for `JvmType.Infer` on their result type
 - [Asynchronous Stream Execution](./async-execution.md#one-stream-type-two-execution-modes) — how a graph becomes synchronous or asynchronous, and why there is no mode annotation either
 - [Platform Differences](./platform-differences.md) — what changes on Scala.js, where the same lanes apply
+- [How to Avoid Allocation on Hot Paths](../../../guides/avoid-allocation-on-hot-paths.md) — keeping a hot loop on a primitive lane and measuring whether it still allocates
+- [How to Process Binary Data Without Boxing](../../../guides/process-binary-data-without-boxing.md) — read, transform, aggregate and write `ByteBuffer`s, mapped files and `InputStream`s as unboxed `Long` and `Double` streams

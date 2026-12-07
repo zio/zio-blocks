@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="250" viewBox="0 0 700 250" role="img" aria-labelledby="title desc">
+<title id="title">The reader lifetime during stream.run(sink)</title>
+<desc id="desc">One bar for the Reader. It is opened when the stream compiles, drained by the sink in a loop until the end of the stream or until the sink has enough, and closed by run, which releases resources. After close, run returns Right(z) or Left(e).</desc>
+<rect x="15" y="60" width="200" height="56" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="115.0" y="84" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#f3f5fc" text-anchor="middle" font-weight="700">Open</text>
+<text x="115.0" y="102" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#a9b1ce" text-anchor="middle">compile: acquire</text>
+<rect x="215" y="60" width="290" height="56" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="360.0" y="84" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#f3f5fc" text-anchor="middle" font-weight="700">Drain</text>
+<text x="360.0" y="102" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#a9b1ce" text-anchor="middle">sink reads, element by element</text>
+<rect x="505" y="60" width="180" height="56" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
+<text x="595.0" y="84" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" fill="#f3f5fc" text-anchor="middle" font-weight="700">Close</text>
+<text x="595.0" y="102" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#a9b1ce" text-anchor="middle">close(): release</text>
+<text x="15" y="44" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#a9b1ce" text-anchor="start">Reader</text>
+<text x="215" y="140" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#a9b1ce" text-anchor="start">loop until end of stream or the sink has enough</text>
+<line x1="595" y1="120" x2="595" y2="170" stroke="#9aa3c0" stroke-width="2" stroke-linecap="round"/>
+<path d="M595 178 L590 168 L600 168 Z" fill="#9aa3c0"/>
+<rect x="505" y="180" width="180" height="36" fill="none" stroke="#4b5fc4" stroke-width="1"/>
+<text x="595" y="203" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#f3f5fc" text-anchor="middle">Right(z) or Left(e)</text>
+<text x="15" y="236" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#a9b1ce" text-anchor="start">runAsync runs the same steps inside Async. run is JVM only.</text>
+</svg>

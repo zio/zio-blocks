@@ -18,6 +18,11 @@ package zio.blocks.sql
 
 import java.sql.PreparedStatement
 
+/**
+ * The [[DbParamWriter]] over a `java.sql.PreparedStatement`. The `java.time`
+ * dates and times and `UUID` go through `setObject`, an `Instant` as a UTC
+ * `Timestamp`, and a `Duration` as its ISO-8601 text.
+ */
 private[sql] class JdbcParamWriter(val underlying: PreparedStatement) extends DbParamWriter {
 
   def setInt(index: Int, value: Int): Unit = underlying.setInt(index, value)
@@ -31,6 +36,14 @@ private[sql] class JdbcParamWriter(val underlying: PreparedStatement) extends Db
   def setBoolean(index: Int, value: Boolean): Unit = underlying.setBoolean(index, value)
 
   def setString(index: Int, value: String): Unit = underlying.setString(index, value)
+
+  override def setJsonb(index: Int, json: String): Unit =
+    if (isPostgres) underlying.setObject(index, json, java.sql.Types.OTHER)
+    else underlying.setString(index, json)
+
+  private lazy val isPostgres: Boolean =
+    try underlying.getConnection.getMetaData.getDatabaseProductName.toLowerCase.contains("postgres")
+    catch { case _: Throwable => false }
 
   def setBigDecimal(index: Int, value: java.math.BigDecimal): Unit = underlying.setBigDecimal(index, value)
 
@@ -61,5 +74,17 @@ private[sql] class JdbcParamWriter(val underlying: PreparedStatement) extends Db
     val conn     = underlying.getConnection
     val sqlArray = conn.createArrayOf(elementType, elements.toArray)
     underlying.setArray(index, sqlArray)
+  }
+
+  /**
+   * Binds a driver-specific value with `Types.OTHER`. PostgreSQL uses this for
+   * `PGobject`-based types (jsonb, pgvector, ...), inferring the concrete type
+   * from the object itself. The `sqlType` name is metadata for logging/DDL and
+   * is validated here so a malformed `Raw` fails early.
+   */
+  override def setRaw(index: Int, sqlType: String, value: Any): Unit = {
+    require(sqlType != null && sqlType.nonEmpty, "DbValue.Raw requires a non-empty SQL type name")
+    if (value == null) underlying.setNull(index, java.sql.Types.OTHER)
+    else underlying.setObject(index, value, java.sql.Types.OTHER)
   }
 }

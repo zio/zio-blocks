@@ -24,7 +24,50 @@ import zio.blocks.schema.derive._
 import zio.blocks.typeid.TypeId
 import zio.blocks.typeid.AnnotationArg
 
-class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) extends Deriver[DbCodec] {
+/**
+ * Derives a [[DbCodec]] from a `Schema`, naming each record column with
+ * `columnNameMapper` unless the field has `@Modifier.rename`.
+ * `DbCodec.derived`, `Table.derived` and `Repo.derived` use the companion
+ * object, which maps names with [[SqlNameMapper.SnakeCase]].
+ *
+ * A primitive gets one column. A record gets one column per field and skips
+ * `@Modifier.transient` fields, which read back as their default value. A field
+ * whose type is a record is stored as one JSON column, unless the field has
+ * `@Modifier.config("sql.inline", "true")` or the enclosing case class has
+ * `@Modifier.config("sql.inline_fields", "true")`; then it spreads into
+ * `<field>_<subfield>` columns. A sequence, a map, a dynamic value and a sealed
+ * trait with fields are stored as JSON; an enum of case objects as the case
+ * name. `Option` and `Maybe` accept a single-column inner type only, so a field
+ * of type `Option[R]`, where `R` is a case class with several fields, throws
+ * instead of being stored as JSON, a known bug in 0.0.56.
+ *
+ * To give a field a non-default column (a pgvector embedding, a real SQL array,
+ * a driver-specific type), override it through the derivation builder:
+ * `DbCodec.derivedWith[Row](_.instance(TypeId.of[Row], "field", codec))`, or
+ * `instance(typeId, codec)` for every occurrence of a type. The term-name form
+ * wins over the type-level form.
+ *
+ * {{{
+ * import zio.blocks.schema.Schema
+ *
+ * case class Widget(widgetId: Int, widgetName: String)
+ * object Widget { implicit val schema: Schema[Widget] = Schema.derived }
+ *
+ * val snake    = Widget.schema.deriving(DbCodecDeriver).derive.columns
+ * // Vector(widget_id, widget_name)
+ * val identity = Widget.schema
+ *   .deriving(DbCodecDeriver.withColumnNameMapper(SqlNameMapper.Identity))
+ *   .derive
+ *   .columns
+ * // Vector(widgetId, widgetName)
+ * }}}
+ *
+ * @see
+ *   [[https://zioblocks.com/reference/sql/db-codec-deriver/ DbCodecDeriver]]
+ */
+class DbCodecDeriver(
+  columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase
+) extends Deriver[DbCodec] {
 
   private val SqlNullType = 0
 
@@ -45,6 +88,11 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
   private def jsonbCodec[A0](schema: Schema[A0]): DbCodec[A0] =
     DbCodec.jsonb[A0](using schema.jsonCodec)
 
+  /**
+   * Returns the built-in one-column codec for a primitive type; `Unit` has no
+   * columns. Throws `UnsupportedOperationException` for a primitive it does not
+   * support.
+   */
   override def derivePrimitive[A](
     primitiveType: PrimitiveType[A],
     typeId: TypeId[A],
@@ -80,6 +128,10 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
     }
   }
 
+  /**
+   * Builds the codec of a record, one column per field, as the class
+   * documentation describes.
+   */
   override def deriveRecord[F[_, _], A](
     fields: IndexedSeq[Term[F, A, ?]],
     typeId: TypeId[A],
@@ -88,228 +140,253 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
     modifiers: Seq[Modifier.Reflect],
     defaultValue: Option[A],
     examples: Seq[A]
-  )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[DbCodec[A]] = Lazy {
-    val recordBinding = binding
-    val constructor   = recordBinding.constructor
-    val deconstructor = recordBinding.deconstructor
-    val len           = fields.length
+  )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[DbCodec[A]] =
+    Lazy {
+      val recordBinding = binding
+      val constructor   = recordBinding.constructor
+      val deconstructor = recordBinding.deconstructor
+      val len           = fields.length
 
-    val fieldNames     = new Array[String](len)
-    val fieldCodecs    = new Array[DbCodec[Any]](len)
-    val fieldTransient = new Array[Boolean](len)
+      val fieldNames     = new Array[String](len)
+      val fieldCodecs    = new Array[DbCodec[Any]](len)
+      val fieldTransient = new Array[Boolean](len)
 
-    val reflects = new Array[Reflect[F, ?]](len)
-    var idx      = 0
-    while (idx < len) {
-      reflects(idx) = fields(idx).value
-      idx += 1
-    }
-    val registers: IndexedSeq[Register[Any]] =
-      scala.collection.immutable.ArraySeq.unsafeWrapArray(
-        Reflect.Record.registers(reflects.asInstanceOf[Array[Reflect[F, ?]]])
-      )
-
-    val inlineAllRecordFields = modifiers.exists {
-      case m: Modifier.config => m.key == "sql.inline_fields" && m.value == "true"
-      case _                  => false
-    }
-
-    idx = 0
-    while (idx < len) {
-      val field       = fields(idx)
-      val isTransient = field.modifiers.exists(_.isInstanceOf[Modifier.transient])
-      fieldTransient(idx) = isTransient
-
-      if (!isTransient) {
-        val renamed = field.modifiers.collectFirst { case m: Modifier.rename => m.name }
-        fieldNames(idx) = renamed.getOrElse(columnNameMapper(field.name))
-
-        val isFieldInline = field.modifiers.exists {
-          case m: Modifier.config => m.key == "sql.inline" && m.value == "true"
-          case _                  => false
-        }
-        val isRecordField = field.value.isRecord
-        val shouldInline  = isRecordField && (isFieldInline || inlineAllRecordFields)
-
-        if (isRecordField && !shouldInline) {
-          val boundReflect = toBoundReflect(field.value)
-          fieldCodecs(idx) = jsonbCodec(new Schema(boundReflect)).asInstanceOf[DbCodec[Any]]
-        } else {
-          fieldCodecs(idx) = D.instance(field.value.metadata).force.asInstanceOf[DbCodec[Any]]
-        }
+      val reflects = new Array[Reflect[F, ?]](len)
+      var idx      = 0
+      while (idx < len) {
+        reflects(idx) = fields(idx).value
+        idx += 1
       }
-      idx += 1
-    }
+      val registers: IndexedSeq[Register[Any]] =
+        scala.collection.immutable.ArraySeq.unsafeWrapArray(
+          Reflect.Record.registers(reflects.asInstanceOf[Array[Reflect[F, ?]]])
+        )
 
-    val activeFieldIndices: Array[Int] = (0 until len).filter(i => !fieldTransient(i)).toArray
-    val allColumns: IndexedSeq[String] = {
-      val builder = IndexedSeq.newBuilder[String]
-      var fi      = 0
-      while (fi < activeFieldIndices.length) {
-        val i         = activeFieldIndices(fi)
-        val codec     = fieldCodecs(i)
-        val fieldName = fieldNames(i)
-        if (codec.columnCount == 1) {
-          builder += fieldName
-        } else {
-          val cols = codec.columns
-          var ci   = 0
-          while (ci < cols.length) {
-            builder += fieldName + "_" + cols(ci)
-            ci += 1
+      val inlineAllRecordFields = modifiers.exists {
+        case m: Modifier.config => m.key == "sql.inline_fields" && m.value == "true"
+        case _                  => false
+      }
+
+      idx = 0
+      while (idx < len) {
+        val field       = fields(idx)
+        val isTransient = field.modifiers.exists(_.isInstanceOf[Modifier.transient])
+        fieldTransient(idx) = isTransient
+
+        if (!isTransient) {
+          val renamed = field.modifiers.collectFirst { case m: Modifier.rename => m.name }
+          fieldNames(idx) = renamed.getOrElse(columnNameMapper(field.name))
+
+          val isFieldInline = field.modifiers.exists {
+            case m: Modifier.config => m.key == "sql.inline" && m.value == "true"
+            case _                  => false
+          }
+          val isRecordField = field.value.isRecord
+          val shouldInline  = isRecordField && (isFieldInline || inlineAllRecordFields)
+
+          if (isRecordField && !shouldInline && !D.isOverridden(field.value.metadata)) {
+            val boundReflect = toBoundReflect(field.value)
+            fieldCodecs(idx) = jsonbCodec(new Schema(boundReflect)).asInstanceOf[DbCodec[Any]]
+          } else {
+            fieldCodecs(idx) = D.instance(field.value.metadata).force.asInstanceOf[DbCodec[Any]]
           }
         }
-        fi += 1
-      }
-      builder.result()
-    }
-
-    // Starting column offset of each active field within `allColumns`, computed
-    // once at construction: field column counts are static, so label slicing
-    // below needs no per-row offset arithmetic.
-    val fieldLabelOffsets: Array[Int] = {
-      val offsets = new Array[Int](activeFieldIndices.length)
-      var acc     = 0
-      var fi      = 0
-      while (fi < activeFieldIndices.length) {
-        offsets(fi) = acc
-        acc += fieldCodecs(activeFieldIndices(fi)).columnCount
-        fi += 1
-      }
-      offsets
-    }
-
-    new DbCodec[A] {
-      val columns: IndexedSeq[String] = allColumns
-
-      // Per-schema pool: each derived record codec gets its own ThreadLocal so
-      // nested (inlined) record decodes reuse distinct registers. If a decode
-      // ever re-enters this codec (recursive schema), the pooled instance is in
-      // use and a fresh one is allocated instead.
-      private val regsPool: ThreadLocal[Registers] = new ThreadLocal[Registers] {
-        override def initialValue(): Registers = Registers(constructor.usedRegisters)
+        idx += 1
       }
 
-      override def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): A = {
-        // When the supplied labels sit at result positions 1..columnCount in
-        // order, decode positionally via the index-based overload — no per-row
-        // label slicing. Falls back to label-based field decoding when the
-        // caller supplied reordered or renamed labels, which is the only path
-        // that still slices.
-        var aligned = columnLabels.length == columnCount
-        var i       = 0
-        while (aligned && i < columnCount) {
-          aligned = reader.hasColumn(columnLabels(i)) && reader.columnLabel(i + 1) == columnLabels(i)
-          i += 1
-        }
-        if (aligned) readValue(reader, 1) else readByLabels(reader, columnLabels)
-      }
-
-      private def readByLabels(reader: DbResultReader, columnLabels: IndexedSeq[String]): A = {
-        val regs = borrowRegs()
-        // Fresh slices per call, partitioned by the precomputed
-        // `fieldLabelOffsets`: field fi owns
-        // `columnLabels.slice(offset(fi), offset(fi) + columnCount(fi))`.
-        // Never cached: slicing is cheap and a cache would pin a whole labels
-        // array per thread.
-        val slices = new Array[IndexedSeq[String]](activeFieldIndices.length)
-        var si     = 0
-        while (si < activeFieldIndices.length) {
-          val count  = fieldCodecs(activeFieldIndices(si)).columnCount
-          val offset = fieldLabelOffsets(si)
-          slices(si) = columnLabels.slice(offset, offset + count)
-          si += 1
-        }
-        try {
-          var fi = 0
-          while (fi < activeFieldIndices.length) {
-            val i          = activeFieldIndices(fi)
-            val codec      = fieldCodecs(i)
-            val fieldValue = codec.readValue(reader, slices(fi))
-            registers(i).set(regs, 0, fieldValue)
-            fi += 1
-          }
-          var ti = 0
-          while (ti < len) {
-            if (fieldTransient(ti)) {
-              fields(ti).value.getDefaultValue(F) match {
-                case Some(dv) => registers(ti).set(regs, 0, dv)
-                case None     =>
-              }
-            }
-            ti += 1
-          }
-          constructor.construct(regs, 0)
-        } finally regs.endUse()
-      }
-
-      override def readValue(reader: DbResultReader, startIndex: Int): A = {
-        val regs = borrowRegs()
-        try {
-          var colIdx = startIndex
-          var fi     = 0
-          while (fi < activeFieldIndices.length) {
-            val i          = activeFieldIndices(fi)
-            val codec      = fieldCodecs(i)
-            val fieldValue = codec.readValue(reader, colIdx)
-            registers(i).set(regs, 0, fieldValue)
-            colIdx += codec.columnCount
-            fi += 1
-          }
-          var ti = 0
-          while (ti < len) {
-            if (fieldTransient(ti)) {
-              fields(ti).value.getDefaultValue(F) match {
-                case Some(dv) => registers(ti).set(regs, 0, dv)
-                case None     =>
-              }
-            }
-            ti += 1
-          }
-          constructor.construct(regs, 0)
-        } finally regs.endUse()
-      }
-
-      @inline
-      private def borrowRegs(): Registers = {
-        val pooled = regsPool.get()
-        if (pooled.isInUse) Registers(constructor.usedRegisters)
-        else {
-          pooled.startUse()
-          pooled
-        }
-      }
-
-      def writeValue(writer: DbParamWriter, startIndex: Int, value: A): Unit = {
-        val regs = Registers(deconstructor.usedRegisters)
-        deconstructor.deconstruct(regs, 0, value)
-        var colIdx = startIndex
-        var fi     = 0
-        while (fi < activeFieldIndices.length) {
-          val i     = activeFieldIndices(fi)
-          val codec = fieldCodecs(i)
-          codec.writeValue(writer, colIdx, registers(i).get(regs, 0))
-          colIdx += codec.columnCount
-          fi += 1
-        }
-      }
-
-      def toDbValues(value: A): IndexedSeq[DbValue] = {
-        val regs = Registers(deconstructor.usedRegisters)
-        deconstructor.deconstruct(regs, 0, value)
-        val builder = IndexedSeq.newBuilder[DbValue]
+      val activeFieldIndices: Array[Int] = (0 until len).filter(i => !fieldTransient(i)).toArray
+      val allColumns: IndexedSeq[String] = {
+        val builder = IndexedSeq.newBuilder[String]
         var fi      = 0
         while (fi < activeFieldIndices.length) {
-          val i     = activeFieldIndices(fi)
-          val codec = fieldCodecs(i)
-          builder ++= codec.toDbValues(registers(i).get(regs, 0))
+          val i         = activeFieldIndices(fi)
+          val codec     = fieldCodecs(i)
+          val fieldName = fieldNames(i)
+          if (codec.columnCount == 1) {
+            builder += fieldName
+          } else {
+            val cols = codec.columns
+            var ci   = 0
+            while (ci < cols.length) {
+              builder += fieldName + "_" + cols(ci)
+              ci += 1
+            }
+          }
           fi += 1
         }
         builder.result()
       }
-    }
-  }
 
+      // Starting column offset of each active field within `allColumns`, computed
+      // once at construction: field column counts are static, so label slicing
+      // below needs no per-row offset arithmetic.
+      val fieldLabelOffsets: Array[Int] = {
+        val offsets = new Array[Int](activeFieldIndices.length)
+        var acc     = 0
+        var fi      = 0
+        while (fi < activeFieldIndices.length) {
+          offsets(fi) = acc
+          acc += fieldCodecs(activeFieldIndices(fi)).columnCount
+          fi += 1
+        }
+        offsets
+      }
+
+      new DbCodec[A] {
+        val columns: IndexedSeq[String] = allColumns
+
+        override val representativeColumns: IndexedSeq[Option[DbValue]] = {
+          val b  = IndexedSeq.newBuilder[Option[DbValue]]
+          var fi = 0
+          while (fi < activeFieldIndices.length) {
+            b ++= fieldCodecs(activeFieldIndices(fi)).representativeColumns
+            fi += 1
+          }
+          b.result()
+        }
+
+        override val columnNullability: IndexedSeq[Boolean] = {
+          val b  = IndexedSeq.newBuilder[Boolean]
+          var fi = 0
+          while (fi < activeFieldIndices.length) {
+            b ++= fieldCodecs(activeFieldIndices(fi)).columnNullability
+            fi += 1
+          }
+          b.result()
+        }
+
+        // Per-schema pool: each derived record codec gets its own ThreadLocal so
+        // nested (inlined) record decodes reuse distinct registers. If a decode
+        // ever re-enters this codec (recursive schema), the pooled instance is in
+        // use and a fresh one is allocated instead.
+        private val regsPool: ThreadLocal[Registers] = new ThreadLocal[Registers] {
+          override def initialValue(): Registers = Registers(constructor.usedRegisters)
+        }
+
+        override def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): A = {
+          // When the supplied labels sit at result positions 1..columnCount in
+          // order, decode positionally via the index-based overload — no per-row
+          // label slicing. Falls back to label-based field decoding when the
+          // caller supplied reordered or renamed labels, which is the only path
+          // that still slices.
+          var aligned = columnLabels.length == columnCount
+          var i       = 0
+          while (aligned && i < columnCount) {
+            aligned = reader.hasColumn(columnLabels(i)) && reader.columnLabel(i + 1) == columnLabels(i)
+            i += 1
+          }
+          if (aligned) readValue(reader, 1) else readByLabels(reader, columnLabels)
+        }
+
+        private def readByLabels(reader: DbResultReader, columnLabels: IndexedSeq[String]): A = {
+          val regs = borrowRegs()
+          // Fresh slices per call, partitioned by the precomputed
+          // `fieldLabelOffsets`: field fi owns
+          // `columnLabels.slice(offset(fi), offset(fi) + columnCount(fi))`.
+          // Never cached: slicing is cheap and a cache would pin a whole labels
+          // array per thread.
+          val slices = new Array[IndexedSeq[String]](activeFieldIndices.length)
+          var si     = 0
+          while (si < activeFieldIndices.length) {
+            val count  = fieldCodecs(activeFieldIndices(si)).columnCount
+            val offset = fieldLabelOffsets(si)
+            slices(si) = columnLabels.slice(offset, offset + count)
+            si += 1
+          }
+          try {
+            var fi = 0
+            while (fi < activeFieldIndices.length) {
+              val i          = activeFieldIndices(fi)
+              val codec      = fieldCodecs(i)
+              val fieldValue = codec.readValue(reader, slices(fi))
+              registers(i).set(regs, 0, fieldValue)
+              fi += 1
+            }
+            var ti = 0
+            while (ti < len) {
+              if (fieldTransient(ti)) {
+                fields(ti).value.getDefaultValue(using F) match {
+                  case Some(dv) => registers(ti).set(regs, 0, dv)
+                  case None     =>
+                }
+              }
+              ti += 1
+            }
+            constructor.construct(regs, 0)
+          } finally regs.endUse()
+        }
+
+        override def readValue(reader: DbResultReader, startIndex: Int): A = {
+          val regs = borrowRegs()
+          try {
+            var colIdx = startIndex
+            var fi     = 0
+            while (fi < activeFieldIndices.length) {
+              val i          = activeFieldIndices(fi)
+              val codec      = fieldCodecs(i)
+              val fieldValue = codec.readValue(reader, colIdx)
+              registers(i).set(regs, 0, fieldValue)
+              colIdx += codec.columnCount
+              fi += 1
+            }
+            var ti = 0
+            while (ti < len) {
+              if (fieldTransient(ti)) {
+                fields(ti).value.getDefaultValue(using F) match {
+                  case Some(dv) => registers(ti).set(regs, 0, dv)
+                  case None     =>
+                }
+              }
+              ti += 1
+            }
+            constructor.construct(regs, 0)
+          } finally regs.endUse()
+        }
+
+        @inline
+        private def borrowRegs(): Registers = {
+          val pooled = regsPool.get()
+          if (pooled.isInUse) Registers(constructor.usedRegisters)
+          else {
+            pooled.startUse()
+            pooled
+          }
+        }
+
+        def writeValue(writer: DbParamWriter, startIndex: Int, value: A): Unit = {
+          val regs = Registers(deconstructor.usedRegisters)
+          deconstructor.deconstruct(regs, 0, value)
+          var colIdx = startIndex
+          var fi     = 0
+          while (fi < activeFieldIndices.length) {
+            val i     = activeFieldIndices(fi)
+            val codec = fieldCodecs(i)
+            codec.writeValue(writer, colIdx, registers(i).get(regs, 0))
+            colIdx += codec.columnCount
+            fi += 1
+          }
+        }
+
+        def toDbValues(value: A): IndexedSeq[DbValue] = {
+          val regs = Registers(deconstructor.usedRegisters)
+          deconstructor.deconstruct(regs, 0, value)
+          val builder = IndexedSeq.newBuilder[DbValue]
+          var fi      = 0
+          while (fi < activeFieldIndices.length) {
+            val i     = activeFieldIndices(fi)
+            val codec = fieldCodecs(i)
+            builder ++= codec.toDbValues(registers(i).get(regs, 0))
+            fi += 1
+          }
+          builder.result()
+        }
+      }
+    }
+
+  /**
+   * Reuses the codec of the wrapped type, wrapping each value read and
+   * unwrapping each value written.
+   */
   override def deriveWrapper[F[_, _], A, B](
     wrapped: Reflect[F, B],
     typeId: TypeId[A],
@@ -323,6 +400,9 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
       val wc = wrappedCodec.asInstanceOf[DbCodec[B]]
       new DbCodec[A] {
         val columns: IndexedSeq[String] = wc.columns
+
+        override def representativeColumns: IndexedSeq[Option[DbValue]] = wc.representativeColumns
+        override def columnNullability: IndexedSeq[Boolean]             = wc.columnNullability
 
         def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): A =
           binding.wrap(wc.readValue(reader, columnLabels))
@@ -338,6 +418,11 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
       }
     }
 
+  /**
+   * Builds the codec of a variant: `Option` and `Maybe` read `NULL` as empty,
+   * an enum of case objects is stored as its case name, and any other variant
+   * is stored as JSON.
+   */
   override def deriveVariant[F[_, _], A](
     cases: IndexedSeq[Term[F, A, ?]],
     typeId: TypeId[A],
@@ -416,6 +501,9 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
       new DbCodec[A] {
         val columns: IndexedSeq[String] = IndexedSeq("value")
 
+        override def representativeColumns: IndexedSeq[Option[DbValue]] =
+          IndexedSeq(Some(DbValue.DbString("")))
+
         override def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): A = {
           val name = reader.getString(columnLabels.head)
           constructorByName.get(name) match {
@@ -453,6 +541,7 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
     }
   }
 
+  /** Stores a sequence as one JSON column. */
   override def deriveSequence[F[_, _], C[_], A](
     element: Reflect[F, A],
     typeId: TypeId[C[A]],
@@ -468,6 +557,7 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
       jsonbCodec(new Schema[C[A]](boundReflect))
     }
 
+  /** Stores a map as one JSON column. */
   override def deriveMap[F[_, _], M[_, _], K, V](
     key: Reflect[F, K],
     value: Reflect[F, V],
@@ -485,6 +575,7 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
       jsonbCodec(new Schema[M[K, V]](boundReflect))
     }
 
+  /** Stores a `DynamicValue` as one JSON column. */
   override def deriveDynamic[F[_, _]](
     binding: Binding.Dynamic,
     doc: Doc,
@@ -652,11 +743,8 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
   }
 
   /**
-   * Decodes a `CHAR(1)` value. SQL NULL and the empty string both fail fast
-   * instead of collapsing to a `'\u0000'` sentinel: like every other
-   * non-optional primitive, a NULL Char column is a data error (use
-   * `Option[Char]`/`Maybe[Char]` for nullable columns), and an empty string has
-   * no first character to decode.
+   * Returns the first character of a `CHAR(1)` value. SQL `NULL` and the empty
+   * string throw `IllegalStateException`.
    */
   private def decodeChar(s: String): Char =
     if (s == null) unexpectedNull("Char")
@@ -732,7 +820,10 @@ class DbCodecDeriver(columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase) 
     }
 }
 
+/** The deriver that maps column names with [[SqlNameMapper.SnakeCase]]. */
 object DbCodecDeriver extends DbCodecDeriver(SqlNameMapper.SnakeCase) {
+
+  /** Returns a deriver that maps column names with `mapper`. */
   def withColumnNameMapper(mapper: SqlNameMapper): DbCodecDeriver =
     new DbCodecDeriver(mapper)
 }

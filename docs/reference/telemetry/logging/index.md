@@ -147,7 +147,7 @@ log.setMinSeverity("com.acme.noisy", Severity.Warn)     // quiet a chatty depend
 log.setMinSeverity("com.example.orders", Severity.Debug) // more detail where you're debugging
 ```
 
-These floors stay in effect until you change them. When you only need extra detail around a specific operation, `withMinSeverity(severity) { … }` lowers the floor for just that block and restores it afterward — no cleanup needed.
+These floors stay in effect until you change them. When you only need extra detail around a specific operation, `withMinSeverity(severity) { … }` lowers the floor, for every thread, while the block runs, then puts back the logging set-up from before the block. A known bug in 0.0.56: anything the block itself changes, such as a processor added with `log.addProcessor`, is undone too.
 
 ```scala mdoc:compile-only
 import zio.blocks.telemetry._
@@ -173,16 +173,26 @@ object log {
 
 `log.writer(formatter, writer)` is the simple path: pair a formatter with a writer to add one console sink. It's additive — call it again to send the same records to a second destination (say, human-readable text to stdout and JSON to stderr) — and `log.clearWriters()` removes them all.
 
-For production you usually want a pipeline that batches records and ships them to a backend for storage and search. `log.install(logger)` swaps in a fully configured [`Logger`](./logger.md) (built from a `LoggerProvider` with its export processors) in place of whatever was registered before — including the default console output, any writers, and any prefix overrides — `log.addProcessor(processor)` appends a single [`LogRecordProcessor`](./log-record-processor.md) to the current backend without disturbing the rest, and `log.removeAll()` detaches everything — `log.*` calls become no-ops until you add an output again.
+For production you usually want a pipeline that batches records and ships them to a backend for storage and search. `log.install(logger)` swaps in a fully configured [`Logger`](./logger.md) (built from a `LoggerProvider` with its export processors) in place of whatever was registered before, including the default console output and any prefix overrides. Writers added earlier with `log.writer` are re-attached the next time you call `log.writer` or `log.clearWriters()`, so call `log.clearWriters()` first if you want them gone — `log.addProcessor(processor)` appends a single [`LogRecordProcessor`](./log-record-processor.md) to the current backend without disturbing the rest, and `log.removeAll()` detaches everything, so `log.*` calls become no-ops. A known bug in 0.0.56: adding an output with `log.writer` or `log.addProcessor` after `removeAll()` does not bring logging back, because the minimum level stays off. Only `log.install(...)` restores logging on its own. `log.setMinSeverity(...)` lifts the level filter but adds no output, so call it after `log.addProcessor` or `log.writer`.
+
+`log.writer` adds to the default console output rather than replacing it. To get only the two writers below, first replace the default with an empty logger, so that each record is written once per writer:
 
 ```scala mdoc:compile-only
 import zio.blocks.telemetry._
 
+// install replaces the default console output
+log.install(LoggerProvider.builder.build().get("com.example"))
+
 // Human-readable text to stdout, JSON to stderr
 log.writer(TextLogFormatter, StdoutWriter)
 log.writer(JsonLogFormatter, StderrWriter)
+```
 
-// Or install a processor-based backend
+Or install a processor-based backend in one step:
+
+```scala mdoc:compile-only
+import zio.blocks.telemetry._
+
 val logger = LoggerProvider.builder
   .addLogRecordProcessor(new ConsoleLogRecordProcessor)
   .build()

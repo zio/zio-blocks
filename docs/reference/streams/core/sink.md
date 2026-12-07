@@ -48,12 +48,12 @@ Sink is the terminal piece in the streaming architecture. A [Stream](./stream.md
                                               └──────────────┘
 ```
 
-When you call `stream.run(sink)`:
-1. The stream compiles into a `Reader` (a low-level pull-based source)
-2. The sink's internal `Sink#drain` method pulls elements in a tight loop until end-of-stream
-3. On success, the result wraps in `Right(z)`
-4. Typed errors (`E`) surface as `Left(e)`, while untyped defects propagate as exceptions
-5. The reader's `close()` runs after the drain whether it succeeded or threw, and a failure from `close()` is attached to the drain's own error rather than replacing it, ensuring resource safety
+When you call `stream.run(sink)`, the stream is compiled into a `Reader` (a low-level pull-based source), the sink drains it, and the reader is closed:
+
+![One bar for the Reader's life during stream.run(sink): it is opened when the stream compiles, drained by the sink in a loop until the end of the stream or until the sink has enough, then closed, which releases its resources. run then returns Right(z) or Left(e).](./img/run-lifetime-light.svg#gh-light-mode-only)
+![One bar for the Reader's life during stream.run(sink): it is opened when the stream compiles, drained by the sink in a loop until the end of the stream or until the sink has enough, then closed, which releases its resources. run then returns Right(z) or Left(e).](./img/run-lifetime-dark.svg#gh-dark-mode-only)
+
+The reader is closed after the drain, whether the drain succeeded or threw, and only then does a typed error become `Left(e)`. The sink's internal `Sink#drain` method pulls elements in a tight loop until end-of-stream. Untyped defects propagate as exceptions.
 
 ### Physical Input Lanes and Ownership
 
@@ -772,6 +772,8 @@ object NioSinks {
 - `NioSinks.fromByteBuffer` — writes individual `Byte` elements.
 - `NioSinks.fromByteBufferInt`, `NioSinks.fromByteBufferLong`, `NioSinks.fromByteBufferFloat`, `NioSinks.fromByteBufferDouble` — write primitives directly using the buffer's native methods (`putInt`, `putLong`, etc.), one buffer write per element rather than one per byte.
 
+The sinks write at the buffer's position and advance it, encoding multi-byte values in the buffer's byte order, and keep every value, `Long.MaxValue`, `Double.MaxValue` and `NaN` included. They never grow the buffer. When it runs out of room, the `BufferOverflowException` that the buffer throws is not a typed error, so no `Left` comes back: a blocking terminal such as `Stream#run` throws it, and an `*Async` terminal's `Async` fails with it. The values written before it stay in the buffer, so allocate the buffer for the whole stream or bound the stream with `Stream#take`.
+
 Here's an example using ByteBuffer with typed primitive writes:
 
 ```scala mdoc:reset
@@ -798,6 +800,16 @@ val readBack = List(
 
 This example allocates a 32-byte buffer (4 Longs × 8 bytes each), writes four `Long` values using `NioSinks.fromByteBufferLong` (which calls `putLong` on each element), then rewinds and reads them back to verify. The typed variant writes one 8-byte buffer operation per element, where the byte variant would require the stream to carry each byte separately.
 
+When the buffer is too small, the blocking terminal throws `BufferOverflowException` instead of returning `Left`, and the buffer keeps the values that fit:
+
+```scala mdoc
+val (overflow, bytesWritten) = {
+  val small  = ByteBuffer.allocate(16)
+  val result = scala.util.Try(Stream(1L, 2L, 3L).run(NioSinks.fromByteBufferLong(small)))
+  (result, small.position())
+}
+```
+
 The following example shows streaming voltage sensor readings through a calibration curve and buffering them for downstream computation. When processing sensor arrays or scientific measurements, pre-allocated buffers with typed sinks let each element be written through its exact primitive lane without boxing.
 
 Here is the complete example:
@@ -811,7 +823,7 @@ SourceFile.print("streams-examples/src/main/scala/sink/SinkScientificComputingEx
 Run this example with:
 
 ```bash
-sbt "streams-examples/runMain sink.SinkScientificComputingExample"
+cd streams-examples && sbt "runMain sink.SinkScientificComputingExample"
 ```
 
 This use case is typical in scientific instrumentation, machine learning data preprocessing, and signal processing pipelines where you need to efficiently batch-process numerical streams into memory-efficient structures for downstream computation.
@@ -838,7 +850,7 @@ SourceFile.print("streams-examples/src/main/scala/sink/SinkTelemetryExample.scal
 Run it with:
 
 ```bash
-sbt "streams-examples/runMain sink.SinkTelemetryExample"
+cd streams-examples && sbt "runMain sink.SinkTelemetryExample"
 ```
 
 This pattern is common in high-throughput logging systems, time-series databases, and IoT platforms where you need to write streams of telemetry data to persistent storage without blocking or allocating excessively.
@@ -869,7 +881,7 @@ SourceFile.print("streams-examples/src/main/scala/sink/SinkBasicUsageExample.sca
 Run this example with:
 
 ```bash
-sbt "streams-examples/runMain sink.SinkBasicUsageExample"
+cd streams-examples && sbt "runMain sink.SinkBasicUsageExample"
 ```
 
 ### Aggregation and Search
@@ -885,7 +897,7 @@ SourceFile.print("streams-examples/src/main/scala/sink/SinkAggregationExample.sc
 Run this example with:
 
 ```bash
-sbt "streams-examples/runMain sink.SinkAggregationExample"
+cd streams-examples && sbt "runMain sink.SinkAggregationExample"
 ```
 
 ### Transformations and Composition
@@ -901,7 +913,7 @@ SourceFile.print("streams-examples/src/main/scala/sink/SinkTransformationExample
 Run this example with:
 
 ```bash
-sbt "streams-examples/runMain sink.SinkTransformationExample"
+cd streams-examples && sbt "runMain sink.SinkTransformationExample"
 ```
 
 ### Async Sinks End to End
@@ -917,7 +929,7 @@ SourceFile.print("streams-examples/src/main/scala/sink/SinkAsyncExample.scala")
 Run this example with:
 
 ```bash
-sbt "streams-examples/runMain sink.SinkAsyncExample"
+cd streams-examples && sbt "runMain sink.SinkAsyncExample"
 ```
 
 ## See Also
@@ -928,3 +940,5 @@ sbt "streams-examples/runMain sink.SinkAsyncExample"
 - [Zero-Boxing Streams](../execution-and-compatibility/zero-boxing.md) — how a primitive lane is chosen, and the per-lane end-of-stream table
 - [Stream](./stream.md) — the producer a sink consumes
 - [Pipeline](./pipeline.md) — transformations that can be attached to a sink's input
+- [Your First Streaming Pipeline](../../../guides/your-first-streaming-pipeline.md) — a step-by-step tutorial that sums a stream into a report with a `Sink`
+- [How to Stream Files and Sockets Without Leaking Resources](../../../guides/stream-files-and-sockets.md) — drain a file or socket stream into a sink and have the handle closed on every exit path

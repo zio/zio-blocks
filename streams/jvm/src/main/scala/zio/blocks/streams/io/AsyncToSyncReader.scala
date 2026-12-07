@@ -20,6 +20,10 @@ import java.util.concurrent.CountDownLatch
 import zio.blocks.async._
 import zio.blocks.streams.JvmType
 
+/**
+ * The blocking view that `AsyncReader#toSync` returns: each operation runs the
+ * matching operation of `source` and blocks until it completes, one at a time.
+ */
 private[streams] final class AsyncToSyncReader[A](val source: Reader.AsyncReader[A])
     extends Reader.SyncReader[A]
     with Reader.AsyncToSyncView[A]
@@ -28,12 +32,12 @@ private[streams] final class AsyncToSyncReader[A](val source: Reader.AsyncReader
   private val lifecycleOwner                        = new AnyRef
   @volatile private var closed                      = false
   private var busy                                  = false
-  private var active: Async.Running[_]              = null
+  private var active: Async.Running[?]              = null
   private var consumer: Thread                      = null
   private var activeOperation: Operation            = null
   private var closeCompletion: Completer[Unit]      = null
   private var closeLeader: Thread                   = null
-  private var closeRunning: Async.Running[_]        = null
+  private var closeRunning: Async.Running[?]        = null
   private var interruptOperation: Operation         = null
   private var interruptPending                      = false
   private var afterCloseCapture: () => Unit         = null
@@ -54,7 +58,7 @@ private[streams] final class AsyncToSyncReader[A](val source: Reader.AsyncReader
     var cancellationClaimed: Boolean = false
   }
 
-  private def cancellation(operation: Operation, running: Async.Running[_]): Pollable[Unit] = {
+  private def cancellation(operation: Operation, running: Async.Running[?]): Pollable[Unit] = {
     val leader = lock.synchronized {
       if (operation.cancellationClaimed) false
       else { operation.cancellationClaimed = true; true }
@@ -69,7 +73,7 @@ private[streams] final class AsyncToSyncReader[A](val source: Reader.AsyncReader
     operation.cancellation
   }
 
-  private def awaitCancellation(operation: Operation, running: Async.Running[_]): Throwable = {
+  private def awaitCancellation(operation: Operation, running: Async.Running[?]): Throwable = {
     val cleanup     = cancellation(operation, running)
     val done        = new CountDownLatch(1)
     var interrupted = false

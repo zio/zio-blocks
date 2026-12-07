@@ -36,23 +36,8 @@ We'll learn these concepts through:
 
 We recommend reading from top to bottom — each section builds on the previous one.
 
-:::info[Scala 2 and Scala 3]
-The code examples in this tutorial use **Scala 3 syntax**. In Scala 2.13, the API returns `Either[MuxError, T]` instead of union types, and pattern matching uses `case Right(value)` and `case Left(error)` instead of `case value` and `case error`. For complete API signatures with both syntaxes, see the [Mux Reference](../reference/mux.mdx).
-
-**Example: Scala 2 equivalent:**
-```scala
-// Scala 3
-stream.send("Hello") match {
-  case () => println("Success")
-  case error: MuxError => println(s"Error: $error")
-}
-
-// Scala 2
-stream.send("Hello") match {
-  case Right(()) => println("Success")
-  case Left(error) => println(s"Error: $error")
-}
-```
+:::info[Scala 3]
+The code examples in this tutorial use **Scala 3 syntax** (`zio-blocks-mux` supports Scala 3.9.0 and 3.10.0 on JVM and Scala.js). For complete API signatures, see the [Mux Reference](../reference/mux.mdx).
 :::
 
 ## The Big Picture
@@ -142,9 +127,9 @@ stream.send("Hello from app") match {
 
 // Protocol code: extract the message to send over network
 val outbound = stream.takeOutbound() match {
-  case Some(msg) => msg
-  case None => "no message available"
+  case MuxEmpty => "no message available"
   case error: MuxError => s"error: $error"
+  case msg => msg
 }
 println(s"Protocol will send: $outbound")
 
@@ -156,18 +141,20 @@ stream.offerInbound("Hello from peer") match {
 
 // Application code: receive the response
 val inbound = stream.receive() match {
-  case Some(msg) => msg
-  case None => "no message available"
+  case MuxEmpty => "no message available"
   case error: MuxError => s"error: $error"
+  case msg => msg
 }
 println(s"Application received: $inbound")
 ```
 
 The code above demonstrates the `MuxStream` API:
 - `MuxStream#send(msg)` returns `Unit | MuxError` (success or error); we pattern-match to handle both cases
-- `MuxStream#takeOutbound()` returns `Option[String] | MuxError` (Some/None/error); we match all three
+- `MuxStream#takeOutbound()` returns `String | MuxEmpty | MuxError` (message/empty/error); we match all three
 - `MuxStream#offerInbound(msg)` returns `Unit | MuxError` (success or error); we pattern-match to handle both
-- `MuxStream#receive()` returns `Option[String] | MuxError` (Some/None/error); we match all three cases
+- `MuxStream#receive()` returns `String | MuxEmpty | MuxError` (message/empty/error); we match all three cases
+
+Poll hits return the message itself with no `Some` wrapper, so poll hits allocate nothing; empty polls return the shared `MuxEmpty` singleton and repeated errors reuse cached instances (the first signal allocates once). Message types are checked at construction: `Mux.apply` requires `Pollable` evidence proving them disjoint from `MuxError` and `MuxEmpty`, so overlapping types fail compilation instead of producing ambiguous results.
 
 :::tip[Two Queues, Two Roles]
 Think of it as a pipeline: your application uses `send()` and `receive()`, the protocol uses `takeOutbound()` and `offerInbound()`. The mux sits in the middle, managing two FIFO queues per stream. This separation is intentional — it lets you reason about sending independently from receiving.
@@ -322,9 +309,9 @@ stream2.send("Message for stream 2") match { case () => (); case e: MuxError => 
 stream3.send("Message for stream 3") match { case () => (); case e: MuxError => println(s"Stream 3 send error: $e") }
 
 // Extract messages — they stay on their own stream
-val out1 = stream1.takeOutbound() match { case Some(msg) => msg; case None => "(empty)"; case e: MuxError => s"error: $e" }
-val out2 = stream2.takeOutbound() match { case Some(msg) => msg; case None => "(empty)"; case e: MuxError => s"error: $e" }
-val out3 = stream3.takeOutbound() match { case Some(msg) => msg; case None => "(empty)"; case e: MuxError => s"error: $e" }
+val out1 = stream1.takeOutbound() match { case MuxEmpty => "(empty)"; case e: MuxError => s"error: $e"; case msg => msg }
+val out2 = stream2.takeOutbound() match { case MuxEmpty => "(empty)"; case e: MuxError => s"error: $e"; case msg => msg }
+val out3 = stream3.takeOutbound() match { case MuxEmpty => "(empty)"; case e: MuxError => s"error: $e"; case msg => msg }
 println(s"Stream 1 outbound: $out1")
 println(s"Stream 2 outbound: $out2")
 println(s"Stream 3 outbound: $out3")
@@ -335,9 +322,9 @@ stream2.offerInbound("Response for stream 2") match { case () => (); case e: Mux
 stream3.offerInbound("Response for stream 3") match { case () => (); case e: MuxError => println(s"Stream 3 offer error: $e") }
 
 // Receive on each stream — no crosstalk
-val in1 = stream1.receive() match { case Some(msg) => msg; case None => "(empty)"; case e: MuxError => s"error: $e" }
-val in2 = stream2.receive() match { case Some(msg) => msg; case None => "(empty)"; case e: MuxError => s"error: $e" }
-val in3 = stream3.receive() match { case Some(msg) => msg; case None => "(empty)"; case e: MuxError => s"error: $e" }
+val in1 = stream1.receive() match { case MuxEmpty => "(empty)"; case e: MuxError => s"error: $e"; case msg => msg }
+val in2 = stream2.receive() match { case MuxEmpty => "(empty)"; case e: MuxError => s"error: $e"; case msg => msg }
+val in3 = stream3.receive() match { case MuxEmpty => "(empty)"; case e: MuxError => s"error: $e"; case msg => msg }
 println(s"Stream 1 inbound: $in1")
 println(s"Stream 2 inbound: $in2")
 println(s"Stream 3 inbound: $in3")
@@ -438,7 +425,7 @@ The mux implementation is **thread-safe** for certain operations and **single-th
 
 **Mux-level thread-safe operations** (call from any thread on the mux object):
 - `mux.open(id)` — open a new stream
-- `mux.get(id)` — retrieve a stream by ID
+- `mux.get(id)` — retrieve a stream by ID as a `Maybe`
 - `mux.cancel(id, reason)` — externally cancel a stream (thread-safe alternative to `close()`)
 - `mux.closeAll(reason)` — close all streams
 
@@ -473,8 +460,8 @@ stream.send("Message 2") match { case () => println("✓ Sent 2"); case e: MuxEr
 
 // Thread B: protocol code (single thread)
 // Always call takeOutbound() from the same thread
-stream.takeOutbound() match { case Some(msg) => println(s"Extracted: $msg"); case None => println("(empty)"); case e: MuxError => println(s"✗ Error: $e") }
-stream.takeOutbound() match { case Some(msg) => println(s"Extracted: $msg"); case None => println("(empty)"); case e: MuxError => println(s"✗ Error: $e") }
+stream.takeOutbound() match { case MuxEmpty => println("(empty)"); case e: MuxError => println(s"✗ Error: $e"); case msg => println(s"Extracted: $msg") }
+stream.takeOutbound() match { case MuxEmpty => println("(empty)"); case e: MuxError => println(s"✗ Error: $e"); case msg => println(s"Extracted: $msg") }
 
 // Thread C, D, E, ... : multiple threads can safely deliver inbound messages
 // This is thread-safe
@@ -484,9 +471,9 @@ for (_ <- 1 to 3) {
 
 // Thread A: back on the application thread
 // Always receive() on the same thread
-stream.receive() match { case Some(msg) => println(s"Received: $msg"); case None => println("(empty)"); case e: MuxError => println(s"✗ Error: $e") }
-stream.receive() match { case Some(msg) => println(s"Received: $msg"); case None => println("(empty)"); case e: MuxError => println(s"✗ Error: $e") }
-stream.receive() match { case Some(msg) => println(s"Received: $msg"); case None => println("(empty)"); case e: MuxError => println(s"✗ Error: $e") }
+stream.receive() match { case MuxEmpty => println("(empty)"); case e: MuxError => println(s"✗ Error: $e"); case msg => println(s"Received: $msg") }
+stream.receive() match { case MuxEmpty => println("(empty)"); case e: MuxError => println(s"✗ Error: $e"); case msg => println(s"Received: $msg") }
+stream.receive() match { case MuxEmpty => println("(empty)"); case e: MuxError => println(s"✗ Error: $e"); case msg => println(s"Received: $msg") }
 ```
 
 The code above:
@@ -550,9 +537,9 @@ object MuxExample {
     // Protocol extracts messages to send over the network
     streams.zipWithIndex.foreach { case (stream, idx) =>
       stream.takeOutbound() match {
-        case Some(msg) => println(s"Protocol will send on stream ${idx + 1}: $msg")
-        case None => println(s"Stream ${idx + 1} has no outbound messages")
+        case MuxEmpty => println(s"Stream ${idx + 1} has no outbound messages")
         case error: MuxError => println(s"Stream ${idx + 1} takeOutbound failed: $error")
+        case msg => println(s"Protocol will send on stream ${idx + 1}: $msg")
       }
     }
 
@@ -570,9 +557,9 @@ object MuxExample {
     // Application receives the responses
     streams.zipWithIndex.foreach { case (stream, idx) =>
       stream.receive() match {
-        case Some(msg) => println(s"Stream ${idx + 1} received: $msg")
-        case None => println(s"Stream ${idx + 1} has no inbound messages")
+        case MuxEmpty => println(s"Stream ${idx + 1} has no inbound messages")
         case error: MuxError => println(s"Stream ${idx + 1} receive failed: $error")
+        case msg => println(s"Stream ${idx + 1} received: $msg")
       }
     }
 
@@ -641,7 +628,7 @@ This example creates a mux and opens your first stream, demonstrating the basic 
 Observe the output: the stream is successfully created and its initial state (not closed, not half-closed) is displayed.
 
 ```bash
-sbt "mux-examples/runMain mux.example1CreatingAMux"
+cd mux-examples && sbt "runMain mux.example1CreatingAMux"
 ```
 
 ### Understanding Streams and Message Queues
@@ -659,7 +646,7 @@ This example demonstrates the two-perspective communication model where applicat
 Observe the output: messages sent by the application are extracted by the protocol, and responses delivered by the protocol are received by the application.
 
 ```bash
-sbt "mux-examples/runMain mux.example2UnderstandingStreamsAndMessageQueues"
+cd mux-examples && sbt "runMain mux.example2UnderstandingStreamsAndMessageQueues"
 ```
 
 ### The Stream Lifecycle
@@ -677,7 +664,7 @@ This example shows all three ways to close a stream: graceful two-phase closure 
 Observe the output: state transitions from OPEN → HALF_CLOSED → CLOSED in graceful shutdown, instant transition in immediate closure, and the final closed state after external cancellation.
 
 ```bash
-sbt "mux-examples/runMain mux.example3StreamLifecycle"
+cd mux-examples && sbt "runMain mux.example3StreamLifecycle"
 ```
 
 ### Working with Multiple Streams
@@ -695,7 +682,7 @@ This example opens three independent streams and exchanges messages on each one,
 Observe the output: messages sent on stream 1 appear only in stream 1's outbound queue, never in streams 2 or 3, proving complete independence.
 
 ```bash
-sbt "mux-examples/runMain mux.example4WorkingWithMultipleStreams"
+cd mux-examples && sbt "runMain mux.example4WorkingWithMultipleStreams"
 ```
 
 ### Managing Capacity
@@ -713,7 +700,7 @@ This example demonstrates both mux-level capacity (controlling concurrent stream
 Observe the output: the mux rejects stream 4 and 5 with CapacityExceeded, messages 257+ fail with QueueFull, and after draining one message, sending resumes successfully.
 
 ```bash
-sbt "mux-examples/runMain mux.example5ManagingCapacity"
+cd mux-examples && sbt "runMain mux.example5ManagingCapacity"
 ```
 
 ### Thread Safety
@@ -731,7 +718,7 @@ This example documents which operations are thread-safe (mux-level and send/offe
 Observe the output: mux.open and mux.cancel are declared thread-safe, while receive() and takeOutbound() must use single threads, and the pattern shows multiple threads safely offering inbound messages.
 
 ```bash
-sbt "mux-examples/runMain mux.example6ThreadSafety"
+cd mux-examples && sbt "runMain mux.example6ThreadSafety"
 ```
 
 ### Putting It All Together
@@ -749,11 +736,12 @@ This comprehensive example demonstrates a complete request-response system that 
 Observe the output: three streams are opened, messages flow through send/receive and takeOutbound/offerInbound, graceful shutdown completes with halfClose/signalRemoteClose, and other streams remain unaffected.
 
 ```bash
-sbt "mux-examples/runMain mux.completeExample"
+cd mux-examples && sbt "runMain mux.completeExample"
 ```
 
 ## Where to Go Next
 
+- **Ready to put a mux on a real connection?** Follow [How to Run a Mux over a Real Socket](./run-a-mux-over-a-socket.md) to carry several streams over one TCP connection, with a frame format, reader and writer loops, half-close, back-pressure and shutdown.
 - **Want to dive deeper into the API?** Read the reference page for [`Mux`](../reference/mux.mdx) for complete method signatures and advanced patterns.
 - **Ready to explore related concepts?** Check out the [Ring Buffer](../reference/ringbuffer/index.mdx) reference for understanding lock-free data structures used internally.
 - **Interested in other concurrency and stream management?** Explore other libraries in ZIO Blocks for managing complex async workflows.

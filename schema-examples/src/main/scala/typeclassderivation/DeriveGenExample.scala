@@ -81,7 +81,7 @@ object DeriveGenExample extends App {
      *   3. Use the constructor to build the record
      */
     override def deriveRecord[F[_, _], A](
-      fields: IndexedSeq[Term[F, A, _]],
+      fields: IndexedSeq[Term[F, A, ?]],
       typeId: TypeId[A],
       binding: Binding.Record[A],
       doc: Doc,
@@ -91,7 +91,7 @@ object DeriveGenExample extends App {
     )(implicit F: HasBinding[F], D: DeriveGen.HasInstance[F]): Lazy[Gen[A]] = {
       // Pre-compute structural setup outside Lazy — none of this touches Deferred nodes
       // Build Reflect.Record to access registers and constructor
-      val recordFields  = fields.asInstanceOf[IndexedSeq[Term[Binding, A, _]]]
+      val recordFields  = fields.asInstanceOf[IndexedSeq[Term[Binding, A, ?]]]
       val recordBinding = binding
       val recordReflect = new Reflect.Record[Binding, A](recordFields, typeId, recordBinding, doc, modifiers)
       Lazy {
@@ -125,7 +125,7 @@ object DeriveGenExample extends App {
      *   3. Generate a value for that case
      */
     override def deriveVariant[F[_, _], A](
-      cases: IndexedSeq[Term[F, A, _]],
+      cases: IndexedSeq[Term[F, A, ?]],
       typeId: TypeId[A],
       binding: Binding.Variant[A],
       doc: Doc,
