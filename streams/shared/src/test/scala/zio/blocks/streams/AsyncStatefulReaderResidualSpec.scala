@@ -46,7 +46,7 @@ object AsyncStatefulReaderResidualSpec extends ZIOSpecDefault {
   }
 
   private final class ReentrantInt(values: Vector[Int], closeAt: Int = 1) extends Reader.AsyncReader[Int] {
-    var boundary: Reader.AsyncReader[_]                            = null
+    var boundary: Reader.AsyncReader[?]                            = null
     private var index                                              = 0
     override def jvmType                                           = JvmType.Int
     def close()                                                    = Async.succeed(())
@@ -64,7 +64,7 @@ object AsyncStatefulReaderResidualSpec extends ZIOSpecDefault {
   }
 
   private final class ReentrantRef(value: String) extends Reader.AsyncReader[String] {
-    var boundary: Reader.AsyncReader[_] = null
+    var boundary: Reader.AsyncReader[?] = null
     private var readOnce                = false
     def close()                         = Async.succeed(())
     def isClosed                        = Async.succeed(false)
@@ -117,7 +117,7 @@ object AsyncStatefulReaderResidualSpec extends ZIOSpecDefault {
       } yield assertTrue(!eb, pa == Reader.Available, pr, rr, !cr, !wr, pc == Reader.Unavailable)
     },
     test("primitive intersperse resumes with a pending value at the cooperative-yield boundary") {
-      val reader = AsyncStatefulReader.intersperse(source((0 until 260): _*), -1)
+      val reader = AsyncStatefulReader.intersperse(source((0 until 260)*), -1)
       val prefix = new Array[Int](2)
       for {
         p    <- runAsync(reader.readInts(prefix, 0, 2))

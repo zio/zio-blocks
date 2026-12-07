@@ -76,17 +76,25 @@ inThisBuild(
     ciDeployPreviewMode   := DeployPreviewMode.OnDemand,
     ciBuildJobs           := Seq(CiWorkflow.buildDocs.value, CiWorkflow.landing.value),
     ciLintJobs            := Seq(CiWorkflow.lint.value),
-    ciTestJobs            := Seq(CiWorkflow.testJVM.value, CiWorkflow.testJS.value),
-    ciReleaseJobs         := Seq(
+    ciTestJobs            := Seq(
+      CiWorkflow.testJVM.value,
+      CiWorkflow.testJS.value,
+      CiWorkflow.testExamples.value
+    ),
+    ciReleaseJobs := Seq(
       CiWorkflow.release.value,
       CiWorkflow.releaseSnapshot213.value,
       CiWorkflow.releaseSnapshot39.value,
       CiWorkflow.releaseSnapshot310.value
     ),
     ciPostReleaseJobs         := Seq(CiWorkflow.releaseDocs.value),
-    ciPullRequestApprovalJobs := Seq("lint", "testJVM", "testJS", "buildDocs")
+    ciPullRequestApprovalJobs := Seq("lint", "testJVM", "testJS", "testExamples", "buildDocs")
   )
 )
+
+// These zio-sbt-ci keys are read by the plugin's workflow generator and commands rather than by
+// another setting, so sbt's `lintUnused` check reports them as unused. Exclude them explicitly.
+Global / excludeLintKeys ++= Set(ciDeployPreviewMode, ciEnableDeployPreview, ciScalaStewardWorkflowEnv)
 
 com.github.sbt.git.SbtGit.useReadableConsoleGit
 
@@ -561,8 +569,7 @@ lazy val sql = crossProject(JSPlatform, JVMPlatform)
       "-Wconf:msg=IN placeholder:warning",
       "-Wconf:msg=IN operator with empty:warning",
       "-Wconf:msg=compile-time DbArray:warning"
-    ),
-    Test / scalacOptions -= "-Werror"
+    )
   )
   .jvmSettings(
     libraryDependencies ++= Seq(
@@ -1217,7 +1224,7 @@ lazy val `schema-bson` = project
   .enablePlugins(BuildInfoPlugin)
   .settings(
     libraryDependencies ++= Seq(
-      "org.mongodb" % "bson"         % "5.13.0",
+      "org.mongodb" % "bson"         % "5.16.0",
       "dev.zio"    %% "zio-test"     % "2.1.27" % Test,
       "dev.zio"    %% "zio-test-sbt" % "2.1.27" % Test
     ) ++ (CrossVersion.partialVersion(scalaVersion.value) match {
@@ -1531,8 +1538,14 @@ def scaladocCheckSettings(modules: Seq[Project]): Seq[Def.Setting[_]] = Seq(
   mimaPreviousArtifacts      := Set(),
   coverageMinimumStmtTotal   := 0,
   coverageMinimumBranchTotal := 0,
-  // Examples are user code: a warning in one (an unused import, say) must not fail the build.
-  Compile / scalacOptions ~= (_.filterNot(fatalWarningFlags)),
+  // Examples are user code the checker only has to compile. Two categories are inherent to Scaladoc
+  // snippets: a bare expression shown for illustration (E129) and imports/parameters the extractor
+  // cannot prove unused (E198). Silence those in the generated wrapper files only, so -Werror still
+  // fails the build for a genuinely broken example.
+  Compile / scalacOptions ++= Seq(
+    "-Wconf:id=E129&src=.*scaladoc-snippets.*:s",
+    "-Wconf:id=E198&src=.*scaladoc-snippets.*:s"
+  ),
   // Examples are also compiled the way a user compiles them. A Scala 3 user of the main line
   // (3.9.x, `zio-blocks-*`) does not enable experimental mode, so drop -experimental and
   // -language:experimental.* below the next line: if a main-line module is ever built with
@@ -1583,7 +1596,7 @@ lazy val benchmarks = project
   .settings(
     libraryDependencies ++= Seq(
       "com.vitthalmirji"                      %% "toon4s-core"           % "0.9.4",
-      "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-macros" % "2.43.0",
+      "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-macros" % "2.45.0",
       "com.sksamuel.avro4s"                   %% "avro4s-core"           % "5.0.15",
       "dev.zio"                               %% "zio-json"              % "0.10.0",
       "dev.zio"                               %% "zio-schema-avro"       % "1.8.6",
@@ -1683,7 +1696,7 @@ lazy val `streams-benchmark` = project
       "co.fs2"        %% "fs2-core"    % "3.16.0",
       "org.typelevel" %% "cats-effect" % "3.7.1",
       // Apache Pekko Streams (Apache-2.0 fork of Akka Streams)
-      "org.apache.pekko" %% "pekko-stream" % "1.7.0",
+      "org.apache.pekko" %% "pekko-stream" % "1.7.1",
       // Kyo — algebraic effect streams (Scala 3 only)
       "io.getkyo" %% "kyo-prelude" % "1.0.0-RC7",
       "io.getkyo" %% "kyo-core"    % "1.0.0-RC7",

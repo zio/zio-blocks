@@ -53,7 +53,7 @@ object AsyncJsAwaitSpec extends ZIOSpecDefault {
   }
 
   private def run[A](fa: Async[A]): Future[A] =
-    AsyncInterop.toFuture(fa)(JSExecutionContext.queue)
+    AsyncInterop.toFuture(fa)(using JSExecutionContext.queue)
 
   def spec = suite("AsyncJsAwaitSpec")(
     test("`.await` of a succeeded Async returns the value") {

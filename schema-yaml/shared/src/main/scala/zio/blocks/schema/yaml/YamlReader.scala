@@ -77,7 +77,7 @@ object YamlReader {
       }
     }
 
-    private[this] def skipBlanksAndComments(): Unit =
+    private def skipBlanksAndComments(): Unit =
       while (
         lineIdx < lines.length && {
           val trimmed = lines(lineIdx).trim
@@ -85,17 +85,17 @@ object YamlReader {
         }
       ) lineIdx += 1
 
-    private[this] def currentIndent: Int =
+    private def currentIndent: Int =
       if (lineIdx >= lines.length) 0
       else countLeadingSpaces(lines(lineIdx))
 
-    private[this] def countLeadingSpaces(s: String): Int = {
+    private def countLeadingSpaces(s: String): Int = {
       var idx = 0
       while (idx < s.length && s.charAt(idx) == ' ') idx += 1
       idx
     }
 
-    private[this] def parseValue(indent: Int): Yaml = {
+    private def parseValue(indent: Int): Yaml = {
       skipBlanksAndComments()
       if (lineIdx >= lines.length) Yaml.NullValue
       else {
@@ -112,7 +112,7 @@ object YamlReader {
       }
     }
 
-    private[this] def findMappingColon(line: String): Int = {
+    private def findMappingColon(line: String): Int = {
       val len      = line.length
       var idx      = 0
       var inSingle = false
@@ -130,7 +130,7 @@ object YamlReader {
       -1
     }
 
-    private[this] def parseBlockMapping(indent: Int): Yaml = {
+    private def parseBlockMapping(indent: Int): Yaml = {
       val entries = ChunkBuilder.make[(Yaml, Yaml)]()
       while (lineIdx < lines.length) {
         skipBlanksAndComments()
@@ -163,7 +163,7 @@ object YamlReader {
       new Yaml.Mapping(entries.result())
     }
 
-    private[this] def parseBlockSequence(indent: Int): Yaml = {
+    private def parseBlockSequence(indent: Int): Yaml = {
       val elements = ChunkBuilder.make[Yaml]()
       while (lineIdx < lines.length) {
         skipBlanksAndComments()
@@ -241,7 +241,7 @@ object YamlReader {
       new Yaml.Sequence(elements.result())
     }
 
-    private[this] def parseBlockSequenceContinue(indent: Int, elements: ChunkBuilder[Yaml]): Yaml = {
+    private def parseBlockSequenceContinue(indent: Int, elements: ChunkBuilder[Yaml]): Yaml = {
       while (lineIdx < lines.length) {
         skipBlanksAndComments()
         if (lineIdx >= lines.length || currentIndent < indent || currentIndent != indent) {
@@ -307,14 +307,14 @@ object YamlReader {
       Yaml.Sequence(elements.result())
     }
 
-    private[this] def parseLiteralBlock(indent: Int): Yaml = {
+    private def parseLiteralBlock(indent: Int): Yaml = {
       val line      = lines(lineIdx).trim
       val isLiteral = line.charAt(0) == '|'
       lineIdx += 1
       parseLiteralBlockContent(indent, isLiteral)
     }
 
-    private[this] def parseLiteralBlockContent(indent: Int, isLiteral: Boolean): Yaml = {
+    private def parseLiteralBlockContent(indent: Int, isLiteral: Boolean): Yaml = {
       skipBlanksAndComments()
       if (lineIdx >= lines.length) new Yaml.Scalar("")
       else {
@@ -351,7 +351,7 @@ object YamlReader {
       }
     }
 
-    private[this] def parseFlowMapping(): Yaml = {
+    private def parseFlowMapping(): Yaml = {
       val line    = lines(lineIdx)
       val trimmed = line.trim
       lineIdx += 1
@@ -382,7 +382,7 @@ object YamlReader {
       }
     }
 
-    private[this] def parseFlowSequence(): Yaml = {
+    private def parseFlowSequence(): Yaml = {
       val line    = lines(lineIdx)
       val trimmed = line.trim
       lineIdx += 1
@@ -408,7 +408,7 @@ object YamlReader {
       }
     }
 
-    private[this] def collectFlowContent(start: String, open: Char, close: Char): String = {
+    private def collectFlowContent(start: String, open: Char, close: Char): String = {
       var depth = 0
       var idx   = 0
       val s     = start
@@ -436,7 +436,7 @@ object YamlReader {
       }
     }
 
-    private[this] def splitFlowItems(s: String): Array[String] = {
+    private def splitFlowItems(s: String): Array[String] = {
       val result   = new java.util.ArrayList[String]()
       var depth    = 0
       var start    = 0
@@ -466,13 +466,13 @@ object YamlReader {
       arr
     }
 
-    private[this] def parseScalar(@scala.annotation.unused indent: Int): Yaml = {
+    private def parseScalar(@scala.annotation.unused indent: Int): Yaml = {
       val line = lines(lineIdx)
       lineIdx += 1
       parseInlineValue(line.trim)
     }
 
-    private[this] def parseInlineValue(s: String): Yaml = {
+    private def parseInlineValue(s: String): Yaml = {
       val trimmed = stripComment(s).trim
       if (trimmed.isEmpty || trimmed == "null" || trimmed == "~") Yaml.NullValue
       else if (trimmed.startsWith("'")) new Yaml.Scalar(unquoteSingle(trimmed))
@@ -482,7 +482,7 @@ object YamlReader {
       else new Yaml.Scalar(trimmed)
     }
 
-    private[this] def parseFlowMappingInline(s: String): Yaml =
+    private def parseFlowMappingInline(s: String): Yaml =
       if (s == "{}") Yaml.Mapping.empty
       else if (s.length < 2) Yaml.Mapping.empty
       else {
@@ -506,7 +506,7 @@ object YamlReader {
         }
       }
 
-    private[this] def parseFlowSequenceInline(s: String): Yaml =
+    private def parseFlowSequenceInline(s: String): Yaml =
       if (s == "[]") Yaml.Sequence.empty
       else if (s.length < 2) Yaml.Sequence.empty
       else {
@@ -525,7 +525,7 @@ object YamlReader {
         }
       }
 
-    private[this] def stripComment(s: String): String = {
+    private def stripComment(s: String): String = {
       var inSingle = false
       var inDouble = false
       var idx      = 0
@@ -544,14 +544,14 @@ object YamlReader {
       s
     }
 
-    private[this] def unquoteScalar(s: String): String =
+    private def unquoteScalar(s: String): String =
       if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) unquoteSingle(s)
       else if (s.startsWith("\"") && s.endsWith("\"") && s.length >= 2) unquoteDouble(s)
       else s
 
-    private[this] def unquoteSingle(s: String): String = s.substring(1, s.length - 1).replace("''", "'")
+    private def unquoteSingle(s: String): String = s.substring(1, s.length - 1).replace("''", "'")
 
-    private[this] def unquoteDouble(s: String): String = {
+    private def unquoteDouble(s: String): String = {
       val inner = s.substring(1, s.length - 1)
       val len   = inner.length
       val sb    = new java.lang.StringBuilder(len)

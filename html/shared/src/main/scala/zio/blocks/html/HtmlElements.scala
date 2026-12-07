@@ -620,7 +620,7 @@ trait HtmlElements {
    * is accepted.
    */
   def li(effect: DomModifier, effects: DomModifier*): Dom.Element.Li =
-    Dom.Element.LiElement(Chunk.empty, Chunk.empty)(effect, effects: _*)
+    Dom.Element.LiElement(Chunk.empty, Chunk.empty)(effect, effects*)
 
   /** Creates an empty `<ul>` element. */
   def ul(): Dom.Element = Dom.Element.Generic("ul", Chunk.empty, Chunk.empty)
@@ -660,7 +660,7 @@ trait HtmlElements {
    * [[Dom.Element.Th]] so that `tr(...)` accepts it. Any modifier is accepted.
    */
   def th(effect: DomModifier, effects: DomModifier*): Dom.Element.Th =
-    Dom.Element.ThElement(Chunk.empty, Chunk.empty)(effect, effects: _*)
+    Dom.Element.ThElement(Chunk.empty, Chunk.empty)(effect, effects*)
 
   /** Creates an empty `<td>` data cell, typed [[Dom.Element.Td]]. */
   def td(): Dom.Element.Td = Dom.Element.TdElement(Chunk.empty, Chunk.empty)
@@ -670,7 +670,7 @@ trait HtmlElements {
    * [[Dom.Element.Td]] so that `tr(...)` accepts it. Any modifier is accepted.
    */
   def td(effect: DomModifier, effects: DomModifier*): Dom.Element.Td =
-    Dom.Element.TdElement(Chunk.empty, Chunk.empty)(effect, effects: _*)
+    Dom.Element.TdElement(Chunk.empty, Chunk.empty)(effect, effects*)
 
   /** Creates an empty `<tr>` row, typed [[Dom.Element.Tr]]. */
   def tr(): Dom.Element.Tr = Dom.Element.TrElement(Chunk.empty, Chunk.empty)
@@ -722,7 +722,7 @@ trait HtmlElements {
    * Any modifier is accepted. `option(...)` does the same.
    */
   def opt(effect: DomModifier, effects: DomModifier*): Dom.Element.Opt =
-    Dom.Element.OptElement(Chunk.empty, Chunk.empty)(effect, effects: _*)
+    Dom.Element.OptElement(Chunk.empty, Chunk.empty)(effect, effects*)
 
   /**
    * Creates an empty `<option>` element, typed [[Dom.Element.Opt]]. On Scala 3,
@@ -736,7 +736,7 @@ trait HtmlElements {
    * Any modifier is accepted. On Scala 3, `opt(...)` does the same.
    */
   def option(effect: DomModifier, effects: DomModifier*): Dom.Element.Opt =
-    Dom.Element.OptElement(Chunk.empty, Chunk.empty)(effect, effects: _*)
+    Dom.Element.OptElement(Chunk.empty, Chunk.empty)(effect, effects*)
 
   /** Creates an empty `<optgroup>` element, typed [[Dom.Element.Optgroup]]. */
   def optgroup(): Dom.Element.Optgroup = Dom.Element.OptgroupElement(Chunk.empty, Chunk.empty)
@@ -1420,7 +1420,7 @@ trait HtmlElements {
    * Creates the attribute `name` with the given values joined by `separator`.
    */
   def multiAttr(name: String, separator: Dom.AttributeSeparator, value: String, rest: String*): Dom.Attribute =
-    Dom.multiAttr(name, separator, value, rest: _*)
+    Dom.multiAttr(name, separator, value, rest*)
 
   // --- DOM helper functions ---
 

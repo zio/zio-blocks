@@ -30,8 +30,8 @@ import zio.blocks.schema.binding.Registers
  * previous operation's objects.
  */
 private[schema] final class RegisterPool(usedRegisters: RegisterOffset) {
-  private[this] var cached: Registers = null
-  private[this] var depth: Int        = 0
+  private var cached: Registers = null
+  private var depth: Int        = 0
 
   def borrow(): Registers =
     if (depth != 0) Registers(usedRegisters)

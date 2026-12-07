@@ -32,7 +32,7 @@ import zio.test.Assertion.isLeft
 
 object PathCodecRoutingSpec extends ZIOSpecDefault {
 
-  private def statusOf(codec: HttpCodec[_, _]): Maybe[Status] =
+  private def statusOf(codec: HttpCodec[?, ?]): Maybe[Status] =
     codec match {
       case HttpCodec.StatusCodec(status, _, _, _) => status
       case HttpCodec.Combine(left, right, _)      => statusOf(left).orElse(statusOf(right))
@@ -40,7 +40,7 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
       case _                                      => Maybe.absent
     }
 
-  private def bodyMediaTypes(codec: HttpCodec[_, _]): Chunk[MediaType] =
+  private def bodyMediaTypes(codec: HttpCodec[?, ?]): Chunk[MediaType] =
     codec match {
       case HttpCodec.Body(_, mediaTypes, _, _, _, _) => mediaTypes
       case HttpCodec.Combine(left, right, _)         => bodyMediaTypes(left) ++ bodyMediaTypes(right)

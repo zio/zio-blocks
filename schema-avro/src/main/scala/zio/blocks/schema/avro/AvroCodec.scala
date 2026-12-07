@@ -267,7 +267,7 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
    */
   def encode(value: A, output: java.io.OutputStream): Unit = encodeValue(value, new DirectBinaryEncoder(output) {})
 
-  private[this] def toError(error: Throwable): SchemaError = new SchemaError(
+  private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
       error match {
         case e: AvroCodecError =>
@@ -286,7 +286,7 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
     )
   )
 
-  private[this] def getMessage(error: Throwable): String = error match {
+  private def getMessage(error: Throwable): String = error match {
     case _: java.io.EOFException => "Unexpected end of input"
     case _                       =>
       var msg = error.getMessage
@@ -924,7 +924,7 @@ object AvroCodec {
     }
   }
 
-  private[this] def createAvroRecord(
+  private def createAvroRecord(
     namespace: String,
     name: String,
     fields: java.util.ArrayList[AvroSchema.Field]
@@ -942,8 +942,8 @@ private class AvroCodecError(var spans: List[DynamicOptic.Node], message: String
  * length, whichever is larger.
  */
 private class ByteArrayOutputStream extends java.io.OutputStream {
-  private[this] var buf   = new Array[Byte](64)
-  private[this] var count = 0
+  private var buf   = new Array[Byte](64)
+  private var count = 0
 
   override def write(b: Int): Unit = {
     if (count >= buf.length) buf = java.util.Arrays.copyOf(buf, buf.length << 1)

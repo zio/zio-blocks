@@ -182,7 +182,7 @@ object OpenAPIJsonSerializationSpec extends SchemaBaseSpec {
       val ref: ReferenceOr[SchemaObject] = ReferenceOr.Ref(
         Reference(`$ref` = "#/components/schemas/Pet")
       )
-      val json = referenceOrCodec(schemaObjectCodec).encodeValue(ref)
+      val json = referenceOrCodec(using schemaObjectCodec).encodeValue(ref)
       assertTrue(
         fieldValue(json, "$ref").contains(Json.String("#/components/schemas/Pet")),
         !hasField(json, "Ref"),
@@ -192,7 +192,7 @@ object OpenAPIJsonSerializationSpec extends SchemaBaseSpec {
     test("ReferenceOr.Value encodes as the value directly") {
       val value: ReferenceOr[SchemaObject] =
         ReferenceOr.Value(SchemaObject(jsonSchema = Json.Object("type" -> Json.String("string"))))
-      val json = referenceOrCodec(schemaObjectCodec).encodeValue(value)
+      val json = referenceOrCodec(using schemaObjectCodec).encodeValue(value)
       assertTrue(
         hasField(json, "type"),
         !hasField(json, "Value")
@@ -206,7 +206,7 @@ object OpenAPIJsonSerializationSpec extends SchemaBaseSpec {
           description = Some(doc("Reference to User schema"))
         )
       )
-      val json = referenceOrCodec(schemaObjectCodec).encodeValue(ref)
+      val json = referenceOrCodec(using schemaObjectCodec).encodeValue(ref)
       assertTrue(
         fieldValue(json, "$ref").contains(Json.String("#/components/schemas/User")),
         hasField(json, "summary"),
@@ -695,15 +695,15 @@ object OpenAPIJsonSerializationSpec extends SchemaBaseSpec {
       val original: ReferenceOr[SchemaObject] = ReferenceOr.Ref(
         Reference(`$ref` = "#/components/schemas/Pet")
       )
-      val json    = referenceOrCodec(schemaObjectCodec).encodeValue(original)
-      val decoded = referenceOrCodec(schemaObjectCodec).decodeValue(json)
+      val json    = referenceOrCodec(using schemaObjectCodec).encodeValue(original)
+      val decoded = referenceOrCodec(using schemaObjectCodec).decodeValue(json)
       assertTrue(decoded == original)
     },
     test("ReferenceOr.Value round-trips") {
       val original: ReferenceOr[SchemaObject] =
         ReferenceOr.Value(SchemaObject(jsonSchema = Json.Object("type" -> Json.String("string"))))
-      val json    = referenceOrCodec(schemaObjectCodec).encodeValue(original)
-      val decoded = referenceOrCodec(schemaObjectCodec).decodeValue(json)
+      val json    = referenceOrCodec(using schemaObjectCodec).encodeValue(original)
+      val decoded = referenceOrCodec(using schemaObjectCodec).decodeValue(json)
       assertTrue(decoded == original)
     },
     test("PathItem round-trips") {
@@ -990,7 +990,7 @@ object OpenAPIJsonSerializationSpec extends SchemaBaseSpec {
         "$ref"    -> Json.String("#/components/schemas/Pet"),
         "summary" -> Json.String("A pet")
       )
-      val result = referenceOrCodec(schemaObjectCodec).decodeValue(json)
+      val result = referenceOrCodec(using schemaObjectCodec).decodeValue(json)
       result match {
         case ReferenceOr.Ref(ref) =>
           assertTrue(ref.`$ref` == "#/components/schemas/Pet", ref.summary.isDefined)
@@ -1002,7 +1002,7 @@ object OpenAPIJsonSerializationSpec extends SchemaBaseSpec {
         "type"   -> Json.String("string"),
         "format" -> Json.String("email")
       )
-      val result = referenceOrCodec(schemaObjectCodec).decodeValue(json)
+      val result = referenceOrCodec(using schemaObjectCodec).decodeValue(json)
       result match {
         case ReferenceOr.Value(_) => assertTrue(true)
         case _                    => assertTrue(false)

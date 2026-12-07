@@ -52,12 +52,14 @@ import zio.http.Path
 sealed trait SegmentCodec[A] { self =>
 
   /**
-   * A type-level marker: [[SegmentCodec.NoPathVars]] when this segment captures
-   * nothing (empty and literal segments), [[SegmentCodec.HasPathVars]] when it
-   * captures a value (bool, int, long, string, UUID, trailing, and any `~`
-   * composition that contains one of those). It exists only at compile time and
-   * does not change `A`. [[PathCodec.orElse]] reads it to accept only branches
-   * that capture nothing.
+   * Ordered, purely phantom registry of the path variables this segment
+   * captures: a bare `PathVar[Name, Type]` for a single capture,
+   * `PathVar.Ignored[Name, Type]` for an explicitly unused capture, a tuple of
+   * such entries for a `~` composition, and [[SegmentCodec.NoPathVars]] (the
+   * empty tuple) when nothing is captured. It exists only at compile time, does
+   * not change `A`, and has zero runtime footprint. [[PathCodec.orElse]] reads
+   * it to accept only branches that capture nothing; name-aware consumers read
+   * it to bind captures by name.
    */
   type PathVars
 
@@ -97,6 +99,7 @@ sealed trait SegmentCodec[A] { self =>
     combiner: Tuples.Tuples.WithOut[A, B, C],
     pathVarsCombiner: SegmentCodec.CombinePathVars[self.PathVars, PV2, PVC]
   ): SegmentCodec[C] { type PathVars = PVC } = {
+    val _ = pathVarsCombiner
     SegmentCodec.validateCombination(self, that)
     SegmentCodec
       .combineValidated(self, that, combiner)
@@ -116,6 +119,7 @@ sealed trait SegmentCodec[A] { self =>
     combiner: Tuples.Tuples.WithOut[A, Unit, C],
     pathVarsCombiner: SegmentCodec.CombinePathVars[self.PathVars, SegmentCodec.NoPathVars, PVC]
   ): SegmentCodec[C] { type PathVars = PVC } = {
+    val _ = pathVarsCombiner
     SegmentCodec.validateLiteralValue(that)
     (self ~ SegmentCodec.literalValidated(that)).asInstanceOf[SegmentCodec[C] { type PathVars = PVC }]
   }
@@ -138,10 +142,8 @@ sealed trait SegmentCodec[A] { self =>
   final def transform[B, PV](decode: A => B, encode: B => A)(implicit
     ev: SegmentCodec.CombinePathVars[self.PathVars, SegmentCodec.NoPathVars, PV]
   ): PathCodec[B] { type PathVars = PV } = {
-    // Marker reification: solved at the call site against the caller's
-    // refined `self` type (identity OR with `NoPathVars`) - precise for
-    // refined segments, `HasPathVars` for unknown ones, and always concrete
-    // (see `PathCodec.transform`).
+    // Registry reification: solved at the call site against the caller's
+    // refined `self` type (identity concatenation with the empty registry).
     val _ = ev
     PathCodec
       .Segment(self)
@@ -161,7 +163,7 @@ sealed trait SegmentCodec[A] { self =>
   )(implicit
     ev: SegmentCodec.CombinePathVars[self.PathVars, SegmentCodec.NoPathVars, PV]
   ): PathCodec[B] { type PathVars = PV } = {
-    // Marker reification: see `transform` above.
+    // Registry reification: see `transform` above.
     val _ = ev
     PathCodec
       .Segment(self)
@@ -286,69 +288,70 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
   // `name` argument in `N` instead of widening it to `String`.
 
   /**
-   * The `PathVars` marker of segments that capture nothing (`Empty`,
-   * `Literal`). It is a type only; no value of it exists.
+   * The empty `PathVars` registry: a path (or segment composition) that
+   * captures nothing. `EmptyTuple` is the neutral element of the `Tuples`
+   * combiner used to concatenate registries, so it composes transparently.
    */
-  sealed trait NoPathVars
+  type NoPathVars = EmptyTuple
 
   /**
-   * The `PathVars` marker of segments that capture a value (bool, int, long,
-   * string, UUID, trailing, and any composition that contains one of those). It
-   * is a type only; no value of it exists.
-   */
-  sealed trait HasPathVars
-
-  /**
-   * Compile-time evidence that combines two `PathVars` markers: `Out` is
-   * `HasPathVars` when either side is, `NoPathVars` when both are. `~`,
-   * `PathCodec#++` and `/` use it to compute their result's marker. When a
-   * marker is unknown (a codec whose static type has no refinement), the
-   * low-priority instance gives `HasPathVars`, so `orElse` may reject such a
-   * codec but never accepts a capturing one.
+   * Compile-time evidence concatenating two path-variable registries in path
+   * order. `EmptyTuple` is the neutral element; every other shape delegates to
+   * `Tuples.WithOut`, which flattens tuple registries. The explicit empty/empty
+   * instance resolves the ambiguity between `Tuples`' `leftEmptyTuple` and
+   * `rightEmptyTuple` instances.
    */
   sealed trait CombinePathVars[L, R, Out]
 
-  /**
-   * The instances for the four pairs of known markers.
-   */
   object CombinePathVars extends CombinePathVarsLowPriority {
 
-    /**
-     * Neither side captures, so neither does the result.
-     */
-    implicit val noNo: CombinePathVars[NoPathVars, NoPathVars, NoPathVars] =
-      new CombinePathVars[NoPathVars, NoPathVars, NoPathVars] {}
+    /** Two empty registries stay empty. */
+    implicit val emptyEmpty: CombinePathVars[EmptyTuple, EmptyTuple, EmptyTuple] =
+      new CombinePathVars[EmptyTuple, EmptyTuple, EmptyTuple] {}
+  }
 
-    /**
-     * The right side captures, so the result does.
-     */
-    implicit val noYes: CombinePathVars[NoPathVars, HasPathVars, HasPathVars] =
-      new CombinePathVars[NoPathVars, HasPathVars, HasPathVars] {}
+  trait CombinePathVarsLowPriority {
 
-    /**
-     * The left side captures, so the result does.
-     */
-    implicit val yesNo: CombinePathVars[HasPathVars, NoPathVars, HasPathVars] =
-      new CombinePathVars[HasPathVars, NoPathVars, HasPathVars] {}
-
-    /**
-     * Both sides capture, so the result does.
-     */
-    implicit val yesYes: CombinePathVars[HasPathVars, HasPathVars, HasPathVars] =
-      new CombinePathVars[HasPathVars, HasPathVars, HasPathVars] {}
+    /** Concatenates through the ordinary value-tuple combiner. */
+    implicit def viaTuples[L, R, Out](implicit
+      combiner: Tuples.Tuples.WithOut[L, R, Out]
+    ): CombinePathVars[L, R, Out] = {
+      val _ = combiner
+      new CombinePathVars[L, R, Out] {}
+    }
   }
 
   /**
-   * The fallback instance for unknown markers, found after the precise ones.
+   * Compile-time evidence relabeling a registry's capturing entries from
+   * `PathVar[Name, Type]` to `PathVar.Ignored[Name, Type]`, used by
+   * `PathCodec#unused`. Non-capturing registries stay unchanged; unrecognized
+   * shapes fall back to the identity instance (a documented limitation for
+   * whole-path `.unused`).
    */
-  trait CombinePathVarsLowPriority {
+  sealed trait IgnorePathVars[In, Out]
 
-    /**
-     * Treats a pair with an unknown marker as capturing.
-     */
-    implicit def unknown[L, R]: CombinePathVars[L, R, HasPathVars] =
-      new CombinePathVars[L, R, HasPathVars] {}
+  object IgnorePathVars extends IgnorePathVarsLowPriority {
+
+    /** An empty registry stays empty. */
+    implicit val empty: IgnorePathVars[EmptyTuple, EmptyTuple] =
+      new IgnorePathVars[EmptyTuple, EmptyTuple] {}
+
+    /** A single capture becomes an ignored capture. */
+    implicit def leaf[N <: String, T]: IgnorePathVars[PathVar[N, T], PathVar.Ignored[N, T]] =
+      new IgnorePathVars[PathVar[N, T], PathVar.Ignored[N, T]] {}
+
+    /** An already-ignored capture stays ignored. */
+    implicit def alreadyIgnored[N <: String, T]: IgnorePathVars[PathVar.Ignored[N, T], PathVar.Ignored[N, T]] =
+      new IgnorePathVars[PathVar.Ignored[N, T], PathVar.Ignored[N, T]] {}
   }
+
+  trait IgnorePathVarsLowPriority {
+
+    /** Unknown shapes keep their registry unchanged. */
+    implicit def identity[In]: IgnorePathVars[In, In] =
+      new IgnorePathVars[In, In] {}
+  }
+
   private[endpoint] def combineValidated[A, B, C](
     left: SegmentCodec[A],
     right: SegmentCodec[B],
@@ -376,7 +379,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * `string ~ string`, numeric ~ numeric, and `Trailing` next to a non-empty
    * segment throw `IllegalArgumentException`. It returns normally otherwise.
    */
-  private[endpoint] def validateCombination(left: SegmentCodec[_], right: SegmentCodec[_]): Unit =
+  private[endpoint] def validateCombination(left: SegmentCodec[?], right: SegmentCodec[?]): Unit =
     (suffixBoundary(left), prefixBoundary(right)) match {
       case (Present((leftKind, _)), Present((rightKind, _)))
           if leftKind == Kind.Trailing || rightKind == Kind.Trailing =>
@@ -395,7 +398,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
       case _ => ()
     }
 
-  private def prefixBoundary(codec: SegmentCodec[_]): Maybe[(Kind, String)] =
+  private def prefixBoundary(codec: SegmentCodec[?]): Maybe[(Kind, String)] =
     codec match {
       case Empty                    => Maybe.absent
       case Literal(value, _, _)     => Maybe.present((Kind.Literal, value))
@@ -409,7 +412,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
         prefixBoundary(left).orElse(prefixBoundary(right))
     }
 
-  private def suffixBoundary(codec: SegmentCodec[_]): Maybe[(Kind, String)] =
+  private def suffixBoundary(codec: SegmentCodec[?]): Maybe[(Kind, String)] =
     codec match {
       case Empty                    => Maybe.absent
       case Literal(value, _, _)     => Maybe.present((Kind.Literal, value))
@@ -457,7 +460,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
     }
   }
 
-  private[endpoint] def kind(codec: SegmentCodec[_]): Kind =
+  private[endpoint] def kind(codec: SegmentCodec[?]): Kind =
     codec match {
       case Empty              => Kind.Empty
       case Literal(_, _, _)   => Kind.Literal
@@ -470,7 +473,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
       case Trailing           => Kind.Trailing
     }
 
-  private[endpoint] def key(codec: SegmentCodec[_]): Key =
+  private[endpoint] def key(codec: SegmentCodec[?]): Key =
     codec match {
       case Empty                => Key.Empty
       case Literal(value, _, _) => Key.Literal(value)
@@ -567,7 +570,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
       extends SegmentCodec[Boolean] {
 
     /** Captures a value. */
-    type PathVars = HasPathVars
+    type PathVars = PathVar[N, Boolean]
 
     /**
      * Marks this capture as intentionally unused: the route keeps matching the
@@ -575,7 +578,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
      * yields `Unit`, so no handler parameter is required for it. Lifts into a
      * [[PathCodec]] exactly like [[SegmentCodec.transform]].
      */
-    def unused: PathCodec[Unit] { type PathVars = HasPathVars } =
+    def unused: PathCodec[Unit] { type PathVars = PathVar.Ignored[N, Boolean] } =
       PathCodec(this).unused
   }
 
@@ -588,7 +591,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
       extends SegmentCodec[Int] {
 
     /** Captures a value. */
-    type PathVars = HasPathVars
+    type PathVars = PathVar[N, Int]
 
     /**
      * Marks this capture as intentionally unused: the route keeps matching the
@@ -596,7 +599,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
      * `Unit`, so no handler parameter is required for it. Lifts into a
      * [[PathCodec]] exactly like [[SegmentCodec.transform]].
      */
-    def unused: PathCodec[Unit] { type PathVars = HasPathVars } =
+    def unused: PathCodec[Unit] { type PathVars = PathVar.Ignored[N, Int] } =
       PathCodec(this).unused
   }
 
@@ -608,7 +611,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
       extends SegmentCodec[Long] {
 
     /** Captures a value. */
-    type PathVars = HasPathVars
+    type PathVars = PathVar[N, Long]
 
     /**
      * Marks this capture as intentionally unused: the route keeps matching the
@@ -616,7 +619,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
      * so no handler parameter is required for it. Lifts into a [[PathCodec]]
      * exactly like [[SegmentCodec.transform]].
      */
-    def unused: PathCodec[Unit] { type PathVars = HasPathVars } =
+    def unused: PathCodec[Unit] { type PathVars = PathVar.Ignored[N, Long] } =
       PathCodec(this).unused
   }
 
@@ -631,7 +634,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
   ) extends SegmentCodec[String] {
 
     /** Captures a value. */
-    type PathVars = HasPathVars
+    type PathVars = PathVar[N, String]
 
     /**
      * Marks this capture as intentionally unused: the route keeps matching any
@@ -639,7 +642,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
      * handler parameter is required for it. Lifts into a [[PathCodec]] exactly
      * like [[SegmentCodec.transform]].
      */
-    def unused: PathCodec[Unit] { type PathVars = HasPathVars } =
+    def unused: PathCodec[Unit] { type PathVars = PathVar.Ignored[N, String] } =
       PathCodec(this).unused
   }
 
@@ -655,7 +658,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
   ) extends SegmentCodec[java.util.UUID] {
 
     /** Captures a value. */
-    type PathVars = HasPathVars
+    type PathVars = PathVar[N, java.util.UUID]
 
     /**
      * Marks this capture as intentionally unused: the route keeps matching the
@@ -663,7 +666,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
      * so no handler parameter is required for it. Lifts into a [[PathCodec]]
      * exactly like [[SegmentCodec.transform]].
      */
-    def unused: PathCodec[Unit] { type PathVars = HasPathVars } =
+    def unused: PathCodec[Unit] { type PathVars = PathVar.Ignored[N, java.util.UUID] } =
       PathCodec(this).unused
   }
 
@@ -678,9 +681,9 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
   ) extends SegmentCodec[C] {
 
     /**
-     * Left abstract: only `~`, which combines both sides' markers with
-     * `CombinePathVars`, gives it a concrete one. A `Combined` built directly
-     * keeps an unknown marker, which counts as capturing.
+     * Left abstract: only `~`, which concatenates both sides' registries with
+     * `Tuples`, gives it a concrete one. A `Combined` built directly keeps an
+     * abstract registry.
      */
     type PathVars
 
@@ -697,8 +700,11 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    */
   case object Trailing extends SegmentCodec[Path] {
 
-    /** Captures a value. */
-    type PathVars = HasPathVars
+    /**
+     * Captures no named path variable: it consumes the rest of the path as a
+     * single `Path` value, which is not part of the by-name registry.
+     */
+    type PathVars = NoPathVars
 
     /** Empty documentation. */
     val doc: Doc = Doc.empty
@@ -710,9 +716,9 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
   /**
    * Renders `codec` as a template (see `SegmentCodec#render`).
    */
-  def render(codec: SegmentCodec[_], prefix: String = "{", suffix: String = "}"): String = {
+  def render(codec: SegmentCodec[?], prefix: String = "{", suffix: String = "}"): String = {
     val out                                  = new StringBuilder
-    def loop(current: SegmentCodec[_]): Unit =
+    def loop(current: SegmentCodec[?]): Unit =
       current match {
         case Empty                    => ()
         case Literal(value, _, _)     => out.append(value)
@@ -737,7 +743,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * [[Trailing]]. It checks the segment's shape without building the decoded
    * value; [[RouteTree]] uses it to choose a branch.
    */
-  def matches(codec: SegmentCodec[_], segments: Chunk[String], index: Int): Int =
+  def matches(codec: SegmentCodec[?], segments: Chunk[String], index: Int): Int =
     if (index < 0 || index > segments.length) -1
     else
       codec match {
@@ -754,7 +760,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * decoded value: the boolean counterpart of [[decodeComplete]], which accepts
    * the same segments. A string capture matches any segment, the empty one too.
    */
-  def matchesComplete(codec: SegmentCodec[_], segment: String): Boolean =
+  def matchesComplete(codec: SegmentCodec[?], segment: String): Boolean =
     matchesWindow(codec, segment, 0, segment.length)
 
   /**
@@ -762,7 +768,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * segment, 0)` that end at `segment.length`, each paired with that end, the
    * longest left part first. An empty list means no match.
    */
-  def decodeComplete(codec: SegmentCodec[_], segment: String): List[(Any, Int)] =
+  def decodeComplete(codec: SegmentCodec[?], segment: String): List[(Any, Int)] =
     decodeCombined(codec, segment, 0).filter(_._2 == segment.length)
 
   /**
@@ -772,7 +778,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * and accepts when both sides match exactly. It accepts the same windows that
    * [[decodeCombined]] decodes.
    */
-  private def matchesWindow(codec: SegmentCodec[_], segment: String, from: Int, end: Int): Boolean =
+  private def matchesWindow(codec: SegmentCodec[?], segment: String, from: Int, end: Int): Boolean =
     if (from < 0 || end > segment.length || from > end) false
     else
       codec match {
@@ -978,7 +984,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * SegmentCodec.decodeCombined(SegmentCodec.int("n"), "123x", 0) // List((123,3), (12,2), (1,1))
    * }}}
    */
-  def decodeCombined(codec: SegmentCodec[_], segment: String, from: Int): List[(Any, Int)] =
+  def decodeCombined(codec: SegmentCodec[?], segment: String, from: Int): List[(Any, Int)] =
     codec match {
       case Empty                => List(((), from))
       case Literal(value, _, _) => if (segment.startsWith(value, from)) List(((), from + value.length)) else Nil
@@ -1079,7 +1085,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * Writes `value` as the text of one segment, without a slash (see
    * `SegmentCodec#format`).
    */
-  def formatSegment(codec: SegmentCodec[_], value: Any): String =
+  def formatSegment(codec: SegmentCodec[?], value: Any): String =
     codec match {
       case Empty                       => ""
       case Literal(value, _, _)        => value
@@ -1099,7 +1105,7 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
    * Lists the parts of a `~` composition from left to right; any other codec
    * gives itself.
    */
-  def flatten(codec: SegmentCodec[_]): Chunk[SegmentCodec[_]] =
+  def flatten(codec: SegmentCodec[?]): Chunk[SegmentCodec[?]] =
     codec match {
       case Combined(left, right, _) => flatten(left) ++ flatten(right)
       case other                    => Chunk(other)

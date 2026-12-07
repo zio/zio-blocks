@@ -8,6 +8,11 @@ ZIO Blocks Schema provides codec derivation for multiple serialization formats. 
 
 ## Built-in Codecs
 
+![Codec pipeline: Schema[A] derives a Deriver[XCodec], which builds an XCodec[A] that encodes to and decodes from a ByteBuffer or CharBuffer](./img/codec-pipeline-light.svg#gh-light-mode-only)
+![Codec pipeline: Schema[A] derives a Deriver[XCodec], which builds an XCodec[A] that encodes to and decodes from a ByteBuffer or CharBuffer](./img/codec-pipeline-dark.svg#gh-dark-mode-only)
+
+*`Schema#derive` takes a format, whose default deriver builds the codec, or a configured deriver; the codec then encodes to and decodes from bytes or text.*
+
 Here's a summary of the codecs currently supported by ZIO Blocks. Most codecs provide a `BinaryFormat` or `TextFormat`; BSON provides a `Deriver` because it operates on native BSON readers, writers, and values. See the dedicated documentation for details:
 
 | Derivation API      | Codec Type            | MIME Type             | Module                          | Documentation                   |

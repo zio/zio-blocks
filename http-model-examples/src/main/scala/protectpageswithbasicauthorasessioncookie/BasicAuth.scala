@@ -1,5 +1,7 @@
 package protectpageswithbasicauthorasessioncookie
 
+import scala.language.implicitConversions
+
 import zio.blocks.maybe.Maybe
 import zio.http._
 

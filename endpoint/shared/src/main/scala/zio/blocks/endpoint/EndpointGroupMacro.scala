@@ -550,7 +550,9 @@ private[endpoint] object EndpointGroupMacro {
                             PathCodec.combineUnrefined(
                               $codecExpr.asInstanceOf[PathCodec[ca]],
                               $acc.asInstanceOf[PathCodec[ac]]
-                            )(${ withOut }.asInstanceOf[zio.blocks.combinators.Tuples.Tuples.WithOut[ca, ac, out]])
+                            )(using
+                              ${ withOut }.asInstanceOf[zio.blocks.combinators.Tuples.Tuples.WithOut[ca, ac, out]]
+                            )
                           }.asInstanceOf[Expr[PathCodec[?]]]
                       }
                       (outExpr, outTpe)

@@ -27,7 +27,7 @@ object AsyncInterpreterConversionCoverageSpec extends StreamsBaseSpec {
     interpreter
   }
 
-  private def normalizedStream(stream: Stream[_, _], target: JvmType): AsyncInterpreter = {
+  private def normalizedStream(stream: Stream[?, ?], target: JvmType): AsyncInterpreter = {
     val interpreter = AsyncInterpreter.fromStream(stream)
     interpreter.normalizeRecoveryOutput(target)
     interpreter

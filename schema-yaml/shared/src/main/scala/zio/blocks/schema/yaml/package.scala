@@ -64,7 +64,7 @@ package object yaml {
     import quotes.reflect._
 
     val parts = sc match {
-      case '{ StringContext(${ Varargs(rawParts) }: _*) } =>
+      case '{ StringContext(${ Varargs(rawParts) }*) } =>
         rawParts.map { case '{ $rawPart: String } => rawPart.valueOrAbort }
       case _ => report.errorAndAbort("Expected a StringContext with string literal parts")
     }
@@ -123,7 +123,7 @@ package object yaml {
     })
     val processedArgsExpr: Expr[Seq[Any]] = Expr.ofSeq(processedArgs)
     try {
-      YamlInterpolatorRuntime.validateYamlLiteral(new StringContext(parts: _*), contexts)
+      YamlInterpolatorRuntime.validateYamlLiteral(new StringContext(parts*), contexts)
       '{ YamlInterpolatorRuntime.yamlWithContexts($sc, $processedArgsExpr, $contextsExpr) }
     } catch {
       case error if NonFatal(error) => report.errorAndAbort(s"Invalid YAML literal: ${error.getMessage}")

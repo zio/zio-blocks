@@ -172,11 +172,11 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
         map
       } else null
       new MessagePackCodec[A] {
-        private[this] val deconstructor = recordBinding.deconstructor
-        private[this] val constructor   = recordBinding.constructor
-        private[this] val fieldInfos    = infos
-        private[this] val fieldLookup   = fieldNameMap
-        private[this] val usedRegisters = constructor.usedRegisters
+        private val deconstructor = recordBinding.deconstructor
+        private val constructor   = recordBinding.constructor
+        private val fieldInfos    = infos
+        private val fieldLookup   = fieldNameMap
+        private val usedRegisters = constructor.usedRegisters
 
         def decodeValue(in: MessagePackReader): A = {
           val fieldLen = fieldInfos.length
@@ -247,12 +247,12 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
         val valueReflect = someRecord.fields(0).value
         D.instance(valueReflect.metadata).map { valueCodec =>
           new MessagePackCodec[A] {
-            private[this] val discriminator = variantBinding.discriminator
-            private[this] val constructor   = someBinding.constructor
-            private[this] val deconstructor = someBinding.deconstructor
-            private[this] val codec         = valueCodec
-            private[this] val typeTag       = Reflect.typeTag(valueReflect)
-            private[this] val usedRegisters = constructor.usedRegisters
+            private val discriminator = variantBinding.discriminator
+            private val constructor   = someBinding.constructor
+            private val deconstructor = someBinding.deconstructor
+            private val codec         = valueCodec
+            private val typeTag       = Reflect.typeTag(valueReflect)
+            private val usedRegisters = constructor.usedRegisters
 
             def decodeValue(in: MessagePackReader): A = {
               val arrLen = in.readArrayHeader()
@@ -309,9 +309,9 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
         D.instance(leftValueReflect.metadata).zip(D.instance(rightValueReflect.metadata)).map {
           case (leftValueCodec, rightValueCodec) =>
             new MessagePackCodec[A] {
-              private[this] val discriminator = variantBinding.discriminator
-              private[this] val leftCodec     = leftValueCodec.asInstanceOf[MessagePackCodec[Any]]
-              private[this] val rightCodec    = rightValueCodec.asInstanceOf[MessagePackCodec[Any]]
+              private val discriminator = variantBinding.discriminator
+              private val leftCodec     = leftValueCodec.asInstanceOf[MessagePackCodec[Any]]
+              private val rightCodec    = rightValueCodec.asInstanceOf[MessagePackCodec[Any]]
 
               def decodeValue(in: MessagePackReader): A = {
                 val mapSize = in.readMapHeader()
@@ -353,8 +353,8 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
             idx += 1
           }
           new MessagePackCodec[A] {
-            private[this] val discriminator = variantBinding.discriminator
-            private[this] val caseCodecs    = codecs
+            private val discriminator = variantBinding.discriminator
+            private val caseCodecs    = codecs
 
             def decodeValue(in: MessagePackReader): A = {
               val idx = in.readIntValue()
@@ -389,10 +389,10 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { codec =>
         new MessagePackCodec[Col[Elem]] {
-          private[this] val deconstructor                     = seqBinding.deconstructor
-          private[this] val constructor                       = seqBinding.constructor
-          private[this] val elementCodec                      = codec.asInstanceOf[MessagePackCodec[Elem]]
-          private[this] implicit val classTag: ClassTag[Elem] = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+          private val deconstructor                     = seqBinding.deconstructor
+          private val constructor                       = seqBinding.constructor
+          private val elementCodec                      = codec.asInstanceOf[MessagePackCodec[Elem]]
+          private implicit val classTag: ClassTag[Elem] = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
           def decodeValue(in: MessagePackReader): Col[Elem] = {
             val size    = in.readArrayHeader()
@@ -433,11 +433,11 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
       val mapBinding = binding.asInstanceOf[Binding.Map[Map, Key, Value]]
       D.instance(key.metadata).zip(D.instance(value.metadata)).map { case (codec1, codec2) =>
         new MessagePackCodec[Map[Key, Value]] {
-          private[this] val deconstructor = mapBinding.deconstructor
-          private[this] val constructor   = mapBinding.constructor
-          private[this] val keyCodec      = codec1.asInstanceOf[MessagePackCodec[Key]]
-          private[this] val valueCodec    = codec2.asInstanceOf[MessagePackCodec[Value]]
-          private[this] val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
+          private val deconstructor = mapBinding.deconstructor
+          private val constructor   = mapBinding.constructor
+          private val keyCodec      = codec1.asInstanceOf[MessagePackCodec[Key]]
+          private val valueCodec    = codec2.asInstanceOf[MessagePackCodec[Value]]
+          private val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
 
           def decodeValue(in: MessagePackReader): Map[Key, Value] = {
             val size    = in.readMapHeader()
@@ -504,9 +504,9 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, B]]
       D.instance(wrapped.metadata).map { codec =>
         new MessagePackCodec[A] {
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val unwrap       = wrapperBinding.unwrap
-          private[this] val wrappedCodec = codec
+          private val wrap         = wrapperBinding.wrap
+          private val unwrap       = wrapperBinding.unwrap
+          private val wrappedCodec = codec
 
           def decodeValue(in: MessagePackReader): A =
             try wrap(wrappedCodec.decodeValue(in))
@@ -560,18 +560,18 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
    */
   type TC[_]
 
-  private[this] val recursiveRecordCache =
+  private val recursiveRecordCache =
     new ThreadLocal[java.util.HashMap[TypeId[?], Array[FieldInfo]]] {
       override def initialValue: java.util.HashMap[TypeId[?], Array[FieldInfo]] = new java.util.HashMap
     }
 
-  private[this] val dynamicValueCodec: MessagePackCodec[DynamicValue] =
+  private val dynamicValueCodec: MessagePackCodec[DynamicValue] =
     new MessagePackCodec[DynamicValue] {
       def decodeValue(in: MessagePackReader): DynamicValue = decodeDynamic(in)
 
       def encodeValue(value: DynamicValue, out: MessagePackWriter): Unit = encodeDynamic(value, out)
 
-      private[this] def decodeDynamic(in: MessagePackReader): DynamicValue = {
+      private def decodeDynamic(in: MessagePackReader): DynamicValue = {
         val b = in.peekType & 0xff
         if ((b & 0x80) == 0 || (b & 0xe0) == 0xe0) {
           new DynamicValue.Primitive(PrimitiveValue.Long(in.readLongValue()))
@@ -637,7 +637,7 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
         }
       }
 
-      private[this] def encodeDynamic(value: DynamicValue, out: MessagePackWriter): Unit = value match {
+      private def encodeDynamic(value: DynamicValue, out: MessagePackWriter): Unit = value match {
         case p: DynamicValue.Primitive => encodePrimitive(p.value, out)
         case r: DynamicValue.Record    =>
           val fields = r.fields
@@ -679,7 +679,7 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
         case _ => out.writeNil()
       }
 
-      private[this] def encodePrimitive(p: PrimitiveValue, out: MessagePackWriter): Unit = p match {
+      private def encodePrimitive(p: PrimitiveValue, out: MessagePackWriter): Unit = p match {
         case _: PrimitiveValue.Unit.type      => out.writeMapHeader(0)
         case v: PrimitiveValue.Boolean        => booleanCodec.encodeValue(v.value, out)
         case v: PrimitiveValue.Byte           => byteCodec.encodeValue(v.value, out)
@@ -715,10 +715,10 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
 }
 
 private class FieldInfo(val span: DynamicOptic.Node.Field, val idx: Int, val typeTag: Int) {
-  private[this] var codec: MessagePackCodec[?]            = null
-  private[this] var _name: String                         = null
-  private[this] var offset: RegisterOffset.RegisterOffset = 0
-  private[this] var encodedName: Array[Byte]              = null
+  private var codec: MessagePackCodec[?]            = null
+  private var _name: String                         = null
+  private var offset: RegisterOffset.RegisterOffset = 0
+  private var encodedName: Array[Byte]              = null
 
   def name: String = _name
 

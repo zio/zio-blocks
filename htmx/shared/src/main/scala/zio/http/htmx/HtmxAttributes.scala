@@ -208,7 +208,7 @@ trait HtmxAttributes {
    * @throws java.lang.IllegalArgumentException
    *   if a name is blank
    */
-  def hxExt(first: String, rest: String*): Dom.Attribute = hxExt := HxExtensions(first, rest: _*)
+  def hxExt(first: String, rest: String*): Dom.Attribute = hxExt := HxExtensions(first, rest*)
 
   /** The `hx-ext` key, for an [[HxExtensions]] value. */
   lazy val hxExt: HtmxAttrKey[HxExtensions] = HtmxAttrKey.stringValue[HxExtensions]("hx-ext")
@@ -222,7 +222,7 @@ trait HtmxAttributes {
    *   if a name is blank
    */
   def hxDisinherit(first: String, rest: String*): Dom.Attribute =
-    hxDisinherit := HxAttributeNames(first, rest: _*)
+    hxDisinherit := HxAttributeNames(first, rest*)
 
   /** The `hx-disinherit` key, for an [[HxAttributeNames]] value. */
   lazy val hxDisinherit: HtmxAttrKey[HxAttributeNames] = HtmxAttrKey.stringValue[HxAttributeNames]("hx-disinherit")

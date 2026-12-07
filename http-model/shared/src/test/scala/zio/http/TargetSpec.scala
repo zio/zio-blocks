@@ -149,10 +149,10 @@ object TargetSpec extends HttpModelBaseSpec {
   def spec: Spec[TestEnvironment, Any] =
     suite("Target")(
       suite("parse agrees with URL.parse, path and query accessors")(
-        validTargets.map(raw => test(s"matches URL.parse for '$raw'")(compareWithUrlParse(raw))): _*
+        validTargets.map(raw => test(s"matches URL.parse for '$raw'")(compareWithUrlParse(raw)))*
       ),
       suite("parse rejects exactly what URL.parse rejects")(
-        invalidTargets.map(raw => test(s"rejects '$raw'")(compareInvalid(raw))): _*
+        invalidTargets.map(raw => test(s"rejects '$raw'")(compareInvalid(raw)))*
       ),
       suite("segment accessors")(
         test("decode percent escapes and plus like Path.fromEncoded") {
