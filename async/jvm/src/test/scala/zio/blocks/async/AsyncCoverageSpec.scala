@@ -42,7 +42,7 @@ object AsyncCoverageSpec extends ZIOSpecDefault {
   }
 
   private final class Reentrant[A](
-    root: AtomicReference[Pollable[_]],
+    root: AtomicReference[Pollable[?]],
     cleanup: AtomicReference[Async[Unit]],
     polls: AtomicInteger,
     cancels: AtomicInteger,
@@ -367,7 +367,7 @@ object AsyncCoverageSpec extends ZIOSpecDefault {
         def run(suppress: Boolean, kind: String) = {
           val primary                    = new RuntimeException(s"run-primary-$suppress-$kind")
           val replacement                = new RuntimeException(s"run-replacement-$suppress-$kind")
-          val rootRef                    = new AtomicReference[Pollable[_]]
+          val rootRef                    = new AtomicReference[Pollable[?]]
           val cleanupRef                 = new AtomicReference[Async[Unit]]
           val polls                      = new AtomicInteger
           val cancels                    = new AtomicInteger
@@ -407,7 +407,7 @@ object AsyncCoverageSpec extends ZIOSpecDefault {
       ZIO.attempt {
         def sourceCase() = {
           val primary = new RuntimeException("catch-source-cleanup")
-          val rootRef = new AtomicReference[Pollable[_]]
+          val rootRef = new AtomicReference[Pollable[?]]
           val cleanup = new AtomicReference[Async[Unit]]
           val polls   = new AtomicInteger
           val cancels = new AtomicInteger
@@ -431,7 +431,7 @@ object AsyncCoverageSpec extends ZIOSpecDefault {
         def recoveryCase(kind: String) = {
           val primary                    = new RuntimeException(s"catch-primary-$kind")
           val replacement                = new RuntimeException(s"catch-replacement-$kind")
-          val rootRef                    = new AtomicReference[Pollable[_]]
+          val rootRef                    = new AtomicReference[Pollable[?]]
           val cleanup                    = new AtomicReference[Async[Unit]]
           val polls                      = new AtomicInteger
           val cancels                    = new AtomicInteger
@@ -494,7 +494,7 @@ object AsyncCoverageSpec extends ZIOSpecDefault {
         def run(left: Boolean, kind: String) = {
           val primary                    = new RuntimeException(s"zip-primary-$left-$kind")
           val replacement                = new RuntimeException(s"zip-replacement-$left-$kind")
-          val rootRef                    = new AtomicReference[Pollable[_]]
+          val rootRef                    = new AtomicReference[Pollable[?]]
           val cleanup                    = new AtomicReference[Async[Unit]]
           val polls                      = new AtomicInteger
           val cancels                    = new AtomicInteger
@@ -545,7 +545,7 @@ object AsyncCoverageSpec extends ZIOSpecDefault {
         def run(kind: String) = {
           val primary                    = new RuntimeException(s"collect-primary-$kind")
           val replacement                = new RuntimeException(s"collect-replacement-$kind")
-          val rootRef                    = new AtomicReference[Pollable[_]]
+          val rootRef                    = new AtomicReference[Pollable[?]]
           val cleanup                    = new AtomicReference[Async[Unit]]
           val polls                      = new AtomicInteger
           val cancels                    = new AtomicInteger

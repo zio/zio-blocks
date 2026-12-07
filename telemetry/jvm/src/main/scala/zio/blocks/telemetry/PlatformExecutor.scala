@@ -31,7 +31,7 @@ final class PlatformExecutor private (val executor: ScheduledExecutorService) {
    * returns its future; cancel the future to stop it. An exception from `task`
    * stops its later runs.
    */
-  def schedule(initialDelay: Long, period: Long, unit: TimeUnit)(task: Runnable): ScheduledFuture[_] =
+  def schedule(initialDelay: Long, period: Long, unit: TimeUnit)(task: Runnable): ScheduledFuture[?] =
     executor.scheduleAtFixedRate(task, initialDelay, period, unit)
 
   /** Stops the scheduler: periodic tasks do not run again. */

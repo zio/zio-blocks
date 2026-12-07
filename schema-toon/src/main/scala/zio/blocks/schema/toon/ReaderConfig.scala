@@ -159,7 +159,7 @@ class ReaderConfig private (
   def withDiscriminatorField(discriminatorField: Option[String]): ReaderConfig =
     copy(discriminatorField = discriminatorField)
 
-  private[this] def copy(
+  private def copy(
     indent: Int = indent,
     delimiter: Delimiter = delimiter,
     strict: Boolean = strict,

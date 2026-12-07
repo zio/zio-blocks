@@ -17,6 +17,7 @@
 package zio.http
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 /**
  * The path of a URL as a list of decoded segments, plus whether it starts and
@@ -171,8 +172,8 @@ final case class Path(segments: Chunk[String], hasLeadingSlash: Boolean, trailin
   /** Drops the last segment, if any, keeping both slash flags. */
   def initial: Path = if (segments.isEmpty) this else copy(segments = segments.dropRight(1))
 
-  /** The last segment, or `None` for a path with no segments. */
-  def last: Option[String] = if (segments.isEmpty) None else Some(segments(segments.length - 1))
+  /** The last segment, or absent for a path with no segments. */
+  def last: Maybe[String] = if (segments.isEmpty) Maybe.absent else Maybe.present(segments(segments.length - 1))
 }
 
 /**

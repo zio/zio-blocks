@@ -16,70 +16,73 @@
 
 package zio.http
 
+import zio.http.HeaderCodecResultOps.*
+
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 import Header._
 
 object CachingHeadersSpec extends ZIOSpecDefault {
   def spec: Spec[TestEnvironment, Any] = suite("CachingHeaders")(
     suite("CacheControl")(
       test("parse no-cache") {
-        assertTrue(CacheControl.parse("no-cache") == Right(CacheControl.NoCache))
+        assertTrue(CacheControl.parse("no-cache") == (CacheControl.NoCache))
       },
       test("parse no-store") {
-        assertTrue(CacheControl.parse("no-store") == Right(CacheControl.NoStore))
+        assertTrue(CacheControl.parse("no-store") == (CacheControl.NoStore))
       },
       test("parse public") {
-        assertTrue(CacheControl.parse("public") == Right(CacheControl.Public))
+        assertTrue(CacheControl.parse("public") == (CacheControl.Public))
       },
       test("parse private") {
-        assertTrue(CacheControl.parse("private") == Right(CacheControl.Private))
+        assertTrue(CacheControl.parse("private") == (CacheControl.Private))
       },
       test("parse must-revalidate") {
-        assertTrue(CacheControl.parse("must-revalidate") == Right(CacheControl.MustRevalidate))
+        assertTrue(CacheControl.parse("must-revalidate") == (CacheControl.MustRevalidate))
       },
       test("parse proxy-revalidate") {
-        assertTrue(CacheControl.parse("proxy-revalidate") == Right(CacheControl.ProxyRevalidate))
+        assertTrue(CacheControl.parse("proxy-revalidate") == (CacheControl.ProxyRevalidate))
       },
       test("parse immutable") {
-        assertTrue(CacheControl.parse("immutable") == Right(CacheControl.Immutable))
+        assertTrue(CacheControl.parse("immutable") == (CacheControl.Immutable))
       },
       test("parse only-if-cached") {
-        assertTrue(CacheControl.parse("only-if-cached") == Right(CacheControl.OnlyIfCached))
+        assertTrue(CacheControl.parse("only-if-cached") == (CacheControl.OnlyIfCached))
       },
       test("parse must-understand") {
-        assertTrue(CacheControl.parse("must-understand") == Right(CacheControl.MustUnderstand))
+        assertTrue(CacheControl.parse("must-understand") == (CacheControl.MustUnderstand))
       },
       test("parse no-transform") {
-        assertTrue(CacheControl.parse("no-transform") == Right(CacheControl.NoTransform))
+        assertTrue(CacheControl.parse("no-transform") == (CacheControl.NoTransform))
       },
       test("parse max-age") {
-        assertTrue(CacheControl.parse("max-age=3600") == Right(CacheControl.MaxAge(3600L)))
+        assertTrue(CacheControl.parse("max-age=3600") == (CacheControl.MaxAge(3600L)))
       },
       test("parse s-maxage") {
-        assertTrue(CacheControl.parse("s-maxage=600") == Right(CacheControl.SMaxAge(600L)))
+        assertTrue(CacheControl.parse("s-maxage=600") == (CacheControl.SMaxAge(600L)))
       },
       test("parse max-stale without value") {
-        assertTrue(CacheControl.parse("max-stale") == Right(CacheControl.MaxStale(None)))
+        assertTrue(CacheControl.parse("max-stale") == (CacheControl.MaxStale(Maybe.absent)))
       },
       test("parse max-stale with value") {
-        assertTrue(CacheControl.parse("max-stale=100") == Right(CacheControl.MaxStale(Some(100L))))
+        assertTrue(CacheControl.parse("max-stale=100") == (CacheControl.MaxStale(Maybe.present(100L))))
       },
       test("parse min-fresh") {
-        assertTrue(CacheControl.parse("min-fresh=60") == Right(CacheControl.MinFresh(60L)))
+        assertTrue(CacheControl.parse("min-fresh=60") == (CacheControl.MinFresh(60L)))
       },
       test("parse stale-while-revalidate") {
         assertTrue(
-          CacheControl.parse("stale-while-revalidate=30") == Right(CacheControl.StaleWhileRevalidate(30L))
+          CacheControl.parse("stale-while-revalidate=30") == (CacheControl.StaleWhileRevalidate(30L))
         )
       },
       test("parse stale-if-error") {
-        assertTrue(CacheControl.parse("stale-if-error=300") == Right(CacheControl.StaleIfError(300L)))
+        assertTrue(CacheControl.parse("stale-if-error=300") == (CacheControl.StaleIfError(300L)))
       },
       test("parse multiple directives") {
         val result = CacheControl.parse("no-cache, max-age=0")
         assertTrue(
-          result == Right(
+          result == (
             CacheControl.Multiple(Chunk(CacheControl.NoCache, CacheControl.MaxAge(0L)))
           )
         )
@@ -91,7 +94,7 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         assertTrue(CacheControl.parse("unknown-directive").isLeft)
       },
       test("parse case-insensitive") {
-        assertTrue(CacheControl.parse("No-Cache") == Right(CacheControl.NoCache))
+        assertTrue(CacheControl.parse("No-Cache") == (CacheControl.NoCache))
       },
       test("render no-cache") {
         assertTrue(CacheControl.render(CacheControl.NoCache) == "no-cache")
@@ -100,10 +103,10 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         assertTrue(CacheControl.render(CacheControl.MaxAge(3600L)) == "max-age=3600")
       },
       test("render max-stale without value") {
-        assertTrue(CacheControl.render(CacheControl.MaxStale(None)) == "max-stale")
+        assertTrue(CacheControl.render(CacheControl.MaxStale(Maybe.absent)) == "max-stale")
       },
       test("render max-stale with value") {
-        assertTrue(CacheControl.render(CacheControl.MaxStale(Some(100L))) == "max-stale=100")
+        assertTrue(CacheControl.render(CacheControl.MaxStale(Maybe.present(100L))) == "max-stale=100")
       },
       test("render multiple") {
         val m = CacheControl.Multiple(Chunk(CacheControl.NoStore, CacheControl.MaxAge(0L)))
@@ -115,7 +118,7 @@ object CachingHeadersSpec extends ZIOSpecDefault {
       test("round-trip max-age") {
         val original = CacheControl.MaxAge(7200L)
         val rendered = CacheControl.render(original)
-        assertTrue(CacheControl.parse(rendered) == Right(original))
+        assertTrue(CacheControl.parse(rendered) == (original))
       },
       test("render all simple directives") {
         assertTrue(
@@ -151,10 +154,10 @@ object CachingHeadersSpec extends ZIOSpecDefault {
     ),
     suite("ETag")(
       test("parse strong etag") {
-        assertTrue(ETag.parse(""""abc123"""") == Right(ETag("abc123", weak = false)))
+        assertTrue(ETag.parse(""""abc123"""") == (ETag("abc123", weak = false)))
       },
       test("parse weak etag") {
-        assertTrue(ETag.parse("""W/"abc123"""") == Right(ETag("abc123", weak = true)))
+        assertTrue(ETag.parse("""W/"abc123"""") == (ETag("abc123", weak = true)))
       },
       test("parse invalid returns Left") {
         assertTrue(ETag.parse("abc123").isLeft)
@@ -171,26 +174,26 @@ object CachingHeadersSpec extends ZIOSpecDefault {
       test("round-trip strong") {
         val original = ETag("v1", weak = false)
         val rendered = ETag.render(original)
-        assertTrue(ETag.parse(rendered) == Right(original))
+        assertTrue(ETag.parse(rendered) == (original))
       },
       test("round-trip weak") {
         val original = ETag("v1", weak = true)
         val rendered = ETag.render(original)
-        assertTrue(ETag.parse(rendered) == Right(original))
+        assertTrue(ETag.parse(rendered) == (original))
       }
     ),
     suite("IfMatch")(
       test("parse *") {
-        assertTrue(IfMatch.parse("*") == Right(IfMatch.Any))
+        assertTrue(IfMatch.parse("*") == (IfMatch.Any))
       },
       test("parse single etag") {
         val result = IfMatch.parse(""""abc"""")
-        assertTrue(result == Right(IfMatch.ETags(Chunk(ETag("abc", weak = false)))))
+        assertTrue(result == (IfMatch.ETags(Chunk(ETag("abc", weak = false)))))
       },
       test("parse multiple etags") {
         val result = IfMatch.parse(""""a", "b"""")
         assertTrue(
-          result == Right(IfMatch.ETags(Chunk(ETag("a", weak = false), ETag("b", weak = false))))
+          result == (IfMatch.ETags(Chunk(ETag("a", weak = false), ETag("b", weak = false))))
         )
       },
       test("header name") {
@@ -206,15 +209,15 @@ object CachingHeadersSpec extends ZIOSpecDefault {
     ),
     suite("IfNoneMatch")(
       test("parse *") {
-        assertTrue(IfNoneMatch.parse("*") == Right(IfNoneMatch.Any))
+        assertTrue(IfNoneMatch.parse("*") == (IfNoneMatch.Any))
       },
       test("parse single etag") {
         val result = IfNoneMatch.parse(""""abc"""")
-        assertTrue(result == Right(IfNoneMatch.ETags(Chunk(ETag("abc", weak = false)))))
+        assertTrue(result == (IfNoneMatch.ETags(Chunk(ETag("abc", weak = false)))))
       },
       test("parse weak etag") {
         val result = IfNoneMatch.parse("""W/"abc"""")
-        assertTrue(result == Right(IfNoneMatch.ETags(Chunk(ETag("abc", weak = true)))))
+        assertTrue(result == (IfNoneMatch.ETags(Chunk(ETag("abc", weak = true)))))
       },
       test("header name") {
         assertTrue(IfNoneMatch.Any.headerName == "if-none-match")
@@ -229,7 +232,7 @@ object CachingHeadersSpec extends ZIOSpecDefault {
       test("parse multiple etags") {
         val result = IfNoneMatch.parse("\"a\", \"b\"")
         assertTrue(
-          result == Right(IfNoneMatch.ETags(Chunk(ETag("a", weak = false), ETag("b", weak = false))))
+          result == (IfNoneMatch.ETags(Chunk(ETag("a", weak = false), ETag("b", weak = false))))
         )
       },
       test("parse empty returns Left") {
@@ -238,7 +241,7 @@ object CachingHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = IfNoneMatch.ETags(Chunk(ETag("test", weak = false)))
         val rendered = IfNoneMatch.render(original)
-        assertTrue(IfNoneMatch.parse(rendered) == Right(original))
+        assertTrue(IfNoneMatch.parse(rendered) == (original))
       }
     ),
     suite("IfModifiedSince")(
@@ -246,9 +249,9 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         val date   = "Sat, 29 Oct 1994 19:43:31 GMT"
         val result = IfModifiedSince.parse(date)
         assertTrue(
-          result == Right(IfModifiedSince(date)),
-          result.map(_.headerName) == Right("if-modified-since"),
-          result.map(_.renderedValue) == Right(date)
+          result == (IfModifiedSince(date)),
+          result.map(_.headerName) == ("if-modified-since"),
+          result.map(_.renderedValue) == (date)
         )
       },
       test("render") {
@@ -262,8 +265,8 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         val date   = "Sat, 29 Oct 1994 19:43:31 GMT"
         val result = IfUnmodifiedSince.parse(date)
         assertTrue(
-          result == Right(IfUnmodifiedSince(date)),
-          result.map(_.headerName) == Right("if-unmodified-since")
+          result == (IfUnmodifiedSince(date)),
+          result.map(_.headerName) == ("if-unmodified-since")
         )
       },
       test("render") {
@@ -275,8 +278,8 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         val value  = """"etag123""""
         val result = IfRange.parse(value)
         assertTrue(
-          result == Right(IfRange(value)),
-          result.map(_.headerName) == Right("if-range")
+          result == (IfRange(value)),
+          result.map(_.headerName) == ("if-range")
         )
       },
       test("render") {
@@ -288,8 +291,8 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         val date   = "Thu, 01 Dec 1994 16:00:00 GMT"
         val result = Expires.parse(date)
         assertTrue(
-          result == Right(Expires(date)),
-          result.map(_.headerName) == Right("expires")
+          result == (Expires(date)),
+          result.map(_.headerName) == ("expires")
         )
       },
       test("render") {
@@ -300,13 +303,13 @@ object CachingHeadersSpec extends ZIOSpecDefault {
       test("parse valid") {
         val result = Age.parse("3600")
         assertTrue(
-          result == Right(Age(3600L)),
-          result.map(_.headerName) == Right("age"),
-          result.map(_.renderedValue) == Right("3600")
+          result == (Age(3600L)),
+          result.map(_.headerName) == ("age"),
+          result.map(_.renderedValue) == ("3600")
         )
       },
       test("parse zero") {
-        assertTrue(Age.parse("0") == Right(Age(0L)))
+        assertTrue(Age.parse("0") == (Age(0L)))
       },
       test("parse negative returns Left") {
         assertTrue(Age.parse("-1").isLeft)
@@ -320,7 +323,7 @@ object CachingHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = Age(100L)
         val rendered = Age.render(original)
-        assertTrue(Age.parse(rendered) == Right(original))
+        assertTrue(Age.parse(rendered) == (original))
       }
     ),
     suite("LastModified")(
@@ -328,8 +331,8 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         val date   = "Tue, 15 Nov 1994 12:45:26 GMT"
         val result = LastModified.parse(date)
         assertTrue(
-          result == Right(LastModified(date)),
-          result.map(_.headerName) == Right("last-modified")
+          result == (LastModified(date)),
+          result.map(_.headerName) == ("last-modified")
         )
       },
       test("render") {
@@ -342,8 +345,8 @@ object CachingHeadersSpec extends ZIOSpecDefault {
       test("parse and render") {
         val result = Pragma.parse("no-cache")
         assertTrue(
-          result == Right(Pragma("no-cache")),
-          result.map(_.headerName) == Right("pragma")
+          result == (Pragma("no-cache")),
+          result.map(_.headerName) == ("pragma")
         )
       },
       test("render") {
@@ -355,14 +358,14 @@ object CachingHeadersSpec extends ZIOSpecDefault {
     ),
     suite("Vary")(
       test("parse *") {
-        assertTrue(Vary.parse("*") == Right(Vary.Any))
+        assertTrue(Vary.parse("*") == (Vary.Any))
       },
       test("parse single header") {
-        assertTrue(Vary.parse("Accept") == Right(Vary.Headers(Chunk("Accept"))))
+        assertTrue(Vary.parse("Accept") == (Vary.Headers(Chunk("Accept"))))
       },
       test("parse multiple headers") {
         val result = Vary.parse("Accept, Accept-Encoding")
-        assertTrue(result == Right(Vary.Headers(Chunk("Accept", "Accept-Encoding"))))
+        assertTrue(result == (Vary.Headers(Chunk("Accept", "Accept-Encoding"))))
       },
       test("parse empty returns Left") {
         assertTrue(Vary.parse("").isLeft)
@@ -380,7 +383,7 @@ object CachingHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = Vary.Headers(Chunk("Accept"))
         val rendered = Vary.render(original)
-        assertTrue(Vary.parse(rendered) == Right(original))
+        assertTrue(Vary.parse(rendered) == (original))
       },
       test("Star alias and varargs apply mirror wildcard and header lists") {
         assertTrue(
