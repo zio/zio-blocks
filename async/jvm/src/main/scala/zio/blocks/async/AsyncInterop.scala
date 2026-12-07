@@ -60,7 +60,7 @@ private[async] object AsyncInterop {
         future.onComplete {
           case SSuccess(v) => c.succeed(v)
           case SFailure(t) => c.fail(Failure.unwindCause(t))
-        }(ExecutionContext.parasitic)
+        }(using ExecutionContext.parasitic)
       }
   }
 

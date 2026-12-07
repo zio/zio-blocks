@@ -35,25 +35,25 @@ import scala.annotation.switch
  *   optional field name to use as discriminator for DynamicValue variants
  */
 final class ToonReader private[toon] (
-  private[this] var indentSize: Int,
-  private[this] var delimiter: Delimiter,
-  private[this] var strict: Boolean,
+  private var indentSize: Int,
+  private var delimiter: Delimiter,
+  private var strict: Boolean,
   private[toon] var expandPaths: PathExpansion,
   private[toon] var discriminatorField: Option[String]
 ) {
-  private[this] var lines: Array[String]       = null
-  private[this] var lineIndex: Int             = 0
-  private[this] var currentLine: String        = ""
-  private[this] var currentDepth: Int          = 0
-  private[this] var linePos: Int               = 0
-  private[this] var activeDelimiter: Delimiter = delimiter
-  private[this] var inUse: Boolean             = false
-  private[this] var inlineContext: Boolean     = false
+  private var lines: Array[String]       = null
+  private var lineIndex: Int             = 0
+  private var currentLine: String        = ""
+  private var currentDepth: Int          = 0
+  private var linePos: Int               = 0
+  private var activeDelimiter: Delimiter = delimiter
+  private var inUse: Boolean             = false
+  private var inlineContext: Boolean     = false
   // Mark/rollback support for DiscriminatorKind.None
-  private[this] var markedLineIndex: Int      = -1
-  private[this] var markedLinePos: Int        = -1
-  private[this] var markedCurrentDepth: Int   = -1
-  private[this] var markedCurrentLine: String = null
+  private var markedLineIndex: Int      = -1
+  private var markedLinePos: Int        = -1
+  private var markedCurrentDepth: Int   = -1
+  private var markedCurrentLine: String = null
 
   /**
    * Indicates whether the reader is currently in use.
@@ -208,7 +208,7 @@ final class ToonReader private[toon] (
       }
     }
 
-  private[this] def isWhitespaceOnly(s: String): Boolean = {
+  private def isWhitespaceOnly(s: String): Boolean = {
     val len = s.length
     var i   = 0
     while (i < len) {
@@ -520,9 +520,9 @@ final class ToonReader private[toon] (
     else if (looksLikeNumber(token)) parseNumber(token)
     else token
 
-  private[this] def decodeError(msg: String): Nothing = throw new ToonCodecError(Nil, msg)
+  private def decodeError(msg: String): Nothing = throw new ToonCodecError(Nil, msg)
 
-  private[this] def readPrimitiveToken(): String = {
+  private def readPrimitiveToken(): String = {
     skipWhitespace()
     val len = currentLine.length
     if (linePos >= len) {
@@ -547,10 +547,10 @@ final class ToonReader private[toon] (
     }
   }
 
-  private[this] def skipWhitespace(): Unit =
+  private def skipWhitespace(): Unit =
     while (linePos < currentLine.length && currentLine.charAt(linePos) == ' ') linePos += 1
 
-  private[this] def computeDepth(line: String): Int = {
+  private def computeDepth(line: String): Int = {
     var spaces = 0
     var i      = 0
     while (i < line.length) {
@@ -571,7 +571,7 @@ final class ToonReader private[toon] (
     if (indentSize > 0) spaces / indentSize else 0
   }
 
-  private[this] def parseBracketContent(content: String): (Int, Delimiter) = {
+  private def parseBracketContent(content: String): (Int, Delimiter) = {
     val trimmed = content.trim
     if (trimmed.isEmpty) decodeError("Empty array length")
     val lastChar = trimmed.charAt(trimmed.length - 1)
@@ -586,13 +586,13 @@ final class ToonReader private[toon] (
     (length, delim)
   }
 
-  private[this] def parseFieldList(content: String, delim: Delimiter): Array[String] =
+  private def parseFieldList(content: String, delim: Delimiter): Array[String] =
     splitByDelimiter(content, delim).map { f =>
       val trimmed = f.trim
       if (trimmed.startsWith("\"")) unescapeString(trimmed) else trimmed
     }
 
-  private[this] def splitByDelimiter(s: String, delim: Delimiter): Array[String] = {
+  private def splitByDelimiter(s: String, delim: Delimiter): Array[String] = {
     val result  = new scala.collection.mutable.ArrayBuffer[String]
     var start   = 0
     var inQuote = false
@@ -610,9 +610,9 @@ final class ToonReader private[toon] (
     result.toArray
   }
 
-  private[this] def trimUnquoted(s: String): String = s.trim
+  private def trimUnquoted(s: String): String = s.trim
 
-  private[this] def findUnquotedColon(line: String, from: Int): Int = {
+  private def findUnquotedColon(line: String, from: Int): Int = {
     var inQuote = false
     var i       = from
     while (i < line.length) {
@@ -624,7 +624,7 @@ final class ToonReader private[toon] (
     -1
   }
 
-  private[this] def findUnquotedChar(s: String, target: Char, from: Int): Int = {
+  private def findUnquotedChar(s: String, target: Char, from: Int): Int = {
     var inQuote = false
     var i       = from
     while (i < s.length) {
@@ -636,7 +636,7 @@ final class ToonReader private[toon] (
     -1
   }
 
-  private[this] def findEndQuote(s: String, from: Int): Int = {
+  private def findEndQuote(s: String, from: Int): Int = {
     var i = from
     while (i < s.length) {
       if (s.charAt(i) == '"' && !isEscaped(s, i)) return i
@@ -645,7 +645,7 @@ final class ToonReader private[toon] (
     -1
   }
 
-  private[this] def findDelimiterIndex(s: String, delim: Delimiter, from: Int): Int = {
+  private def findDelimiterIndex(s: String, delim: Delimiter, from: Int): Int = {
     var inQuote = false
     var i       = from
     while (i < s.length) {
@@ -657,7 +657,7 @@ final class ToonReader private[toon] (
     -1
   }
 
-  private[this] def isEscaped(s: String, pos: Int): Boolean = {
+  private def isEscaped(s: String, pos: Int): Boolean = {
     if (pos == 0) return false
     var backslashCount = 0
     var j              = pos - 1
@@ -668,7 +668,7 @@ final class ToonReader private[toon] (
     (backslashCount & 1) == 1
   }
 
-  private[this] def looksLikeNumber(s: String): Boolean = {
+  private def looksLikeNumber(s: String): Boolean = {
     if (s.isEmpty) return false
     val start = if (s.charAt(0) == '-') 1 else 0
     if (start >= s.length) return false
@@ -699,7 +699,7 @@ final class ToonReader private[toon] (
     hasDigit
   }
 
-  private[this] def parseNumber(s: String): Any =
+  private def parseNumber(s: String): Any =
     if (s.indexOf('.') >= 0 || s.indexOf('e') >= 0 || s.indexOf('E') >= 0) {
       val d = s.toDouble
       if (d == d.toLong && d >= Long.MinValue && d <= Long.MaxValue) d.toLong
@@ -709,7 +709,7 @@ final class ToonReader private[toon] (
       catch { case _: NumberFormatException => BigInt(s) }
     }
 
-  private[this] def unescapeString(s: String): String = {
+  private def unescapeString(s: String): String = {
     val lastIdx = s.length - 1
     if (lastIdx >= 1 && s.charAt(lastIdx) != '"') return s
     val sb = new java.lang.StringBuilder(lastIdx - 1)

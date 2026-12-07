@@ -28,9 +28,9 @@ import java.nio.charset.StandardCharsets.UTF_8
  * `skipValue` do not check the end of the input (see each method).
  */
 final class MessagePackReader private[msgpack] (
-  private[this] var buf: Array[Byte] = null,
-  private[this] var pos: Int = 0,
-  private[this] var limit: Int = 0
+  private var buf: Array[Byte] = null,
+  private var pos: Int = 0,
+  private var limit: Int = 0
 ) {
   private[msgpack] def isInUse: Boolean = buf ne null
 
@@ -427,7 +427,7 @@ final class MessagePackReader private[msgpack] (
     }
   }
 
-  private[this] def skipArrayElements(count: Int): Unit = {
+  private def skipArrayElements(count: Int): Unit = {
     var idx = 0
     while (idx < count) {
       skipValue()
@@ -435,7 +435,7 @@ final class MessagePackReader private[msgpack] (
     }
   }
 
-  private[this] def skipMapElements(count: Int): Unit = {
+  private def skipMapElements(count: Int): Unit = {
     var idx = 0
     while (idx < count) {
       skipValue()
@@ -445,26 +445,26 @@ final class MessagePackReader private[msgpack] (
   }
 
   @inline
-  private[this] def peekByte(): Byte =
+  private def peekByte(): Byte =
     if (pos < limit) buf(pos)
     else endOfInputError()
 
   @inline
-  private[this] def readByte(): Byte =
+  private def readByte(): Byte =
     if (pos < limit) {
       val b = buf(pos)
       pos += 1
       b
     } else endOfInputError()
 
-  private[this] def readShortBE(): Short = {
+  private def readShortBE(): Short = {
     if (pos + 2 > limit) endOfInputError()
     val result = ((buf(pos) & 0xff) << 8) | (buf(pos + 1) & 0xff)
     pos += 2
     result.toShort
   }
 
-  private[this] def readIntBE(): Int = {
+  private def readIntBE(): Int = {
     if (pos + 4 > limit) endOfInputError()
     val result = ((buf(pos) & 0xff) << 24) |
       ((buf(pos + 1) & 0xff) << 16) |
@@ -474,7 +474,7 @@ final class MessagePackReader private[msgpack] (
     result
   }
 
-  private[this] def readLongBE(): Long = {
+  private def readLongBE(): Long = {
     if (pos + 8 > limit) endOfInputError()
     val result = ((buf(pos) & 0xffL) << 56) |
       ((buf(pos + 1) & 0xffL) << 48) |
@@ -488,9 +488,9 @@ final class MessagePackReader private[msgpack] (
     result
   }
 
-  private[this] def endOfInputError() = decodeError("Unexpected end of input")
+  private def endOfInputError() = decodeError("Unexpected end of input")
 
-  private[this] def decodeError(msg: String): Nothing = throw MessagePackCodecError(Nil, msg)
+  private def decodeError(msg: String): Nothing = throw MessagePackCodecError(Nil, msg)
 }
 
 /** The format bytes that the reader compares against. */

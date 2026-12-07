@@ -71,15 +71,16 @@ In this guide, we give each type a single description, mostly through its `Schem
 Add the `sql` module and the JDBC drivers to your `build.sbt`. [How to Add ZIO Blocks to Your Build](../getting-started/installation.md) explains the two artifact names:
 
 ```scala
-// Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "@VERSION@"
 
-// Scala 3.9 and newer
+// Scala 3.10 and newer
 libraryDependencies += "dev.zio" %% "zio-blocks-next-sql" % "@VERSION@"
 scalacOptions += "-experimental"
 
 // The JDBC drivers, for every Scala version
 libraryDependencies += "org.xerial"     % "sqlite-jdbc" % "3.53.4.0"
+// PostgreSQL JDBC driver (used by the database examples)
 libraryDependencies += "org.postgresql" % "postgresql"  % "42.7.14"
 ```
 
@@ -335,14 +336,12 @@ val dbFile     = java.nio.file.Files.createTempFile("bookstore", ".db")
 val transactor = JdbcTransactor.fromUrl(s"jdbc:sqlite:$dbFile", SqlDialect.SQLite)
 ```
 
-The table and the codec disagree about the columns:
+`Table.derived` and the row codec now agree on the columns: `id`, `title`, and one JSON column for `metadata`. `Repo.derived` therefore works against the table above:
 
 ```scala mdoc
 println(Table.derived[Book].columns)
 println(DbCodec.derived[Book].columns)
 ```
-
-A `Repo` from `Repo.derived` names five columns in its `INSERT` but has only three values to bind, so every insert fails:
 
 ```scala mdoc
 transactor.connect {
@@ -351,18 +350,11 @@ transactor.connect {
     title    TEXT NOT NULL,
     metadata TEXT NOT NULL
   )""".update
-  println(Try(Repo.derived[Book, Long]("books", "id", _.id).insert(zionomicon)))
 }
 ```
 
-Until this is fixed, we build the `Table` from the codec's own columns and pass it to `Repo.apply`. `Table` takes a name, a codec and one `ColumnMeta` per column; the column type in a `ColumnMeta` is read only by `Table#createTable`, which we don't call:
-
 ```scala mdoc:silent
-def tableFor[A](name: String, codec: DbCodec[A]): Table[A] =
-  Table(name, codec, codec.columns.map(column => ColumnMeta(column, DbValue.DbString(""), nullable = false)))
-
-val bookCodec: DbCodec[Book] = DbCodec.derived[Book]
-val books                    = Repo(tableFor("books", bookCodec), "id", DbCodec[Long], (book: Book) => book.id)
+val books = Repo.derived[Book, Long]("books", "id", _.id)
 ```
 
 Now the column holds a JSON document, and `Repo#all` decodes it back into `Metadata`. SQLite's `json_extract` reads a field inside the document, so we can filter on the publisher in our own SQL:
@@ -394,7 +386,7 @@ To store the record's fields as separate columns instead, annotate the field wit
 
 ## Use a jsonb Column on PostgreSQL
 
-On PostgreSQL, the natural column type for a JSON document is `jsonb`: it is stored parsed, so the server can index it and query inside it. The codec binds the JSON as a string parameter, and by default the PostgreSQL JDBC driver sends string parameters as `character varying`, which PostgreSQL refuses to put into a `jsonb` column without a cast. The driver's `stringtype=unspecified` URL setting sends them untyped instead, and PostgreSQL then converts the text to `jsonb` itself. The same `books` repository works on PostgreSQL once the URL has that setting:
+On PostgreSQL, the natural column type for a JSON document is `jsonb`: it is stored parsed, so the server can index it and query inside it. `DbCodec.jsonb` now emits `DbValue.DbJsonb` and binds it with `Types.OTHER`, so a `jsonb` column works without any URL setting. (Older versions bound the JSON as a `varchar` parameter, which PostgreSQL refused without `stringtype=unspecified`; the historical example below still shows that setting.) The same `books` repository works on PostgreSQL:
 
 ```scala mdoc:compile-only
 val baseUrl  = sys.env.getOrElse("BOOKSTORE_DB_URL", "jdbc:postgresql://localhost:5432/bookstore")

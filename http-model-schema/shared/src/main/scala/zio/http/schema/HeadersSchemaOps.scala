@@ -18,7 +18,7 @@ package zio.http.schema
 
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.Schema
-import zio.http.{Header, Headers}
+import zio.http.{Header, Headers, ParseError}
 
 /**
  * Typed reads of single headers. `header`, `headerAll` and `headerOrElse` look
@@ -72,10 +72,14 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
    *   if `name` is not a valid header name, such as one with a space
    */
   def header[T](name: String)(implicit schema: Schema[T]): Either[HeaderError, T] =
-    headers.rawGet(name) match {
-      case None      => Left(HeaderError.Missing(name))
-      case Some(raw) => StringDecoder.decode(raw, schema).left.map(e => HeaderError.Malformed(name, raw, e))
-    }
+    headers
+      .rawGet(name)
+      .fold[Either[HeaderError, T]](Left(HeaderError.Missing(name))) { raw =>
+        ParamPrimitiveCodec
+          .decode(raw, schema)
+          .left
+          .map(e => HeaderError.Malformed(name, ParamPrimitiveCodec.truncateEcho(raw), e))
+      }
 
   /**
    * Decodes the first header named `headerCodec.name`, in any letter case, with
@@ -85,10 +89,21 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
    * malformed first value gives `Malformed` even when a later one parses.
    */
   def header[A](headerCodec: Header.Codec[A]): Either[HeaderError, A] =
-    headers.rawGet(headerCodec.name) match {
-      case None      => Left(HeaderError.Missing(headerCodec.name))
-      case Some(raw) => headerCodec.parse(raw).left.map(e => HeaderError.Malformed(headerCodec.name, raw, e))
-    }
+    headers
+      .rawGet(headerCodec.name)
+      .fold[Either[HeaderError, A]](Left(HeaderError.Missing(headerCodec.name))) { raw =>
+        headerCodec.parse(raw) match {
+          case e: ParseError =>
+            Left(
+              HeaderError.Malformed(
+                headerCodec.name,
+                ParamPrimitiveCodec.truncateEcho(raw),
+                ParamPrimitiveCodec.truncateEcho(e.message)
+              )
+            )
+          case value => Right(value.asInstanceOf[A])
+        }
+      }
 
   /**
    * Decodes every header named `name`, in any letter case, as a `T`, in the
@@ -106,9 +121,9 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
       val builder = Chunk.newBuilder[T]
       var i       = 0
       while (i < values.length) {
-        StringDecoder.decode(values(i), schema) match {
+        ParamPrimitiveCodec.decode(values(i), schema) match {
           case Right(v) => builder += v
-          case Left(e)  => return Left(HeaderError.Malformed(name, values(i), e))
+          case Left(e)  => return Left(HeaderError.Malformed(name, ParamPrimitiveCodec.truncateEcho(values(i)), e))
         }
         i += 1
       }
@@ -130,8 +145,15 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
       var i       = 0
       while (i < values.length) {
         headerCodec.parse(values(i)) match {
-          case Right(value) => builder += value
-          case Left(error)  => return Left(HeaderError.Malformed(headerCodec.name, values(i), error))
+          case e: ParseError =>
+            return Left(
+              HeaderError.Malformed(
+                headerCodec.name,
+                ParamPrimitiveCodec.truncateEcho(values(i)),
+                ParamPrimitiveCodec.truncateEcho(e.message)
+              )
+            )
+          case value => builder += value.asInstanceOf[A]
         }
         i += 1
       }

@@ -70,7 +70,7 @@ object YamlWriter {
   def writeToBytes(yaml: Yaml, options: YamlOptions = YamlOptions.default): Array[Byte] =
     write(yaml, options).getBytes(UTF_8)
 
-  private[this] def writeNode(
+  private def writeNode(
     sb: java.lang.StringBuilder,
     yaml: Yaml,
     indent: Int,
@@ -89,7 +89,7 @@ object YamlWriter {
       sb.append("null")
   }
 
-  private[this] def writeBlockMapping(
+  private def writeBlockMapping(
     sb: java.lang.StringBuilder,
     entries: Chunk[(Yaml, Yaml)],
     indent: Int,
@@ -123,7 +123,7 @@ object YamlWriter {
     }
   }
 
-  private[this] def writeBlockSequence(
+  private def writeBlockSequence(
     sb: java.lang.StringBuilder,
     elements: Chunk[Yaml],
     indent: Int,
@@ -173,7 +173,7 @@ object YamlWriter {
     }
   }
 
-  private[this] def writeFlowMapping(
+  private def writeFlowMapping(
     sb: java.lang.StringBuilder,
     entries: Chunk[(Yaml, Yaml)],
     options: YamlOptions
@@ -192,7 +192,7 @@ object YamlWriter {
     sb.append('}')
   }
 
-  private[this] def writeFlowSequence(
+  private def writeFlowSequence(
     sb: java.lang.StringBuilder,
     elements: Chunk[Yaml],
     options: YamlOptions
@@ -208,12 +208,12 @@ object YamlWriter {
     sb.append(']')
   }
 
-  private[this] def writeScalarKey(sb: java.lang.StringBuilder, key: Yaml): Unit = key match {
+  private def writeScalarKey(sb: java.lang.StringBuilder, key: Yaml): Unit = key match {
     case Yaml.Scalar(value, tag) => writeScalar(sb, value, tag)
     case _                       => sb.append("null")
   }
 
-  private[this] def writeScalar(sb: java.lang.StringBuilder, value: String, tag: Option[YamlTag]): Unit =
+  private def writeScalar(sb: java.lang.StringBuilder, value: String, tag: Option[YamlTag]): Unit =
     if (needsQuoting(value, tag)) {
       sb.append('"')
       var idx = 0
@@ -235,7 +235,7 @@ object YamlWriter {
       sb.append('"')
     } else sb.append(value)
 
-  private[this] def needsQuoting(value: String, tag: Option[YamlTag]): Boolean = {
+  private def needsQuoting(value: String, tag: Option[YamlTag]): Boolean = {
     if (value.isEmpty) return true
     tag match {
       case Some(YamlTag.Bool) | Some(YamlTag.Int) | Some(YamlTag.Float) | Some(YamlTag.Null) =>
@@ -261,7 +261,7 @@ object YamlWriter {
     false
   }
 
-  private[this] def isSpecialValue(value: String): Boolean = value match {
+  private def isSpecialValue(value: String): Boolean = value match {
     case "null" | "~" | "Null" | "NULL"                         => true
     case "true" | "false" | "True" | "False" | "TRUE" | "FALSE" => true
     case "yes" | "no" | "Yes" | "No" | "YES" | "NO"             => true
@@ -271,7 +271,7 @@ object YamlWriter {
     case _                                                      => false
   }
 
-  private[this] def looksNumeric(value: String): Boolean = {
+  private def looksNumeric(value: String): Boolean = {
     val c0 = value.charAt(0)
     if (c0 >= '0' && c0 <= '9') return true
     if ((c0 == '+' || c0 == '-') && value.length > 1) {
@@ -286,7 +286,7 @@ object YamlWriter {
     false
   }
 
-  private[this] def appendIndent(sb: java.lang.StringBuilder, indent: Int): Unit = {
+  private def appendIndent(sb: java.lang.StringBuilder, indent: Int): Unit = {
     var idx = 0
     while (idx < indent) {
       sb.append(' ')

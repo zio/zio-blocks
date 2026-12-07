@@ -217,7 +217,7 @@ object ByteSpecializationSpec extends StreamsBaseSpec {
       val v2     = reader.read[Any](null).asInstanceOf[java.lang.Byte].byteValue()
       val v3     = reader.read[Any](null).asInstanceOf[java.lang.Byte].byteValue()
       val v4     = reader.read[Any](null).asInstanceOf[java.lang.Byte].byteValue()
-      assertTrue(v1 == -128.toByte, v2 == -1.toByte, v3 == 0.toByte, v4 == 127.toByte)
+      assertTrue(v1 == (-128).toByte, v2 == (-1).toByte, v3 == 0.toByte, v4 == 127.toByte)
     }
   )
 

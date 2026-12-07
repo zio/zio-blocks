@@ -467,7 +467,7 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
     new String(writer.toByteArrayTrimmed, UTF_8)
   }
 
-  private[this] def toError(error: Throwable): SchemaError = new SchemaError(
+  private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
       ExpectationMismatch(
         error match {
@@ -962,11 +962,11 @@ object ToonCodec {
    * decodes without an error.
    */
   val dynamicValueCodec: ToonCodec[DynamicValue] = new ToonCodec[DynamicValue] {
-    private[this] val falseValue = new DynamicValue.Primitive(new PrimitiveValue.Boolean(false))
-    private[this] val trueValue  = new DynamicValue.Primitive(new PrimitiveValue.Boolean(true))
-    private[this] val unitValue  = new DynamicValue.Primitive(PrimitiveValue.Unit)
+    private val falseValue = new DynamicValue.Primitive(new PrimitiveValue.Boolean(false))
+    private val trueValue  = new DynamicValue.Primitive(new PrimitiveValue.Boolean(true))
+    private val unitValue  = new DynamicValue.Primitive(PrimitiveValue.Unit)
 
-    private[this] def encodePrimitive(p: PrimitiveValue, out: ToonWriter): Unit = p match {
+    private def encodePrimitive(p: PrimitiveValue, out: ToonWriter): Unit = p match {
       case _: PrimitiveValue.Unit.type      => out.writeNull()
       case v: PrimitiveValue.Boolean        => out.writeBoolean(v.value)
       case v: PrimitiveValue.Byte           => out.writeInt(v.value.toInt)
@@ -999,7 +999,7 @@ object ToonCodec {
       case v: PrimitiveValue.UUID           => out.writeString(v.value.toString)
     }
 
-    private[this] def inferredToDynamicValue(inferred: Any, rawString: String): DynamicValue =
+    private def inferredToDynamicValue(inferred: Any, rawString: String): DynamicValue =
       inferred match {
         case null       => unitValue
         case b: Boolean =>
@@ -1017,13 +1017,13 @@ object ToonCodec {
         case _          => new DynamicValue.Primitive(new PrimitiveValue.String(rawString))
       }
 
-    private[this] def parseLengthAndDelimiter(bracketContent: String): (Int, Delimiter) =
+    private def parseLengthAndDelimiter(bracketContent: String): (Int, Delimiter) =
       if (bracketContent.isEmpty) (0, Delimiter.Comma)
       else if (bracketContent.endsWith("\t")) (bracketContent.dropRight(1).trim.toInt, Delimiter.Tab)
       else if (bracketContent.endsWith("|")) (bracketContent.dropRight(1).trim.toInt, Delimiter.Pipe)
       else (bracketContent.trim.toInt, Delimiter.Comma)
 
-    private[this] def parseFieldNames(content: String, delim: Delimiter): Array[String] = {
+    private def parseFieldNames(content: String, delim: Delimiter): Array[String] = {
       val fieldSeparator = delim match {
         case Delimiter.Pipe => "\\|"
         case Delimiter.Tab  => "\t"
@@ -1032,7 +1032,7 @@ object ToonCodec {
       content.split(fieldSeparator).map(_.trim)
     }
 
-    private[this] def decodeTabularRows(
+    private def decodeTabularRows(
       in: ToonReader,
       fields: Array[String],
       length: Int,
@@ -1056,7 +1056,7 @@ object ToonCodec {
       }
     }
 
-    private[this] def decodeInlinePrimitives(
+    private def decodeInlinePrimitives(
       in: ToonReader,
       values: Array[String],
       builder: ChunkBuilder[DynamicValue]
@@ -1068,7 +1068,7 @@ object ToonCodec {
       }
     }
 
-    private[this] def decodeListItems(
+    private def decodeListItems(
       in: ToonReader,
       length: Int,
       startDepth: Int,
@@ -1131,7 +1131,7 @@ object ToonCodec {
       }
     }
 
-    private[this] def decodeRecordFields(in: ToonReader): DynamicValue = {
+    private def decodeRecordFields(in: ToonReader): DynamicValue = {
       val builder    = ChunkBuilder.make[((String, Boolean), DynamicValue)]()
       val startDepth = in.getDepth
       in.skipBlankLines()
@@ -1164,7 +1164,7 @@ object ToonCodec {
       }
     }
 
-    private[this] def expandAndMergeFieldsWithQuoteInfo(
+    private def expandAndMergeFieldsWithQuoteInfo(
       in: ToonReader,
       fields: Chunk[((String, Boolean), DynamicValue)]
     ) = {
@@ -1180,7 +1180,7 @@ object ToonCodec {
       maybeExtractVariant(new DynamicValue.Record(result.result()), in)
     }
 
-    private[this] def maybeExtractVariant(record: DynamicValue.Record, in: ToonReader): DynamicValue =
+    private def maybeExtractVariant(record: DynamicValue.Record, in: ToonReader): DynamicValue =
       in.discriminatorField match {
         case Some(fieldName) =>
           record.fields.find(_._1 == fieldName) match {
@@ -1195,7 +1195,7 @@ object ToonCodec {
         case _ => record
       }
 
-    private[this] def expandDottedKey(key: String, value: DynamicValue): (String, DynamicValue) =
+    private def expandDottedKey(key: String, value: DynamicValue): (String, DynamicValue) =
       if (key.indexOf('.') < 0) (key, value)
       else {
         val segments = key.split('.').toList
@@ -1209,7 +1209,7 @@ object ToonCodec {
         } else (key, value)
       }
 
-    private[this] def mergeIntoMap(
+    private def mergeIntoMap(
       in: ToonReader,
       map: scala.collection.mutable.LinkedHashMap[String, DynamicValue],
       key: String,
@@ -1234,7 +1234,7 @@ object ToonCodec {
       }
     )
 
-    private[this] def deepMergeRecords(
+    private def deepMergeRecords(
       existing: DynamicValue.Record,
       incoming: DynamicValue.Record,
       in: ToonReader
@@ -1247,7 +1247,7 @@ object ToonCodec {
       new DynamicValue.Record(result.result())
     }
 
-    private[this] def decodeRootArray(in: ToonReader): DynamicValue.Sequence = {
+    private def decodeRootArray(in: ToonReader): DynamicValue.Sequence = {
       val content      = in.peekTrimmedContent
       val bracketStart = content.indexOf('[')
       val bracketEnd   = content.indexOf(']', bracketStart)
@@ -1279,7 +1279,7 @@ object ToonCodec {
       new DynamicValue.Sequence(builder.result())
     }
 
-    private[this] def splitInlineValues(s: String, delim: Delimiter): Array[String] = {
+    private def splitInlineValues(s: String, delim: Delimiter): Array[String] = {
       val result  = new scala.collection.mutable.ArrayBuffer[String]
       var start   = 0
       var inQuote = false
@@ -1297,7 +1297,7 @@ object ToonCodec {
       result.toArray
     }
 
-    private[this] def decodeArrayFieldValue(in: ToonReader, rawKey: String): DynamicValue.Sequence = {
+    private def decodeArrayFieldValue(in: ToonReader, rawKey: String): DynamicValue.Sequence = {
       val bracketStart          = rawKey.indexOf('[')
       val bracketEnd            = rawKey.indexOf(']', bracketStart)
       val bracketContent        = rawKey.substring(bracketStart + 1, bracketEnd)
@@ -1408,7 +1408,7 @@ object ToonCodec {
         out.writeNull()
     }
 
-    private[this] def encodeVariantWithDiscriminator(
+    private def encodeVariantWithDiscriminator(
       variant: DynamicValue.Variant,
       fieldName: String,
       out: ToonWriter
@@ -1432,7 +1432,7 @@ object ToonCodec {
           out.newLine()
       }
 
-    private[this] def encodeRecordPlain(key: String, value: DynamicValue, out: ToonWriter): Unit =
+    private def encodeRecordPlain(key: String, value: DynamicValue, out: ToonWriter): Unit =
       value match {
         case nestedRecord: DynamicValue.Record if nestedRecord.fields.nonEmpty =>
           out.writeKeyOnly(key)
@@ -1484,7 +1484,7 @@ object ToonCodec {
           out.newLine()
       }
 
-    private[this] def encodeRecordWithFolding(
+    private def encodeRecordWithFolding(
       record: DynamicValue.Record,
       out: ToonWriter,
       remainingDepth: Int,
@@ -1582,7 +1582,7 @@ object ToonCodec {
       }
     }
 
-    private[this] def writeFieldWithNesting(
+    private def writeFieldWithNesting(
       key: String,
       value: DynamicValue,
       out: ToonWriter,
@@ -1644,7 +1644,7 @@ object ToonCodec {
       }
     }
 
-    private[this] def collectFoldableChain(
+    private def collectFoldableChain(
       key: String,
       value: DynamicValue,
       maxDepth: Int
@@ -1673,7 +1673,7 @@ object ToonCodec {
       case object Mixed extends ArrayClassification
     }
 
-    private[this] def classifySequence(elements: Chunk[DynamicValue]): ArrayClassification = {
+    private def classifySequence(elements: Chunk[DynamicValue]): ArrayClassification = {
       var allPrimitives                  = true
       var allRecords                     = true
       var firstRecordKeys: Chunk[String] = null
@@ -1701,12 +1701,12 @@ object ToonCodec {
       else ArrayClassification.Mixed
     }
 
-    private[this] def encodePrimitiveInline(value: DynamicValue, out: ToonWriter): Unit = value match {
+    private def encodePrimitiveInline(value: DynamicValue, out: ToonWriter): Unit = value match {
       case primitive: DynamicValue.Primitive => encodePrimitive(primitive.value, out)
       case _                                 => out.writeString(value.toString)
     }
 
-    private[this] def encodeTabularRow(record: DynamicValue.Record, keys: Chunk[String], out: ToonWriter): Unit = {
+    private def encodeTabularRow(record: DynamicValue.Record, keys: Chunk[String], out: ToonWriter): Unit = {
       val fieldMap = record.fields.toMap
       var first    = true
       val it       = keys.iterator
@@ -1720,7 +1720,7 @@ object ToonCodec {
       }
     }
 
-    private[this] def encodeListItem(element: DynamicValue, out: ToonWriter): Unit = element match {
+    private def encodeListItem(element: DynamicValue, out: ToonWriter): Unit = element match {
       case record: DynamicValue.Record if record.fields.nonEmpty =>
         out.writeListItemMarker()
         out.enterListItemContext()
@@ -1745,7 +1745,7 @@ object ToonCodec {
         out.newLine()
     }
 
-    private[this] def encodeSequenceField(key: String, seq: DynamicValue.Sequence, out: ToonWriter): Unit = {
+    private def encodeSequenceField(key: String, seq: DynamicValue.Sequence, out: ToonWriter): Unit = {
       val elements = seq.elements
       if (elements.isEmpty) {
         out.writeArrayHeader(key, 0)

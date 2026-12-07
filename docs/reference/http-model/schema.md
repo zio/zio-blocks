@@ -19,11 +19,9 @@ import zio.http.QueryParams
 // Manual extraction (error-prone, repetitive)
 val params = QueryParams("userId" -> "550e8400-e29b-41d4-a716-446655440000")
 val userIdStr = params.getFirst("userId")
-val userId = userIdStr match {
-  case None => Left("Missing userId")
-  case Some(s) =>
-    try Right(java.util.UUID.fromString(s))
-    catch { case e: IllegalArgumentException => Left(s"Invalid UUID format: ${e.getMessage}") }
+val userId = userIdStr.fold[Either[String, java.util.UUID]](Left("Missing userId")) { s =>
+  try Right(java.util.UUID.fromString(s))
+  catch { case e: IllegalArgumentException => Left(s"Invalid UUID format: ${e.getMessage}") }
 }
 ```
 
@@ -56,16 +54,18 @@ This keeps HTTP request handling clean, testable, and portable across different 
 Add the following to your `build.sbt`:
 
 ```
+// ZIO Blocks http model schema module
 libraryDependencies += "dev.zio" %% "zio-blocks-http-model-schema" % "@VERSION@"
 ```
 
 For cross-platform projects (Scala.js):
 
 ```
+// ZIO Blocks http model schema module
 libraryDependencies += "dev.zio" %%% "zio-blocks-http-model-schema" % "@VERSION@"
 ```
 
-Supported Scala versions: Scala 2.13 and Scala 3.x. Scala 2.13 and Scala 3.3 to 3.8 use `zio-blocks-http-model-schema`. On Scala 3.9 and newer, use `zio-blocks-next-http-model-schema` and add `scalacOptions += "-experimental"`, because the `zio-blocks-next-*` artifacts are compiled with `-experimental` (see [How to Add ZIO Blocks to Your Build](../../getting-started/installation.md)). It brings in `zio-blocks-http-model` and `zio-blocks-schema` transitively.
+Supported Scala versions: Scala 3.9 and 3.10. Scala 3.9 use `zio-blocks-http-model-schema`. On Scala 3.10 and newer, use `zio-blocks-next-http-model-schema` and add `scalacOptions += "-experimental"`, because the `zio-blocks-next-*` artifacts are compiled with `-experimental` (see [How to Add ZIO Blocks to Your Build](../../getting-started/installation.md)). It brings in `zio-blocks-http-model` and `zio-blocks-schema` transitively.
 
 ## How They Work Together
 
@@ -269,13 +269,13 @@ headers.header[Int]("x-missing")
 You can also decode with a custom `Header.Codec[A]` when the header type belongs to your domain instead of the core HTTP model:
 
 ```scala mdoc
-import zio.http.{Header, Headers}
+import zio.http.{Header, Headers, ParseError}
 import zio.http.schema._
 
 object TraceIdHeader extends Header.Codec[String] {
   def name: String = "x-trace-id"
-  def parse(value: String): Either[String, String] =
-    if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+  def parse(value: String): String | ParseError =
+    if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
   def render(value: String): String = value
 }
 
@@ -319,13 +319,13 @@ headers.headerAll[String]("x-missing")
 The codec-based overload works for repeated headers as well and reports the first malformed value as `HeaderError.Malformed`:
 
 ```scala mdoc
-import zio.http.{Header, Headers}
+import zio.http.{Header, Headers, ParseError}
 import zio.http.schema._
 
 object TraceIdHeader extends Header.Codec[String] {
   def name: String = "x-trace-id"
-  def parse(value: String): Either[String, String] =
-    if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+  def parse(value: String): String | ParseError =
+    if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
   def render(value: String): String = value
 }
 

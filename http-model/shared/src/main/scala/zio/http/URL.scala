@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.blocks.maybe.Maybe
+
 /**
  * An immutable URL, absolute (`https://shop.example.com/api/orders`) or
  * relative (`/api/orders?page=2`), split into scheme, host, port, [[Path]],
@@ -27,12 +29,12 @@ package zio.http
  * {{{
  * val url = URL.parse("https://shop.example.com:8443/api/orders/42?page=2&sort=price#items").toOption.get
  *
- * url.scheme                         // Some(https)
- * url.host                           // Some(shop.example.com)
- * url.port                           // Some(8443)
+ * url.scheme                         // Maybe.present(https)
+ * url.host                           // Maybe.present(shop.example.com)
+ * url.port                           // Maybe.present(8443)
  * url.path.segments                  // Chunk(api,orders,42)
- * url.queryParams.getFirst("sort")   // Some(price)
- * url.fragment                       // Some(items)
+ * url.queryParams.getFirst("sort")   // Maybe.present(price)
+ * url.fragment                       // Maybe.present(items)
  * url.relative.encode                // /api/orders/42?page=2&sort=price#items
  * }}}
  *
@@ -40,12 +42,12 @@ package zio.http
  *   [[https://zioblocks.com/reference/http-model/model/#url URL]]
  */
 final case class URL(
-  scheme: Option[Scheme],
-  host: Option[String],
-  port: Option[Int],
+  scheme: Maybe[Scheme],
+  host: Maybe[String],
+  port: Maybe[Int],
   path: Path,
   queryParams: QueryParams,
-  fragment: Option[String]
+  fragment: Maybe[String]
 ) {
 
   /** Whether the URL has a scheme. */
@@ -133,19 +135,19 @@ final case class URL(
   override def toString: String = encode
 
   /** Returns a copy with the host set to `h`, written as given. */
-  def host(h: String): URL = copy(host = Some(h))
+  def host(h: String): URL = copy(host = Maybe.present(h))
 
   /** Returns a copy with the port set to `p`, which is not range-checked. */
-  def port(p: Int): URL = copy(port = Some(p))
+  def port(p: Int): URL = copy(port = Maybe.present(p))
 
   /** Returns a copy with the scheme set to `s`. */
-  def scheme(s: Scheme): URL = copy(scheme = Some(s))
+  def scheme(s: Scheme): URL = copy(scheme = Maybe.present(s))
 
   /** Returns a copy with the path replaced by `p`. */
   def path(p: Path): URL = copy(path = p)
 
   /** Returns a copy with the fragment set to `f`, decoded text. */
-  def fragment(f: String): URL = copy(fragment = Some(f))
+  def fragment(f: String): URL = copy(fragment = Maybe.present(f))
 
   /** Same as `/`: appends one decoded path segment. */
   def addPath(segment: String): URL = this / segment
@@ -183,15 +185,15 @@ final case class URL(
   def dropTrailingSlash: URL = copy(path = path.dropTrailingSlash)
 
   /**
-   * Returns `host:port`, or the host alone when there is no port, or `None`
+   * Returns `host:port`, or the host alone when there is no port, or absent
    * when there is no host. A port is not filled in from the scheme.
    */
-  def hostPort: Option[String] = host.map(h => port.fold(h)(p => s"$h:$p"))
+  def hostPort: Maybe[String] = host.map(h => port.fold(h)(p => s"$h:$p"))
 
   /**
    * Returns a copy without scheme, host and port: the path, query and fragment.
    */
-  def relative: URL = copy(scheme = None, host = None, port = None)
+  def relative: URL = copy(scheme = Maybe.absent, host = Maybe.absent, port = Maybe.absent)
 }
 
 /**
@@ -203,10 +205,18 @@ final case class URL(
 object URL {
 
   /** `http://localhost/`. */
-  val root: URL = URL(Some(Scheme.HTTP), Some("localhost"), None, Path.root, QueryParams.empty, None)
+  val root: URL =
+    URL(
+      Maybe.present(Scheme.HTTP),
+      Maybe.present("localhost"),
+      Maybe.absent,
+      Path.root,
+      QueryParams.empty,
+      Maybe.absent
+    )
 
   /** A relative URL with `path`, no query and no fragment. */
-  def fromPath(path: Path): URL = URL(None, None, None, path, QueryParams.empty, None)
+  def fromPath(path: Path): URL = URL(Maybe.absent, Maybe.absent, Maybe.absent, path, QueryParams.empty, Maybe.absent)
 
   /**
    * Parses an absolute URL (`scheme://host:port/path?query#fragment`) or a
@@ -221,8 +231,8 @@ object URL {
    * `Right` does not mean the URL is well formed.
    *
    * {{{
-   * URL.parse("https://shop.example.com:8443/api/orders/42?page=2").map(_.port) // Right(Some(8443))
-   * URL.parse("/search?q=tea%20cups").map(_.queryParams.getFirst("q"))          // Right(Some(tea cups))
+   * URL.parse("https://shop.example.com:8443/api/orders/42?page=2").map(_.port) // Right(Maybe.present(8443))
+   * URL.parse("/search?q=tea%20cups").map(_.queryParams.getFirst("q"))          // Right(Maybe.present(tea cups))
    * URL.parse("http://shop.example.com:99999/")                                 // Left(Invalid port: 99999)
    * URL.parse("")                                                               // Left(Empty URL string)
    * }}}
@@ -244,16 +254,16 @@ object URL {
     var pos = 0
 
     // 1. Detect scheme
-    var scheme: Option[Scheme] = None
-    val colonSlashSlash        = s.indexOf("://")
+    var scheme: Maybe[Scheme] = Maybe.absent
+    val colonSlashSlash       = s.indexOf("://")
     if (colonSlashSlash > 0) {
-      scheme = Some(Scheme.fromString(s.substring(0, colonSlashSlash)))
+      scheme = Maybe.present(Scheme.fromString(s.substring(0, colonSlashSlash)))
       pos = colonSlashSlash + 3
     }
 
     // 2. Parse authority (host, port) if scheme present
-    var host: Option[String] = None
-    var port: Option[Int]    = None
+    var host: Maybe[String] = Maybe.absent
+    var port: Maybe[Int]    = Maybe.absent
     if (scheme.isDefined && pos < len) {
       // Skip userinfo if present (look for @ before next /)
       val slashIdx = s.indexOf('/', pos)
@@ -280,34 +290,34 @@ object URL {
           // IPv6
           val closeBracket = authority.indexOf(']')
           if (closeBracket >= 0) {
-            host = Some(authority.substring(0, closeBracket + 1))
+            host = Maybe.present(authority.substring(0, closeBracket + 1))
             if (closeBracket + 1 < authority.length && authority.charAt(closeBracket + 1) == ':') {
               val portStr = authority.substring(closeBracket + 2)
               if (portStr.nonEmpty)
                 try {
                   val p = portStr.toInt
                   if (p < 0 || p > 65535) return Left(s"Invalid port: $p")
-                  port = Some(p)
+                  port = Maybe.present(p)
                 } catch { case _: NumberFormatException => return Left(s"Invalid port: $portStr") }
             }
           } else {
-            host = Some(authority)
+            host = Maybe.present(authority)
           }
         } else {
           val colonIdx = authority.lastIndexOf(':')
           if (colonIdx >= 0) {
             val hostPart = authority.substring(0, colonIdx)
             if (hostPart.isEmpty) return Left("Invalid host: cannot be empty")
-            host = Some(hostPart)
+            host = Maybe.present(hostPart)
             val portStr = authority.substring(colonIdx + 1)
             if (portStr.nonEmpty)
               try {
                 val p = portStr.toInt
                 if (p < 0 || p > 65535) return Left(s"Invalid port: $p")
-                port = Some(p)
+                port = Maybe.present(p)
               } catch { case _: NumberFormatException => return Left(s"Invalid port: $portStr") }
           } else {
-            host = Some(authority)
+            host = Maybe.present(authority)
           }
         }
       }
@@ -317,15 +327,15 @@ object URL {
     // 3. Parse path, query, fragment from remaining string
     val remaining = if (pos < len) s.substring(pos) else ""
 
-    var pathStr: String             = ""
-    var queryStr: Option[String]    = None
-    var fragmentStr: Option[String] = None
+    var pathStr: String            = ""
+    var queryStr: Maybe[String]    = Maybe.absent
+    var fragmentStr: Maybe[String] = Maybe.absent
 
     if (remaining.nonEmpty) {
       // Split off fragment first
       val hashIdx        = remaining.indexOf('#')
       val beforeFragment = if (hashIdx >= 0) {
-        fragmentStr = Some(PercentEncoder.decode(remaining.substring(hashIdx + 1)))
+        fragmentStr = Maybe.present(PercentEncoder.decode(remaining.substring(hashIdx + 1)))
         remaining.substring(0, hashIdx)
       } else {
         remaining
@@ -335,7 +345,7 @@ object URL {
       val qIdx = beforeFragment.indexOf('?')
       if (qIdx >= 0) {
         pathStr = beforeFragment.substring(0, qIdx)
-        queryStr = Some(beforeFragment.substring(qIdx + 1))
+        queryStr = Maybe.present(beforeFragment.substring(qIdx + 1))
       } else {
         pathStr = beforeFragment
       }
@@ -346,10 +356,7 @@ object URL {
       else if (pathStr.isEmpty) Path.empty
       else Path.fromEncoded(pathStr)
 
-    val parsedQuery = queryStr match {
-      case Some(q) => QueryParams.fromEncoded(q)
-      case None    => QueryParams.empty
-    }
+    val parsedQuery = queryStr.fold(QueryParams.empty)(QueryParams.fromEncoded)
 
     Right(URL(scheme, host, port, parsedPath, parsedQuery, fragmentStr))
   }

@@ -30,16 +30,18 @@ Rather than hand-writing TOON parsing logic or relying on external libraries wit
 Add the module to your `build.sbt`:
 
 ```sbt
+// ZIO Blocks schema toon module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-toon" % "@VERSION@"
 ```
 
 For Scala.js, use `%%%` instead of `%%`:
 
 ```sbt
+// ZIO Blocks schema toon module
 libraryDependencies += "dev.zio" %%% "zio-blocks-schema-toon" % "@VERSION@"
 ```
 
-Supported Scala versions: 2.13.x and 3.x
+Supported Scala versions: 3.9.x and 3.10.x
 
 ## Introduction
 

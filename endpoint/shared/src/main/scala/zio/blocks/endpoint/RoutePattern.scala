@@ -52,6 +52,14 @@ final case class RoutePattern[A](
 ) {
 
   /**
+   * Ordered, purely phantom registry of the path variables `pathCodec` captures -
+   * a pass-through of `pathCodec.PathVars` (see [[PathCodec.PathVars]]). The
+   * `/` syntax refines it with the precise, concatenated registry of the whole
+   * pattern; this class-body declaration is the pass-through fallback.
+   */
+  type PathVars = pathCodec.PathVars
+
+  /**
    * Expands the pattern into one pattern per method and path, the form a
    * [[RouteTree]] stores: each `orElse` branch of the path gives its own
    * pattern, a method set built with `#|` gives one pattern per method, and
@@ -213,7 +221,7 @@ object RoutePattern {
   def apply(method: Method, path: Path): RoutePattern[Unit] =
     path.segments.foldLeft(fromMethod(method))((acc, segment) =>
       acc.copy(pathCodec =
-        PathCodec.combineUnrefined(acc.pathCodec, PathCodec(SegmentCodec.literalValidated(segment)))(
+        PathCodec.combineUnrefined(acc.pathCodec, PathCodec(SegmentCodec.literalValidated(segment)))(using
           Tuples.Tuples.leftUnit[Unit]
         )
       )
@@ -238,15 +246,17 @@ object RoutePattern {
    * Matches every method and every path, capturing the whole path as a
    * [[zio.http.Path]]. It renders as `* /...`.
    */
-  def any: RoutePattern[Path] =
+  def any: RoutePattern[Path] { type PathVars = SegmentCodec.NoPathVars } =
     RoutePattern(Method.ANY, PathCodec.trailing)
+      .asInstanceOf[RoutePattern[Path] { type PathVars = SegmentCodec.NoPathVars }]
 
   /**
    * Matches `method` with every path, capturing the whole path as a
    * [[zio.http.Path]].
    */
-  def any(method: Method): RoutePattern[Path] =
+  def any(method: Method): RoutePattern[Path] { type PathVars = SegmentCodec.NoPathVars } =
     RoutePattern(method, PathCodec.trailing)
+      .asInstanceOf[RoutePattern[Path] { type PathVars = SegmentCodec.NoPathVars }]
 
   /**
    * Adds `/` to [[zio.http.Method]], to start a pattern.
@@ -257,22 +267,27 @@ object RoutePattern {
      * Pairs the method with `path`; a string converts to a literal path, as in
      * `Method.GET / "notes"`.
      */
-    def /[A](path: PathCodec[A]): RoutePattern[A] =
-      RoutePattern(method, path)
+    def /[A, PV](path: PathCodec[A] { type PathVars = PV }): RoutePattern[A] { type PathVars = PV } =
+      RoutePattern(method, path).asInstanceOf[RoutePattern[A] { type PathVars = PV }]
   }
 
   /**
-   * Adds `/` to a pattern, to extend its path.
+   * Adds `/` to a pattern, to extend its path and concatenate its registry.
    */
-  implicit final class RoutePatternOps[A](private val self: RoutePattern[A]) extends AnyVal {
+  implicit final class RoutePatternOps[A, PV](private val self: RoutePattern[A] { type PathVars = PV }) extends AnyVal {
 
     /**
-     * Appends `that` to the pattern's path, joining the captured values as
-     * [[PathCodec#++]] does.
+     * Appends `that` to the pattern's path, joining the captured values and
+     * concatenating the registries as [[PathCodec#++]] does.
      */
-    def /[B, C](that: PathCodec[B])(implicit
-      combiner: Tuples.Tuples.WithOut[A, B, C]
-    ): RoutePattern[C] =
-      self.copy(pathCodec = PathCodec.combineUnrefined(self.pathCodec, that)(combiner))
+    def /[B, PV2, C, PVC](that: PathCodec[B] { type PathVars = PV2 })(implicit
+      combiner: Tuples.Tuples.WithOut[A, B, C],
+      pathVarsCombiner: SegmentCodec.CombinePathVars[PV, PV2, PVC]
+    ): RoutePattern[C] { type PathVars = PVC } = {
+      val _ = pathVarsCombiner
+      self
+        .copy(pathCodec = PathCodec.combineUnrefined(self.pathCodec, that)(using combiner))
+        .asInstanceOf[RoutePattern[C] { type PathVars = PVC }]
+    }
   }
 }

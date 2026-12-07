@@ -62,8 +62,9 @@ sealed trait DatastarEvent {
   def renderSSE: String
 
   /**
-   * Returns the exact UTF-8 bytes of [[renderSSE]], encoded directly without
-   * building the whole-event string or calling `String#getBytes`.
+   * Returns the exact UTF-8 bytes of [[renderSSE]]. The built-in
+   * implementations build the whole-event string with [[renderSSE]] and then
+   * encode it with `String#getBytes` using UTF-8.
    */
   def renderSSEBytes: Array[Byte]
 }
@@ -86,15 +87,15 @@ object DatastarEvent {
 
     def renderSSE: String = {
       val sb = new java.lang.StringBuilder(256)
-      selector.toOption.foreach(s => sb.append("selector ").append(s.render).append('\n'))
+      selector.foreach(s => sb.append("selector ").append(s.render).append('\n'))
       if (mode != ElementPatchMode.Outer) sb.append("mode ").append(mode.render).append('\n')
       if (useViewTransition) sb.append("useViewTransition true\n")
-      namespace.toOption.foreach(ns => sb.append("namespace ").append(ns).append('\n'))
+      namespace.foreach(ns => sb.append("namespace ").append(ns).append('\n'))
       sb.append("elements ").append(elements.renderMinified)
       val data        = sb.toString
       val sse         = ServerSentEvent(data, EventType.PatchElements.render)
-      val withEventId = eventId.toOption.fold(sse)(sse.id)
-      retryMillis.toOption.fold(withEventId)(withEventId.retry).render
+      val withEventId = eventId.fold(sse)(sse.id)
+      retryMillis.fold(withEventId)(withEventId.retry).render
     }
 
     def renderSSEBytes: Array[Byte] =
@@ -114,8 +115,8 @@ object DatastarEvent {
       sb.append("signals ").append(signalsJson)
       val data        = sb.toString
       val sse         = ServerSentEvent(data, EventType.PatchSignals.render)
-      val withEventId = eventId.toOption.fold(sse)(sse.id)
-      retryMillis.toOption.fold(withEventId)(withEventId.retry).render
+      val withEventId = eventId.fold(sse)(sse.id)
+      retryMillis.fold(withEventId)(withEventId.retry).render
     }
 
     def renderSSEBytes: Array[Byte] =
@@ -201,6 +202,10 @@ object DatastarEvent {
     def renderSSE: String =
       PatchElements(elements, selector, mode, useViewTransition, namespace, eventId, retryMillis).renderSSE
 
+    /**
+     * Returns the UTF-8 bytes of `renderSSE`. It throws the same exceptions as
+     * `renderSSE`.
+     */
     def renderSSEBytes: Array[Byte] =
       PatchElements(elements, selector, mode, useViewTransition, namespace, eventId, retryMillis).renderSSEBytes
   }
@@ -249,6 +254,10 @@ object DatastarEvent {
     def renderSSE: String =
       PatchSignals(signalsJson, emitOnlyIfMissing, eventId, retryMillis).renderSSE
 
+    /**
+     * Returns the UTF-8 bytes of `renderSSE`. It throws the same exceptions as
+     * `renderSSE`.
+     */
     def renderSSEBytes: Array[Byte] =
       PatchSignals(signalsJson, emitOnlyIfMissing, eventId, retryMillis).renderSSEBytes
   }
@@ -295,7 +304,7 @@ object DatastarEvent {
    * // "event: datastar-patch-signals\ndata: signals {\"price\":19.99,\"quantity\":3}\n\n"
    * }}}
    */
-  def patchSignals(first: SignalUpdate[_], rest: SignalUpdate[_]*): PatchSignalsBuilder = {
+  def patchSignals(first: SignalUpdate[?], rest: SignalUpdate[?]*): PatchSignalsBuilder = {
     val sb = new java.lang.StringBuilder(64)
     sb.append('{')
     appendJsonString(sb, first.name)
@@ -362,6 +371,10 @@ object DatastarEvent {
      */
     def renderSSE: String = inner.renderSSE
 
+    /**
+     * Returns the UTF-8 bytes of `renderSSE`. It throws the same exceptions as
+     * `renderSSE`.
+     */
     def renderSSEBytes: Array[Byte] = inner.renderSSEBytes
   }
 

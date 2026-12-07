@@ -20,6 +20,7 @@ import zio.blocks.chunk.Chunk
 import zio.blocks.docs.Doc
 import zio.blocks.combinators.Eithers
 import zio.blocks.combinators.Tuples
+import zio.blocks.maybe.Maybe
 import zio.blocks.mediatype.MediaType
 import zio.blocks.schema.Schema
 import zio.http.{Header, Status}
@@ -197,13 +198,14 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
 
   /**
    * Builds the `(body, status)` codec pair shared by every `out(schema, ...)`
-   * overload. `status = None` pairs the body with [[HttpCodec.Ok]] (200), while
-   * `Some(status)` pairs it with exactly that status. The pair is returned
-   * uncombined so each call site keeps its own `++` or `|` implicit resolution.
+   * overload. `status = Maybe.absent` pairs the body with [[HttpCodec.Ok]]
+   * (200), while `Maybe.present(status)` pairs it with exactly that status. The
+   * pair is returned uncombined so each call site keeps its own `++` or `|`
+   * implicit resolution.
    */
   private def bodyOut[O2](
-    status: Option[Status],
-    mediaType: Option[MediaType],
+    status: Maybe[Status],
+    mediaType: Maybe[MediaType],
     schema: Schema[O2],
     doc: Doc
   ): (HttpCodec[CodecKind.Response, O2], HttpCodec[CodecKind.Response, Unit]) = {
@@ -212,7 +214,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
     (body, statusCodec)
   }
 
-  private def mediaTypesOf(mediaType: Option[MediaType]): Chunk[MediaType] =
+  private def mediaTypesOf(mediaType: Maybe[MediaType]): Chunk[MediaType] =
     mediaType.fold(Chunk.empty[MediaType])(Chunk.single(_))
 
   /**
@@ -243,7 +245,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def out[O2, O3](schema: Schema[O2])(implicit
     alternator: Eithers.Eithers.WithOut[O2, Output, O3]
   ): Endpoint[PathInput, Input, Err, O3, Auth] = {
-    val (body, status) = bodyOut(None, None, schema, Doc.empty)
+    val (body, status) = bodyOut(Maybe.absent, Maybe.absent, schema, Doc.empty)
     copy(output = (body ++ status) | output)
   }
 
@@ -256,7 +258,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def out[O2, O3](schema: Schema[O2], doc: Doc)(implicit
     alternator: Eithers.Eithers.WithOut[O2, Output, O3]
   ): Endpoint[PathInput, Input, Err, O3, Auth] = {
-    val (body, status) = bodyOut(None, None, schema, doc)
+    val (body, status) = bodyOut(Maybe.absent, Maybe.absent, schema, doc)
     copy(output = (body ++ status) | output)
   }
 
@@ -278,7 +280,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def out[O2, O3](status: Status, schema: Schema[O2])(implicit
     alternator: Eithers.Eithers.WithOut[O2, Output, O3]
   ): Endpoint[PathInput, Input, Err, O3, Auth] = {
-    val (body, statusCodec) = bodyOut(Some(status), None, schema, Doc.empty)
+    val (body, statusCodec) = bodyOut(Maybe.present(status), Maybe.absent, schema, Doc.empty)
     copy(output = (body ++ statusCodec) | output)
   }
 
@@ -289,7 +291,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def out[O2, O3](mediaType: MediaType, schema: Schema[O2])(implicit
     alternator: Eithers.Eithers.WithOut[O2, Output, O3]
   ): Endpoint[PathInput, Input, Err, O3, Auth] = {
-    val (body, status) = bodyOut(None, Some(mediaType), schema, Doc.empty)
+    val (body, status) = bodyOut(Maybe.absent, Maybe.present(mediaType), schema, Doc.empty)
     copy(output = (body ++ status) | output)
   }
 
@@ -300,7 +302,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def out[O2, O3](status: Status, schema: Schema[O2], doc: Doc)(implicit
     alternator: Eithers.Eithers.WithOut[O2, Output, O3]
   ): Endpoint[PathInput, Input, Err, O3, Auth] = {
-    val (body, statusCodec) = bodyOut(Some(status), None, schema, doc)
+    val (body, statusCodec) = bodyOut(Maybe.present(status), Maybe.absent, schema, doc)
     copy(output = (body ++ statusCodec) | output)
   }
 
@@ -312,7 +314,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def out[O2, O3](mediaType: MediaType, schema: Schema[O2], doc: Doc)(implicit
     alternator: Eithers.Eithers.WithOut[O2, Output, O3]
   ): Endpoint[PathInput, Input, Err, O3, Auth] = {
-    val (body, status) = bodyOut(None, Some(mediaType), schema, doc)
+    val (body, status) = bodyOut(Maybe.absent, Maybe.present(mediaType), schema, doc)
     copy(output = (body ++ status) | output)
   }
 
@@ -323,7 +325,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def out[O2, O3](status: Status, mediaType: MediaType, schema: Schema[O2])(implicit
     alternator: Eithers.Eithers.WithOut[O2, Output, O3]
   ): Endpoint[PathInput, Input, Err, O3, Auth] = {
-    val (body, statusCodec) = bodyOut(Some(status), Some(mediaType), schema, Doc.empty)
+    val (body, statusCodec) = bodyOut(Maybe.present(status), Maybe.present(mediaType), schema, Doc.empty)
     copy(output = (body ++ statusCodec) | output)
   }
 
@@ -334,7 +336,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def out[O2, O3](status: Status, mediaType: MediaType, schema: Schema[O2], doc: Doc)(implicit
     alternator: Eithers.Eithers.WithOut[O2, Output, O3]
   ): Endpoint[PathInput, Input, Err, O3, Auth] = {
-    val (body, statusCodec) = bodyOut(Some(status), Some(mediaType), schema, doc)
+    val (body, statusCodec) = bodyOut(Maybe.present(status), Maybe.present(mediaType), schema, doc)
     copy(output = (body ++ statusCodec) | output)
   }
 
@@ -356,14 +358,14 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
    */
   private def errorOut[E2](
     status: Status,
-    mediaType: Option[MediaType],
+    mediaType: Maybe[MediaType],
     schema: Schema[E2],
     doc: Doc
   ): (HttpCodec[CodecKind.Response, E2], HttpCodec[CodecKind.Response, Unit]) = {
     val body = HttpCodec.responseBody(
       schema,
       mediaTypes = mediaTypesOf(mediaType),
-      name = Some("error-response"),
+      name = Maybe.present("error-response"),
       doc = doc
     )
     (body, HttpCodec.status(status, doc))
@@ -374,9 +376,6 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
    * first call on a new endpoint replaces the empty error, so `Err` becomes
    * `E2`; each later call gives `Err | E2`. A union cannot hold the same type
    * twice, so two calls with the same error type do not compile.
-   *
-   * Scala 3 only: Scala 2 has no instance of the builder this needs, so a call
-   * does not compile there.
    *
    * To decide which codec writes an error value, the union checks the type of
    * the value against the later member first. A value whose type is a subtype
@@ -402,11 +401,10 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
 
   /**
    * Adds an error response: a body described by `schema` with the given status.
-   * It works on Scala 2 and 3, and puts the new error on the left of the
-   * current `Err` with `Either`. As with `out`, the first call keeps the empty
-   * error of `Endpoint(route)` as a `Unit` alternative instead of replacing it,
-   * so it gives `Either[E2, Unit]`: a known bug. The Scala 3 type-ascription
-   * bug of `out(schema)` applies too.
+   * It puts the new error on the left of the current `Err` with `Either`. As
+   * with `out`, the first call keeps the empty error of `Endpoint(route)` as a
+   * `Unit` alternative instead of replacing it, so it gives `Either[E2, Unit]`:
+   * a known bug. The Scala 3 type-ascription bug of `out(schema)` applies too.
    *
    * {{{
    * import zio.blocks.endpoint.RoutePattern._
@@ -422,7 +420,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def outError[E2, E3](status: Status, schema: Schema[E2])(implicit
     alternator: Eithers.Eithers.WithOut[E2, Err, E3]
   ): Endpoint[PathInput, Input, E3, Output, Auth] = {
-    val (body, statusCodec) = errorOut(status, None, schema, Doc.empty)
+    val (body, statusCodec) = errorOut(status, Maybe.absent, schema, Doc.empty)
     copy(error = (body ++ statusCodec) | error)
   }
 
@@ -433,7 +431,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def orOutError[E2, E3](status: Status, schema: Schema[E2])(implicit
     builder: EndpointUnionErrorBuilder.ErrorBuilder.WithOut[Err, E2, E3]
   ): Endpoint[PathInput, Input, E3, Output, Auth] = {
-    val (body, statusCodec) = errorOut(status, None, schema, Doc.empty)
+    val (body, statusCodec) = errorOut(status, Maybe.absent, schema, Doc.empty)
     orOutError(body ++ statusCodec)
   }
 
@@ -444,7 +442,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def outError[E2, E3](status: Status, schema: Schema[E2], doc: Doc)(implicit
     alternator: Eithers.Eithers.WithOut[E2, Err, E3]
   ): Endpoint[PathInput, Input, E3, Output, Auth] = {
-    val (body, statusCodec) = errorOut(status, None, schema, doc)
+    val (body, statusCodec) = errorOut(status, Maybe.absent, schema, doc)
     copy(error = (body ++ statusCodec) | error)
   }
 
@@ -455,7 +453,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def orOutError[E2, E3](status: Status, schema: Schema[E2], doc: Doc)(implicit
     builder: EndpointUnionErrorBuilder.ErrorBuilder.WithOut[Err, E2, E3]
   ): Endpoint[PathInput, Input, E3, Output, Auth] = {
-    val (body, statusCodec) = errorOut(status, None, schema, doc)
+    val (body, statusCodec) = errorOut(status, Maybe.absent, schema, doc)
     orOutError(body ++ statusCodec)
   }
 
@@ -466,7 +464,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def outError[E2, E3](status: Status, mediaType: MediaType, schema: Schema[E2])(implicit
     alternator: Eithers.Eithers.WithOut[E2, Err, E3]
   ): Endpoint[PathInput, Input, E3, Output, Auth] = {
-    val (body, statusCodec) = errorOut(status, Some(mediaType), schema, Doc.empty)
+    val (body, statusCodec) = errorOut(status, Maybe.present(mediaType), schema, Doc.empty)
     copy(error = (body ++ statusCodec) | error)
   }
 
@@ -477,7 +475,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def orOutError[E2, E3](status: Status, mediaType: MediaType, schema: Schema[E2])(implicit
     builder: EndpointUnionErrorBuilder.ErrorBuilder.WithOut[Err, E2, E3]
   ): Endpoint[PathInput, Input, E3, Output, Auth] = {
-    val (body, statusCodec) = errorOut(status, Some(mediaType), schema, Doc.empty)
+    val (body, statusCodec) = errorOut(status, Maybe.present(mediaType), schema, Doc.empty)
     orOutError(body ++ statusCodec)
   }
 
@@ -488,7 +486,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def outError[E2, E3](status: Status, mediaType: MediaType, schema: Schema[E2], doc: Doc)(implicit
     alternator: Eithers.Eithers.WithOut[E2, Err, E3]
   ): Endpoint[PathInput, Input, E3, Output, Auth] = {
-    val (body, statusCodec) = errorOut(status, Some(mediaType), schema, doc)
+    val (body, statusCodec) = errorOut(status, Maybe.present(mediaType), schema, doc)
     copy(error = (body ++ statusCodec) | error)
   }
 
@@ -499,7 +497,7 @@ final case class Endpoint[PathInput, Input, Err, Output, Auth <: AuthType](
   def orOutError[E2, E3](status: Status, mediaType: MediaType, schema: Schema[E2], doc: Doc)(implicit
     builder: EndpointUnionErrorBuilder.ErrorBuilder.WithOut[Err, E2, E3]
   ): Endpoint[PathInput, Input, E3, Output, Auth] = {
-    val (body, statusCodec) = errorOut(status, Some(mediaType), schema, doc)
+    val (body, statusCodec) = errorOut(status, Maybe.present(mediaType), schema, doc)
     orOutError(body ++ statusCodec)
   }
 

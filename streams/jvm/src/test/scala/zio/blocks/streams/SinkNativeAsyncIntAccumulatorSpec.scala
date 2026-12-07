@@ -43,7 +43,7 @@ object SinkNativeAsyncIntAccumulatorSpec extends StreamsBaseSpec {
     case result            => result
   }
 
-  private def awaitPoll(gate: Gate[_]): Boolean = {
+  private def awaitPoll(gate: Gate[?]): Boolean = {
     var attempts = 0
     while (gate.polls.get == 0 && attempts < 1000) {
       Thread.sleep(1L)
@@ -109,7 +109,7 @@ object SinkNativeAsyncIntAccumulatorSpec extends StreamsBaseSpec {
     def fold(reader: Reader.AsyncReader[Int], callback: (A, Int) => Async[A]): Async[A]
   }
 
-  private val accumulators: List[Accumulator[_]] = List(
+  private val accumulators: List[Accumulator[?]] = List(
     new Accumulator[Int] {
       val name                                                                      = "Int"; val zero = 0
       def plus(acc: Int, value: Int)                                                = acc + value
@@ -236,7 +236,7 @@ object SinkNativeAsyncIntAccumulatorSpec extends StreamsBaseSpec {
       val running           = accumulator.fold(reader, (a, _) => Async.succeed(a)).start
       val readWasPending    = awaitPoll(gate)
       val cleanup           = Async.cancelWithCleanup(running)
-      val cleanupWasPending = step(cleanup).isInstanceOf[Waiting[_]]
+      val cleanupWasPending = step(cleanup).isInstanceOf[Waiting[?]]
       gate.cleanup.succeed(())
       cleanup.block
       assertTrue(readWasPending, gate.cancellations.get == 1, cleanupWasPending, reader.closes.get == 0)
@@ -244,7 +244,7 @@ object SinkNativeAsyncIntAccumulatorSpec extends StreamsBaseSpec {
     test("yields at the 1024-element fairness boundary") {
       val reader  = new IntReader(Vector.fill(1025)(() => Async.succeed(1L)))
       val effect  = accumulator.fold(reader, (a, n) => Async.succeed(accumulator.plus(a, n)))
-      val yielded = step(effect).isInstanceOf[Waiting[_]]
+      val yielded = step(effect).isInstanceOf[Waiting[?]]
       val result  = effect.block
       assertTrue(
         yielded,
@@ -256,6 +256,6 @@ object SinkNativeAsyncIntAccumulatorSpec extends StreamsBaseSpec {
   )
 
   def spec = suite("native async Int accumulator state machines")(
-    accumulators.map(accumulator => tests(accumulator.asInstanceOf[Accumulator[Any]])): _*
+    accumulators.map(accumulator => tests(accumulator.asInstanceOf[Accumulator[Any]]))*
   )
 }

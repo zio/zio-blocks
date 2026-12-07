@@ -504,7 +504,7 @@ object Dom {
       override def apply(effect: DomModifier, effects: DomModifier*): Li =
         ToModifier.buildFromEffects(this, effect, effects).asInstanceOf[Li]
       override def when(condition: Boolean)(effect: DomModifier, effects: DomModifier*): Li =
-        if (condition) apply(effect, effects: _*) else this
+        if (condition) apply(effect, effects*) else this
 
       override def equals(other: Any): Boolean = structuralEquals(other)
       override def hashCode: Int               = structuralHashCode
@@ -546,7 +546,7 @@ object Dom {
       override def apply(effect: DomModifier, effects: DomModifier*): Th =
         ToModifier.buildFromEffects(this, effect, effects).asInstanceOf[Th]
       override def when(condition: Boolean)(effect: DomModifier, effects: DomModifier*): Th =
-        if (condition) apply(effect, effects: _*) else this
+        if (condition) apply(effect, effects*) else this
 
       override def equals(other: Any): Boolean = structuralEquals(other)
       override def hashCode: Int               = structuralHashCode
@@ -588,7 +588,7 @@ object Dom {
       override def apply(effect: DomModifier, effects: DomModifier*): Td =
         ToModifier.buildFromEffects(this, effect, effects).asInstanceOf[Td]
       override def when(condition: Boolean)(effect: DomModifier, effects: DomModifier*): Td =
-        if (condition) apply(effect, effects: _*) else this
+        if (condition) apply(effect, effects*) else this
 
       override def equals(other: Any): Boolean = structuralEquals(other)
       override def hashCode: Int               = structuralHashCode
@@ -676,7 +676,7 @@ object Dom {
       override def apply(effect: DomModifier, effects: DomModifier*): Opt =
         ToModifier.buildFromEffects(this, effect, effects).asInstanceOf[Opt]
       override def when(condition: Boolean)(effect: DomModifier, effects: DomModifier*): Opt =
-        if (condition) apply(effect, effects: _*) else this
+        if (condition) apply(effect, effects*) else this
 
       override def equals(other: Any): Boolean = structuralEquals(other)
       override def hashCode: Int               = structuralHashCode

@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.blocks.maybe.Maybe
+
 /**
  * An immutable HTTP request: a [[Method]], a [[URL]], [[Headers]], a [[Body]]
  * and a [[Version]]. It is plain data that a server adapter fills from the wire
@@ -33,7 +35,7 @@ package zio.http
  * request.method                       // GET
  * request.path                         // /api/orders
  * request.queryParams.getFirst("page") // Some(2)
- * request.header(Header.Authorization) // Some(Bearer(abc123))
+ * request.header(Header.Authorization) // Maybe.present(Bearer(abc123))
  * request.cookies                      // Chunk(RequestCookie(session,abc123),RequestCookie(theme,dark))
  * }}}
  *
@@ -55,16 +57,16 @@ final case class Request(
    * Returns the first header the codec parses, as [[Headers#get]] does: entries
    * that fail to parse are skipped.
    */
-  def header[A](headerCodec: Header.Codec[A]): Option[A] = headers.get(headerCodec)
+  def header[A](headerCodec: Header.Codec[A]): Maybe[A] = headers.get(headerCodec)
 
   /**
    * Returns the content type from the first `content-type` header that parses,
-   * or else the body's content type, so the result is never `None`. A request
+   * or else the body's content type. The result is always defined: a request
    * built with `Request.get` and no header gives `application/octet-stream`,
    * the content type of [[Body.empty]].
    */
-  def contentType: Option[ContentType] =
-    header(Header.ContentType).map(_.value).orElse(Some(body.contentType))
+  def contentType: ContentType =
+    header(Header.ContentType).map(_.value).getOrElse(body.contentType)
 
   /** The path of `url`. */
   def path: Path = url.path
@@ -214,7 +216,7 @@ final case class Request(
  *
  * create.method                    // POST
  * create.headers.size              // 0
- * create.contentType.map(_.render) // Some(text/plain; charset=UTF-8)
+ * create.contentType.render        // text/plain; charset=UTF-8
  * }}}
  *
  * @see

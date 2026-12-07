@@ -205,10 +205,15 @@ The response header is named `HxTriggerHeader` rather than `HxTrigger` to avoid 
 `HxLocation` triggers a client-side navigation to a new path without a full page load, optionally specifying where to swap the result and how—reusing `HxTarget` and `HxSwap` from the attribute DSL:
 
 ```scala mdoc:silent:reset
+import zio.blocks.maybe.Maybe
 import zio.http.htmx.{HxSwap, HxTarget}
 import zio.http.htmx.headers.HxLocation
 
-val location = HxLocation("/next", target = Some(HxTarget.css("#main")), swap = Some(HxSwap.AfterEnd))
+val location = HxLocation(
+  "/next",
+  target = Maybe.present(HxTarget.css("#main")),
+  swap = Maybe.present(HxSwap.AfterEnd)
+)
 ```
 
 htmx finds the `target` of an `HX-Location` header with `document.querySelector`, so give it a CSS selector such as `HxTarget.css("#main")`. The relative forms, `HxTarget.closest`, `find`, `next`, `previous` and `this`, cannot be resolved there: htmx fires `htmx:targetError` and does nothing, and the path is never requested. `HxLocation` still accepts them, which is a known bug in 0.0.56.
@@ -236,7 +241,7 @@ val afterSubmit = Response.ok
 
 Choose the trigger header with care when the same response also carries `HX-Redirect`, `HX-Location` or `HX-Refresh`. htmx 2 handles those three before it swaps anything: it navigates or reloads and stops, so the response never reaches the swap. `HX-Trigger` still fires, but `HX-Trigger-After-Swap` and `HX-Trigger-After-Settle` never do in that case. Use `HxTriggerAfterSettle` only with a response that is swapped into the page.
 
-Because parsing failures return `Left` rather than throwing, `Request#header`/`Response#header` return `None` for a header that is present but malformed, exactly as they do for any other typed header in `zio.http`—see [Header](../http-model/headers.md) for the full read/write surface these types plug into.
+Because parsing failures return `Left` rather than throwing, `Request#header`/`Response#header` return `Maybe.absent` for a header that is present but malformed, exactly as they do for any other typed header in `zio.http`—see [Header](../http-model/headers.md) for the full read/write surface these types plug into.
 
 ## Integration Points
 

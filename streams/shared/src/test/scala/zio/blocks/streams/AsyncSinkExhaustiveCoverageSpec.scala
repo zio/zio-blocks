@@ -40,7 +40,7 @@ object AsyncSinkExhaustiveCoverageSpec extends StreamsBaseSpec {
   private def sync[A: JvmType.Infer](values: A*): Reader.SyncReader[A] =
     Reader.fromChunk(Chunk.fromIterable(values)).expectedSync
 
-  private def async[A: JvmType.Infer](values: A*): Reader.AsyncReader[A] = sync(values: _*).toAsync
+  private def async[A: JvmType.Infer](values: A*): Reader.AsyncReader[A] = sync(values*).toAsync
 
   private def thrown(effect: => Any): Throwable =
     try { effect; new AssertionError("expected failure") }
