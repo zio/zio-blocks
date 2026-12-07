@@ -1,5 +1,10 @@
 name: Async stream testing
 
+env:
+  COURSIER_EXTRA_MIRRORS: ${{ github.workspace }}/.github/coursier-mirrors
+  COURSIER_REPOSITORIES: 'https://maven-central.storage-download.googleapis.com/maven2/|https://repo.maven.apache.org/maven2/'
+  SBT_OPTS: -Dsbt.override.build.repos=true -Dsbt.repository.config=.github/sbt-repositories
+
 on:
   pull_request:
     paths:
@@ -43,11 +48,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { scala: '2.13.18', platform: JVM, java: '25' }
           - { scala: '3.9.0', platform: JVM, java: '25' }
           - { scala: '3.10.0', platform: JVM, java: '25' }
           - { scala: '3.8.3', platform: JVM, java: '25' }
-          - { scala: '2.13.18', platform: JS, java: '17' }
           - { scala: '3.9.0', platform: JS, java: '17' }
           - { scala: '3.10.0', platform: JS, java: '17' }
     steps:
@@ -82,11 +85,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { scala: '2.13.18', platform: JVM, java: '25' }
           - { scala: '3.9.0', platform: JVM, java: '25' }
           - { scala: '3.10.0', platform: JVM, java: '25' }
           - { scala: '3.8.3', platform: JVM, java: '25' }
-          - { scala: '2.13.18', platform: JS, java: '17' }
           - { scala: '3.9.0', platform: JS, java: '17' }
           - { scala: '3.10.0', platform: JS, java: '17' }
     steps:
@@ -139,11 +140,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { scala: '2.13.18', platform: JVM, java: '25' }
           - { scala: '3.9.0', platform: JVM, java: '25' }
           - { scala: '3.10.0', platform: JVM, java: '25' }
           - { scala: '3.8.3', platform: JVM, java: '25' }
-          - { scala: '2.13.18', platform: JS, java: '17' }
           - { scala: '3.9.0', platform: JS, java: '17' }
           - { scala: '3.10.0', platform: JS, java: '17' }
     steps:

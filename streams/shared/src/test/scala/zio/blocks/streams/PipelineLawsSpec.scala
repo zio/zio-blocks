@@ -32,7 +32,7 @@ object PipelineLawsSpec extends StreamsBaseSpec {
       test("left identity: Pipeline.identity andThen p == p") {
         check(genIntStream, genIntPipeline) { (s, p) =>
           for {
-            left  <- collect((Pipeline.identity[Int] andThen p).applyToStream(s))
+            left  <- collect((Pipeline.identity[Int] `andThen` p).applyToStream(s))
             right <- collect(p.applyToStream(s))
           } yield assert(left)(equalTo(right))
         }
@@ -40,7 +40,7 @@ object PipelineLawsSpec extends StreamsBaseSpec {
       test("right identity: p andThen Pipeline.identity == p") {
         check(genIntStream, genIntPipeline) { (s, p) =>
           for {
-            left  <- collect((p andThen Pipeline.identity[Int]).applyToStream(s))
+            left  <- collect((p `andThen` Pipeline.identity[Int]).applyToStream(s))
             right <- collect(p.applyToStream(s))
           } yield assert(left)(equalTo(right))
         }
@@ -48,8 +48,8 @@ object PipelineLawsSpec extends StreamsBaseSpec {
       test("associativity: (p andThen q) andThen r == p andThen (q andThen r)") {
         check(genIntStream, genIntPipeline, genIntPipeline, genIntPipeline) { (s, p, q, r) =>
           for {
-            left  <- collect(((p andThen q) andThen r).applyToStream(s))
-            right <- collect((p andThen (q andThen r)).applyToStream(s))
+            left  <- collect(((p `andThen` q) `andThen` r).applyToStream(s))
+            right <- collect((p `andThen` (q `andThen` r)).applyToStream(s))
           } yield assert(left)(equalTo(right))
         }
       }
@@ -60,7 +60,7 @@ object PipelineLawsSpec extends StreamsBaseSpec {
         check(genIntStream, genIntPipeline, genIntPipeline) { (s, p, q) =>
           for {
             left  <- collect(q.applyToStream(p.applyToStream(s)))
-            right <- collect((p andThen q).applyToStream(s))
+            right <- collect((p `andThen` q).applyToStream(s))
           } yield assert(left)(equalTo(right))
         }
       },
@@ -79,7 +79,7 @@ object PipelineLawsSpec extends StreamsBaseSpec {
         check(genIntStream, genIntPipeline) { (s, p) =>
           for {
             data <- collect(s)
-            r1   <- runAsync(Stream.fromChunk(data).runAsync(p andThenSink Sink.collectAll[Int]))
+            r1   <- runAsync(Stream.fromChunk(data).runAsync(p `andThenSink` Sink.collectAll[Int]))
             r2   <- runAsync(Stream.fromChunk(data).via(p).runAsync(Sink.collectAll[Int]))
           } yield assert(r1)(equalTo(r2))
         }

@@ -82,7 +82,7 @@ Operations inside `Transactor#transact` run under auto-commit disabled; on succe
 
 ## Construction / Creating Instances
 
-`Repo` exposes four factory methods, three of which auto-derive the underlying `Table[E]` from an implicit `Schema[E]`. The `Repo.derived` overloads differ only in how much naming information is supplied; `Repo.apply` accepts a fully pre-built `Table[E]` for cases where you have already constructed or derived a `Table` manually.
+`Repo` exposes four factory methods, three of which auto-derive the underlying `Table[E]` from an implicit `Schema[E]` and the implicit row `DbCodec[E]` (defaulting to `DbCodec.derived`). The `Repo.derived` overloads differ only in how much naming information is supplied; `Repo.apply` accepts a fully pre-built `Table[E]` for cases where you have already constructed or derived a `Table` manually.
 
 ### `Repo.derived` — Derive with ID Column and Getter
 

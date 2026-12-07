@@ -184,12 +184,12 @@ object ProjectionEngineConfig {
  *   semaphore guarding rebuilds
  */
 final class ProjectionEngine private[projection] (
-  private val specs: List[Projection[_]],
-  private val primaryStores: Map[String, ProjectionStore[_]],
-  private val eventStores: Map[String, EventStore[_]],
+  private val specs: List[Projection[?]],
+  private val primaryStores: Map[String, ProjectionStore[?]],
+  private val eventStores: Map[String, EventStore[?]],
   private val cache: TransactorCache,
   val config: ProjectionEngineConfig,
-  private val shardsRef: Ref[Map[String, Map[String, ProjectionStore[_]]]],
+  private val shardsRef: Ref[Map[String, Map[String, ProjectionStore[?]]]],
   private val pendingRebuildRef: Ref[Map[String, Boolean]],
   private val migrationRegistry: Ref[Map[String, zio.blocks.schema.migration.Migration[?, ?]]],
   private val evolutionSem: Semaphore
@@ -238,7 +238,7 @@ final class ProjectionEngine private[projection] (
   ): Task[Unit] =
     migrationRegistry.update(_ + (spec.name -> migration.asInstanceOf[zio.blocks.schema.migration.Migration[?, ?]]))
 
-  private def eventStoreForSpec(spec: Projection[_]): Option[EventStore[Any]] = {
+  private def eventStoreForSpec(spec: Projection[?]): Option[EventStore[Any]] = {
     val bindingSource = spec.bindings.headOption.map(_.sourceName)
     bindingSource
       .flatMap(eventStores.get)
@@ -247,10 +247,10 @@ final class ProjectionEngine private[projection] (
       .orElse(eventStores.values.headOption.map(_.asInstanceOf[EventStore[Any]]))
   }
 
-  private def currentHashFor(spec: Projection[_]): String =
+  private def currentHashFor(spec: Projection[?]): String =
     SchemaHash.compute(using spec.schema.asInstanceOf[zio.blocks.schema.Schema[Any]])
 
-  private def checkSchemaAndRebuild(specAny: Projection[_]): Task[Unit] = {
+  private def checkSchemaAndRebuild(specAny: Projection[?]): Task[Unit] = {
     val spec  = specAny.asInstanceOf[Projection[Any]]
     val store = primaryStores(spec.name).asInstanceOf[ProjectionStore[Any]]
     val cur   = currentHashFor(specAny)
@@ -325,7 +325,7 @@ final class ProjectionEngine private[projection] (
               spec.entityPath.getOrElse(EntityPath[A](specName, "id"))
             // If primary is SQLite, create SQLite shard with sanitized path
             val primary = primaryStores.get(specName)
-            if (primary.exists(_.isInstanceOf[SQLiteProjectionStore[_]])) {
+            if (primary.exists(_.isInstanceOf[SQLiteProjectionStore[?]])) {
               val base      = spec.entityPath.map(_.basePath).getOrElse("projections")
               val sanitized = routingKey.replaceAll("[^a-zA-Z0-9_-]", "_").take(64)
               val shardPath = s"$base/${specName}_shard_$sanitized.db"
@@ -335,7 +335,7 @@ final class ProjectionEngine private[projection] (
           create.flatMap { newStore =>
             shardsRef.update { outer2 =>
               val inner = outer2.getOrElse(specName, Map.empty)
-              outer2.updated(specName, inner.updated(routingKey, newStore.asInstanceOf[ProjectionStore[_]]))
+              outer2.updated(specName, inner.updated(routingKey, newStore.asInstanceOf[ProjectionStore[?]]))
             }.as(newStore)
           }
       }
@@ -682,13 +682,13 @@ final class ProjectionEngine private[projection] (
    * The primary store of each projection, keyed by projection name. Shards of
    * cross-entity projections are not included.
    */
-  def storesMap: Map[String, ProjectionStore[_]] = primaryStores
+  def storesMap: Map[String, ProjectionStore[?]] = primaryStores
 
   /**
    * The event stores, keyed by source name. It is empty for an engine made with
    * `make` or `makeWithConfig`.
    */
-  def eventStoresMap: Map[String, EventStore[_]] = eventStores
+  def eventStoresMap: Map[String, EventStore[?]] = eventStores
 }
 
 /** Creates [[ProjectionEngine]]s, and checks names and folders. */
@@ -742,7 +742,7 @@ object ProjectionEngine {
     require(!path.startsWith("/") && !path.contains("/../") && !path.endsWith("/.."), s"invalid basePath $path")
   }
 
-  private def validateSpec(spec: Projection[_]): Unit = {
+  private def validateSpec(spec: Projection[?]): Unit = {
     validateName(spec.name)
     spec.entityPath.foreach { ep =>
       validateBasePath(ep.basePath)
@@ -776,8 +776,8 @@ object ProjectionEngine {
    * @param specs
    *   the projections to run
    */
-  def make(specs: Projection[_]*): ZIO[Scope, Throwable, ProjectionEngine] =
-    makeWithConfig(ProjectionEngineConfig.default, specs: _*)
+  def make(specs: Projection[?]*): ZIO[Scope, Throwable, ProjectionEngine] =
+    makeWithConfig(ProjectionEngineConfig.default, specs*)
 
   /**
    * Like [[make]], with the settings `config`.
@@ -789,12 +789,12 @@ object ProjectionEngine {
    */
   def makeWithConfig(
     config: ProjectionEngineConfig,
-    specs: Projection[_]*
+    specs: Projection[?]*
   ): ZIO[Scope, Throwable, ProjectionEngine] =
     for {
       _             <- ZIO.attempt(specs.foreach(validateSpec))
       cache         <- TransactorCache.make()
-      shardsRef     <- Ref.make(Map.empty[String, Map[String, ProjectionStore[_]]])
+      shardsRef     <- Ref.make(Map.empty[String, Map[String, ProjectionStore[?]]])
       pendingRef    <- Ref.make(Map.empty[String, Boolean])
       migReg        <- Ref.make(Map.empty[String, zio.blocks.schema.migration.Migration[?, ?]])
       sem           <- Semaphore.make(1)
@@ -855,15 +855,15 @@ object ProjectionEngine {
    *   the settings
    */
   def makeWithStores(
-    specs: List[Projection[_]],
-    stores: Map[String, ProjectionStore[_]],
-    eventStores: Map[String, EventStore[_]],
+    specs: List[Projection[?]],
+    stores: Map[String, ProjectionStore[?]],
+    eventStores: Map[String, EventStore[?]],
     cache: TransactorCache,
     config: ProjectionEngineConfig = ProjectionEngineConfig.default
   ): UIO[ProjectionEngine] =
     for {
       _          <- ZIO.attempt(specs.foreach(validateSpec)).orDie
-      shardsRef  <- Ref.make(Map.empty[String, Map[String, ProjectionStore[_]]])
+      shardsRef  <- Ref.make(Map.empty[String, Map[String, ProjectionStore[?]]])
       pendingRef <- Ref.make(Map.empty[String, Boolean])
       migReg     <- Ref.make(Map.empty[String, zio.blocks.schema.migration.Migration[?, ?]])
       sem        <- Semaphore.make(1)
@@ -888,12 +888,12 @@ object ProjectionEngine {
    */
   def makeWithStoresVarargs(
     cache: TransactorCache,
-    eventStores: Map[String, EventStore[_]],
+    eventStores: Map[String, EventStore[?]],
     config: ProjectionEngineConfig = ProjectionEngineConfig.default
-  )(specs: Projection[_]*): Task[ProjectionEngine] =
+  )(specs: Projection[?]*): Task[ProjectionEngine] =
     for {
       _             <- ZIO.attempt(specs.foreach(validateSpec))
-      shardsRef     <- Ref.make(Map.empty[String, Map[String, ProjectionStore[_]]])
+      shardsRef     <- Ref.make(Map.empty[String, Map[String, ProjectionStore[?]]])
       pendingRef    <- Ref.make(Map.empty[String, Boolean])
       migReg        <- Ref.make(Map.empty[String, zio.blocks.schema.migration.Migration[?, ?]])
       sem           <- Semaphore.make(1)
@@ -925,10 +925,10 @@ object ProjectionEngine {
     )
 
   private def createStoreForSpec(
-    specAny: Projection[_],
+    specAny: Projection[?],
     path: String,
     cache: TransactorCache
-  ): Task[ProjectionStore[_]] = {
+  ): Task[ProjectionStore[?]] = {
     // Validate store path for traversal (M3)
     validateBasePath(path.split("/").headOption.getOrElse(path))
     require(!path.contains("\\") && !path.contains(".."), s"invalid store path $path")
@@ -939,15 +939,15 @@ object ProjectionEngine {
     // JVM: SQLite store (projection is JVM-only per 0976c318); fallback to InMemory on any error
     SQLiteProjectionStore
       .make[Any](path, cache)
-      .map(_.asInstanceOf[ProjectionStore[_]])
+      .map(_.asInstanceOf[ProjectionStore[?]])
       .catchAll(_ => createInMemoryForSpec(specAny))
   }
 
-  private def createInMemoryForSpec(specAny: Projection[_]): Task[ProjectionStore[_]] = {
+  private def createInMemoryForSpec(specAny: Projection[?]): Task[ProjectionStore[?]] = {
     val spec                         = specAny.asInstanceOf[Projection[Any]]
     implicit val schema: Schema[Any] = spec.schema.asInstanceOf[Schema[Any]]
     implicit val ep: EntityPath[Any] =
       spec.entityPath.map(_.asInstanceOf[EntityPath[Any]]).getOrElse(EntityPath[Any]("projections", "id"))
-    InMemoryProjectionStore.make[Any].map(_.asInstanceOf[ProjectionStore[_]])
+    InMemoryProjectionStore.make[Any].map(_.asInstanceOf[ProjectionStore[?]])
   }
 }

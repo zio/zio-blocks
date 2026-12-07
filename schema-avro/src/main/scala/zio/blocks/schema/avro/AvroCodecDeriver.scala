@@ -132,10 +132,10 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         avroSchema.setFields(avroSchemaFields)
       }
       new AvroCodec[A]() {
-        private[this] val deconstructor = recordBinding.deconstructor
-        private[this] val constructor   = recordBinding.constructor
-        private[this] val usedRegisters = constructor.usedRegisters
-        private[this] val fieldInfos    = fieldInfosWithAvroSchema._1
+        private val deconstructor = recordBinding.deconstructor
+        private val constructor   = recordBinding.constructor
+        private val usedRegisters = constructor.usedRegisters
+        private val fieldInfos    = fieldInfosWithAvroSchema._1
 
         val avroSchema: AvroSchema = fieldInfosWithAvroSchema._2
 
@@ -216,8 +216,8 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         idx += 1
       }
       new AvroCodec[A]() {
-        private[this] val discriminator = variantBinding.discriminator
-        private[this] val caseCodecs    = codecs
+        private val discriminator = variantBinding.discriminator
+        private val caseCodecs    = codecs
 
         val avroSchema: AvroSchema = {
           val len             = codecs.length
@@ -265,14 +265,14 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         Reflect.typeTag(element) match {
           case 5 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Boolean]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Boolean]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Boolean]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Boolean] = {
-                val builder = constructor.newBuilder[Boolean]()(ClassTag.Boolean)
+                val builder = constructor.newBuilder[Boolean]()(using ClassTag.Boolean)
                 var count   = 0L
                 var size    = 0
                 while ({
@@ -310,14 +310,14 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 6 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Byte]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Byte]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Byte]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Byte] = {
-                val builder = constructor.newBuilder[Byte]()(ClassTag.Byte)
+                val builder = constructor.newBuilder[Byte]()(using ClassTag.Byte)
                 var count   = 0L
                 var size    = 0
                 while ({
@@ -355,14 +355,14 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 7 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Char]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Char]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Char]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Char] = {
-                val builder = constructor.newBuilder[Char]()(ClassTag.Char)
+                val builder = constructor.newBuilder[Char]()(using ClassTag.Char)
                 var count   = 0L
                 var size    = 0
                 while ({
@@ -400,14 +400,14 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 8 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Short]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Short]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Short]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Short] = {
-                val builder = constructor.newBuilder[Short]()(ClassTag.Short)
+                val builder = constructor.newBuilder[Short]()(using ClassTag.Short)
                 var count   = 0L
                 var size    = 0
                 while ({
@@ -445,14 +445,14 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 3 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Float]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Float]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Float]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Float] = {
-                val builder = constructor.newBuilder[Float]()(ClassTag.Float)
+                val builder = constructor.newBuilder[Float]()(using ClassTag.Float)
                 var count   = 0L
                 var size    = 0
                 while ({
@@ -490,14 +490,14 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 1 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Int]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Int]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Int]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Int] = {
-                val builder = constructor.newBuilder[Int]()(ClassTag.Int)
+                val builder = constructor.newBuilder[Int]()(using ClassTag.Int)
                 var count   = 0L
                 var size    = 0
                 while ({
@@ -535,14 +535,14 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 4 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Double]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Double]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Double]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Double] = {
-                val builder = constructor.newBuilder[Double]()(ClassTag.Double)
+                val builder = constructor.newBuilder[Double]()(using ClassTag.Double)
                 var count   = 0L
                 var size    = 0
                 while ({
@@ -580,14 +580,14 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 2 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Long]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Long]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Long]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Long] = {
-                val builder = constructor.newBuilder[Long]()(ClassTag.Long)
+                val builder = constructor.newBuilder[Long]()(using ClassTag.Long)
                 var count   = 0L
                 var size    = 0
                 while ({
@@ -625,15 +625,15 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case _ =>
             new AvroCodec[Col[Elem]]() {
-              private[this] val deconstructor = seqBinding.deconstructor
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Elem]]
-              private[this] val elemClassTag  = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+              private val deconstructor = seqBinding.deconstructor
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Elem]]
+              private val elemClassTag  = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Elem] = {
-                val builder = constructor.newBuilder[Elem]()(elemClassTag)
+                val builder = constructor.newBuilder[Elem]()(using elemClassTag)
                 var count   = 0L
                 var size    = 0
                 while ({
@@ -688,11 +688,11 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
       val mapBinding = binding.asInstanceOf[Binding.Map[Map, Key, Value]]
       D.instance(key.metadata).zip(D.instance(value.metadata)).map { case (codec1, codec2) =>
         new AvroCodec[Map[Key, Value]]() {
-          private[this] val deconstructor = mapBinding.deconstructor
-          private[this] val constructor   = mapBinding.constructor
-          private[this] val keyCodec      = codec1.asInstanceOf[AvroCodec[Key]]
-          private[this] val valueCodec    = codec2.asInstanceOf[AvroCodec[Value]]
-          private[this] val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
+          private val deconstructor = mapBinding.deconstructor
+          private val constructor   = mapBinding.constructor
+          private val keyCodec      = codec1.asInstanceOf[AvroCodec[Key]]
+          private val valueCodec    = codec2.asInstanceOf[AvroCodec[Value]]
+          private val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
 
           val avroSchema: AvroSchema = key.asPrimitive match {
             case Some(primitiveKey) if primitiveKey.primitiveType.isInstanceOf[PrimitiveType.String] =>
@@ -782,9 +782,9 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, Wrapped]]
       D.instance(wrapped.metadata).map { codec =>
         new AvroCodec[A] {
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val unwrap       = wrapperBinding.unwrap
-          private[this] val wrappedCodec = codec.asInstanceOf[AvroCodec[Wrapped]]
+          private val wrap         = wrapperBinding.wrap
+          private val unwrap       = wrapperBinding.unwrap
+          private val wrappedCodec = codec.asInstanceOf[AvroCodec[Wrapped]]
 
           val avroSchema: AvroSchema = wrappedCodec.avroSchema
 
@@ -832,28 +832,28 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
   /** A placeholder type class for the deriver's internal casts. */
   type TC[_]
 
-  private[this] val recursiveRecordCache =
+  private val recursiveRecordCache =
     new ThreadLocal[java.util.HashMap[TypeId[?], (Array[FieldInfo], AvroSchema)]] {
       override def initialValue: java.util.HashMap[TypeId[?], (Array[FieldInfo], AvroSchema)] = new java.util.HashMap
     }
-  private[this] val recordCounters =
+  private val recordCounters =
     new ThreadLocal[java.util.HashMap[(String, String), Int]] {
       override def initialValue: java.util.HashMap[(String, String), Int] = new java.util.HashMap
     }
 
-  private[this] val dynamicValueCodec = new AvroCodec[DynamicValue]() {
-    private[this] val spanPrimitive = new DynamicOptic.Node.Case("Primitive")
-    private[this] val spanRecord    = new DynamicOptic.Node.Case("Record")
-    private[this] val spanVariant   = new DynamicOptic.Node.Case("Variant")
-    private[this] val spanSequence  = new DynamicOptic.Node.Case("Sequence")
-    private[this] val spanMap       = new DynamicOptic.Node.Case("Map")
-    private[this] val spanFields    = new DynamicOptic.Node.Field("fields")
-    private[this] val spanCaseName  = new DynamicOptic.Node.Field("caseName")
-    private[this] val spanValue     = new DynamicOptic.Node.Field("value")
-    private[this] val spanElements  = new DynamicOptic.Node.Field("elements")
-    private[this] val spanEntries   = new DynamicOptic.Node.Field("entries")
-    private[this] val span_1        = new DynamicOptic.Node.Field("_1")
-    private[this] val span_2        = new DynamicOptic.Node.Field("_2")
+  private val dynamicValueCodec = new AvroCodec[DynamicValue]() {
+    private val spanPrimitive = new DynamicOptic.Node.Case("Primitive")
+    private val spanRecord    = new DynamicOptic.Node.Case("Record")
+    private val spanVariant   = new DynamicOptic.Node.Case("Variant")
+    private val spanSequence  = new DynamicOptic.Node.Case("Sequence")
+    private val spanMap       = new DynamicOptic.Node.Case("Map")
+    private val spanFields    = new DynamicOptic.Node.Field("fields")
+    private val spanCaseName  = new DynamicOptic.Node.Field("caseName")
+    private val spanValue     = new DynamicOptic.Node.Field("value")
+    private val spanElements  = new DynamicOptic.Node.Field("elements")
+    private val spanEntries   = new DynamicOptic.Node.Field("entries")
+    private val span_1        = new DynamicOptic.Node.Field("_1")
+    private val span_2        = new DynamicOptic.Node.Field("_2")
 
     val avroSchema: AvroSchema = {
       val dynamicValue       = createAvroRecord("zio.blocks.schema", "DynamicValue")
@@ -1258,7 +1258,7 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         encoder.writeInt(5)
     }
 
-    private[this] def createPrimitiveValueAvroRecord(name: String, codec: AvroCodec[?]): AvroSchema = {
+    private def createPrimitiveValueAvroRecord(name: String, codec: AvroCodec[?]): AvroSchema = {
       val avroSchema = codec.avroSchema
       val fields     = new java.util.ArrayList[AvroSchema.Field](1)
       fields.add(new AvroSchema.Field("value", avroSchema))
@@ -1266,7 +1266,7 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
     }
   }
 
-  private[this] def createAvroRecord(
+  private def createAvroRecord(
     namespace: String,
     name: String,
     fields: java.util.ArrayList[AvroSchema.Field] = null

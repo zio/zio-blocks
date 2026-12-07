@@ -139,7 +139,7 @@ object IntSpecializationSpec extends StreamsBaseSpec {
   val singletonIntSuite = suite("SingletonInt")(
     test("Reader.single for Int produces SingletonPrim") {
       val dq = Reader.single(42)
-      assertTrue(dq.isInstanceOf[Reader.SingletonPrim[_]])
+      assertTrue(dq.isInstanceOf[Reader.SingletonPrim[?]])
     },
     test("SingletonInt readInt returns value then sentinel") {
       val dq     = Reader.single(42)
@@ -156,7 +156,7 @@ object IntSpecializationSpec extends StreamsBaseSpec {
     },
     test("Reader.single for String produces SingletonGeneric") {
       val dq = Reader.single("hello")
-      assertTrue(dq.isInstanceOf[Reader.SingletonGeneric[_]])
+      assertTrue(dq.isInstanceOf[Reader.SingletonGeneric[?]])
     },
     test("Stream.succeed(Int) uses SingletonInt") {
       // Verify the stream pipeline actually uses specialized dequeues

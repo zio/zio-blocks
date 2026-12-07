@@ -86,9 +86,9 @@ import java.time.Instant
  *   the underlying engine that processes the events
  */
 final class TestEngine private (
-  val projections: List[Projection[_]],
-  val stores: Map[String, ProjectionStore[_]],
-  private val eventStores: Map[String, EventStore[_]],
+  val projections: List[Projection[?]],
+  val stores: Map[String, ProjectionStore[?]],
+  private val eventStores: Map[String, EventStore[?]],
   val engine: ProjectionEngine
 ) {
 
@@ -174,8 +174,8 @@ object TestEngine {
    *
    * The engine runs until the enclosing `Scope` closes.
    */
-  def make(projections: Projection[_]*): ZIO[Scope, Nothing, TestEngine] =
-    makeWithConfig(ProjectionEngineConfig.default, projections: _*)
+  def make(projections: Projection[?]*): ZIO[Scope, Nothing, TestEngine] =
+    makeWithConfig(ProjectionEngineConfig.default, projections*)
 
   /**
    * Builds and starts a `TestEngine` with a custom [[ProjectionEngineConfig]].
@@ -185,7 +185,7 @@ object TestEngine {
    */
   def makeWithConfig(
     config: ProjectionEngineConfig,
-    projections: Projection[_]*
+    projections: Projection[?]*
   ): ZIO[Scope, Nothing, TestEngine] =
     for {
       cache     <- TransactorCache.make()
@@ -193,7 +193,7 @@ object TestEngine {
                      .foreach(projections.toList) { specAny =>
                        val spec = specAny.asInstanceOf[Projection[Any]]
                        // Build InMemory store using spec's schema and entityPath
-                       val task: Task[ProjectionStore[_]] = {
+                       val task: Task[ProjectionStore[?]] = {
                          implicit val schema: Schema[Any] = spec.schema.asInstanceOf[Schema[Any]]
                          implicit val ep: EntityPath[Any] =
                            spec.entityPath
@@ -203,7 +203,7 @@ object TestEngine {
                                try EntityPath.derived[Any]
                                catch { case _: Throwable => EntityPath[Any](spec.name, "id") }
                              }
-                         InMemoryProjectionStore.make[Any].map(_.asInstanceOf[ProjectionStore[_]])
+                         InMemoryProjectionStore.make[Any].map(_.asInstanceOf[ProjectionStore[?]])
                        }
                        task.map(store => spec.name -> store)
                      }
@@ -220,7 +220,7 @@ object TestEngine {
                               buffer  <- Ref.make(List.empty[EventEnvelope[Any]])
                               counter <- Ref.make(0L)
                               store    = new InMemEventStore[Any](hub, buffer, counter)
-                            } yield src -> (store.asInstanceOf[EventStore[_]])
+                            } yield src -> (store.asInstanceOf[EventStore[?]])
                           }
                           .map(_.toMap)
       engine <- ProjectionEngine.makeWithStores(
@@ -234,8 +234,8 @@ object TestEngine {
     } yield new TestEngine(projections.toList, storesMap, eventStoresMap, engine)
 
   /** Same as [[make]], so that `TestEngine(projection)` reads naturally. */
-  def apply(projections: Projection[_]*): ZIO[Scope, Nothing, TestEngine] =
-    make(projections: _*)
+  def apply(projections: Projection[?]*): ZIO[Scope, Nothing, TestEngine] =
+    make(projections*)
 
   // ---------------------------------------------------------------------------
   // Internal in-memory EventStore used per source

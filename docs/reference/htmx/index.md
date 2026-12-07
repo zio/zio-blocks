@@ -58,11 +58,12 @@ libraryDependencies += "dev.zio" %% "zio-blocks-http-htmx" % "@VERSION@"
 libraryDependencies += "dev.zio" %%% "zio-blocks-http-htmx" % "@VERSION@"
 ```
 
-On Scala 3.9 or newer, use the `zio-blocks-next-` prefix and enable experimental features:
+On Scala 3.10 or newer, use the `zio-blocks-next-` prefix and enable experimental features:
 
 ```scala
 scalaVersion := "3.9.0"
 
+// ZIO Blocks http htmx for Scala 3.10+ (experimental)
 libraryDependencies += "dev.zio" %% "zio-blocks-next-http-htmx" % "@VERSION@"
 
 scalacOptions += "-experimental"
@@ -96,30 +97,12 @@ Each type in the module addresses a specific HTMX concern:
 
 ## How They Work Together
 
-A typical HTMX request flow combines multiple types: trigger defines when, swap defines what, target defines where, and request control refines how. Here is the overall flow:
+A typical HTMX request flow combines multiple types: trigger defines when, swap defines what, target defines where, and request control refines how. Here is the flow of one request:
 
-```
-User Action
-    ↓
-HxTrigger (when: click, input, load, every N seconds, etc.)
-    ├─ Modifiers: delay, throttle, filter, from, queue
-    ↓
-Request Sent
-    ├─ URL: hxPost, hxGet, hxPut, hxPatch, hxDelete
-    ├─ Parameters: HxParams (all, none, only, not)
-    ├─ Encoding: HxEncoding (multipart override; default is URL-encoded)
-    └─ Synchronization: HxSync (queue strategy, abort behavior)
-    ↓
-Response Received
-    ↓
-HxTarget (where: this, closest, find, next, previous, css selector)
-    ↓
-HxSwap (how: innerHTML, outerHTML, beforeBegin, etc.)
-    ├─ Modifiers: swap delay, settle delay, transition, scroll, show
-    └─ Focus: ignoreTitle, focusScroll
-    ↓
-DOM Updated & Settled
-```
+![One htmx request in two lanes. In the browser, htmx handles the event, filtered by hxTrigger, then prepares the request: it checks hxSync, resolves hxTarget and collects hxParams. A request with the HX-Request, HX-Target and HX-Trigger headers goes down to the server handler, which answers with an HTML fragment and optional HX-* headers. Back in the browser, htmx swaps the fragment in with hxSwap, settles it and updates the URL.](./img/request-flow-light.svg#gh-light-mode-only)
+![One htmx request in two lanes. In the browser, htmx handles the event, filtered by hxTrigger, then prepares the request: it checks hxSync, resolves hxTarget and collects hxParams. A request with the HX-Request, HX-Target and HX-Trigger headers goes down to the server handler, which answers with an HTML fragment and optional HX-* headers. Back in the browser, htmx swaps the fragment in with hxSwap, settles it and updates the URL.](./img/request-flow-dark.svg#gh-dark-mode-only)
+
+Read the picture in order: htmx decides when the event counts, resolves the target and collects the parameters, sends the request, and then swaps in the HTML fragment the server returns. The target is resolved before the request goes out, which is why htmx can report its id in the `HX-Target` request header, and a response can still override the target and the swap with `HX-Retarget` and `HX-Reswap`.
 
 **Example workflow:** When a user types in a search input, fire a POST request to `/api/search` after a 500ms delay. Send only the query and page parameters. Replace the results section (the closest parent with CSS class `results`) with innerHTML strategy, wait 250ms for CSS transitions, then scroll the results into view:
 

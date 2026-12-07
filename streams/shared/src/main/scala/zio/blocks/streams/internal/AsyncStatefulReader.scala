@@ -167,9 +167,9 @@ private[streams] object AsyncStatefulReader {
     private var generation                             = 0L
     private var reading                                = false
     private var activeRead: Completer[Unit]            = null
-    private var activeRun: Async.Running[_]            = null
-    private var activeOperation: Pollable[_]           = null
-    private var closingOperation: Pollable[_]          = null
+    private var activeRun: Async.Running[?]            = null
+    private var activeOperation: Pollable[?]           = null
+    private var closingOperation: Pollable[?]          = null
     private var closingRead: Async[Unit]               = Async.succeed(())
     private def makeCloseOwner(): Reader.MemoizedClose =
       new Reader.MemoizedClose(
@@ -1020,15 +1020,15 @@ private[streams] object AsyncStatefulReader {
       }
     }
 
-  private var commitHookReader: Reader.AsyncReader[_] = null
+  private var commitHookReader: Reader.AsyncReader[?] = null
   private var commitHook: () => Unit                  = null
 
-  private[streams] def beforeCommitForTest(reader: Reader.AsyncReader[_], hook: () => Unit): Unit = synchronized {
+  private[streams] def beforeCommitForTest(reader: Reader.AsyncReader[?], hook: () => Unit): Unit = synchronized {
     commitHookReader = reader
     commitHook = hook
   }
 
-  private def runBeforeCommitForTest(reader: Reader.AsyncReader[_]): Unit = {
+  private def runBeforeCommitForTest(reader: Reader.AsyncReader[?]): Unit = {
     val hook = synchronized {
       if (commitHookReader ne reader) null
       else {
