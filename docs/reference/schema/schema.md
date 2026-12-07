@@ -90,7 +90,7 @@ object Shape {
 
 Under the hood, the derivation process includes deriving schemas for cases of enum (i.e. `Circle` and `Rectangle`) and finally creating a schema for the `Shape` trait itself.
 
-On Scala 3.7 and newer, `Schema.derived` also works for named tuples such as `(name: String, age: Int)` (on Scala 3.9 and newer, through the `zio-blocks-next-schema` artifact with `-experimental`). A named tuple is usually named with a type alias, and an `object` with the same name as the alias is not a companion, so a `given Schema` inside it is not found implicitly. Define the schema as a top-level `given`, or import it where you use it (for a named tuple aliased as `Reading`, `import Reading.given`). Two named-tuple features have known bugs in 0.0.56: a `when[...]` step inside `$(...)` after a named-tuple field compiles but throws `Expected a variant` at runtime, and `Into.derived` and `As.derived` reject named tuples (convert through `NamedTuple#toTuple` instead). See [How to Use Scala 3 Named Tuples with Schema](../../guides/use-named-tuples-with-schema.md) for deriving, encoding, optics and conversion to case classes.
+On Scala 3.7 and newer, `Schema.derived` also works for named tuples such as `(name: String, age: Int)` (on Scala 3.10 and newer, through the `zio-blocks-next-schema` artifact with `-experimental`). A named tuple is usually named with a type alias, and an `object` with the same name as the alias is not a companion, so a `given Schema` inside it is not found implicitly. Define the schema as a top-level `given`, or import it where you use it (for a named tuple aliased as `Reading`, `import Reading.given`). Two named-tuple features have known bugs in 0.0.56: a `when[...]` step inside `$(...)` after a named-tuple field compiles but throws `Expected a variant` at runtime, and `Into.derived` and `As.derived` reject named tuples (convert through `NamedTuple#toTuple` instead). See [How to Use Scala 3 Named Tuples with Schema](../../guides/use-named-tuples-with-schema.md) for deriving, encoding, optics and conversion to case classes.
 
 ## Built-in Schemas
 
@@ -692,3 +692,5 @@ When a type does not satisfy the grammar, the user gets a precise compile-time e
 See the [`Allows` reference](./allows.md) for the full grammar node table, union syntax, `Self` for recursive types, newtypes, and error message examples.
 
 See also the [Your First Schema](../../guides/your-first-schema.md) tutorial for a hands-on introduction to deriving a `Schema` and round-tripping a type through JSON.
+
+See also the [Share One Model Between a Scala.js Page and a JVM Server](../../guides/share-one-model-between-scala-js-and-the-jvm.md) tutorial for deriving one `Schema` that a JVM server encodes with and a Scala.js client decodes with.

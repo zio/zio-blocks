@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { collapseSameArtifact } from './lib/collapse.mjs';
 import { overridePrincipleText } from './lib/override.mjs';
 import { parseIndex } from './lib/parse-index.mjs';
+import { referenceGroups } from './lib/reference.mjs';
 import { renameCategories } from './lib/rename.mjs';
 import { splitCategories } from './lib/split.mjs';
 import { resolveVersion } from './lib/version.mjs';
@@ -12,18 +13,32 @@ import { resolveVersion } from './lib/version.mjs';
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const LANDING_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
-/** Categories shown as two on the page: the blocks matching `where` move to a new category after the original. */
-export const CATEGORY_SPLITS = [
-  { from: 'Meta Programming', into: 'Codecs', where: (block) => / Codec$/.test(block.name) },
+/**
+ * Categories shown as two on the page: the blocks matching `where` move to a new category after the original. Empty:
+ * the `###` headings of docs/index.md are the categories zio.dev/ecosystem shares with this site, and the landing page
+ * shows them as they are.
+ */
+export const CATEGORY_SPLITS = [];
+
+/**
+ * Rows of docs/index.md that the /reference/ directory shows as links under another block instead of as rows of their
+ * own (they have their own artifacts, so same-artifact folding alone would keep them): the blocks of the category
+ * holding `into` that satisfy `where` fold into it.
+ */
+export const REFERENCE_FOLDS = [
+  { into: 'Schema', where: (block) => / Codec$/.test(block.name) },
+  { into: 'Configuration', where: (block) => /^Config (YAML|JSON|HOCON)$/.test(block.name) },
+  { into: 'HTTP Model', where: (block) => block.name === 'HTTP Model Schema' },
+  { into: 'Telemetry', where: (block) => block.name === 'OTLP Export' },
 ];
 
 /** Principle texts shown instead of the (first sentence of the) text in docs/index.md. */
 export const PRINCIPLE_TEXT = {
-  'Cross-Platform': 'Most blocks cross-build for JVM and Scala.js on Scala 2.13 and 3.x. Adopt Scala 3 on your timeline.',
+  'Cross-Platform': 'Most blocks build for JVM and Scala.js on Scala 3.9 and 3.10. The five foundation modules also build for Scala 2.13, on the JVM only.',
 };
 
-/** Category headings shown under a different name than the `###` heading in docs/index.md. */
-export const CATEGORY_RENAMES = { Streams: 'Streaming', 'Configuration & Feature Flags': 'Configuration' };
+/** Category headings shown under a different name than the `###` heading in docs/index.md. Empty, as for splits. */
+export const CATEGORY_RENAMES = {};
 
 /** Brand files the site references, copied from assets/logo at build time (never committed twice). */
 export const BRAND_ASSETS = [
@@ -48,6 +63,7 @@ export async function build({ repoRoot = REPO_ROOT, outDir = LANDING_ROOT, versi
     ...parsed,
     principles: overridePrincipleText(parsed.principles, PRINCIPLE_TEXT),
     categories,
+    reference: referenceGroups(parsed.categories, REFERENCE_FOLDS),
     deepDives: parsed.deepDives.map((d) => ({ ...d, install: d.install.replaceAll('@VERSION@', resolved) })),
     blockCount: categories.reduce((n, c) => n + c.blocks.length, 0),
   };

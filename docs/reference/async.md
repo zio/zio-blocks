@@ -11,10 +11,7 @@ keywords:
   - "Pollable"
 ---
 
-import Tabs from '@theme/Tabs';
-import TabItem from '@theme/TabItem';
-
-The `async` module provides `Async[A]` — a small asynchronous effect type for Scala 2.13 and Scala 3, targeting both JVM and Scala.js.
+The `async` module provides `Async[A]` — a small asynchronous effect type for Scala 3.9 and 3.10, targeting both JVM and Scala.js.
 
 An `Async[A]` value is a computation that either yields an `A` or fails with a `Throwable`. Unlike a lazy effect type, building one *runs* it: the synchronous work happens as you construct it, and only a computation that genuinely has to wait for something is left pending. [Evaluation model](#evaluation-model) explains where that line falls.
 
@@ -39,16 +36,18 @@ The type is aimed at infrastructure-level code: places that need a first-class a
 Add the module to your build:
 
 ```scala
+// ZIO Blocks async module
 libraryDependencies += "dev.zio" %% "zio-blocks-async" % "@VERSION@"
 ```
 
 In a cross-built project, use `%%%` so the same line resolves for both JVM and Scala.js:
 
 ```scala
+// ZIO Blocks async module
 libraryDependencies += "dev.zio" %%% "zio-blocks-async" % "@VERSION@"
 ```
 
-The module publishes for JVM and Scala.js, on Scala 2.13 and Scala 3. That single coordinate is all you add: it brings `zio-blocks-combinators` with it, along with `dotty-cps-async` on Scala 3 or `scala-reflect` on Scala 2, both of which power the direct-style rewrite.
+The module publishes for JVM and Scala.js on Scala 3.9 and 3.10. That single coordinate is all you add: it brings `zio-blocks-combinators` with it, along with `dotty-cps-async`, which powers the direct-style rewrite.
 
 ## Overview
 
@@ -187,30 +186,30 @@ None of them can finish until the innermost one answers, so all of them are held
 
 Most effect systems avoid that with a trampoline: rather than calling its child directly, each step returns a small object meaning *"do this next"* to a loop that keeps running steps until one produces a value. One loop frame serves any depth. The price is paid on every step of every poll — an object allocated to describe the step, and a dispatch through the loop instead of a direct call.
 
-There is no third option, so the choice was between the two:
+The choice for the general case was between the two, with one refinement described below for chains built in a loop:
 
 | Approach     | Depth                     | Cost per step                                      |
 |--------------|---------------------------|----------------------------------------------------|
 | Trampoline   | Unlimited                 | An object allocated, and a dispatch, on every poll |
 | Direct calls | Limited by the call stack | Nothing                                            |
 
-`Async` takes the second. That is why nothing is allocated while polling, and it is also why a long enough chain over a waiting value ends in a `StackOverflowError` rather than a slowdown — the ceiling is the bill for the speed, not an oversight.
+`Async` takes the second. That is why nothing is allocated while polling, and it is also why recursion through `flatMap` over a waiting value ends in a `StackOverflowError` rather than a slowdown — the ceiling is the bill for the speed, not an oversight. A spine of `map` and `flatMap` wrappers that was built iteratively is the exception: the library polls it in a loop instead of recursing, as the list below explains.
 
-You are unlikely to meet it by hand. A handful of `map` and `flatMap` calls around a network request is nowhere near the limit. It becomes a real risk when the length of the chain is decided by *data* — one `flatMap` per row, per file, per retry — because then the depth is however large the input happens to be, and code that is comfortable in a test can overflow in production on a bigger batch.
+You are unlikely to meet it by hand. A handful of `map` and `flatMap` calls around a network request is nowhere near the limit. It becomes a real risk when the length of the chain is decided by *data* — one `flatMap` per row, per file, per retry — because then the depth is however large the input happens to be, and recursive code that is comfortable in a test can overflow in production on a bigger batch.
 
 Whether you are anywhere near the limit comes down to a single question: is the chain being built on top of a value that is still waiting?
 
 - **On a value that is already there, chains are safe at any length.** Each step runs as you write it and gives back a plain value again, so nothing is left holding anything open. A loop like `var fa = …; while (…) fa = fa.flatMap(g)` stays flat no matter how many times it goes round — the suite takes it to a million.
-- **On a value that is still waiting, a long chain is not safe.** Every `fa.flatMap(g)`, `fa.map(g)` or `fa.zipWith(…)` wraps the one before it, so asking for the result opens one call per wrapper before anything can answer, and the program runs out of stack somewhere around 50,000–100,000 on a default JVM. How you wrote the loop makes no difference — a recursive `def loop(n) = src.flatMap(_ => loop(n - 1))` and an iterative `fa = fa.flatMap(_ => src.flatMap(…))` build the same stack of wrappers.
+- **On a value that is still waiting, an iterative chain is safe, and a recursive one is not.** A spine of `map` and `flatMap` wrappers built in a loop (`fa = fa.map(g)`, or `fa = fa.flatMap(g)` where `g` returns a plain or ready value) is interpreted by a loop rather than by nested calls, so a chain of 1,000,000 over a pending `Completer` completes without a `StackOverflowError`. Recursion through `flatMap`, where each continuation builds the next wrapper (`def loop(n) = src.flatMap(_ => loop(n - 1)).map(_ + 1)`), still opens one call per level and runs out of stack somewhere above 100,000 levels on a default JVM. A chain whose continuations return new pending wrappers (`fa = fa.flatMap(_ => src.flatMap(…))` over a still-pending `src`) does not overflow either, but each step walks the chain again, so its time grows with the square of the length: a known bug in 0.0.56.
 - **`Async.collectAll` and a `while` loop inside `Async.async` stay safe even when the values are still waiting** — both are tested at 50,000 such steps. `collectAll` is a single step that walks the collection itself, stacking no wrappers at all, and the direct-style loop runs one turn each time it is asked rather than building the whole chain in advance.
 
-So for long, wait-heavy work, reach for `collectAll` or an `Async.async` `while` loop instead of a hand-built tower of `flatMap`. `Future` never runs into this, but only because it sends every `flatMap` through an `ExecutionContext`; `Async` skips that hop to stay fast and takes the depth limit instead.
+So for long, wait-heavy work whose depth comes from recursion, reach for `collectAll` or an `Async.async` `while` loop instead of a hand-built tower of `flatMap`. `Future` never runs into this, but only because it sends every `flatMap` through an `ExecutionContext`; `Async` skips that hop to stay fast and takes the depth limit instead.
 
 ### Pending Suspensions Differ by Platform
 
 Say a computation has hit a real wait. When the thing it waits for finally arrives, what makes the rest of the block run? Each platform answers with whatever its own runtime does fastest, so the answers differ:
 
-- **JVM, and Scala.js on Scala 2 or Scala 3 before 3.8** — nothing runs it for you. The value sits there until something asks it for a result: `.block`, `.start`, or an interop converter. Build a value and never drive it, and the code after the wait does not run late — it never runs at all.
+- **JVM, and Scala.js on Scala 3 before 3.8** — nothing runs it for you. The value sits there until something asks it for a result: `.block`, `.start`, or an interop converter. Build a value and never drive it, and the code after the wait does not run late — it never runs at all.
 - **Scala.js on Scala 3.8 and later** — the block compiles into a real JavaScript async function, and JavaScript already has something whose job is resuming those: the event loop. It is always running, you did not start it, and you cannot opt out of it. So once the awaited value arrives, your code carries on by itself, whether or not anyone is watching.
 
 ```scala
@@ -368,8 +367,8 @@ object Async {
   def start[A](body: => A): Async.Running[A]
   val never: Async[Nothing]
   def collectAll[A](as: IterableOnce[Async[A]]): Async[List[A]]
-  def async[A](body: A): Async[A]                       // rewritten in place: a macro on Scala 2,
-                                                        // a transparent inline def on Scala 3.
+  def async[A](body: A): Async[A]                       // rewritten in place: a transparent
+                                                        // inline def.
                                                         // See the Direct Style pattern
 
   // JVM only
@@ -552,6 +551,11 @@ On Scala.js there is no thread to park at all. A ready value returns as usual, b
 
 `start` hands whatever is still waiting to a *driver* and returns an `Async.Running[A]` immediately, without blocking. The driver is the thing that keeps asking a pending value for its result. On the JVM it is a chain of serialized tasks on `ForkJoinPool.commonPool()`; on Scala.js it is the microtask queue. Neither holds a thread for the duration: a task exits as soon as its current pollable is still pending, and the waker that `poll` registered submits the next task when there is something new to see.
 
+![Sequence diagram with three columns, one per thread, and time running downward. Step 1, on your own thread: start schedules the driver and returns Running at once. Step 2, on the commonPool thread: the driver polls, the value is not ready, so it leaves a callback and exits, and no thread is held. Step 3, on the callback thread: succeed(v) fills in the value and runs the callback. Step 4, on the commonPool thread: the callback starts a new driver task, which polls and runs your map. Step 5, on the commonPool thread: the value is published and observers are woken. Footnotes: a restarted driver task runs inline only on a commonPool worker that is not already driving; block parks the caller's own thread instead of using a driver; Async.start(body) runs the body on its own daemon thread.](./img/driving-sequence-light.svg#gh-light-mode-only)
+![Sequence diagram with three columns, one per thread, and time running downward. Step 1, on your own thread: start schedules the driver and returns Running at once. Step 2, on the commonPool thread: the driver polls, the value is not ready, so it leaves a callback and exits, and no thread is held. Step 3, on the callback thread: succeed(v) fills in the value and runs the callback. Step 4, on the commonPool thread: the callback starts a new driver task, which polls and runs your map. Step 5, on the commonPool thread: the value is published and observers are woken. Footnotes: a restarted driver task runs inline only on a commonPool worker that is not already driving; block parks the caller's own thread instead of using a driver; Async.start(body) runs the body on its own daemon thread.](./img/driving-sequence-dark.svg#gh-dark-mode-only)
+
+On the JVM, one `start` follows these five steps, and your `map` functions run on a `commonPool` thread, not on the thread that completes the value; the callback in step 2 is the waker that `poll` registers.
+
 `Async.start(body)` is the other entry point and it is not the same mechanism. It takes a block of ordinary synchronous code rather than an `Async`, so it needs somewhere to run that block: on the JVM a dedicated daemon thread named `zio-blocks-async-eval`, and on Scala.js the next microtask.
 
 ```scala mdoc:compile-only
@@ -602,28 +606,7 @@ def legacyApi(onSuccess: String => Unit, onError: Throwable => Unit): Unit =
 
 That signature is the problem. Because `legacyApi` returns `Unit`, there is no value to return from your own function, nothing to pass to another function, and no way to say "do this, then that" — the result only ever appears inside a callback body, so the rest of your program has to be written in there too.
 
-`Async.promise` inverts it. It gives you a `Completer[A]`, which is a value that can be completed later, and hands you back an `Async[A]` representing the eventual result. You pass the completer's two methods where `legacyApi` expects its two functions. The body is written slightly differently on each Scala version — `c =>` on Scala 2, `c ?=>` on Scala 3, for the reason explained under [`Completer`](#completer):
-
-<Tabs groupId="scala-version" defaultValue="scala2">
-<TabItem value="scala2" label="Scala 2">
-
-```scala
-import zio.blocks.async._
-
-def legacyApi(onSuccess: String => Unit, onError: Throwable => Unit): Unit =
-  onSuccess("done")
-
-val async: Async[String] = Async.promise[String] { c =>
-  legacyApi(
-    result => c.succeed(result),
-    err    => c.fail(err)
-  )
-}
-val result: String = async.block  // waits for the callback; this stub already fired
-```
-
-</TabItem>
-<TabItem value="scala3" label="Scala 3">
+`Async.promise` inverts it. It gives you a `Completer[A]`, which is a value that can be completed later, and hands you back an `Async[A]` representing the eventual result. You pass the completer's two methods where `legacyApi` expects its two functions. The body binds the completer with `c ?=>`, for the reason explained under [`Completer`](#completer):
 
 ```scala mdoc:compile-only
 import zio.blocks.async._
@@ -639,9 +622,6 @@ val async: Async[String] = Async.promise[String] { c ?=>
 }
 val result: String = async.block  // waits for the callback; this stub already fired
 ```
-
-</TabItem>
-</Tabs>
 
 The two lines inside `legacyApi` are the whole bridge: whichever callback fires, it completes `c`, and completing `c` completes the `Async[String]`. Note what has been gained — `async` is an ordinary value. You can return it, store it, or chain `map` and `flatMap` onto it, and the callback API is no longer visible to anything downstream.
 
@@ -690,7 +670,7 @@ fetchOrder(orderId).catchAll(_ => fetchOrder(9001)).flatMap { order =>
 
 So `await` is not a method that blocks or waits. It is a marker the rewrite removes, and everything after it becomes the continuation that runs once the value arrives. Direct style therefore costs nothing over writing the chain yourself — by the time the code runs, it *is* that chain. Choose whichever reads better.
 
-One consequence is worth remembering: `await` only means something inside an `Async.async` block. Elsewhere there is no rewrite to remove it, and both Scala versions reject it at compile time — Scala 2 through `@compileTimeOnly`, Scala 3 by aborting the macro expansion. You will not ship this mistake.
+One consequence is worth remembering: `await` only means something inside an `Async.async` block. Elsewhere there is no rewrite to remove it, and the compiler rejects it at compile time by aborting the macro expansion. You will not ship this mistake.
 
 Within the block, `await` is not restricted to statement position. It also works inside the closures you pass to the strict collections — `List`, `Option`, `Vector`, `Set`, `Map`, `Array`, `Queue`, `ArraySeq` — for `map`, `foreach`, `flatMap`, `filter`, `filterNot`, `collect`, `find`, `exists`, `forall`, `foldLeft`, `foldRight`, `reduce` and `reduceLeft`, and in for-comprehensions over them:
 
@@ -704,13 +684,39 @@ val names: Async[List[String]] = Async.async {
 }
 ```
 
-Read that list literally; the near neighbours are not all included. `reduceRight` and `reduceOption` are not, and neither is the two-argument `fold`. `takeWhile` and `dropWhile` are, but only over an ordered receiver — `List`, `Vector`, `Queue`, `ArraySeq` or `Array` — because the prefix they compute is meaningless on a `Set` or a `Map`. And two cases surprise people: `Map.filter` with an `await` inside works on Scala 2 only, and a `Map.collect` whose closure yields a pair is unsupported everywhere. Lazy collections are outside the set entirely — force them to a strict collection first.
+Read that list literally; the near neighbours are not all included. `reduceRight` and `reduceOption` are not, and neither is the two-argument `fold`. `takeWhile` and `dropWhile` are, but only over an ordered receiver — `List`, `Vector`, `Queue`, `ArraySeq` or `Array` — because the prefix they compute is meaningless on a `Set` or a `Map`. And two cases surprise people: `Map.filter` with an `await` inside and a `Map.collect` whose closure yields a pair are both unsupported. Lazy collections are outside the set entirely — force them to a strict collection first.
 
-The semantics are uniform across all of them. Each is lazy and sequential: the closure for element *n+1* runs only after element *n*'s `await` has completed, so a `List(a, b, c).map(fetch(_).await)` performs three fetches one after another rather than at once — use `Async.collectAll` when you want them overlapped. A failed `await` short-circuits the remainder, and the result keeps the receiver's collection type.
+The semantics are nearly uniform. Each method is lazy and sequential — the closure for element *n+1* runs only after element *n*'s `await` has completed — with one exception: `map` over a `List` or an `Array` applies the closure to every element first, so every call in it happens before the first `await` resolves, and only then awaits the results left to right, failing fast. A `List(a, b, c).map(fetch(_).await)` therefore starts all three fetches before it waits on the first, while `Vector(a, b, c).map(fetch(_).await)` performs them one after another. A failed `await` short-circuits the remaining awaits, and the result keeps the receiver's collection type. Use `Async.collectAll` when you want lazy receivers' calls overlapped.
+
+To see the order, the following program records every call and fails the second one. `List.map` and `Array.map` call the function for all three SKUs, while `Vector.map` stops after the failure:
+
+```scala mdoc
+import zio.blocks.async._
+
+import scala.collection.mutable.ListBuffer
+
+val fetchCalls = ListBuffer.empty[String]
+
+def fetchPrice(sku: Int): Async[Int] = {
+  fetchCalls += s"fetch $sku"
+  if (sku == 2) Async.fail(new IllegalStateException(s"sku $sku: price service down"))
+  else Async.succeed(sku * 10)
+}
+
+def traceCalls(label: String)(body: => Async[Any]): Unit = {
+  fetchCalls.clear()
+  val result = body.either.block
+  println(s"$label: $result; ${fetchCalls.mkString(", ")}")
+}
+
+traceCalls("List.map  ")(Async.async(List(1, 2, 3).map(sku => fetchPrice(sku).await)))
+traceCalls("Array.map ")(Async.async(Array(1, 2, 3).map(sku => fetchPrice(sku).await).toList))
+traceCalls("Vector.map")(Async.async(Vector(1, 2, 3).map(sku => fetchPrice(sku).await)))
+```
 
 Where a collection method would throw on its own, it still does: `reduce` over an empty receiver fails with `UnsupportedOperationException`, which arrives as an ordinary `Async` failure you can `catchAll`.
 
-The rewrite is performed by `dotty-cps-async` on Scala 3 and by a built-in `scala-reflect` macro on Scala 2.13. Both Scala versions support direct style, and neither asks you to add anything to your build.
+The rewrite is performed by `dotty-cps-async`, and it does not ask you to add anything to your build.
 
 Scala.js 3.8 and later takes a hybrid route, decided per call site. An `await` in direct position compiles to JavaScript's own `async`/`await`, which is the fastest path available; an `await` sitting under a lambda, a by-name argument, or a nested method falls back to the `dotty-cps-async` transform, because the native primitive is not legal in those positions. Nothing about this is yours to configure — the wider `Async.async` surface works either way.
 
@@ -1085,22 +1091,19 @@ final class Completer[A] extends Pollable[A] {
 }
 ```
 
-`Async.promise` creates a new `Completer[A]`, passes it to the body, and returns the `Completer` as an `Async[A]` that the driver polls until the callback fires. If the body happens to complete it before returning — a cache hit, a callback that fires inline — the result collapses to a plain ready value and no `Pollable` is allocated at all. It is the only place in the module where the *code you write* differs between Scala versions — elsewhere the signatures differ but the call sites are identical:
+`Async.promise` creates a new `Completer[A]`, passes it to the body, and returns the `Completer` as an `Async[A]` that the driver polls until the callback fires. If the body happens to complete it before returning — a cache hit, a callback that fires inline — the result is a plain ready value: drivers and combinators see no `Pollable`. The body takes the completer as a context parameter:
 
 ```scala
-// Scala 2 — the completer is an ordinary function parameter
-def promise[A](body: Completer[A] => Unit): Async[A]
-
-// Scala 3 — the completer is a context parameter of the body
+// The completer is a context parameter of the body
 inline def promise[A](inline body: Completer[A] ?=> Unit): Async[A]
 ```
 
-The `?=>` on Scala 3 makes the `Completer` a given inside the body rather than a plain argument, which is why the body is written `{ c ?=> ... }` there and `{ c => ... }` on Scala 2. (The two `inline` keywords are what splice the body into the call site instead of allocating a function object — the same technique behind the allocation-free ready path described under [Evaluation Model](#evaluation-model).)
+The `?=>` makes the `Completer` a given inside the body rather than a plain argument, which is why the body is written `{ c ?=> ... }`. (The two `inline` keywords are what splice the body into the call site instead of allocating a function object — the same technique behind the allocation-free ready path described under [Evaluation Model](#evaluation-model).)
 
-Being a given is not just bookkeeping: it buys you top-level `succeed` and `fail` helpers that find the completer themselves, so on Scala 3 the bridge need not name it at all.
+Being a given is not just bookkeeping: it buys you top-level `succeed` and `fail` helpers that find the completer themselves, so the bridge need not name it at all.
 
 ```scala
-// Scala 3 only — `succeed` and `fail` take the Completer as a given.
+// `succeed` and `fail` take the Completer as a given.
 val fetched: Async[Int] = Async.promise[Int] { c ?=>
   legacyLookup(onOk = value => succeed(value), onErr = cause => fail(cause))
 }
@@ -1108,24 +1111,9 @@ val fetched: Async[Int] = Async.promise[Int] { c ?=>
 
 Naming it, as the examples below do, is equally valid and reads better when the callback is registered several lines away from where it fires.
 
-:::warning[Do not write the Scala 2 binder on Scala 3]
-On Scala 3, `Async.promise[Int] { (c: Completer[Int]) => ... }` compiles. The typed binder turns the body into an ordinary function value, which the context function discards, so its statements never run. The `Async` never completes, and the only sign is compiler warning E190 at the call site. Write `{ c ?=> ... }` on Scala 3, as in the example below.
+:::warning[Do not write a typed binder]
+`Async.promise[Int] { (c: Completer[Int]) => ... }` compiles. The typed binder turns the body into an ordinary function value, which the context function discards, so its statements never run. The `Async` never completes, and the only sign is compiler warning E190 at the call site. Write `{ c ?=> ... }`, as in the example below.
 :::
-
-<Tabs groupId="scala-version" defaultValue="scala2">
-<TabItem value="scala2" label="Scala 2">
-
-```scala
-import zio.blocks.async._
-
-val async: Async[Int] = Async.promise[Int] { c =>
-  new Thread(() => { Thread.sleep(20); c.succeed(42) }).start()
-}
-val result: Int = async.block  // => 42
-```
-
-</TabItem>
-<TabItem value="scala3" label="Scala 3">
 
 ```scala mdoc:compile-only
 import zio.blocks.async._
@@ -1135,9 +1123,6 @@ val async: Async[Int] = Async.promise[Int] { c ?=>
 }
 val result: Int = async.block  // => 42
 ```
-
-</TabItem>
-</Tabs>
 
 Now a case from the JDK rather than a sleeping thread. `AsynchronousFileChannel` reads a file without blocking, and reports the outcome through a `CompletionHandler` with two methods: `completed` when the bytes arrive, `failed` when the read goes wrong. Those two are exactly `succeed` and `fail`, so the bridge is almost mechanical:
 
@@ -1194,13 +1179,13 @@ def readChunk(path: Path, size: Int): Async[ByteBuffer] =
 
 The completer is created for you and named `c`, and there is no `peek` at the end — `promise` returns the `Async` itself.
 
-Prefer this version. Write the completer out by hand when the registration does not fit neatly in a single block, when you need to keep the completer around to complete it from elsewhere, or when you want identical source on Scala 2 and Scala 3 — `new Completer[A]` has no context-function syntax to differ over.
+Prefer this version. Write the completer out by hand when the registration does not fit neatly in a single block, or when you need to keep the completer around to complete it from elsewhere.
 
 `readChunk` returns before a single byte has been read. Nothing blocks, no thread waits, and the caller receives an `Async[ByteBuffer]` that behaves like any other — `map` it, `zipWith` another read, recover it with `catchAll`, or `block` on it at the edge of the program.
 
 The once-only guarantee earns its keep in code like this. You are trusting a third-party library to call your handler correctly; if a buggy or retrying implementation calls `completed` twice, or calls both `completed` and `failed`, the first call still decides the outcome and the rest are ignored. You do not have to defend against it yourself.
 
-`Completer#peek` returns the `Completer` itself as an `Async[A]`, bypassing the `Async.promise` body — useful when managing scheduling manually, as shown in the `delayed` helper under [How They Work Together](#how-they-work-together).
+`Completer#peek` returns the outcome if the completer is already complete, and the `Completer` itself — still pending — as an `Async[A]` otherwise, bypassing the `Async.promise` body — useful when managing scheduling manually, as shown in the `delayed` helper under [How They Work Together](#how-they-work-together).
 
 ## Controlling In-Flight Work
 
@@ -1430,7 +1415,7 @@ The core API behaves identically everywhere by design, and the cross-platform te
 | `CompletionStage` interop    | yes |    no    | JVM only                                                           |
 | `js.Promise` interop         |  no |   yes    | Scala.js only                                                      |
 
-All of it works on Scala 2.13 and Scala 3.
+All of it works on Scala 3.9 and 3.10.
 
 ### Where Suspended Work Runs
 

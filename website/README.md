@@ -28,15 +28,14 @@ a five-column table `Block | Artifact | Platform | Scala | Description`), `## Sc
 with `### The Problem`, `### The Solution`, `### Installation` (its `libraryDependencies` block is shown in the deep-dive tab),
 `### Learn More`), `## Compatibility`, and `## Guides` sections.
 Links in prose (descriptions, notes, deep-dive text) must be `https://` URLs or `./` docs paths; docs paths are
-rewritten to site-relative URLs (`/reference/...`) and checked against `docs/` at build time. Platforms are `JVM`/`JS`; Scala versions are `2.13`/`3.x`. On the page there is one tile per artifact: rows that share an
+rewritten to site-relative URLs (`/reference/...`) and checked against `docs/` at build time. Platforms are `JVM`/`JS`; Scala versions are `2.13`, `2.13 (JVM)` or `3.x`. On the page there is one tile per artifact: rows that share an
 artifact (Scope, Resource, Unscoped, ... and Wire all live in `zio-blocks-scope`) are collapsed into the first row, a
 category that lost rows loses its note, and a category left empty is dropped (`scripts/lib/collapse.mjs`). A category can be shown under a different name
-than its `###` heading through `CATEGORY_RENAMES` in `scripts/build-catalog.mjs` (currently `Streams` -> `Streaming` and `Configuration & Feature Flags` -> `Configuration`); a rename
+than its `###` heading through `CATEGORY_RENAMES` in `scripts/build-catalog.mjs` (currently none: the headings are the categories zio.dev/ecosystem shares with this site, listed in zio/zio's `website/ecosystem-categories.json`); a rename
 for a heading that no longer exists fails the build. `PRINCIPLE_TEXT` shows a principle with different text than the docs (currently `Cross-Platform`, tightened); a name
-that no longer exists fails the build (`scripts/lib/override.mjs`). `CATEGORY_SPLITS` shows one docs category as two (currently `Meta Programming` -> `Meta Programming` plus
-`Codecs`, the rows whose name ends in ` Codec`), moving the docs note with the moved rows
+that no longer exists fails the build (`scripts/lib/override.mjs`). `CATEGORY_SPLITS` shows one docs category as two (currently none), moving the docs note with the moved rows
 (`scripts/lib/split.mjs`). On wide screens the tile grid has three columns, and consecutive categories share a row while
-their tiles together fit in them (today Resource Management + Dependency Injection, and Streaming + Telemetry); the
+their tiles together fit in them (today Resource Management + Dependency Injection); the
 rule lives in `src/components/landing/Catalog.js`. A new value needs a one-line change in
 `scripts/lib/parse-index.mjs`.
 
@@ -72,12 +71,24 @@ Every page ends with the same footer: the logo (linking home) and the site tagli
 ## Index pages for `/guides/` and `/reference/`
 
 `docs/guides/index.md` and `docs/reference/index.md` give the two folders an index page each. They are not entries in
-`docs/sidebars.js`: `displayed_sidebar` shows the guides or the main sidebar beside them, and `docs/SidebarCards.jsx`
-draws one card per entry of that sidebar with Docusaurus' `DocCardList`: one per section on `/guides/` (Tutorials,
-How-to guides, Migration guides, Deep dives) and one per block category on `/reference/` (`categoriesOnly`). Each guides
-section and how-to topic links a `generated-index` page under `/guides/` that lists its items as cards, so a new guide
-or block group appears on these pages without editing them; `test/unit/guides-sidebar.test.mjs` fails if a guide page
-is missing from the guides sidebar. `src/clientModules/folderIndexes.js` gives `/guides`
+`docs/sidebars.js`: `displayed_sidebar` shows the guides or the main sidebar beside them. `/guides/` is drawn by
+`docs/SidebarCards.jsx`, one Docusaurus `DocCardList` card per entry of the guides sidebar (Tutorials, How-to guides,
+Migration guides, Deep dives). Each guides section and how-to topic links a `generated-index` page under `/guides/` that
+lists its items as cards, so a new guide appears there without editing the page; `test/unit/guides-sidebar.test.mjs`
+fails if a guide page is missing from the guides sidebar.
+
+`/reference/` is a block directory (`docs/ReferenceDirectory.jsx`): every block of the "All Blocks" tables in
+`docs/index.md`, grouped under the same headings as the reference sidebar, with its description, artifact, platform and
+Scala badges, a filter box (matches name, artifact and description) and a jump link per group. The data is `reference` in
+the generated `src/data/site.json` (`scripts/lib/reference.mjs`): a row that ships inside another row becomes that row's
+link instead of a row of its own, either because it shares the artifact (Resource, Unscoped, ... under Scope) or because
+`REFERENCE_FOLDS` in `scripts/build-catalog.mjs` says so (the format codecs under Schema, the config adapters under
+Configuration, HTTP Model Schema under HTTP Model, OTLP Export under Telemetry). A fold naming a block that is not in the
+docs fails the build. Every group in the sidebar links an introduction page (`docs/reference/<group>/index.md`), and `test/unit/reference-sidebar.test.mjs` fails if one loses its link. A new block or group therefore appears on the page by editing `docs/index.md` only, but it must
+also be in `docs/sidebars.js` under the same heading. The filter and the two-column split are the pure functions in
+`src/lib/reference-directory.mjs`; the styles are `.zb-ref*` in `src/css/custom.css`.
+
+`src/clientModules/folderIndexes.js` gives `/guides`
 and `/reference` their trailing slash in place (hosts serve the same page for both forms); a unit test checks each
 folder it lists has an index page. The cards are flattened to the brand (no shadow, square, no link underline) in
 `src/css/custom.css`.
@@ -181,6 +192,10 @@ itself with `netlify.toml` and `build.sh` (which installs Java and sbt through S
 `.github/workflows/site.yml`, so the install line on the landing page shows the new version. A push to `main` does not
 rebuild it: `netlify.toml` sets `ignore = "exit 0"`, which skips every Git-triggered build, and Netlify never cancels a
 build-hook build because of that command. Previews come from the CI workflow.
+
+Redirects live in `static/_redirects`, not in `netlify.toml`: the deploy jobs upload only the built files, so Netlify never
+reads `netlify.toml`, but it does read `_redirects` from the uploaded files (previews included). `test/unit/redirects.test.mjs`
+checks the rules, and `site.yml` curls the old install-guide URL after each production deploy.
 
 GitHub Actions (`.github/workflows/ci.yml`, generated from `project/CiWorkflow.scala`) checks the site on every pull
 request: it runs `sbt docs/mdoc docs/generateApiDocs` and `yarn build`, uploads the build as an artifact, and `deploy-preview.yml` publishes a

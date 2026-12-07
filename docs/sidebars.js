@@ -1,3 +1,7 @@
+// Every category except the Getting Started tour folds: `collapsed: true` starts it closed, and so does a category with
+// no `collapsed` key (Docusaurus' default). The category holding the page being read still opens. The sidebar's hide
+// button (docusaurus.config.js, themeConfig.docs.sidebar.hideable) hides the whole sidebar.
+// website/test/unit/sidebar-collapsible.test.mjs fails if a category starts open.
 const sidebars = {
   // Getting Started has its own sidebar, reached from the "Getting Started" navbar item: the overview page, then the short
   // tour for newcomers in reading order. website/test/unit/getting-started-sidebar.test.mjs fails if a page under
@@ -33,156 +37,10 @@ const sidebars = {
   // The reference sidebar, reached from the "Reference" navbar item: the block groups sit at its top level, with no
   // "ZIO Blocks" wrapper category.
   sidebar: [
-         {
-           type: "category",
-           label: "Meta Programming",
-           items: [
-             {
-               type: "category",
-               label: "Schema",
-               link: { type: "doc", id: "reference/schema/index" },
-               items: [
-                 {
-                   type: "category",
-                   label: "Core Type System",
-                   collapsed: false,
-                   items: [
-                     "reference/schema/schema",
-                     "reference/schema/reflect",
-                     "reference/schema/binding",
-                     "reference/schema/registers",
-                     "reference/schema/binding-resolver",
-                     "reference/schema/reflect-transformer",
-                     "reference/schema/modifier",
-                     "reference/schema/structural-types",
-                   ]
-                 },
-                 {
-                   type: "category",
-                   label: "Dynamic Values",
-                   collapsed: false,
-                   items: [
-                     "reference/schema/dynamic-value",
-                     "reference/schema/dynamic-schema",
-                   ]
-                 },
-                 {
-                   type: "category",
-                   label: "Reflective Optics",
-                   collapsed: false,
-                   items: [
-                     "reference/schema/optics",
-                     "reference/schema/dynamic-optic",
-                     "reference/schema/path-interpolator",
-                     "reference/schema/schema-search",
-                     "reference/schema/schema-expr",
-                     "reference/schema/patch",
-                   ]
-                 },
-                 {
-                   type: "category",
-                   label: "Serialization",
-                   collapsed: false,
-                   items: [
-                     "reference/schema/type-class-derivation",
-                     "reference/schema/codec",
-                     "reference/schema/format",
-                     "reference/schema/lazy",
-                   ]
-                 },
-                 {
-                   type: "category",
-                   label: "Built-in Formats and Codecs",
-                   link: { type: "doc", id: "reference/schema/built-in-codecs/index" },
-                   collapsed: false,
-                   items: [
-                     {
-                       type: "category",
-                       label: "JSON Codec",
-                       link: { type: "doc", id: "reference/schema/built-in-codecs/json/index" },
-                       collapsed: false,
-                       items: [
-                         "reference/schema/built-in-codecs/json/json",
-                         "reference/schema/built-in-codecs/json/json-config",
-                         "reference/schema/built-in-codecs/json/json-patch",
-                         "reference/schema/built-in-codecs/json/json-differ",
-                         "reference/schema/built-in-codecs/json/json-selection",
-                         "reference/schema/built-in-codecs/json/json-schema",
-                       ]
-                     },
-                     "reference/schema/built-in-codecs/avro",
-                     "reference/schema/built-in-codecs/bson",
-                     "reference/schema/built-in-codecs/csv",
-                     "reference/schema/built-in-codecs/messagepack",
-                     "reference/schema/built-in-codecs/thrift",
-                     "reference/schema/built-in-codecs/toon",
-                     "reference/schema/built-in-codecs/xml",
-                     "reference/schema/built-in-codecs/yaml",
-                   ]
-                 },
-                 {
-                   type: "category",
-                   label: "Validation & Errors",
-                   collapsed: false,
-                   items: [
-                     "reference/schema/validation",
-                     "reference/schema/schema-error",
-                     "reference/schema/allows",
-                   ]
-                 },
-                  {
-                    type: "category",
-                    label: "Schema Evolution",
-                    link: { type: "doc", id: "reference/schema/schema-evolution/index" },
-                    items: [
-                      "reference/schema/schema-evolution/into",
-                      "reference/schema/schema-evolution/as",
-                      "reference/schema/migration",
-                    ]
-                  },
-                 "reference/schema/syntax",
-               ]
-             },
-             "reference/typeid",
-           ]
-         },
-         {
-           type: "category",
-           label: "Resource Management",
-           link: { type: "doc", id: "reference/resource-management/index" },
-           items: [
-             "reference/resource-management/scope",
-             "reference/resource-management/resource",
-             "reference/resource-management/unscoped",
-             "reference/resource-management/defer-handle",
-             "reference/resource-management/finalizer",
-             "reference/resource-management/finalization",
-           ]
-         },
-         {
-           type: "category",
-           label: "Dependency Injection",
-           items: [
-             "reference/resource-management/wire",
-             "reference/context",
-           ]
-         },
-         {
-           type: "category",
-           label: "Configuration & Feature Flags",
-           link: { type: "doc", id: "reference/config/index" },
-           items: [
-             "reference/config/config-source",
-             "reference/config/config-decoder",
-             "reference/config/errors",
-             "reference/config/flags",
-             "reference/config/rollout",
-             "reference/config/formats",
-           ]
-         },
           {
             type: "category",
-            label: "Web & HTTP",
+            label: "Web & APIs",
+            link: { type: "doc", id: "reference/web-and-http/index" },
             items: [
               "reference/media-type",
               {
@@ -246,152 +104,8 @@ const sidebars = {
           },
           {
             type: "category",
-            label: "Data Types",
-            items: [
-              "reference/chunk",
-              "reference/maybe",
-              "reference/combinators",
-            ]
-          },
-          {
-            type: "category",
-            label: "Concurrency",
-            items: [
-              "reference/async",
-              "reference/mux",
-              {
-                type: "category",
-                label: "RingBuffer",
-                link: { type: "doc", id: "reference/ringbuffer/index" },
-                items: [
-                  "reference/ringbuffer/spsc",
-                  "reference/ringbuffer/spmc",
-                  "reference/ringbuffer/mpsc",
-                  "reference/ringbuffer/mpmc",
-                  "reference/ringbuffer/advanced",
-                ]
-              },
-            ],
-          },
-          {
-            type: "category",
-            label: "Streams",
-            link: { type: "doc", id: "reference/streams/index" },
-            items: [
-              {
-                type: "category",
-                label: "Core Types",
-                collapsed: false,
-                link: { type: "doc", id: "reference/streams/core/index" },
-                items: [
-                  "reference/streams/core/stream",
-                  "reference/streams/core/pipeline",
-                  "reference/streams/core/sink",
-                ]
-              },
-              {
-                type: "category",
-                label: "Low-Level Primitives",
-                collapsed: false,
-                link: { type: "doc", id: "reference/streams/primitives/index" },
-                items: [
-                  "reference/streams/primitives/reader",
-                  "reference/streams/primitives/writer",
-                ]
-              },
-              {
-                type: "category",
-                label: "Execution and Compatibility",
-                collapsed: false,
-                link: { type: "doc", id: "reference/streams/execution-and-compatibility/index" },
-                items: [
-                  "reference/streams/execution-and-compatibility/async-execution",
-                  "reference/streams/execution-and-compatibility/zero-boxing",
-                  "reference/streams/execution-and-compatibility/platform-differences",
-                  "reference/streams/execution-and-compatibility/scala-2-compatibility",
-                ]
-              },
-            ]
-          },
-          {
-            type: "category",
-            label: "Telemetry",
-            link: { type: "doc", id: "reference/telemetry/index" },
-            items: [
-              {
-                type: "category",
-                label: "Tracing",
-                link: { type: "doc", id: "reference/telemetry/tracing/index" },
-                collapsed: false,
-                items: [
-                  "reference/telemetry/tracing/tracer-provider",
-                  "reference/telemetry/tracing/tracer",
-                  "reference/telemetry/tracing/span",
-                  "reference/telemetry/tracing/span-context",
-                  "reference/telemetry/tracing/span-data",
-                  "reference/telemetry/tracing/span-builder",
-                  "reference/telemetry/tracing/span-processor",
-                  "reference/telemetry/tracing/sampler",
-                  "reference/telemetry/tracing/span-kind",
-                  "reference/telemetry/tracing/span-status",
-                ]
-              },
-              {
-                type: "category",
-                label: "Logging",
-                link: { type: "doc", id: "reference/telemetry/logging/index" },
-                collapsed: false,
-                items: [
-                  "reference/telemetry/logging/logger-provider",
-                  "reference/telemetry/logging/logger",
-                  "reference/telemetry/logging/log-record",
-                  "reference/telemetry/logging/log-record-processor",
-                  "reference/telemetry/logging/log-formatter",
-                  "reference/telemetry/logging/log-writer",
-                  "reference/telemetry/logging/severity",
-                  "reference/telemetry/logging/log-enrichment",
-                ]
-              },
-              {
-                type: "category",
-                label: "Metrics",
-                link: { type: "doc", id: "reference/telemetry/metrics/index" },
-                collapsed: false,
-                items: [
-                  "reference/telemetry/metrics/meter-provider",
-                  "reference/telemetry/metrics/meter",
-                  "reference/telemetry/metrics/instruments",
-                  "reference/telemetry/metrics/labeled-instruments",
-                  "reference/telemetry/metrics/metric-data",
-                ]
-              },
-              {
-                type: "category",
-                label: "Common Types",
-                link: { type: "doc", id: "reference/telemetry/common/index" },
-                collapsed: false,
-                items: [
-                  "reference/telemetry/common/attributes",
-                  "reference/telemetry/common/attribute-key",
-                  "reference/telemetry/common/any-value",
-                  "reference/telemetry/common/resource",
-                  "reference/telemetry/common/instrumentation-scope",
-                ]
-              },
-              {
-                type: "category",
-                label: "OTLP Export",
-                link: { type: "doc", id: "reference/telemetry/otel/index" },
-                collapsed: false,
-                items: [
-                  "reference/telemetry/otel/custom-exporter",
-                ]
-              },
-            ]
-          },
-          {
-            type: "category",
-            label: "Persistence",
+            label: "Data Access",
+            link: { type: "doc", id: "reference/persistence/index" },
             items: [
             {
               type: "category",
@@ -401,7 +115,7 @@ const sidebars = {
                 {
                   type: "category",
                   label: "Core Types",
-                  collapsed: false,
+                  collapsed: true,
                   items: [
                     "reference/sql/db-codec",
                     "reference/sql/frag",
@@ -415,7 +129,7 @@ const sidebars = {
                 {
                   type: "category",
                   label: "Query Builder",
-                  collapsed: false,
+                  collapsed: true,
                   items: [
                     "reference/sql/sql-query",
                     "reference/sql/rel",
@@ -425,7 +139,7 @@ const sidebars = {
                 {
                   type: "category",
                   label: "Supporting Types",
-                  collapsed: false,
+                  collapsed: true,
                   items: [
                     "reference/sql/db-value",
                     "reference/sql/db-param",
@@ -455,7 +169,7 @@ const sidebars = {
                     {
                       type: "category",
                       label: "Stores",
-                      collapsed: false,
+                      collapsed: true,
                       items: [
                         "reference/projection/event-store",
                         "reference/projection/projection-store",
@@ -469,7 +183,304 @@ const sidebars = {
           },
           {
             type: "category",
-            label: "Tooling & Codegen",
+            label: "Streaming & Messaging",
+            link: { type: "doc", id: "reference/streams/index" },
+            items: [
+              {
+                type: "category",
+                label: "Core Types",
+                collapsed: true,
+                link: { type: "doc", id: "reference/streams/core/index" },
+                items: [
+                  "reference/streams/core/stream",
+                  "reference/streams/core/pipeline",
+                  "reference/streams/core/sink",
+                ]
+              },
+              {
+                type: "category",
+                label: "Low-Level Primitives",
+                collapsed: true,
+                link: { type: "doc", id: "reference/streams/primitives/index" },
+                items: [
+                  "reference/streams/primitives/reader",
+                  "reference/streams/primitives/writer",
+                ]
+              },
+              {
+                type: "category",
+                label: "Execution and Compatibility",
+                collapsed: true,
+                link: { type: "doc", id: "reference/streams/execution-and-compatibility/index" },
+                items: [
+                  "reference/streams/execution-and-compatibility/async-execution",
+                  "reference/streams/execution-and-compatibility/zero-boxing",
+                  "reference/streams/execution-and-compatibility/platform-differences",
+                  "reference/streams/execution-and-compatibility/scala-2-compatibility",
+                ]
+              },
+            ]
+          },
+         {
+           type: "category",
+           label: "Schemas & Serialization",
+           link: { type: "doc", id: "reference/meta-programming/index" },
+           items: [
+             {
+               type: "category",
+               label: "Schema",
+               link: { type: "doc", id: "reference/schema/index" },
+               items: [
+                 {
+                   type: "category",
+                   label: "Core Type System",
+                   collapsed: true,
+                   items: [
+                     "reference/schema/schema",
+                     "reference/schema/reflect",
+                     "reference/schema/binding",
+                     "reference/schema/registers",
+                     "reference/schema/binding-resolver",
+                     "reference/schema/reflect-transformer",
+                     "reference/schema/modifier",
+                     "reference/schema/structural-types",
+                   ]
+                 },
+                 {
+                   type: "category",
+                   label: "Dynamic Values",
+                   collapsed: true,
+                   items: [
+                     "reference/schema/dynamic-value",
+                     "reference/schema/dynamic-schema",
+                   ]
+                 },
+                 {
+                   type: "category",
+                   label: "Reflective Optics",
+                   collapsed: true,
+                   items: [
+                     "reference/schema/optics",
+                     "reference/schema/dynamic-optic",
+                     "reference/schema/path-interpolator",
+                     "reference/schema/schema-search",
+                     "reference/schema/schema-expr",
+                     "reference/schema/patch",
+                   ]
+                 },
+                 {
+                   type: "category",
+                   label: "Serialization",
+                   collapsed: true,
+                   items: [
+                     "reference/schema/type-class-derivation",
+                     "reference/schema/codec",
+                     "reference/schema/format",
+                     "reference/schema/lazy",
+                   ]
+                 },
+                 {
+                   type: "category",
+                   label: "Built-in Formats and Codecs",
+                   link: { type: "doc", id: "reference/schema/built-in-codecs/index" },
+                   collapsed: true,
+                   items: [
+                     {
+                       type: "category",
+                       label: "JSON Codec",
+                       link: { type: "doc", id: "reference/schema/built-in-codecs/json/index" },
+                       collapsed: true,
+                       items: [
+                         "reference/schema/built-in-codecs/json/json",
+                         "reference/schema/built-in-codecs/json/json-config",
+                         "reference/schema/built-in-codecs/json/json-patch",
+                         "reference/schema/built-in-codecs/json/json-differ",
+                         "reference/schema/built-in-codecs/json/json-selection",
+                         "reference/schema/built-in-codecs/json/json-schema",
+                       ]
+                     },
+                     "reference/schema/built-in-codecs/avro",
+                     "reference/schema/built-in-codecs/bson",
+                     "reference/schema/built-in-codecs/csv",
+                     "reference/schema/built-in-codecs/messagepack",
+                     "reference/schema/built-in-codecs/thrift",
+                     "reference/schema/built-in-codecs/toon",
+                     "reference/schema/built-in-codecs/xml",
+                     "reference/schema/built-in-codecs/yaml",
+                   ]
+                 },
+                 {
+                   type: "category",
+                   label: "Validation & Errors",
+                   collapsed: true,
+                   items: [
+                     "reference/schema/validation",
+                     "reference/schema/schema-error",
+                     "reference/schema/allows",
+                   ]
+                 },
+                  {
+                    type: "category",
+                    label: "Schema Evolution",
+                    link: { type: "doc", id: "reference/schema/schema-evolution/index" },
+                    items: [
+                      "reference/schema/schema-evolution/into",
+                      "reference/schema/schema-evolution/as",
+                      "reference/schema/migration",
+                    ]
+                  },
+                 "reference/schema/syntax",
+               ]
+             },
+           ]
+         },
+          {
+            type: "category",
+            label: "Observability",
+            link: { type: "doc", id: "reference/telemetry/index" },
+            items: [
+              {
+                type: "category",
+                label: "Tracing",
+                link: { type: "doc", id: "reference/telemetry/tracing/index" },
+                collapsed: true,
+                items: [
+                  "reference/telemetry/tracing/tracer-provider",
+                  "reference/telemetry/tracing/tracer",
+                  "reference/telemetry/tracing/span",
+                  "reference/telemetry/tracing/span-context",
+                  "reference/telemetry/tracing/span-data",
+                  "reference/telemetry/tracing/span-builder",
+                  "reference/telemetry/tracing/span-processor",
+                  "reference/telemetry/tracing/sampler",
+                  "reference/telemetry/tracing/span-kind",
+                  "reference/telemetry/tracing/span-status",
+                ]
+              },
+              {
+                type: "category",
+                label: "Logging",
+                link: { type: "doc", id: "reference/telemetry/logging/index" },
+                collapsed: true,
+                items: [
+                  "reference/telemetry/logging/logger-provider",
+                  "reference/telemetry/logging/logger",
+                  "reference/telemetry/logging/log-record",
+                  "reference/telemetry/logging/log-record-processor",
+                  "reference/telemetry/logging/log-formatter",
+                  "reference/telemetry/logging/log-writer",
+                  "reference/telemetry/logging/severity",
+                  "reference/telemetry/logging/log-enrichment",
+                ]
+              },
+              {
+                type: "category",
+                label: "Metrics",
+                link: { type: "doc", id: "reference/telemetry/metrics/index" },
+                collapsed: true,
+                items: [
+                  "reference/telemetry/metrics/meter-provider",
+                  "reference/telemetry/metrics/meter",
+                  "reference/telemetry/metrics/instruments",
+                  "reference/telemetry/metrics/labeled-instruments",
+                  "reference/telemetry/metrics/metric-data",
+                ]
+              },
+              {
+                type: "category",
+                label: "Common Types",
+                link: { type: "doc", id: "reference/telemetry/common/index" },
+                collapsed: true,
+                items: [
+                  "reference/telemetry/common/attributes",
+                  "reference/telemetry/common/attribute-key",
+                  "reference/telemetry/common/any-value",
+                  "reference/telemetry/common/resource",
+                  "reference/telemetry/common/instrumentation-scope",
+                ]
+              },
+              {
+                type: "category",
+                label: "OTLP Export",
+                link: { type: "doc", id: "reference/telemetry/otel/index" },
+                collapsed: true,
+                items: [
+                  "reference/telemetry/otel/custom-exporter",
+                ]
+              },
+            ]
+          },
+         {
+           type: "category",
+           label: "Configuration & CLI",
+           link: { type: "doc", id: "reference/config/index" },
+           items: [
+             "reference/config/config-source",
+             "reference/config/config-decoder",
+             "reference/config/errors",
+             "reference/config/flags",
+             "reference/config/rollout",
+             "reference/config/formats",
+           ]
+         },
+         {
+           type: "category",
+           label: "Resource Management",
+           link: { type: "doc", id: "reference/resource-management/index" },
+           items: [
+             "reference/resource-management/scope",
+             "reference/resource-management/resource",
+             "reference/resource-management/unscoped",
+             "reference/resource-management/defer-handle",
+             "reference/resource-management/finalizer",
+             "reference/resource-management/finalization",
+           ]
+         },
+         {
+           type: "category",
+           label: "Dependency Injection",
+           link: { type: "doc", id: "reference/dependency-injection/index" },
+           items: [
+             "reference/resource-management/wire",
+             "reference/context",
+           ]
+         },
+          {
+            type: "category",
+            label: "Concurrency & Resilience",
+            link: { type: "doc", id: "reference/concurrency/index" },
+            items: [
+              "reference/async",
+              "reference/mux",
+              {
+                type: "category",
+                label: "RingBuffer",
+                link: { type: "doc", id: "reference/ringbuffer/index" },
+                items: [
+                  "reference/ringbuffer/spsc",
+                  "reference/ringbuffer/spmc",
+                  "reference/ringbuffer/mpsc",
+                  "reference/ringbuffer/mpmc",
+                  "reference/ringbuffer/advanced",
+                ]
+              },
+            ],
+          },
+          {
+            type: "category",
+            label: "Types & Abstractions",
+            link: { type: "doc", id: "reference/data-types/index" },
+            items: [
+              "reference/chunk",
+              "reference/maybe",
+              "reference/combinators",
+              "reference/typeid",
+            ]
+          },
+          {
+            type: "category",
+            label: "Tooling & Testing",
+            link: { type: "doc", id: "reference/tooling-and-codegen/index" },
             items: [
               {
                 type: "category",
@@ -507,7 +518,7 @@ const sidebars = {
         slug: "/guides/tutorials",
         description: "Step-by-step lessons for newcomers, in the order to read them. Start with the first one.",
       },
-      collapsed: false,
+      collapsed: true,
       // The learning path of docs/dev/backlog.md §3 (foundations, runtime blocks, building applications, capstone),
       // then the electives.
       items: [
@@ -521,6 +532,7 @@ const sidebars = {
         "guides/your-first-html-page",
         "guides/instrument-a-program-with-logs-traces-and-metrics",
         "guides/small-json-backend-from-blocks",
+        "guides/share-one-model-between-scala-js-and-the-jvm",
         "guides/nested-data-with-optics",
         "guides/one-type-many-formats",
         "guides/add-interactivity-with-htmx",
@@ -537,7 +549,7 @@ const sidebars = {
         slug: "/guides/how-to",
         description: "Recipes for one task each, grouped by topic.",
       },
-      collapsed: false,
+      collapsed: true,
       items: [
         {
           type: "category",
@@ -570,6 +582,7 @@ const sidebars = {
           items: [
             "guides/customize-json-encoding",
             "guides/override-codec-for-one-type",
+            "guides/write-a-codec-for-a-new-wire-format",
             "guides/json-without-case-classes",
             "guides/read-and-write-yaml",
             "guides/read-and-write-csv-and-tsv-files",
@@ -594,6 +607,7 @@ const sidebars = {
             "guides/sql-checked-interpolation",
             "guides/write-joins-and-inspect-generated-sql",
             "guides/upsert-and-paginate-with-keyset-cursors",
+            "guides/insert-and-update-many-rows-in-batches",
             "guides/build-a-query-from-optional-search-filters",
             "guides/map-custom-column-types",
             "guides/stream-large-query-results",
@@ -613,8 +627,10 @@ const sidebars = {
           collapsed: true,
           items: [
             "guides/stream-files-and-sockets",
+            "guides/read-and-write-json-lines",
             "guides/run-streams-without-blocking",
             "guides/wrap-callback-and-future-apis",
+            "guides/turn-a-paginated-api-into-a-stream",
             "guides/run-a-mux-over-a-socket",
           ]
         },
@@ -653,6 +669,7 @@ const sidebars = {
             "guides/protect-pages-with-basic-auth-or-a-session-cookie",
             "guides/write-and-export-openapi",
             "guides/generate-scala-types-from-openapi",
+            "guides/generate-service-traits-from-smithy-or-openapi",
           ]
         },
         {
@@ -707,7 +724,7 @@ const sidebars = {
         slug: "/guides/migration",
         description: "Move code from another Scala library to ZIO Blocks.",
       },
-      collapsed: false,
+      collapsed: true,
       items: [
         "guides/zio-schema-migration",
         "guides/json-library-migration",
@@ -715,6 +732,7 @@ const sidebars = {
         "guides/config-library-migration",
         "guides/streaming-library-migration",
         "guides/migrate-from-magnum-or-doobie",
+        "guides/migrate-from-quill",
       ]
     },
     {
@@ -725,14 +743,14 @@ const sidebars = {
         slug: "/guides/deep-dives",
         description: "Long-form explanations of how a part of ZIO Blocks works and why.",
       },
-      collapsed: false,
+      collapsed: true,
       items: [
         "guides/telemetry-guide",
         {
           type: "category",
           label: "Query DSL",
           link: { type: "doc", id: "guides/query-dsl/index" },
-          collapsed: false,
+          collapsed: true,
           items: [
             "guides/query-dsl-reified-optics",
             "guides/query-dsl-sql",

@@ -23,6 +23,7 @@ import java.util.UUID
 import zio.blocks.chunk.Chunk
 import zio.blocks.docs.Doc
 import zio.blocks.endpoint.RoutePattern._
+import zio.blocks.maybe.Maybe
 import zio.blocks.mediatype.{MediaType, MediaTypes}
 import zio.blocks.schema.Schema
 import zio.http.{Method, Path, Status}
@@ -31,15 +32,15 @@ import zio.test.Assertion.isLeft
 
 object PathCodecRoutingSpec extends ZIOSpecDefault {
 
-  private def statusOf(codec: HttpCodec[_, _]): Option[Status] =
+  private def statusOf(codec: HttpCodec[?, ?]): Maybe[Status] =
     codec match {
       case HttpCodec.StatusCodec(status, _, _, _) => status
       case HttpCodec.Combine(left, right, _)      => statusOf(left).orElse(statusOf(right))
       case HttpCodec.Fallback(left, right, _)     => statusOf(left).orElse(statusOf(right))
-      case _                                      => None
+      case _                                      => Maybe.absent
     }
 
-  private def bodyMediaTypes(codec: HttpCodec[_, _]): Chunk[MediaType] =
+  private def bodyMediaTypes(codec: HttpCodec[?, ?]): Chunk[MediaType] =
     codec match {
       case HttpCodec.Body(_, mediaTypes, _, _, _, _) => mediaTypes
       case HttpCodec.Combine(left, right, _)         => bodyMediaTypes(left) ++ bodyMediaTypes(right)
@@ -51,38 +52,38 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
     suite("out overload defaults")(
       test("out(schema) defaults the status to 200 Ok") {
         val endpoint = Endpoint(Method.GET / "users").out(Schema.string)
-        assertTrue(statusOf(endpoint.output) == Some(Status.Ok))
+        assertTrue(statusOf(endpoint.output).contains(Status.Ok))
       },
       test("out(schema, doc) defaults the status to 200 Ok") {
         val endpoint = Endpoint(Method.GET / "users").out(Schema.string, Doc.empty)
-        assertTrue(statusOf(endpoint.output) == Some(Status.Ok))
+        assertTrue(statusOf(endpoint.output).contains(Status.Ok))
       },
       test("out(mediaType, schema) defaults the status to 200 Ok and keeps the media type") {
         val json     = MediaTypes.application.json
         val endpoint = Endpoint(Method.GET / "users").out(json, Schema.string)
-        assertTrue(statusOf(endpoint.output) == Some(Status.Ok), bodyMediaTypes(endpoint.output) == Chunk.single(json))
+        assertTrue(statusOf(endpoint.output).contains(Status.Ok), bodyMediaTypes(endpoint.output) == Chunk.single(json))
       },
       test("out(status, schema) uses exactly the given status") {
         val endpoint = Endpoint(Method.GET / "users").out(Status.Created, Schema.int)
-        assertTrue(statusOf(endpoint.output) == Some(Status.Created))
+        assertTrue(statusOf(endpoint.output).contains(Status.Created))
       },
       test("out(status, mediaType, schema, doc) uses exactly the given status and media type") {
         val plain    = MediaTypes.text.plain
         val endpoint = Endpoint(Method.GET / "users").out(Status.Created, plain, Schema.int, Doc.empty)
         assertTrue(
-          statusOf(endpoint.output) == Some(Status.Created),
+          statusOf(endpoint.output).contains(Status.Created),
           bodyMediaTypes(endpoint.output) == Chunk.single(plain)
         )
       },
       test("outError(status, schema) never defaults to Ok") {
         val endpoint = Endpoint(Method.GET / "users").outError(Status.BadRequest, Schema.string)
-        assertTrue(statusOf(endpoint.error) == Some(Status.BadRequest))
+        assertTrue(statusOf(endpoint.error).contains(Status.BadRequest))
       },
       test("outError(status, mediaType, schema, doc) keeps the given status and media type") {
         val plain    = MediaTypes.text.plain
         val endpoint = Endpoint(Method.GET / "users").outError(Status.Conflict, plain, Schema.int, Doc.empty)
         assertTrue(
-          statusOf(endpoint.error) == Some(Status.Conflict),
+          statusOf(endpoint.error).contains(Status.Conflict),
           bodyMediaTypes(endpoint.error) == Chunk.single(plain)
         )
       }
@@ -341,17 +342,17 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
           .add(RoutePattern(Method.GET, PathCodec.literal("users")), "exact")
           .add(RoutePattern(Method.GET, PathCodec.trailing), "catch-all")
         assertTrue(
-          tree.get(Method.GET, Path("/users")) == Some("exact"),
-          tree.get(Method.GET, Path("/users/extra")) == Some("catch-all"),
-          tree.get(Method.GET, Path("/other")) == Some("catch-all"),
-          tree.get(Method.GET, Path("/")) == Some("catch-all")
+          tree.get(Method.GET, Path("/users")).contains("exact"),
+          tree.get(Method.GET, Path("/users/extra")).contains("catch-all"),
+          tree.get(Method.GET, Path("/other")).contains("catch-all"),
+          tree.get(Method.GET, Path("/")).contains("catch-all")
         )
       }
     ),
     suite("segment transform lifts to PathCodec")(
       test("SegmentCodec.string(...).transform(...) returns a PathCodec that composes with /") {
-        // No type annotation on `id`: annotating `PathCodec[String]` would drop
-        // the capture marker the `/` below threads on Scala 2.13.
+        // No type annotation on `id`: let it infer the capture marker that the
+        // `/` below threads.
         // (Lambdas are annotated for the same dialect's inference.)
         val id =
           SegmentCodec.string("id").transform((s: String) => s.toUpperCase, (s: String) => s.toLowerCase)
@@ -365,7 +366,7 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
       test("~ composes raw segments before transform; the composed codec then transforms correctly") {
         final case class Versioned(major: Int, suffix: String)
         // No annotation on `combined`/`codec`: plain annotations would drop the
-        // capture markers threaded above (and crash Scala 2.13 codegen).
+        // capture markers threaded above.
         val combined =
           SegmentCodec.literal("v") ~ SegmentCodec.int("major") ~ SegmentCodec.string("suffix")
         val codec = combined.transform(

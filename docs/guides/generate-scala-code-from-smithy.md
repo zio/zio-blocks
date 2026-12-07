@@ -39,19 +39,23 @@ We recommend reading from top to bottom — each section builds on the previous 
 To follow along, add the smithy and codegen modules to your `build.sbt`. The code we generate also needs the schema module:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-smithy"  % "@VERSION@",
-  "dev.zio" %% "zio-blocks-codegen" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema"  % "@VERSION@"
-)
+// Scala 3.9
+libraryDependencies += "dev.zio" %% "zio-blocks-smithy"  % "@VERSION@"
 
-// Scala 3.9 and newer
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-next-smithy"  % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-codegen" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema"  % "@VERSION@"
-)
+// ZIO Blocks codegen module
+libraryDependencies += "dev.zio" %% "zio-blocks-codegen" % "@VERSION@"
+
+// ZIO Blocks schema module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema"  % "@VERSION@"
+
+// Scala 3.10 and newer
+libraryDependencies += "dev.zio" %% "zio-blocks-next-smithy"  % "@VERSION@"
+
+// ZIO Blocks codegen for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-codegen" % "@VERSION@"
+
+// ZIO Blocks schema for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema"  % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
@@ -69,6 +73,8 @@ orders.smithy ──SmithyModel.parse──▶ SmithyModel ──our mapping─�
 ```
 
 If you need a complete Smithy toolchain, [smithy4s](https://disneystreaming.github.io/smithy4s/) generates data types and services, clients and servers too. This tutorial builds something smaller: a generator you own and can read in one sitting, covering data shapes only, whose output carries ZIO Blocks schemas.
+
+Next step: [How to Generate Service Traits from Smithy Operations or OpenAPI Paths](./generate-service-traits-from-smithy-or-openapi.md) maps each operation of the service to a method of a Scala trait.
 
 ## 3. Parse the Model
 
@@ -426,7 +432,7 @@ println(ScalaEmitter.emit(ordersFile, EmitterConfig.default))
 println(ScalaEmitter.emit(ordersFile, EmitterConfig.scala2))
 ```
 
-Compare the two outputs. The Scala 2 version drops the trailing commas, and `Priority` becomes a sealed trait with one case object per value, because Scala 2 has no `enum`. We didn't change a single line of our mapping: the dialect is a choice we make when we emit, not when we describe the types. Both files compile, with Scala 3.9 and Scala 2.13 respectively.
+Compare the two outputs. The Scala 2 version drops the trailing commas, and `Priority` becomes a sealed trait with one case object per value, because Scala 2 has no `enum`. We didn't change a single line of our mapping: the dialect is a choice we make when we emit, not when we describe the types. Both files compile.
 
 <details>
   <summary>Runnable version, with setup from sections 3–6: <code>Concept7EmitBothDialectsExample.scala</code></summary>
@@ -518,6 +524,7 @@ val generator = LocalProject("smithy-examples")
 lazy val ordersApp = (project in file("orders-app"))
   .settings(
     run / fork := true,
+    // ZIO Blocks schema for Scala 3.10+ (experimental)
     libraryDependencies += "dev.zio" %% "zio-blocks-next-schema" % "@VERSION@",
     Compile / sourceGenerators += Def.task {
       val model     = (generator / baseDirectory).value / "src" / "main" / "smithy" / "orders.smithy"

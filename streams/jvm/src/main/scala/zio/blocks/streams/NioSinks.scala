@@ -46,13 +46,13 @@ object NioSinks {
    */
   def fromByteBuffer(buf: ByteBuffer): Sink[Nothing, Byte, Unit] =
     new Sink[Nothing, Byte, Unit] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
         Sink.foldAsyncReader[Byte, Unit](reader, ()) { (_, b) =>
           buf.put(b)
           Async.succeed(())
         }
 
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit =
         Sink.foldSyncReader[Byte, Unit](reader, ())((_, value) => buf.put(value))
     }
 
@@ -63,13 +63,13 @@ object NioSinks {
    */
   def fromByteBufferDouble(buf: ByteBuffer): Sink[Nothing, Double, Unit] =
     new Sink[Nothing, Double, Unit] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
         Sink.foldAsyncReader[Double, Unit](reader, ()) { (_, value) =>
           buf.putDouble(value)
           Async.succeed(())
         }
 
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit =
         Sink.foldSyncReader[Double, Unit](reader, ())((_, value) => buf.putDouble(value))
     }
 
@@ -80,13 +80,13 @@ object NioSinks {
    */
   def fromByteBufferFloat(buf: ByteBuffer): Sink[Nothing, Float, Unit] =
     new Sink[Nothing, Float, Unit] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
         Sink.foldAsyncReader[Float, Unit](reader, ()) { (_, value) =>
           buf.putFloat(value)
           Async.succeed(())
         }
 
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit =
         Sink.foldSyncReader[Float, Unit](reader, ())((_, value) => buf.putFloat(value))
     }
 
@@ -97,13 +97,13 @@ object NioSinks {
    */
   def fromByteBufferInt(buf: ByteBuffer): Sink[Nothing, Int, Unit] =
     new Sink[Nothing, Int, Unit] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
         Sink.foldAsyncReader[Int, Unit](reader, ()) { (_, value) =>
           buf.putInt(value)
           Async.succeed(())
         }
 
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit =
         Sink.foldSyncReader[Int, Unit](reader, ())((_, value) => buf.putInt(value))
     }
 
@@ -114,13 +114,13 @@ object NioSinks {
    */
   def fromByteBufferLong(buf: ByteBuffer): Sink[Nothing, Long, Unit] =
     new Sink[Nothing, Long, Unit] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
         Sink.foldAsyncReader[Long, Unit](reader, ()) { (_, value) =>
           buf.putLong(value)
           Async.succeed(())
         }
 
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit =
         Sink.foldSyncReader[Long, Unit](reader, ())((_, value) => buf.putLong(value))
     }
 
@@ -151,7 +151,7 @@ object NioSinks {
         loop(255)
       }
 
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] = {
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] = {
         val buf = ByteBuffer.allocate(bufSize)
         Sink
           .foldAsyncReader[Byte, Unit](reader, ()) { (_, b) =>
@@ -161,7 +161,7 @@ object NioSinks {
           .flatMap(_ => flush(buf))
       }
 
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit = {
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit = {
         val buf = ByteBuffer.allocate(bufSize)
         Sink.foldSyncReader[Byte, Unit](reader, ()) { (_, b) =>
           if (!buf.hasRemaining) {

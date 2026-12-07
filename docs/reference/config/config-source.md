@@ -74,7 +74,7 @@ An unset variable is absent. An empty string is present — `FOO=""` resolves to
 `SysPropSource` reads JVM system properties using the dotted path directly, with no translation.
 
 :::info[Scala.js behavior]
-On Scala.js, `EnvSource` reads `process.env` when it is available and returns absent for everything when it is not. `SysPropSource` always returns empty results, since JS has no system properties.
+On Scala.js, `EnvSource` reads `process.env` when it is available and returns absent for everything when it is not. `SysPropSource` always returns empty results, even for properties set with `System.setProperty`, which Scala.js emulates: the source never reads them.
 :::
 
 ### From a File Format
@@ -341,6 +341,33 @@ Reading the value back requires the explicit `Secret.unwrap`, which makes every 
 
 ```scala mdoc
 Secret.unwrap(token)
+```
+
+### Schema Decoding
+
+`Secret` carries its own `Schema[Secret]`, derived by transforming `Schema[String]` rather than reflecting over a case class. That means a `Secret` field decodes like any other primitive wherever `Schema.derived` is used — no per-field annotation or special-casing at the call site:
+
+```scala mdoc:silent:reset
+import zio.blocks.config._
+import zio.blocks.schema.Schema
+
+case class Db(host: String, password: Secret)
+
+object Db {
+  implicit val schema: Schema[Db] = Schema.derived[Db]
+}
+```
+
+The raw string is read from the source exactly like any other field, then wrapped:
+
+```scala mdoc
+Config.load[Db](ConfigSource.fromMap(Map("host" -> "localhost", "password" -> "hunter2"), "defaults"))
+```
+
+The decoded `password` is a `Secret`, so the value never appears in a `toString` of the loaded record even though the source held it as a plain string:
+
+```scala mdoc
+Config.load[Db](ConfigSource.fromMap(Map("host" -> "localhost", "password" -> "hunter2"), "defaults")).map(_.password)
 ```
 
 ### Displayable

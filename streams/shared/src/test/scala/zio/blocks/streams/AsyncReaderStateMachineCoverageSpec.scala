@@ -279,7 +279,7 @@ object AsyncReaderStateMachineCoverageSpec extends StreamsBaseSpec {
       )
     },
     test("buffered and intersperse expose delegated, cached, EOF, close, and every pull lane") {
-      def buffered[A: JvmType.Infer](values: A*)      = AsyncStatefulReader.buffered(source(values: _*), 2)
+      def buffered[A: JvmType.Infer](values: A*)      = AsyncStatefulReader.buffered(source(values*), 2)
       def inter[A: JvmType.Infer](a: A, sep: A, b: A) = AsyncStatefulReader.intersperse(source(a, b), sep)
       val ints                                        = buffered(1, 2, 3); val dest = Array.fill(4)(-1)
       val refs                                        = buffered("a", "b", "c")

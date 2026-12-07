@@ -56,19 +56,23 @@ In this guide, we solve this by writing the plumbing once: one adapter converts 
 Add the HTTP model to your `build.sbt`, plus the HTML and schema modules that the later sections use for the catalog page and the JSON codecs:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-http-model" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-html"       % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema"     % "@VERSION@"
-)
+// Scala 3.9
+libraryDependencies += "dev.zio" %% "zio-blocks-http-model" % "@VERSION@"
 
-// Scala 3.9 and newer
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-next-http-model" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-html"       % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema"     % "@VERSION@"
-)
+// ZIO Blocks html module
+libraryDependencies += "dev.zio" %% "zio-blocks-html"       % "@VERSION@"
+
+// ZIO Blocks schema module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema"     % "@VERSION@"
+
+// Scala 3.10 and newer
+libraryDependencies += "dev.zio" %% "zio-blocks-next-http-model" % "@VERSION@"
+
+// ZIO Blocks html for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-html"       % "@VERSION@"
+
+// ZIO Blocks schema for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema"     % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
@@ -113,7 +117,7 @@ def toRequest(exchange: HttpExchange): Either[Response, Request] = {
 
 Each part maps onto an http-model constructor:
 
-- **Method**: `Method.fromString` returns `None` for a method the model doesn't know, such as WebDAV's `PROPFIND`. `Method` is a closed set, so we answer 501 Not Implemented.
+- **Method**: `Method.fromString` returns `Maybe.absent` for a method the model doesn't know, such as WebDAV's `PROPFIND`. `Method` is a closed set, so we answer 501 Not Implemented.
 - **URL**: We pass the *raw* path and query (`URI#getRawPath`, `URI#getRawQuery`) to `URL.parse`, which percent-decodes every path segment and query value itself. The decoded `URI#getPath` would decode `%2F` into a `/` before the path is split into segments. `URL.parse` returns `Left` with a message instead of throwing, which becomes a 400.
 - **Headers**: `Headers#add` takes each name and value. Header names in `Headers` are case-insensitive and stored in lower case.
 - **Body**: `InputStream#readAllBytes` reads the whole body into memory, and `Body.fromArray` wraps it with the request's `Content-Type`. A body built from an array has a known length, so reading it later with `Body#toArray` or `Body#asString` never blocks.
@@ -162,7 +166,7 @@ A few more details matter here:
 
 ## Wrapping a Handler Function
 
-Now we can turn any `Request => Response` function into a JDK `HttpHandler`. The handler must close the exchange on every path: if it doesn't, the client waits forever. It also turns an exception thrown by the application into a 500 response, so one bad request can't leave a connection hanging. Writing the response can fail too, and that failure gets the same treatment, as the paragraph after the code explains:
+Now we can turn any `Request => Response` function into a JDK `HttpHandler`. The handler must close the exchange on every path: if it doesn't, the client waits forever. It also turns a non-fatal exception or a `LinkageError` thrown by the application into a 500 response, so one bad request can't leave a connection hanging. Writing the response can fail too, and that failure gets the same treatment, as the paragraph after the code explains:
 
 ```scala mdoc:silent
 def handler(app: Request => Response): HttpHandler = exchange =>
@@ -175,13 +179,13 @@ def handler(app: Request => Response): HttpHandler = exchange =>
           case Right(request)                                  => app(request)
         }
       catch {
-        case NonFatal(error) =>
+        case error @ (NonFatal(_) | _: LinkageError) =>
           System.err.println(s"Handler failed: $error")
           Response.text(Status.InternalServerError, "Internal Server Error")
       }
     try writeResponse(exchange, response)
     catch {
-      case NonFatal(error) =>
+      case error @ (NonFatal(_) | _: LinkageError) =>
         System.err.println(s"Writing the response failed: $error")
         if (exchange.getResponseCode == -1) {
           exchange.getResponseHeaders.clear()
@@ -192,6 +196,10 @@ def handler(app: Request => Response): HttpHandler = exchange =>
 ```
 
 The handler runs a `HEAD` request as a `GET`, and `writeResponse` drops the body afterwards. That way every `GET` route also answers `HEAD` without writing it twice. The endpoint module's [`RouteTree`](../reference/endpoint/route-tree.md) uses the same fallback. The error message goes to standard error and the client only sees `Internal Server Error`, so exception details never leak to callers.
+
+The pattern `NonFatal(_) | _: LinkageError` is deliberate. `NonFatal` leaves out `LinkageError`, the family of errors that includes `ExceptionInInitializerError` (an `object` whose initializer throws), `NoClassDefFoundError` and `UnsupportedClassVersionError` (a jar built for a newer JDK than the one running). A handler can hit these through no fault of the request, and if the adapter let them escape, the `finally` would close the connection with no response and nothing in the log: the client would only see an empty reply. Now the error is logged and the client gets a 500. Everything else that `NonFatal` leaves out still goes through: `VirtualMachineError` (such as `OutOfMemoryError` and `StackOverflowError`), `InterruptedException`, `ThreadDeath` and Scala's `ControlThrowable`. They mean the JVM is failing or someone asked the thread to stop, and turning them into a 500 would hide that.
+
+One case stays out of reach: the 500 response is built with http-model classes, so if the broken class is one the adapter itself needs (the http-model or streams jar on a JDK that is too old), building the 500 fails with the same error. The log line still names the cause, but the client sees an empty reply.
 
 The second `try` covers `writeResponse`. Writing can fail after the handler has returned, for example when a header value contains a character the JDK refuses, such as a `✓` in `HX-Trigger`. Without that `try`, the exception escaped to the JDK's dispatcher: the client got an empty reply, and nothing was logged. Now the failure is logged, and when no header has gone out yet the client gets a 500. If the response is already partly written, there is no status to change, so the adapter only logs it and the `finally` still closes the exchange.
 
@@ -346,17 +354,15 @@ Pattern matching keeps every route visible in one place and needs no extra modul
 
 ## Reading Query Parameters
 
-`Request#queryParams` returns the decoded query string. `QueryParams#getFirst` returns the first value of a key as an `Option[String]`, so a missing `limit` and a bad `limit` are two different cases. A bad value gets a 400 with a message that says what was wrong:
+`Request#queryParams` returns the decoded query string. `QueryParams#getFirst` returns the first value of a key as a `Maybe[String]`, so a missing `limit` and a bad `limit` are two different cases. A bad value gets a 400 with a message that says what was wrong:
 
 ```scala mdoc:silent
 def listBooks(request: Request): Response =
-  request.queryParams.getFirst("limit") match {
-    case None      => Response.json(bookListJson.encodeToString(books))
-    case Some(raw) =>
-      raw.toIntOption.filter(_ >= 0) match {
-        case Some(limit) => Response.json(bookListJson.encodeToString(books.take(limit)))
-        case None        => Response.text(Status.BadRequest, s"limit must be a non-negative integer, got '$raw'")
-      }
+  request.queryParams.getFirst("limit").fold(Response.json(bookListJson.encodeToString(books))) { raw =>
+    raw.toIntOption.filter(_ >= 0) match {
+      case Some(limit) => Response.json(bookListJson.encodeToString(books.take(limit)))
+      case None        => Response.text(Status.BadRequest, s"limit must be a non-negative integer, got '$raw'")
+    }
   }
 ```
 

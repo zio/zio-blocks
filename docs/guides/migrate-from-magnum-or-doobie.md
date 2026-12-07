@@ -56,10 +56,10 @@ Every method returns a `ConnectionIO`, every caller composes them in a for-compr
 Replace the Magnum or doobie dependencies with the ZIO Blocks `sql` module and your JDBC driver. The `sql` module is published for Scala 3 only:
 
 ```scala
-// Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "@VERSION@"
 
-// Scala 3.9 and newer, which also needs -experimental
+// Scala 3.10 and newer, which also needs -experimental
 libraryDependencies += "dev.zio" %% "zio-blocks-next-sql" % "@VERSION@"
 scalacOptions += "-experimental"
 
@@ -577,7 +577,7 @@ ZIO users add the `zio-blocks-sql-zio` module, which provides `TransactorZIO`. I
 ```scala mdoc:reset:silent
 import zio.*
 import zio.blocks.schema.Schema
-import zio.blocks.sql.zio.TransactorZIO
+import zio.blocks.sql.TransactorZIO
 import zio.blocks.sql.*
 
 case class Book(id: Long, title: String, author: String, year: Int, isbn: Option[String])
@@ -593,7 +593,7 @@ val countBooks: Task[Long] = xa.connect(books.count)
 val addBook: Task[Int]     = xa.transact(books.insert(Book(5L, "Zionomicon", "John A. De Goes", 2024, None)))
 ```
 
-Keep `import zio.blocks.sql.*` after every other `zio` import, as above: once `sql-zio` is on the classpath, it brings the subpackage `zio.blocks.sql.zio` into scope under the name `zio`, and a later `import zio.blocks...` fails to compile. `TransactorZIO.layer(url, dialect)` provides the transactor as a `ZLayer`. [How to Use the sql Module from a ZIO Application](./sql-from-zio.md) covers layers and mixing database writes with other effects, and [TransactorZIO](../reference/sql/transactor-zio.md) lists every method.
+`TransactorZIO` lives in `zio.blocks.sql`, the same package as the core module. `TransactorZIO.layer(url, dialect)` provides the transactor as a `ZLayer`. [How to Use the sql Module from a ZIO Application](./sql-from-zio.md) covers layers and mixing database writes with other effects, and [TransactorZIO](../reference/sql/transactor-zio.md) lists every method.
 
 cats-effect users don't get an integration module: ZIO Blocks has no counterpart to doobie's `Transactor[IO]` or Magnum's `TransactorCats`. Wrap each `JdbcTransactor#connect` or `JdbcTransactor#transact` call in `IO.blocking` yourself:
 
@@ -633,7 +633,7 @@ Things that work differently, or don't exist yet:
 Work through these steps in order; each one leaves the project compiling:
 
 1. Upgrade to Scala 3 if you are coming from doobie on Scala 2.
-2. Replace the Magnum or doobie dependencies with `zio-blocks-sql` (or `zio-blocks-next-sql` with `-experimental` on Scala 3.9 and newer), and add `zio-blocks-sql-zio` if you use ZIO.
+2. Replace the Magnum or doobie dependencies with `zio-blocks-sql` (or `zio-blocks-next-sql` with `-experimental` on Scala 3.10 and newer), and add `zio-blocks-sql-zio` if you use ZIO.
 3. Give every entity a `given Schema[E] = Schema.derived`, and remove `@Table`, `@Id`, `derives DbCodec`, `Read` and `Write`.
 4. Replace `@SqlName` with `@Modifier.rename`, `@Id` on a field that isn't named `id` with `@Modifier.id`, and custom table names with `@Modifier.config("sql.table_name", ...)`.
 5. Port custom column types from `biMap` or `Meta#timap` to `DbCodec#transform`.
@@ -687,6 +687,7 @@ sbt compile
 ## Going Further
 
 - [Build Your First Database Repository on SQLite](./your-first-sqlite-repository.md) teaches the basics this guide builds on.
+- [Coming from Quill](./migrate-from-quill.md) maps Quill's contexts, quoted queries and ZIO integration onto the same module.
 - [SQL Transactions](./sql-transactions.md) covers isolation levels, read-only transactions and nested transactions with savepoints.
 - [sql(table) Checked Interpolation](./sql-checked-interpolation.md) explains the compile-time query check in detail.
 - [Repo](../reference/sql/repo.md) and [Frag](../reference/sql/frag.md) list every repository and fragment operation.

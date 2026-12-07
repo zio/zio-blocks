@@ -7,6 +7,7 @@ publish / skip := true
 run / fork     := true
 
 scalacOptions ++= Seq("-deprecation", "-encoding", "UTF-8", "-feature", "-unchecked")
+scalacOptions ++= (if (scalaVersion.value.startsWith("3.")) Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s") else Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
 
 // Scala 3.8+ artifacts are published with `@experimental` APIs, which consumers must opt into.
 scalacOptions ++= {
@@ -30,3 +31,16 @@ def zioBlocks(module: String) = Def.setting {
 libraryDependencies ++= Seq(
   zioBlocks("scope").value
 )
+
+// Examples written in Scala 3-only syntax (`@main`, `derives`, `enum`, `given`/`using`, context functions `?=>`,
+// `extension`, `opaque`/`inline`, top-level definitions, wildcard `import x.*`) are skipped on Scala 2.13, so the rest of the build compiles there.
+val scala3OnlySyntax =
+  """(?m)^\s*@main\b|^(?!\s*(\*|//)).*\bderives\s+[A-Z]|^\s*(final\s+)?enum\s|\?=>|^\s*extension\s|^\s*given\s|\(using\b|\bsummon\[|^import\s.*\*|^\s*(inline|opaque|transparent)\s|^(def|val|var|type)\s|^\s*(\+\+|\+)\s""".r
+
+Compile / unmanagedSources := {
+  val sources = (Compile / unmanagedSources).value
+  CrossVersion.partialVersion(scalaVersion.value) match {
+    case Some((2, _)) => sources.filterNot(f => scala3OnlySyntax.findFirstIn(IO.read(f)).isDefined)
+    case _            => sources
+  }
+}

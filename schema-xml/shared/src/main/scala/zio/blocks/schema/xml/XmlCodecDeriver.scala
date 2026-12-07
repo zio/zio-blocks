@@ -28,10 +28,69 @@ import scala.annotation.switch
 import scala.reflect.ClassTag
 import scala.util.control.NonFatal
 
+/**
+ * The XML format: a [[zio.blocks.schema.codec.BinaryFormat]] with MIME type
+ * `application/xml` whose codecs are derived by [[XmlCodecDeriver]].
+ *
+ * Pass it to `Schema#derive` to get an [[XmlCodec]] for any type with a schema.
+ *
+ * {{{
+ * import zio.blocks.schema._
+ *
+ * case class Product(sku: String, price: BigDecimal, tags: List[String])
+ * object Product {
+ *   implicit val schema: Schema[Product] = Schema.derived
+ * }
+ *
+ * val codec = Schema[Product].derive(XmlFormat)
+ * codec.encodeToString(Product("KB-01", BigDecimal("49.90"), List("usb", "wireless")))
+ * // <Product><sku>KB-01</sku><price>49.90</price><tags><item>usb</item><item>wireless</item></tags></Product>
+ * }}}
+ *
+ * @see
+ *   [[https://zioblocks.com/reference/schema/built-in-codecs/xml/ XML]]
+ */
 object XmlFormat extends BinaryFormat("application/xml", XmlCodecDeriver)
 
+/** The default [[XmlCodecDeriver]], used by [[XmlFormat]]. */
 object XmlCodecDeriver extends XmlCodecDeriver
 
+/**
+ * Derives an [[XmlCodec]] from a schema. Use it through [[XmlFormat]]
+ * (`Schema#derive(XmlFormat)`), or pass it to `Schema#derive` directly.
+ *
+ * The derived codecs map types to XML like this:
+ *   - A primitive becomes `<value>text</value>`, and `Unit` becomes `<unit/>`.
+ *   - A record becomes an element named after the type's short name, with one
+ *     child element per field, named after the field. A field with the modifier
+ *     `Modifier.config("xml.attribute", name)` becomes an attribute instead
+ *     (see [[xmlAttribute]]); `Modifier.config("xml.namespace.uri", uri)` on
+ *     the record adds a namespace (see [[xmlNamespace]]). Decoding ignores the
+ *     element's name and unknown children, uses the last of repeated children,
+ *     and fills a missing child-element field with its default value. A missing
+ *     `Option` field (element or attribute) becomes `None` even when it
+ *     declares another default, and a missing non-`Option` attribute field
+ *     fails even when it has a default (known bugs). A nested record, or a
+ *     sealed-trait case, that has no child elements (all its fields are
+ *     attributes, or its element fields are all `None`) loses its attributes on
+ *     decoding: a required attribute fails with `Missing required attribute`,
+ *     and an `Option` attribute silently becomes `None` (a known bug).
+ *   - An `Option` field that is `None` is left out. A top-level `Option` is
+ *     `<Some>...</Some>` or `<None/>`.
+ *   - A sequence becomes `<items>` with one `<item>` per element, and a map
+ *     becomes `<map>` with `<entry><key>...</key><value>...</value></entry>`
+ *     per entry; inside a record, the field name replaces `items` or `map`.
+ *   - A sealed trait at the top level becomes the element of its case, named
+ *     after the case. Inside a record field, a sequence or a map, the case name
+ *     is lost and decoding fails with `Unknown variant case` (a known bug), and
+ *     an `Option` inside a sequence or a map does not decode back either (a
+ *     known bug).
+ *   - A `DynamicValue` is encoded as its `toString` inside `<dynamic>`, and
+ *     cannot be decoded.
+ *
+ * @see
+ *   [[https://zioblocks.com/reference/schema/built-in-codecs/xml/ XML]]
+ */
 class XmlCodecDeriver extends Deriver[XmlCodec] {
   import XmlCodec._
 
@@ -122,10 +181,10 @@ class XmlCodecDeriver extends Deriver[XmlCodec] {
         }
       }
       new XmlCodec[A] {
-        private[this] val deconstructor = recordBinding.deconstructor
-        private[this] val constructor   = recordBinding.constructor
-        private[this] val recordName    = typeId.name
-        private[this] val nsInfo        = xmlNamespace.getNamespace(modifiers)
+        private val deconstructor = recordBinding.deconstructor
+        private val constructor   = recordBinding.constructor
+        private val recordName    = typeId.name
+        private val nsInfo        = xmlNamespace.getNamespace(modifiers)
 
         override def decodeValue(xml: Xml): A = xml match {
           case e: Xml.Element =>
@@ -342,7 +401,7 @@ class XmlCodecDeriver extends Deriver[XmlCodec] {
       if (typeId.isOption) {
         D.instance(cases(1).value.asRecord.get.fields(0).value.metadata).map { codec =>
           new XmlCodec[Option[Any]] {
-            private[this] val innerCodec = codec.asInstanceOf[XmlCodec[Any]]
+            private val innerCodec = codec.asInstanceOf[XmlCodec[Any]]
 
             override def decodeValue(xml: Xml): Option[Any] =
               try {
@@ -374,8 +433,8 @@ class XmlCodecDeriver extends Deriver[XmlCodec] {
             (caseName, caseCodec)
           }
           new XmlCodec[A] {
-            private[this] val discriminator = binding.asInstanceOf[Binding.Variant[A]].discriminator
-            private[this] val codecMap      = caseCodecs.toMap
+            private val discriminator = binding.asInstanceOf[Binding.Variant[A]].discriminator
+            private val codecMap      = caseCodecs.toMap
 
             override def decodeValue(xml: Xml): A = xml match {
               case Xml.Element(name, _, children) =>
@@ -431,14 +490,14 @@ class XmlCodecDeriver extends Deriver[XmlCodec] {
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { codec =>
         new XmlCodec[Col[Elem]] {
-          private[this] val deconstructor = seqBinding.deconstructor
-          private[this] val constructor   = seqBinding.constructor
-          private[this] val elemCodec     = codec.asInstanceOf[XmlCodec[Elem]]
-          private[this] val elemClassTag  = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+          private val deconstructor = seqBinding.deconstructor
+          private val constructor   = seqBinding.constructor
+          private val elemCodec     = codec.asInstanceOf[XmlCodec[Elem]]
+          private val elemClassTag  = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
           override def decodeValue(xml: Xml): Col[Elem] = xml match {
             case Xml.Element(_, _, children) =>
-              val builder = constructor.newBuilder[Elem](children.length)(elemClassTag)
+              val builder = constructor.newBuilder[Elem](children.length)(using elemClassTag)
               val iter    = children.iterator
               var idx     = 0
               while (iter.hasNext) {
@@ -489,11 +548,11 @@ class XmlCodecDeriver extends Deriver[XmlCodec] {
       val mapBinding = binding.asInstanceOf[Binding.Map[Map, Key, Value]]
       D.instance(key.metadata).zip(D.instance(value.metadata)).map { case (codec1, codec2) =>
         new XmlCodec[Map[Key, Value]] {
-          private[this] val deconstructor = mapBinding.deconstructor
-          private[this] val constructor   = mapBinding.constructor
-          private[this] val keyCodec      = codec1.asInstanceOf[XmlCodec[Key]]
-          private[this] val valueCodec    = codec2.asInstanceOf[XmlCodec[Value]]
-          private[this] val keyRefl       = key.asInstanceOf[Reflect.Bound[Key]]
+          private val deconstructor = mapBinding.deconstructor
+          private val constructor   = mapBinding.constructor
+          private val keyCodec      = codec1.asInstanceOf[XmlCodec[Key]]
+          private val valueCodec    = codec2.asInstanceOf[XmlCodec[Value]]
+          private val keyRefl       = key.asInstanceOf[Reflect.Bound[Key]]
 
           override def decodeValue(xml: Xml): Map[Key, Value] = xml match {
             case Xml.Element(_, _, children) =>
@@ -569,6 +628,10 @@ class XmlCodecDeriver extends Deriver[XmlCodec] {
     else binding.asInstanceOf[BindingInstance[TC, ?, ?]].instance
   }.asInstanceOf[Lazy[XmlCodec[DynamicValue]]]
 
+  /**
+   * Derives a codec for a wrapper type (a newtype) that encodes and decodes it
+   * as the wrapped value.
+   */
   def deriveWrapper[F[_, _], A, B](
     wrapped: Reflect[F, B],
     typeId: TypeId[A],
@@ -582,9 +645,9 @@ class XmlCodecDeriver extends Deriver[XmlCodec] {
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, Wrapped]]
       D.instance(wrapped.metadata).map { codec =>
         new XmlCodec[A] {
-          private[this] val unwrap       = wrapperBinding.unwrap
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val wrappedCodec = codec.asInstanceOf[XmlCodec[Wrapped]]
+          private val unwrap       = wrapperBinding.unwrap
+          private val wrap         = wrapperBinding.wrap
+          private val wrappedCodec = codec.asInstanceOf[XmlCodec[Wrapped]]
 
           override def decodeValue(xml: Xml): A =
             try wrap(wrappedCodec.decodeValue(xml))
@@ -603,42 +666,57 @@ class XmlCodecDeriver extends Deriver[XmlCodec] {
     super.instanceOverrides
   }
 
+  /** Placeholder type for sequence elements, used in internal casts. */
   type Elem
+
+  /** Placeholder type for map keys, used in internal casts. */
   type Key
+
+  /** Placeholder type for map values, used in internal casts. */
   type Value
+
+  /**
+   * Placeholder type for the value inside a wrapper, used in internal casts.
+   */
   type Wrapped
+
+  /** Placeholder type constructor for collections, used in internal casts. */
   type Col[_]
+
+  /** Placeholder type constructor for maps, used in internal casts. */
   type Map[_, _]
+
+  /** Placeholder type class, used in internal casts. */
   type TC[_]
 
-  private[this] val recursiveRecordCache =
+  private val recursiveRecordCache =
     new ThreadLocal[java.util.HashMap[TypeId[?], Array[FieldInfo]]] {
       override def initialValue: java.util.HashMap[TypeId[?], Array[FieldInfo]] = new java.util.HashMap
     }
 
-  private[this] def xmlElement(name: String, children: Xml*): Xml.Element =
+  private def xmlElement(name: String, children: Xml*): Xml.Element =
     new Xml.Element(XmlName(name), Chunk.empty, Chunk.from(children))
 
-  private[this] def xmlElementWithChildren(name: String, children: Chunk[Xml]): Xml.Element =
+  private def xmlElementWithChildren(name: String, children: Chunk[Xml]): Xml.Element =
     new Xml.Element(XmlName(name), Chunk.empty, children)
 
-  private[this] def xmlFieldElement(name: String, encodedValue: Xml): Xml.Element = encodedValue match {
+  private def xmlFieldElement(name: String, encodedValue: Xml): Xml.Element = encodedValue match {
     case e: Xml.Element =>
       if (e.name.localName == "value") Xml.Element(XmlName(name), Chunk.empty, e.children)
       else Xml.Element(XmlName(name), e.attributes, e.children)
     case other => new Xml.Element(XmlName(name), Chunk.empty, Chunk.single(other))
   }
 
-  private[this] def getXmlAttributeName[F[_, _], A](field: Term[F, A, ?]): Option[String] =
+  private def getXmlAttributeName[F[_, _], A](field: Term[F, A, ?]): Option[String] =
     field.modifiers.collectFirst { case Modifier.config("xml.attribute", value) =>
       if (value.nonEmpty) value
       else field.name
     }
 
-  private[this] def getDefaultValue[F[_, _], A](reflect: Reflect[F, A]): Option[Any] =
+  private def getDefaultValue[F[_, _], A](reflect: Reflect[F, A]): Option[Any] =
     reflect.asInstanceOf[Reflect[Binding, A]].getDefaultValue
 
-  private[this] val dynamicValueCodec: XmlCodec[DynamicValue] = new XmlCodec[DynamicValue]() {
+  private val dynamicValueCodec: XmlCodec[DynamicValue] = new XmlCodec[DynamicValue]() {
     def decodeValue(xml: Xml): DynamicValue = error("DynamicValue decoding not supported")
 
     def encodeValue(x: DynamicValue): Xml = Xml.Element("dynamic", new Xml.Text(x.toString))

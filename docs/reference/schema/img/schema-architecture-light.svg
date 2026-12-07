@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="704" height="504" viewBox="0 0 704 504" role="img" aria-labelledby="title desc">
+<title id="title">How Schema, Reflect, Binding and Registers fit together</title>
+<desc id="desc">Four boxes in a chain, top to bottom. Schema[A] holds, in its reflect field, a Reflect.Bound[A], a tree of nodes. Its nodes hold the Bindings. A record's Binding moves the record's fields through Registers, with construct and deconstruct. Below: derive(deriver) walks this tree with a Deriver[TC] and builds a TC[A], such as JsonCodec[A].</desc>
+<g font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" fill="#141a2e">
+<rect x="248.5" y="16.5" width="207" height="47" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="45" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Schema[A]</text>
+<rect x="248.5" y="136.5" width="207" height="47" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="165" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Reflect.Bound[A]</text>
+<rect x="248.5" y="256.5" width="207" height="47" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="285" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Binding</text>
+<rect x="248.5" y="376.5" width="207" height="47" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="405" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Registers</text>
+<line x1="352" y1="64" x2="352" y2="127" stroke="#5b6580" stroke-width="2" stroke-linecap="round"/>
+<path d="M352 136 L347 126 L357 126 Z" fill="#5b6580"/>
+<g font-size="13" fill="#4a5470">
+<text x="372" y="94"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3" fill="#2d3f8f">.reflect</tspan></text>
+<text x="372" y="114">a tree of nodes</text>
+</g>
+<line x1="352" y1="184" x2="352" y2="247" stroke="#5b6580" stroke-width="2" stroke-linecap="round"/>
+<path d="M352 256 L347 246 L357 246 Z" fill="#5b6580"/>
+<g font-size="13" fill="#4a5470">
+<text x="372" y="214">its nodes hold one</text>
+</g>
+<line x1="352" y1="304" x2="352" y2="367" stroke="#5b6580" stroke-width="2" stroke-linecap="round"/>
+<path d="M352 376 L347 366 L357 366 Z" fill="#5b6580"/>
+<g font-size="13" fill="#4a5470">
+<text x="372" y="334"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3" fill="#2d3f8f">construct</tspan> / <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3" fill="#2d3f8f">deconstruct</tspan></text>
+<text x="372" y="354">move a record&#8217;s fields through</text>
+</g>
+<g fill="#4a5470">
+<text x="48" y="464"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">derive(deriver)</tspan> walks this tree with a <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Deriver[TC]</tspan></text>
+<text x="48" y="486">and builds a <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">TC[A]</tspan>, such as <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">JsonCodec[A]</tspan>.</text>
+</g>
+</g>
+</svg>

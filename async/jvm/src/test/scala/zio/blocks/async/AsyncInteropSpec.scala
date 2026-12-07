@@ -127,7 +127,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val executor     = Executors.newSingleThreadExecutor()
         val singleThread = ExecutionContext.fromExecutor(executor)
         val completion   = new Completer[Int]
-        val future       = AsyncInterop.toFuture(completion)(singleThread)
+        val future       = AsyncInterop.toFuture(completion)(using singleThread)
         executor.execute(new Runnable { def run(): Unit = completion.succeed(42) })
         ZIO
           .fromFuture(_ => future)
@@ -141,7 +141,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
           def reportFailure(cause: Throwable): Unit = ()
         }
         ZIO
-          .fromFuture(_ => AsyncInterop.toFuture(new Completer[Int])(rejecting))
+          .fromFuture(_ => AsyncInterop.toFuture(new Completer[Int])(using rejecting))
           .either
           .map(result => assertTrue(result == Left(rejected)))
       }
@@ -311,7 +311,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val fa  = AsyncInterop.fromFuture(p.future)
         val any = fa.asInstanceOf[Any]
         assertTrue(
-          any.isInstanceOf[Failure] || !any.isInstanceOf[Pollable[_]],
+          any.isInstanceOf[Failure] || !any.isInstanceOf[Pollable[?]],
           fa.either.block == Left(null)
         )
       },
@@ -521,7 +521,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
           // first callback win and silently drops the second.
           val cf = new CompletableFuture[Int]() {
             override def whenComplete(
-              action: java.util.function.BiConsumer[_ >: Int, _ >: Throwable]
+              action: java.util.function.BiConsumer[? >: Int, ? >: Throwable]
             ): CompletableFuture[Int] = {
               action.accept(5, null)
               action.accept(null.asInstanceOf[Integer], boom)
@@ -630,13 +630,21 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         },
         test("unsafeRunAsync_pending_completeBeforeCancel_invokesCallback") {
           ZIO.attemptBlocking {
-            val c       = new Completer[Int]
-            val invoked = new AtomicInteger(0)
-            val running = AsyncTestSupport.startTap(c.peek)(_ => invoked.incrementAndGet())
+            val c        = new Completer[Int]
+            val invoked  = new AtomicInteger(0)
+            val observed = new CountDownLatch(1)
+            val running  = AsyncTestSupport.startTap(c.peek) { _ =>
+              invoked.incrementAndGet()
+              observed.countDown()
+            }
             c.succeed(99)
-            Thread.sleep(100)
+            // Wait for the driver to publish the callback before cancelling.
+            // A fixed sleep makes this depend on ForkJoinPool scheduling: if
+            // the driver task has not run yet, cancel wins the terminal CAS and
+            // suppresses the callback (see AsyncRunner's cancel semantics).
+            val completed = observed.await(5, TimeUnit.SECONDS)
             running.cancel()
-            assertTrue(invoked.get() == 1)
+            assertTrue(completed, invoked.get() == 1)
           }
         }
       ),

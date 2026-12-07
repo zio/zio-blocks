@@ -25,14 +25,46 @@ import zio.blocks.schema.derive.{BindingInstance, Deriver, InstanceOverride}
 import zio.blocks.typeid.TypeId
 import scala.util.control.NonFatal
 
+/**
+ * The deriver that builds a [[ThriftCodec]] from a schema; [[ThriftFormat]]
+ * uses it, so `Schema#derive(ThriftFormat)` goes through it. Primitives use the
+ * codecs in the `ThriftCodec` companion. A record becomes a Thrift struct whose
+ * fields have the ids 1, 2, 3 and so on, in declaration order, followed by a
+ * STOP byte; decoding reads the fields in any order and skips unknown ids. A
+ * variant, such as a sealed trait, `Option` or `Either`, becomes a struct with
+ * one field, whose id is the case's index plus one (`None` is 1, `Some` is 2).
+ * A sequence becomes a Thrift `list` and a map a Thrift `map`. A wrapper uses
+ * the encoding of the type it wraps, but a known bug labels a wrapper field,
+ * list element or map entry with the Thrift type `struct` even when the wrapped
+ * type is not a struct, so a reader that skips it, or another Thrift library,
+ * can misread it; a `Unit` field is labelled `void`, which libthrift cannot
+ * skip. `DynamicValue` encodes, but decoding it always fails with
+ * `Cannot decode DynamicValue without schema`. Known bugs: a record field
+ * missing from the input decodes as `null`, `0` or `false`, and decoding does
+ * not check the Thrift type written before each field.
+ */
 object ThriftCodecDeriver extends Deriver[ThriftCodec] {
   // Existential type aliases for internal use
+
+  /** A placeholder element type for the deriver's internal casts. */
   type Elem
+
+  /** A placeholder map key type for the deriver's internal casts. */
   type Key
+
+  /** A placeholder map value type for the deriver's internal casts. */
   type Value
+
+  /** A placeholder wrapped type for the deriver's internal casts. */
   type Wrapped
+
+  /** A placeholder collection type for the deriver's internal casts. */
   type Col[_]
+
+  /** A placeholder map type for the deriver's internal casts. */
   type Map[_, _]
+
+  /** A placeholder type class for the deriver's internal casts. */
   type TC[_]
 
   // Deriver implementation
@@ -117,10 +149,10 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         }
       }
       new ThriftCodec[A]() {
-        private[this] val fields        = fieldInfos
-        private[this] val constructor   = recordBinding.constructor
-        private[this] val deconstruct   = recordBinding.deconstructor
-        private[this] val usedRegisters = constructor.usedRegisters
+        private val fields        = fieldInfos
+        private val constructor   = recordBinding.constructor
+        private val deconstruct   = recordBinding.deconstructor
+        private val usedRegisters = constructor.usedRegisters
 
         def decodeValue(protocol: TProtocol): A = {
           val regs  = Registers(usedRegisters)
@@ -207,9 +239,9 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         idx += 1
       }
       new ThriftCodec[A]() {
-        private[this] val discriminator = variantBinding.discriminator
-        private[this] val caseCodecs    = codecs
-        private[this] val tTypes        = cases.map(c => getThriftType(c.value)).toArray
+        private val discriminator = variantBinding.discriminator
+        private val caseCodecs    = codecs
+        private val tTypes        = cases.map(c => getThriftType(c.value)).toArray
 
         def decodeValue(protocol: TProtocol): A = {
           val field   = protocol.readFieldBegin()
@@ -221,10 +253,10 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
               // Read the STOP field
               val stopField = protocol.readFieldBegin()
               if (stopField.`type` != TType.STOP) {
-                // Skip any extra fields for forward compatibility
+                // Skip one extra field for forward compatibility; a second extra field is not skipped
                 TProtocolUtil.skip(protocol, stopField.`type`)
                 protocol.readFieldEnd()
-                protocol.readFieldBegin() // Read actual STOP
+                protocol.readFieldBegin() // Expected to be STOP; not checked
               }
               result
             } catch {
@@ -263,15 +295,15 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
         val tType      = getThriftType(element)
         new ThriftCodec[Col[Elem]]() {
-          private[this] val constructor     = seqBinding.constructor
-          private[this] val deconstructor   = seqBinding.deconstructor
-          private[this] val elementCodec    = codec.asInstanceOf[ThriftCodec[Elem]]
-          private[this] val elementTType    = tType
-          private[this] val elementClassTag = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+          private val constructor     = seqBinding.constructor
+          private val deconstructor   = seqBinding.deconstructor
+          private val elementCodec    = codec.asInstanceOf[ThriftCodec[Elem]]
+          private val elementTType    = tType
+          private val elementClassTag = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
           def decodeValue(protocol: TProtocol): Col[Elem] = {
             val size    = protocol.readListBegin().size
-            val builder = constructor.newBuilder[Elem](size)(elementClassTag)
+            val builder = constructor.newBuilder[Elem](size)(using elementClassTag)
             var idx     = 0
             try {
               while (idx < size) {
@@ -315,10 +347,10 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         val keyTType     = getThriftType(keyReflect)
         val valueTType   = getThriftType(valueReflect)
         new ThriftCodec[Map[Key, Value]]() {
-          private[this] val constructor   = mapBinding.constructor
-          private[this] val deconstructor = mapBinding.deconstructor
-          private[this] val keyCodec      = codec1.asInstanceOf[ThriftCodec[Key]]
-          private[this] val valueCodec    = codec2.asInstanceOf[ThriftCodec[Value]]
+          private val constructor   = mapBinding.constructor
+          private val deconstructor = mapBinding.deconstructor
+          private val keyCodec      = codec1.asInstanceOf[ThriftCodec[Key]]
+          private val valueCodec    = codec2.asInstanceOf[ThriftCodec[Value]]
 
           def decodeValue(protocol: TProtocol): Map[Key, Value] = {
             val size    = protocol.readMapBegin().size
@@ -383,9 +415,9 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
       D.instance(wrapped.metadata).map { codec =>
         val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, Wrapped]]
         new ThriftCodec[A] {
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val unwrap       = wrapperBinding.unwrap
-          private[this] val wrappedCodec = codec.asInstanceOf[ThriftCodec[Wrapped]]
+          private val wrap         = wrapperBinding.wrap
+          private val unwrap       = wrapperBinding.unwrap
+          private val wrappedCodec = codec.asInstanceOf[ThriftCodec[Wrapped]]
 
           def decodeValue(protocol: TProtocol): A =
             try wrap(wrappedCodec.decodeValue(protocol))
@@ -399,12 +431,17 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
     } else binding.asInstanceOf[BindingInstance[TC, ?, A]].instance
   }.asInstanceOf[Lazy[ThriftCodec[A]]]
 
+  /**
+   * Clears this thread's cache of recursive records, then returns the inherited
+   * overrides. `DerivationBuilder#derive` calls it at the start of each
+   * derivation.
+   */
   override def instanceOverrides: IndexedSeq[InstanceOverride] = {
     recursiveRecordCache.remove()
     super.instanceOverrides
   }
 
-  private[this] def getThriftType[F[_, _]](reflect: Reflect[F, ?]): Byte =
+  private def getThriftType[F[_, _]](reflect: Reflect[F, ?]): Byte =
     if (reflect.isPrimitive) {
       val primitive = reflect.asPrimitive.get
       primitive.primitiveType match {
@@ -429,11 +466,11 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
     else TType.STRUCT
 
   // Thread-local cache for recursive type handling
-  private[this] val recursiveRecordCache =
+  private val recursiveRecordCache =
     new ThreadLocal[java.util.HashMap[TypeId[?], Array[FieldInfo]]] {
       override def initialValue: java.util.HashMap[TypeId[?], Array[FieldInfo]] = new java.util.HashMap
     }
-  private[this] val dynamicValueCodec = new ThriftCodec[DynamicValue]() {
+  private val dynamicValueCodec = new ThriftCodec[DynamicValue]() {
     def decodeValue(protocol: TProtocol): DynamicValue = error("Cannot decode DynamicValue without schema")
 
     def encodeValue(value: DynamicValue, protocol: TProtocol): Unit = value match {
@@ -499,6 +536,10 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
   }
 }
 
+/**
+ * The name, codec, register offset, register type tag and Thrift type of one
+ * record field.
+ */
 private class FieldInfo(
   val name: String,
   val codec: ThriftCodec[?],

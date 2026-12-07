@@ -74,10 +74,10 @@ In this guide, we let the stream own the handle: it opens the handle when it sta
 Add the streams module to your `build.sbt`:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-streams" % "@VERSION@"
 
-// Scala 3.9 and newer, which also needs -experimental
+// Scala 3.10 and newer, which also needs -experimental
 libraryDependencies += "dev.zio" %% "zio-blocks-next-streams" % "@VERSION@"
 scalacOptions += "-experimental"
 ```
@@ -671,3 +671,5 @@ The reference pages cover each constructor in full:
 - The streams [overview](../reference/streams/index.md#resource-management) explains how streams integrate with `Scope`.
 
 Streaming rows from a SQL query uses the same guarantee for a database cursor; [How to Stream Large Query Results](./stream-large-query-results.md) covers it.
+
+For a file of one JSON value per line, see [How to Read and Write JSON Lines with Streams](./read-and-write-json-lines.md).

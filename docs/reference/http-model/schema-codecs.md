@@ -421,16 +421,18 @@ val prefixedInt = new QueryCodec[Int] {
     output.add("value", s"custom-$value")
 
   def decode(input: QueryParams): Either[SchemaError, Int] =
-    input.getFirst("value") match {
-      case Some(s) if s.startsWith("custom-") => Right(s.stripPrefix("custom-").toInt)
-      case other                              => Left(SchemaError(s"Expected custom- prefix, got: $other"))
+    input.getFirst("value").fold[Either[SchemaError, Int]](
+      Left(SchemaError("Expected custom- prefix, got: Maybe.absent"))
+    ) { s =>
+      if (s.startsWith("custom-")) Right(s.stripPrefix("custom-").toInt)
+      else Left(SchemaError(s"Expected custom- prefix, got: $s"))
     }
 }
 
 val codec = Schema[Int].deriving(QueryCodecDeriver).instance(TypeId.int, prefixedInt).derive
 ```
 
-The override applies wherever that type appears, so the custom rendering is used on both sides:
+The override applies when the overridden type is the whole schema, so the custom rendering is used on both sides. A record's fields of that type ignore the override in 0.0.56, a known bug:
 
 ```scala mdoc
 codec.encodeToQueryParams(42)

@@ -57,10 +57,10 @@ In ZIO Blocks, a `Schema[A]` describes the structure of `A`, and a `Deriver[TC]`
 This guide builds on [Your First Schema](./your-first-schema.md): you should know how to derive a `Schema` for a case class. Add the schema module to your `build.sbt`:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
 libraryDependencies += "dev.zio" %% "zio-blocks-next-schema" % "@VERSION@"
 ```
 
@@ -520,3 +520,4 @@ sbt "runMain deriveyourowntypeclass.CompleteExample"
 - [Customizing Derivation with Instance and Modifier Overrides](../reference/schema/type-class-derivation.md#customizing-derivation-with-instance-and-modifier-overrides) covers every `withInstance` and `withModifier` overload and how overrides chain.
 - [Modifier](../reference/schema/modifier.md) lists the built-in modifiers and how to read them from a schema.
 - [Lazy](../reference/schema/lazy.md) documents the `Lazy` operations a deriver uses to compose child instances.
+- [How to Write a Codec for a New Wire Format](./write-a-codec-for-a-new-wire-format.md) applies the same `Deriver` to a binary codec: it builds records back from their fields, decodes collections, and reports decode errors with a path.

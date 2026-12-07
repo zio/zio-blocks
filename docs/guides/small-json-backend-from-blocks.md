@@ -68,36 +68,66 @@ We build the backend in nine steps:
 
 We recommend reading from top to bottom — each section builds on the previous one.
 
-To follow along, add the modules the backend uses, plus the SQLite JDBC driver, to your `build.sbt`. Scala 3.3 to 3.8 use the `zio-blocks-*` artifacts:
+To follow along, add the modules the backend uses, plus the SQLite JDBC driver, to your `build.sbt`. Scala 3.9 use the `zio-blocks-*` artifacts:
 
 ```scala
-libraryDependencies ++= Seq(
-  "dev.zio"   %% "zio-blocks-schema"            % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-config"            % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-config-yaml"       % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-scope"             % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-sql"               % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-http-model"        % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-http-model-schema" % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-telemetry"         % "@VERSION@",
-  "org.xerial" % "sqlite-jdbc"                  % "3.53.4.0"
-)
+// ZIO Blocks schema module
+libraryDependencies += "dev.zio"   %% "zio-blocks-schema"            % "@VERSION@"
+
+// ZIO Blocks config module
+libraryDependencies += "dev.zio"   %% "zio-blocks-config"            % "@VERSION@"
+
+// ZIO Blocks config yaml module
+libraryDependencies += "dev.zio"   %% "zio-blocks-config-yaml"       % "@VERSION@"
+
+// ZIO Blocks scope module
+libraryDependencies += "dev.zio"   %% "zio-blocks-scope"             % "@VERSION@"
+
+// ZIO Blocks sql module
+libraryDependencies += "dev.zio"   %% "zio-blocks-sql"               % "@VERSION@"
+
+// ZIO Blocks http model module
+libraryDependencies += "dev.zio"   %% "zio-blocks-http-model"        % "@VERSION@"
+
+// ZIO Blocks http model schema module
+libraryDependencies += "dev.zio"   %% "zio-blocks-http-model-schema" % "@VERSION@"
+
+// ZIO Blocks telemetry module
+libraryDependencies += "dev.zio"   %% "zio-blocks-telemetry"         % "@VERSION@"
+
+// SQLite JDBC driver (used by the database examples)
+libraryDependencies += "org.xerial" % "sqlite-jdbc"                  % "3.53.4.0"
 ```
 
-Scala 3.9 and newer use the `zio-blocks-next-*` artifacts instead, and need the `-experimental` compiler flag:
+Scala 3.10 and newer use the `zio-blocks-next-*` artifacts instead, and need the `-experimental` compiler flag:
 
 ```scala
-libraryDependencies ++= Seq(
-  "dev.zio"   %% "zio-blocks-next-schema"            % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-config"            % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-config-yaml"       % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-scope"             % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-sql"               % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-http-model"        % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-http-model-schema" % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-telemetry"         % "@VERSION@",
-  "org.xerial" % "sqlite-jdbc"                       % "3.53.4.0"
-)
+// ZIO Blocks schema for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-schema"            % "@VERSION@"
+
+// ZIO Blocks config for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-config"            % "@VERSION@"
+
+// ZIO Blocks config yaml for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-config-yaml"       % "@VERSION@"
+
+// ZIO Blocks scope for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-scope"             % "@VERSION@"
+
+// ZIO Blocks sql for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-sql"               % "@VERSION@"
+
+// ZIO Blocks http model for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-http-model"        % "@VERSION@"
+
+// ZIO Blocks http model schema for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-http-model-schema" % "@VERSION@"
+
+// ZIO Blocks telemetry for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-telemetry"         % "@VERSION@"
+
+// SQLite JDBC driver (used by the database examples)
+libraryDependencies += "org.xerial" % "sqlite-jdbc"                       % "3.53.4.0"
 scalacOptions += "-experimental"
 ```
 
@@ -666,13 +696,13 @@ object JdkHttp {
             case Right(request)                                  => app(request)
           }
         catch {
-          case NonFatal(error) =>
+          case error @ (NonFatal(_) | _: LinkageError) =>
             System.err.println(s"Handler failed: $error")
             Response.text(Status.InternalServerError, "Internal Server Error")
         }
       try writeResponse(exchange, response)
       catch {
-        case NonFatal(error) =>
+        case error @ (NonFatal(_) | _: LinkageError) =>
           System.err.println(s"Writing the response failed: $error")
           if (exchange.getResponseCode == -1) {
             exchange.getResponseHeaders.clear()
@@ -698,7 +728,7 @@ object JdkHttp {
 
 </details>
 
-What matters for the bookstore is `JdkHttp.start(app, port)`: it starts a server on the loopback interface that sends every request to our function, turns an exception thrown by the function into a 500 response, logs a failure to write the response (and answers 500 when no headers have gone out yet), and returns the JDK's `HttpServer`. To call the server, we also copy the [guide's](./serve-http-model-requests.md) tiny test client. `Client.call(port, method, target, body)` sends one request with the JDK's `HttpClient` and prints the status code, the content type and length, and the body:
+What matters for the bookstore is `JdkHttp.start(app, port)`: it starts a server on the loopback interface that sends every request to our function, turns a non-fatal exception or a `LinkageError` thrown by the function into a 500 response, logs a failure to write the response (and answers 500 when no headers have gone out yet), and returns the JDK's `HttpServer`. To call the server, we also copy the [guide's](./serve-http-model-requests.md) tiny test client. `Client.call(port, method, target, body)` sends one request with the JDK's `HttpClient` and prints the status code, the content type and length, and the body:
 
 <details>
   <summary>The test client</summary>
@@ -1096,4 +1126,5 @@ You now have a small backend built entirely from ZIO Blocks, and you know where 
 - **Go deeper on settings.** [How to Feed Configuration into a Wire Dependency Graph](./feed-config-into-a-wire-graph.md) and [Build a Typed Configuration Loader](./typed-config-loader.md) cover secrets, formats and testing settings.
 - **Go deeper on resources.** [Compile-Time Resource Safety with Scope](./compile-time-resource-safety-with-scope.md) explains how scopes keep services from escaping.
 - **Protect the endpoints.** [How to Issue and Verify JWTs](./issue-and-verify-jwts.md) shows how to sign and check tokens; [How to Protect an Endpoint with JWT Bearer Tokens](./protect-endpoints-with-jwt.md) shows how to check them on each request.
+- **Share the model with a browser.** [Share One Model Between a Scala.js Page and a JVM Server](./share-one-model-between-scala-js-and-the-jvm.md) decodes the same JSON in Scala.js with the same `Schema`.
 - **Look up the APIs.** The reference pages for [the HTTP model](../reference/http-model/index.md), [config](../reference/config/index.md), [sql](../reference/sql/index.md), [Resource](../reference/resource-management/resource.md) and [telemetry](../reference/telemetry/index.md) list every operation.

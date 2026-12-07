@@ -27,10 +27,71 @@ import scala.annotation.switch
 import scala.reflect.ClassTag
 import scala.util.control.NonFatal
 
+/**
+ * The default [[ConfigDecoderDeriver]], whose sealed-trait discriminator key is
+ * `type`. [[ConfigDecoder.derive]] and `Config.load` use it.
+ */
 object ConfigDecoderDeriver extends ConfigDecoderDeriver("type")
 
+/**
+ * Derives a [[ConfigDecoder]] for any type with a `Schema`. Pass a deriver to
+ * `Schema#deriving`, or to the two-argument `Config.load`, to change the key
+ * that names the case of a sealed trait.
+ *
+ * The derived decoders read a value at a dot-separated path as follows:
+ *
+ *   - A record reads each field at `<path>.<field>`. A missing field of a
+ *     primitive type takes its default value, or `None` for an `Option`; a
+ *     value that is present but invalid is an error even when the field has a
+ *     default. A missing sealed trait, or a missing record with two or more
+ *     required fields, is an error even when the field is an `Option` or has a
+ *     default, a known bug. A missing sequence or map is empty, so an `Option`
+ *     of one is `Some` of an empty collection.
+ *   - A primitive parses the string at the path. `Boolean` accepts `true` /
+ *     `false`, `1` / `0`, `yes` / `no` and `on` / `off`, ignoring case. Most
+ *     `java.time` types use their `parse` methods, so a `Duration` is written
+ *     like `PT30S`; `Month` and `DayOfWeek` take their name in any case, and
+ *     `ZoneId` and `ZoneOffset` use `of`.
+ *   - A sealed trait reads the case name at `<path>.<discriminatorKey>` and
+ *     decodes that case at `<path>`.
+ *   - A sequence reads `<path>.0`, `<path>.1` and so on, up to the first
+ *     missing index. When there is no `<path>.0`, it splits the value at
+ *     `<path>` on commas and trims each part. A missing or empty value is an
+ *     empty sequence, not an error.
+ *   - A map takes each first segment after `<path>.` as a key and decodes the
+ *     value under it; a missing map is empty.
+ *
+ * An `Option` of a record decodes to `None` when exactly one of the record's
+ * required keys is missing, even if its other keys are set, and fails when two
+ * or more are missing, which includes a missing section when the record has two
+ * or more required fields. Both are a known bug.
+ *
+ * {{{
+ * import zio.blocks.schema.Schema
+ *
+ * sealed trait Auth
+ * object Auth {
+ *   final case class Token(header: String) extends Auth
+ *   case object Anonymous                  extends Auth
+ *   implicit val schema: Schema[Auth] = Schema.derived
+ * }
+ *
+ * val decoder = Schema[Auth].deriving(ConfigDecoderDeriver.discriminator("mode")).derive
+ * val auth    = decoder.decode(ConfigSource.fromMap(Map("auth.mode" -> "Token", "auth.header" -> "X-Api-Key")), "auth")
+ * // Right(Token(X-Api-Key))
+ * }}}
+ *
+ * @param discriminatorKey
+ *   the key, under a sealed trait's path, that holds the name of its case
+ * @see
+ *   [[https://zioblocks.com/reference/config/config-decoder/ ConfigDecoder]]
+ */
 class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Deriver[ConfigDecoder] {
 
+  /**
+   * Returns a deriver whose sealed-trait decoders read the case name at
+   * `<path>.<key>` instead of `<path>.<discriminatorKey>`.
+   */
   def discriminator(key: String): ConfigDecoderDeriver = new ConfigDecoderDeriver(key)
 
   override def derivePrimitive[A](
@@ -89,7 +150,7 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
       }
 
       new ConfigDecoder[A] {
-        private[this] val constructor = recordBinding.constructor
+        private val constructor = recordBinding.constructor
 
         def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], A] = {
           val regs   = Registers(constructor.usedRegisters)
@@ -145,7 +206,7 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
       if (typeId.isOption) {
         D.instance(cases(1).value.asRecord.get.fields(0).value.metadata).map { innerDecoder =>
           new ConfigDecoder[Option[Any]] {
-            private[this] val inner = innerDecoder.asInstanceOf[ConfigDecoder[Any]]
+            private val inner = innerDecoder.asInstanceOf[ConfigDecoder[Any]]
 
             def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], Option[Any]] =
               inner.decode(source, prefix) match {
@@ -162,7 +223,7 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
             (case_.name, D.instance(case_.value.metadata).force.asInstanceOf[ConfigDecoder[A]])
           }
           new ConfigDecoder[A] {
-            private[this] val decoderMap = caseDecoders.toMap
+            private val decoderMap = caseDecoders.toMap
 
             def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], A] = {
               val dk      = discriminatorKey
@@ -204,13 +265,13 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { decoder =>
         new ConfigDecoder[Col[Elem]] {
-          private[this] val constructor  = seqBinding.constructor
-          private[this] val elemDecoder  = decoder.asInstanceOf[ConfigDecoder[Elem]]
-          private[this] val elemClassTag = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+          private val constructor  = seqBinding.constructor
+          private val elemDecoder  = decoder.asInstanceOf[ConfigDecoder[Elem]]
+          private val elemClassTag = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
           def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], Col[Elem]] = {
             var errors   = List.empty[ConfigError]
-            val builder  = constructor.newBuilder[Elem](8)(elemClassTag)
+            val builder  = constructor.newBuilder[Elem](8)(using elemClassTag)
             val allKeys  = source.all(prefix)
             var idx      = 0
             var continue = true
@@ -270,9 +331,9 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
       val mapBinding = binding.asInstanceOf[Binding.Map[Map, Key, Value]]
       D.instance(key.metadata).zip(D.instance(value.metadata)).map { case (keyDec, valDec) =>
         new ConfigDecoder[Map[Key, Value]] {
-          private[this] val constructor  = mapBinding.constructor
-          private[this] val keyDecoder   = keyDec.asInstanceOf[ConfigDecoder[Key]]
-          private[this] val valueDecoder = valDec.asInstanceOf[ConfigDecoder[Value]]
+          private val constructor  = mapBinding.constructor
+          private val keyDecoder   = keyDec.asInstanceOf[ConfigDecoder[Key]]
+          private val valueDecoder = valDec.asInstanceOf[ConfigDecoder[Value]]
 
           def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], Map[Key, Value]] = {
             val all       = source.all(prefix)
@@ -342,8 +403,8 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, Wrapped]]
       D.instance(wrapped.metadata).map { decoder =>
         new ConfigDecoder[A] {
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val innerDecoder = decoder.asInstanceOf[ConfigDecoder[Wrapped]]
+          private val wrap         = wrapperBinding.wrap
+          private val innerDecoder = decoder.asInstanceOf[ConfigDecoder[Wrapped]]
 
           def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], A] =
             innerDecoder.decode(source, prefix) match {
@@ -365,12 +426,46 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
     } else binding.asInstanceOf[BindingInstance[TC, ?, A]].instance
   }.asInstanceOf[Lazy[ConfigDecoder[A]]]
 
+  /**
+   * Placeholder for the element type of a sequence, used only to type the casts
+   * inside the derivation.
+   */
   type Elem
+
+  /**
+   * Placeholder for the key type of a map, used only to type the casts inside
+   * the derivation.
+   */
   type Key
+
+  /**
+   * Placeholder for the value type of a map, used only to type the casts inside
+   * the derivation.
+   */
   type Value
+
+  /**
+   * Placeholder for the wrapped type of a wrapper, used only to type the casts
+   * inside the derivation.
+   */
   type Wrapped
+
+  /**
+   * Placeholder for a sequence type, used only to type the casts inside the
+   * derivation.
+   */
   type Col[_]
+
+  /**
+   * Placeholder for a map type, used only to type the casts inside the
+   * derivation.
+   */
   type Map[_, _]
+
+  /**
+   * Placeholder for the type class, used only to type the casts inside the
+   * derivation.
+   */
   type TC[_]
 
   private def getDefaultValue[F[_, _], A](reflect: Reflect[F, A]): Option[Any] =
@@ -439,8 +534,8 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
     }
 
   private def parseBooleanValue(raw: String): Boolean = {
-    // Config decoding is intentionally more lenient than FlagReader.booleanReader:
-    // it accepts yes/no/on/off in addition to true/false/1/0.
+    // Accepts the same words as Flag.Reader.booleanReader, ignoring case:
+    // true/false, 1/0, yes/no and on/off.
     val lower = raw.toLowerCase
     if (lower == "true" || lower == "1" || lower == "yes" || lower == "on") true
     else if (lower == "false" || lower == "0" || lower == "no" || lower == "off") false

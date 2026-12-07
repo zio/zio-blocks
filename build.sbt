@@ -39,8 +39,29 @@ inThisBuild(
     // JVM flags go through SBT_OPTS rather than JDK_JAVA_OPTIONS: the latter makes `java -version`
     // print a NOTE containing commas, which breaks cache key validation in setup-sbt and
     // coursier/cache-action.
+    // Maven Central rate-limits the parallel CI matrix (HTTP 429). Resolve through
+    // Google's Maven Central mirror, keeping Maven Central as a fallback; the mirror
+    // file also covers the `cs install --contrib sbt` lookup inside
+    // coursier/setup-action, which build-level resolvers cannot reach.
     ciWorkflowEnv := Map(
-      "SBT_OPTS" -> "-XX:+PrintCommandLineFlags -Djava.locale.providers=CLDR,JRE"
+      "SBT_OPTS" -> (
+        "-XX:+PrintCommandLineFlags -Djava.locale.providers=CLDR,JRE" +
+          " -Dsbt.override.build.repos=true -Dsbt.repository.config=.github/sbt-repositories"
+      ),
+      "COURSIER_EXTRA_MIRRORS" -> "${{ github.workspace }}/.github/coursier-mirrors",
+      "COURSIER_REPOSITORIES"  -> s"$MavenCentralMirror|$MavenCentralFallback"
+    ),
+    // Scala Steward launches sbt with the repo's .jvmopts removed
+    // (scala-steward-action defaults ignore-opts-files to true), so without
+    // this the ~120-project build runs on sbt's 1 GB default heap and dies
+    // with OutOfMemoryError while the Scala version updates are applied
+    // (seen daily since 15 Nov 2026). Heap flags go through both SBT_OPTS
+    // (read by the sbt launcher) and JAVA_OPTS (read by the coursier
+    // bootloaders the action uses), mirroring .jvmopts with a smaller heap
+    // that fits the 16 GB runner alongside the Steward JVM itself.
+    ciScalaStewardWorkflowEnv := Map(
+      "SBT_OPTS"  -> "-Xmx4g -Xss2M -XX:+UseG1GC -Dfile.encoding=UTF8",
+      "JAVA_OPTS" -> "-Xmx4g -Xss2M -XX:+UseG1GC -Dfile.encoding=UTF8"
     ),
     // Cancel superseded pull request runs, but never cancel a push or release run.
     ciConcurrency := Some(
@@ -51,16 +72,29 @@ inThisBuild(
     ),
     // Deploy the Netlify preview only when a contributor ticks the checkbox in the bot comment,
     // instead of on every successful PR run, to save Netlify credits.
-    ciEnableDeployPreview     := true,
-    ciDeployPreviewMode       := DeployPreviewMode.OnDemand,
-    ciBuildJobs               := Seq(CiWorkflow.buildDocs.value, CiWorkflow.landing.value),
-    ciLintJobs                := Seq(CiWorkflow.lint.value),
-    ciTestJobs                := Seq(CiWorkflow.testJVM.value, CiWorkflow.testJS.value),
-    ciReleaseJobs             := Seq(CiWorkflow.release.value),
+    ciEnableDeployPreview := true,
+    ciDeployPreviewMode   := DeployPreviewMode.OnDemand,
+    ciBuildJobs           := Seq(CiWorkflow.buildDocs.value, CiWorkflow.landing.value),
+    ciLintJobs            := Seq(CiWorkflow.lint.value),
+    ciTestJobs            := Seq(
+      CiWorkflow.testJVM.value,
+      CiWorkflow.testJS.value,
+      CiWorkflow.testExamples.value
+    ),
+    ciReleaseJobs := Seq(
+      CiWorkflow.release.value,
+      CiWorkflow.releaseSnapshot213.value,
+      CiWorkflow.releaseSnapshot39.value,
+      CiWorkflow.releaseSnapshot310.value
+    ),
     ciPostReleaseJobs         := Seq(CiWorkflow.releaseDocs.value),
-    ciPullRequestApprovalJobs := Seq("lint", "testJVM", "testJS", "buildDocs")
+    ciPullRequestApprovalJobs := Seq("lint", "testJVM", "testJS", "testExamples", "buildDocs")
   )
 )
+
+// These zio-sbt-ci keys are read by the plugin's workflow generator and commands rather than by
+// another setting, so sbt's `lintUnused` check reports them as unused. Exclude them explicitly.
+Global / excludeLintKeys ++= Set(ciDeployPreviewMode, ciEnableDeployPreview, ciScalaStewardWorkflowEnv)
 
 com.github.sbt.git.SbtGit.useReadableConsoleGit
 
@@ -142,15 +176,15 @@ addCommandAlias(
 )
 addCommandAlias(
   "asyncTestPr",
-  "++2.13.18; streamsJVM/test; streamsJS/test; ++3.9.0; streamsJVM/test; streamsJS/test; ++3.10.0; streamsJVM/test"
+  "++3.9.0; streamsJVM/test; streamsJS/test; ++3.10.0; streamsJVM/test"
 )
 addCommandAlias(
   "asyncTestNightly",
-  "asyncTestPr; ++2.13.18; streamsJVM/testOnly zio.blocks.streams.BufferStressSpec zio.blocks.streams.ConcurrentStressSpec zio.blocks.streams.ResourceLeakSpec; ++3.9.0; streamsJVM/testOnly zio.blocks.streams.BufferStressSpec zio.blocks.streams.ConcurrentStressSpec zio.blocks.streams.ResourceLeakSpec; streamsJS/testOnly zio.blocks.streams.ResourceLeakSpec; ++3.10.0; streamsJVM/testOnly zio.blocks.streams.BufferStressSpec zio.blocks.streams.ConcurrentStressSpec zio.blocks.streams.ResourceLeakSpec"
+  "asyncTestPr; ++3.9.0; streamsJVM/testOnly zio.blocks.streams.BufferStressSpec zio.blocks.streams.ConcurrentStressSpec zio.blocks.streams.ResourceLeakSpec; streamsJS/testOnly zio.blocks.streams.ResourceLeakSpec; ++3.10.0; streamsJVM/testOnly zio.blocks.streams.BufferStressSpec zio.blocks.streams.ConcurrentStressSpec zio.blocks.streams.ResourceLeakSpec"
 )
 addCommandAlias(
   "asyncTestSoak",
-  "asyncTestNightly; ++2.13.18; streamsJVM/testOnly zio.blocks.streams.AsyncNioReadersSpec zio.blocks.streams.NioReadersWritersSpec zio.blocks.streams.ConcurrentMapParReaderSpec zio.blocks.streams.ConcurrentMergeReaderSpec; streamsJS/testOnly zio.blocks.streams.ReadableStreamReadersSpec; ++3.9.0; streamsJVM/testOnly zio.blocks.streams.AsyncNioReadersSpec zio.blocks.streams.NioReadersWritersSpec zio.blocks.streams.ConcurrentMapParReaderSpec zio.blocks.streams.ConcurrentMergeReaderSpec; streamsJS/testOnly zio.blocks.streams.ReadableStreamReadersSpec; ++3.10.0; streamsJVM/testOnly zio.blocks.streams.AsyncNioReadersSpec zio.blocks.streams.NioReadersWritersSpec zio.blocks.streams.ConcurrentMapParReaderSpec zio.blocks.streams.ConcurrentMergeReaderSpec"
+  "asyncTestNightly; ++3.9.0; streamsJVM/testOnly zio.blocks.streams.AsyncNioReadersSpec zio.blocks.streams.NioReadersWritersSpec zio.blocks.streams.ConcurrentMapParReaderSpec zio.blocks.streams.ConcurrentMergeReaderSpec; streamsJS/testOnly zio.blocks.streams.ReadableStreamReadersSpec; ++3.10.0; streamsJVM/testOnly zio.blocks.streams.AsyncNioReadersSpec zio.blocks.streams.NioReadersWritersSpec zio.blocks.streams.ConcurrentMapParReaderSpec zio.blocks.streams.ConcurrentMergeReaderSpec"
 )
 addCommandAlias(
   "asyncReplay",
@@ -161,65 +195,41 @@ addCommandAlias(
   "++3.9.0; project streamsJVM; coverage; test; coverageReport"
 )
 lazy val testJVMScala2Command =
-  "typeidJVM/test; maybeJVM/test; chunkJVM/test; combinatorsJVM/test; ringbufferJVM/test; schemaJVM/test; scaladoc-check/test; streamsJVM/test; schema-toonJVM/test; schema-messagepackJVM/test; schema-avro/test; " +
-    "schema-thrift/test; schema-bson/test; schema-xmlJVM/test; schema-yamlJVM/test; schema-csvJVM/test; contextJVM/test; scopeJVM/test; muxJVM/test; configJVM/test; config-yamlJVM/test; config-jsonJVM/test; config-hoconJVM/test; mediatypeJVM/test; " +
-    "endpointJVM/test; openapiJVM/test; smithy/test; codegen/test; htmlJVM/test; asyncJVM/test; jwtJVM/test" +
-    whenJdkAtLeast(25, "telemetryJVM/test; otel/test")
+  // The 2.13 lane is the foundation set only: chunk, typeid, maybe, markdown and schema.
+  "typeidJVM/test; maybeJVM/test; chunkJVM/test; markdownJVM/test; schemaJVM/test"
 
 lazy val testJVMScala3Command =
-  "typeidJVM/test; maybeJVM/test; chunkJVM/test; combinatorsJVM/test; ringbufferJVM/test; schemaJVM/test; scaladoc-check/test; streamsJVM/test; schema-toonJVM/test; schema-messagepackJVM/test; schema-avro/test; " +
+  "typeidJVM/test; maybeJVM/test; chunkJVM/test; markdownJVM/test; combinatorsJVM/test; ringbufferJVM/test; schemaJVM/test; scaladoc-check/test; streamsJVM/test; schema-toonJVM/test; schema-messagepackJVM/test; schema-avro/test; " +
     "schema-thrift/test; schema-bson/test; schema-xmlJVM/test; schema-yamlJVM/test; schema-csvJVM/test; contextJVM/test; scopeJVM/test; muxJVM/test; mediatypeJVM/test; http-modelJVM/test; " +
-    "http-model-schemaJVM/test; configJVM/test; config-yamlJVM/test; config-jsonJVM/test; config-hoconJVM/test; endpointJVM/test; openapiJVM/test; smithy/test; sqlJVM/test; sql-zio/test; codegen/test; htmlJVM/test; datastarJVM/test; htmxJVM/test; asyncJVM/test; dataMigrationJVM/test; projectionJVM/test; jwtJVM/test" +
-    whenJdkAtLeast(25, "telemetryJVM/test; otel/test")
-
-lazy val testJSScala2Command =
-  "typeidJS/test; maybeJS/test; chunkJS/test; combinatorsJS/test; ringbufferJS/test; schemaJS/test; streamsJS/test; schema-toonJS/test; schema-messagepackJS/test; openapiJS/test; " +
-    "schema-xmlJS/test; schema-yamlJS/test; schema-csvJS/test; contextJS/test; scopeJS/test; muxJS/test; mediatypeJS/test; configJS/test; config-yamlJS/test; config-jsonJS/test; config-hoconJS/test; endpointJS/test; htmlJS/test; asyncJS/test; jwtJS/test"
+    "http-model-schemaJVM/test; configJVM/test; config-yamlJVM/test; config-jsonJVM/test; config-hoconJVM/test; endpointJVM/test; openapiJVM/test; smithy/test; sqlJVM/test; sql-zio/test; scaladoc-check-scala3/test; codegen/test; htmlJVM/test; datastarJVM/test; htmxJVM/test; asyncJVM/test; dataMigrationJVM/test; projectionJVM/test; jwtJVM/test" +
+    whenJdkAtLeast(25, "telemetryJVM/test; otel/test; scaladoc-check-jdk21/test")
 
 lazy val testJSScala3Command =
-  "typeidJS/test; maybeJS/test; chunkJS/test; combinatorsJS/test; ringbufferJS/test; schemaJS/test; streamsJS/test; schema-toonJS/test; schema-messagepackJS/test; openapiJS/test; " +
+  "typeidJS/test; maybeJS/test; chunkJS/test; markdownJS/test; combinatorsJS/test; ringbufferJS/test; schemaJS/test; streamsJS/test; schema-toonJS/test; schema-messagepackJS/test; openapiJS/test; " +
     "schema-xmlJS/test; schema-yamlJS/test; schema-csvJS/test; contextJS/test; scopeJS/test; muxJS/test; mediatypeJS/test; http-modelJS/test; http-model-schemaJS/test; configJS/test; config-yamlJS/test; config-jsonJS/test; config-hoconJS/test; endpointJS/test; sqlJS/test; htmlJS/test; datastarJS/test; htmxJS/test; asyncJS/test; dataMigrationJS/test; jwtJS/test"
 
-lazy val testJS1Scala2Command =
-  "typeidJS/test; maybeJS/test; chunkJS/test; combinatorsJS/test; ringbufferJS/test; schemaJS/test; streamsJS/test; schema-toonJS/test; schema-messagepackJS/test; asyncJS/test"
-
 lazy val testJS1Scala3Command =
-  "typeidJS/test; maybeJS/test; chunkJS/test; combinatorsJS/test; ringbufferJS/test; schemaJS/test; streamsJS/test; schema-toonJS/test; schema-messagepackJS/test; asyncJS/test"
-
-lazy val testJS2Scala2Command =
-  "openapiJS/test; schema-xmlJS/test; schema-yamlJS/test; schema-csvJS/test; contextJS/test; scopeJS/test; mediatypeJS/test; configJS/test; config-yamlJS/test; config-jsonJS/test; config-hoconJS/test; htmlJS/test; jwtJS/test"
+  "typeidJS/test; maybeJS/test; chunkJS/test; markdownJS/test; combinatorsJS/test; ringbufferJS/test; schemaJS/test; streamsJS/test; schema-toonJS/test; schema-messagepackJS/test; asyncJS/test"
 
 lazy val testJS2Scala3Command =
   "openapiJS/test; schema-xmlJS/test; schema-yamlJS/test; schema-csvJS/test; contextJS/test; scopeJS/test; mediatypeJS/test; http-modelJS/test; http-model-schemaJS/test; configJS/test; config-yamlJS/test; config-jsonJS/test; config-hoconJS/test; endpointJS/test; sqlJS/test; htmlJS/test; datastarJS/test; htmxJS/test; jwtJS/test"
 
 lazy val docJVMScala2Command =
-  "typeidJVM/doc; maybeJVM/doc; chunkJVM/doc; combinatorsJVM/doc; ringbufferJVM/doc; schemaJVM/doc; streamsJVM/doc; schema-toonJVM/doc; schema-messagepackJVM/doc; schema-avro/doc; " +
-    "schema-thrift/doc; schema-bson/doc; schema-xmlJVM/doc; schema-yamlJVM/doc; schema-csvJVM/doc; contextJVM/doc; scopeJVM/doc; muxJVM/doc; mediatypeJVM/doc; " +
-    "endpointJVM/doc; openapiJVM/doc; smithy/doc; codegen/doc; htmlJVM/doc; asyncJVM/doc; jwtJVM/doc" +
-    whenJdkAtLeast(25, "telemetryJVM/doc; otel/doc")
+  // The 2.13 lane is the foundation set only: chunk, typeid, maybe, markdown and schema.
+  "typeidJVM/doc; maybeJVM/doc; chunkJVM/doc; markdownJVM/doc; schemaJVM/doc"
 
 lazy val docJVMScala3Command =
-  "typeidJVM/doc; maybeJVM/doc; chunkJVM/doc; combinatorsJVM/doc; ringbufferJVM/doc; schemaJVM/doc; streamsJVM/doc; schema-toonJVM/doc; schema-messagepackJVM/doc; schema-avro/doc; " +
+  "typeidJVM/doc; maybeJVM/doc; chunkJVM/doc; markdownJVM/doc; combinatorsJVM/doc; ringbufferJVM/doc; schemaJVM/doc; streamsJVM/doc; schema-toonJVM/doc; schema-messagepackJVM/doc; schema-avro/doc; " +
     "schema-thrift/doc; schema-bson/doc; schema-xmlJVM/doc; schema-yamlJVM/doc; schema-csvJVM/doc; contextJVM/doc; scopeJVM/doc; muxJVM/doc; mediatypeJVM/doc; http-modelJVM/doc; " +
     "http-model-schemaJVM/doc; openapiJVM/doc; smithy/doc; sqlJVM/doc; sql-zio/doc; codegen/doc; htmlJVM/doc; datastarJVM/doc; htmxJVM/doc; asyncJVM/doc; dataMigrationJVM/doc; projectionJVM/doc; jwtJVM/doc" +
     whenJdkAtLeast(25, "telemetryJVM/doc; otel/doc")
 
-lazy val docJSScala2Command =
-  "typeidJS/doc; maybeJS/doc; chunkJS/doc; combinatorsJS/doc; ringbufferJS/doc; schemaJS/doc; streamsJS/doc; schema-toonJS/doc; schema-messagepackJS/doc; openapiJS/doc; " +
-    "schema-xmlJS/doc; schema-yamlJS/doc; schema-csvJS/doc; contextJS/doc; scopeJS/doc; muxJS/doc; mediatypeJS/doc; endpointJS/doc; htmlJS/doc; asyncJS/doc; jwtJS/doc"
-
-lazy val docJSScala2Batch1Command =
-  "typeidJS/doc; maybeJS/doc; chunkJS/doc; combinatorsJS/doc; ringbufferJS/doc; schemaJS/doc; streamsJS/doc; schema-toonJS/doc; schema-messagepackJS/doc; asyncJS/doc"
-
-lazy val docJSScala2Batch2Command =
-  "openapiJS/doc; schema-xmlJS/doc; schema-yamlJS/doc; schema-csvJS/doc; contextJS/doc; scopeJS/doc; mediatypeJS/doc; htmlJS/doc; jwtJS/doc"
-
 lazy val docJSScala3Command =
-  "typeidJS/doc; maybeJS/doc; chunkJS/doc; combinatorsJS/doc; ringbufferJS/doc; schemaJS/doc; streamsJS/doc; schema-toonJS/doc; schema-messagepackJS/doc; openapiJS/doc; " +
+  "typeidJS/doc; maybeJS/doc; chunkJS/doc; markdownJS/doc; combinatorsJS/doc; ringbufferJS/doc; schemaJS/doc; streamsJS/doc; schema-toonJS/doc; schema-messagepackJS/doc; openapiJS/doc; " +
     "schema-xmlJS/doc; schema-yamlJS/doc; schema-csvJS/doc; contextJS/doc; scopeJS/doc; muxJS/doc; mediatypeJS/doc; http-modelJS/doc; http-model-schemaJS/doc; sqlJS/doc; htmlJS/doc; datastarJS/doc; htmxJS/doc; asyncJS/doc; dataMigrationJS/doc; jwtJS/doc"
 
 lazy val docJSScala3Batch1Command =
-  "typeidJS/doc; maybeJS/doc; chunkJS/doc; combinatorsJS/doc; ringbufferJS/doc; schemaJS/doc; streamsJS/doc; schema-toonJS/doc; schema-messagepackJS/doc; openapiJS/doc; asyncJS/doc"
+  "typeidJS/doc; maybeJS/doc; chunkJS/doc; markdownJS/doc; combinatorsJS/doc; ringbufferJS/doc; schemaJS/doc; streamsJS/doc; schema-toonJS/doc; schema-messagepackJS/doc; openapiJS/doc; asyncJS/doc"
 
 lazy val docJSScala3Batch2Command =
   "schema-xmlJS/doc; schema-yamlJS/doc; schema-csvJS/doc; contextJS/doc; scopeJS/doc; mediatypeJS/doc; http-modelJS/doc; http-model-schemaJS/doc; endpointJS/doc; sqlJS/doc; htmlJS/doc; datastarJS/doc; htmxJS/doc; jwtJS/doc"
@@ -247,13 +257,14 @@ def commandForScalaVersion(name: String, scala2Command: String, scala3Command: S
 
 commands ++= Seq(
   commandForScalaVersion("testJVM", testJVMScala2Command, testJVMScala3Command),
-  commandForScalaVersion("testJS", testJSScala2Command, testJSScala3Command),
-  commandForScalaVersion("testJS1", testJS1Scala2Command, testJS1Scala3Command),
-  commandForScalaVersion("testJS2", testJS2Scala2Command, testJS2Scala3Command),
+  // 2.13 is JVM only (see BuildHelper.Scala213FoundationVersions), so the Scala.js commands have no 2.13 arm.
+  commandForScalaVersion("testJS", "", testJSScala3Command),
+  commandForScalaVersion("testJS1", "", testJS1Scala3Command),
+  commandForScalaVersion("testJS2", "", testJS2Scala3Command),
   commandForScalaVersion("docJVM", docJVMScala2Command, docJVMScala3Command),
-  commandForScalaVersion("docJS1", docJSScala2Batch1Command, docJSScala3Batch1Command),
-  commandForScalaVersion("docJS2", docJSScala2Batch2Command, docJSScala3Batch2Command),
-  commandForScalaVersion("docJS", docJSScala2Command, docJSScala3Command)
+  commandForScalaVersion("docJS1", "", docJSScala3Batch1Command),
+  commandForScalaVersion("docJS2", "", docJSScala3Batch2Command),
+  commandForScalaVersion("docJS", "", docJSScala3Command)
 )
 
 lazy val root = project
@@ -326,14 +337,17 @@ lazy val root = project
     async.jvm,
     async.js,
     `async-benchmarks`,
-    `async-benchmarks-scala2`,
     `async-benchmarks-js`,
     scalaNextTests.jvm,
     scalaNextTests.js,
     `scaladoc-check`,
+    `scaladoc-check-scala3`,
+    `scaladoc-check-jdk21`,
     benchmarks,
     `scope-benchmarks`,
+    `http-model-benchmarks`,
     `sql-benchmarks`,
+    `http-model-schema-benchmarks`,
     `streams-benchmark`,
     docs,
     ringbuffer.jvm,
@@ -350,8 +364,10 @@ lazy val root = project
     projection.jvm,
     asyncExamples,
     capstoneExamples,
+    configExamples,
     datastarExamples,
     endpointExamples,
+    htmlExamples,
     httpModelExamples,
     jwtExamples,
     muxExamples,
@@ -359,6 +375,7 @@ lazy val root = project
     schemaExamples,
     scopeExamples,
     smithyExamples,
+    sqlExamples,
     streamsExamples,
     telemetryExamples,
     zioBlocksExamples,
@@ -370,8 +387,10 @@ lazy val root = project
 // root build only references them, the way zio-http does, instead of defining them as subprojects.
 lazy val asyncExamples         = RootProject(file("async-examples"))
 lazy val capstoneExamples      = RootProject(file("capstone-examples"))
+lazy val configExamples        = RootProject(file("config-examples"))
 lazy val datastarExamples      = RootProject(file("datastar-examples"))
 lazy val endpointExamples      = RootProject(file("endpoint-examples"))
+lazy val htmlExamples          = RootProject(file("html-examples"))
 lazy val httpModelExamples     = RootProject(file("http-model-examples"))
 lazy val jwtExamples           = RootProject(file("jwt-examples"))
 lazy val muxExamples           = RootProject(file("mux-examples"))
@@ -379,6 +398,7 @@ lazy val openapiExamples       = RootProject(file("openapi-examples"))
 lazy val schemaExamples        = RootProject(file("schema-examples"))
 lazy val scopeExamples         = RootProject(file("scope-examples"))
 lazy val smithyExamples        = RootProject(file("smithy-examples"))
+lazy val sqlExamples           = RootProject(file("sql-examples"))
 lazy val streamsExamples       = RootProject(file("streams-examples"))
 lazy val telemetryExamples     = RootProject(file("telemetry-examples"))
 lazy val zioBlocksExamples     = RootProject(file("zio-blocks-examples"))
@@ -404,12 +424,12 @@ lazy val ringbuffer = crossProject(JSPlatform, JVMPlatform)
 lazy val typeid = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
   .dependsOn(chunk)
-  .settings(stdSettings("zio-blocks-typeid"))
+  .settings(stdSettings("zio-blocks-typeid", Scala213FoundationVersions))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.blocks.typeid"))
   .enablePlugins(BuildInfoPlugin)
   .jvmSettings(mimaSettings(failOnProblem = false))
-  .jsSettings(jsSettings)
+  .jsSettings(jsSettingsNoScala2)
   .settings(
     libraryDependencies ++= Seq(
       "dev.zio" %%% "zio-test"     % "2.1.27" % Test,
@@ -429,12 +449,12 @@ lazy val typeid = crossProject(JSPlatform, JVMPlatform)
 lazy val maybe = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
   .dependsOn(typeid)
-  .settings(stdSettings("zio-blocks-maybe"))
+  .settings(stdSettings("zio-blocks-maybe", Scala213FoundationVersions))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.blocks.maybe"))
   .enablePlugins(BuildInfoPlugin)
   .jvmSettings(mimaSettings(failOnProblem = false))
-  .jsSettings(jsSettings)
+  .jsSettings(jsSettingsNoScala2)
   .settings(
     libraryDependencies ++= Seq(
       "dev.zio" %%% "zio-test"     % "2.1.27" % Test,
@@ -549,8 +569,7 @@ lazy val sql = crossProject(JSPlatform, JVMPlatform)
       "-Wconf:msg=IN placeholder:warning",
       "-Wconf:msg=IN operator with empty:warning",
       "-Wconf:msg=compile-time DbArray:warning"
-    ),
-    Test / scalacOptions -= "-Werror"
+    )
   )
   .jvmSettings(
     libraryDependencies ++= Seq(
@@ -634,8 +653,6 @@ lazy val projection = crossProject(JVMPlatform)
 lazy val `sql-zio` = project
   .settings(stdSettings("zio-blocks-sql-zio", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
   .dependsOn(sql.jvm)
-  .settings(buildInfoSettings("zio.blocks.sql.zio"))
-  .enablePlugins(BuildInfoPlugin)
   .settings(
     libraryDependencies ++= Seq(
       "dev.zio" %% "zio"          % "2.1.27",
@@ -658,10 +675,23 @@ lazy val `scope-benchmarks` = project
     coverageMinimumBranchTotal := 0
   )
 
+lazy val `http-model-benchmarks` = project
+  .in(file("http-model-benchmarks"))
+  .settings(stdSettings("zio-blocks-http-model-benchmarks", Seq("3.9.0")))
+  .dependsOn(`http-model`.jvm)
+  .enablePlugins(JmhPlugin)
+  .settings(
+    publish / skip             := true,
+    mimaPreviousArtifacts      := Set(),
+    coverageMinimumStmtTotal   := 0,
+    coverageMinimumBranchTotal := 0
+  )
+
 lazy val mux = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
+  .dependsOn(maybe)
   .jvmConfigure(_.dependsOn(ringbuffer.jvm % "compile->compile;test->test"))
-  .settings(stdSettings("zio-blocks-mux"))
+  .settings(stdSettings("zio-blocks-mux", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.blocks.mux"))
   .enablePlugins(BuildInfoPlugin)
@@ -679,12 +709,12 @@ lazy val mux = crossProject(JSPlatform, JVMPlatform)
 lazy val schema = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
   .dependsOn(typeid)
-  .settings(stdSettings("zio-blocks-schema"))
+  .settings(stdSettings("zio-blocks-schema", Scala213FoundationVersions))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.blocks.schema"))
   .enablePlugins(BuildInfoPlugin)
   .jvmSettings(mimaSettings(failOnProblem = false))
-  .jsSettings(jsSettings)
+  .jsSettings(jsSettingsNoScala2)
   .dependsOn(chunk)
   .dependsOn(markdown)
   .dependsOn(maybe)
@@ -723,8 +753,8 @@ lazy val schema = crossProject(JSPlatform, JVMPlatform)
       }
     },
     libraryDependencies ++= Seq(
-      "io.github.cquiroz" %%% "scala-java-time"            % "2.9.0",
-      "io.github.cquiroz" %%% "scala-java-time-tzdb"       % "2.9.0",
+      "io.github.cquiroz" %%% "scala-java-time"            % "2.10.0",
+      "io.github.cquiroz" %%% "scala-java-time-tzdb"       % "2.10.0",
       "io.github.cquiroz" %%% "scala-java-locales"         % "1.5.4" % Test,
       "io.github.cquiroz" %%% "locales-full-currencies-db" % "1.5.4" % Test
     ) ++ (CrossVersion.partialVersion(scalaVersion.value) match {
@@ -904,12 +934,12 @@ lazy val streams = crossProject(JSPlatform, JVMPlatform)
 
 lazy val chunk = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
-  .settings(stdSettings("zio-blocks-chunk"))
+  .settings(stdSettings("zio-blocks-chunk", Scala213FoundationVersions))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.blocks.chunk"))
   .enablePlugins(BuildInfoPlugin)
   .jvmSettings(mimaSettings(failOnProblem = false))
-  .jsSettings(jsSettings)
+  .jsSettings(jsSettingsNoScala2)
   .settings(
     libraryDependencies ++= Seq(
       "dev.zio" %%% "zio-test"     % "2.1.27" % Test,
@@ -921,6 +951,7 @@ lazy val chunk = crossProject(JSPlatform, JVMPlatform)
 
 lazy val mediatype = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
+  .dependsOn(maybe)
   .settings(stdSettings("zio-blocks-mediatype"))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.blocks.mediatype"))
@@ -1049,7 +1080,7 @@ lazy val `config-hocon` = crossProject(JSPlatform, JVMPlatform)
 
 lazy val `http-model` = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
-  .settings(stdSettings("zio-blocks-http-model"))
+  .settings(stdSettings("zio-blocks-http-model", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.http"))
   .enablePlugins(BuildInfoPlugin)
@@ -1071,7 +1102,7 @@ lazy val `http-model` = crossProject(JSPlatform, JVMPlatform)
 
 lazy val `http-model-schema` = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
-  .settings(stdSettings("zio-blocks-http-model-schema"))
+  .settings(stdSettings("zio-blocks-http-model-schema", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.http.schema"))
   .enablePlugins(BuildInfoPlugin)
@@ -1093,7 +1124,7 @@ lazy val `http-model-schema` = crossProject(JSPlatform, JVMPlatform)
 
 lazy val endpoint = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
-  .settings(stdSettings("zio-blocks-endpoint"))
+  .settings(stdSettings("zio-blocks-endpoint", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.blocks.endpoint"))
   .enablePlugins(BuildInfoPlugin)
@@ -1115,12 +1146,12 @@ lazy val endpoint = crossProject(JSPlatform, JVMPlatform)
 
 lazy val markdown = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
-  .settings(stdSettings("zio-blocks-markdown"))
+  .settings(stdSettings("zio-blocks-markdown", Scala213FoundationVersions))
   .settings(crossProjectSettings)
   .settings(buildInfoSettings("zio.blocks.markdown"))
   .enablePlugins(BuildInfoPlugin)
   .jvmSettings(mimaSettings(failOnProblem = false))
-  .jsSettings(jsSettings)
+  .jsSettings(jsSettingsNoScala2)
   .dependsOn(chunk)
   .settings(
     libraryDependencies ++= Seq(
@@ -1193,7 +1224,7 @@ lazy val `schema-bson` = project
   .enablePlugins(BuildInfoPlugin)
   .settings(
     libraryDependencies ++= Seq(
-      "org.mongodb" % "bson"         % "5.13.0",
+      "org.mongodb" % "bson"         % "5.16.0",
       "dev.zio"    %% "zio-test"     % "2.1.27" % Test,
       "dev.zio"    %% "zio-test-sbt" % "2.1.27" % Test
     ) ++ (CrossVersion.partialVersion(scalaVersion.value) match {
@@ -1398,91 +1429,179 @@ lazy val scalaNextTests = crossProject(JSPlatform, JVMPlatform)
 
 // Compiles every code example in the Scaladoc of the modules listed in `scaladocCheckedModules`
 // (see docs/dev/scaladoc-style.md). To check another module, add it to that list. It needs the
-// same Scala versions as the others, its sources must live under `<module-dir>/`, and its package
-// must be `zio.blocks.<module-dir>` with `-` read as `.` (`schema-avro` is `zio.blocks.schema.avro`),
-// because every example gets that import (`ScaladocSnippets.moduleImport`). `http-model`,
-// `http-model-schema`, `datastar`, `htmx`, `markdown`, `otel`, `dataMigration` and
-// `schema-messagepack` break that rule and need an override in `moduleImport` first. Not
+// same Scala versions as the others, and its sources must live under `<module-dir>/`. Every
+// example gets the import of its module's package (`ScaladocSnippets.moduleImport`), which is
+// `zio.blocks.<module-dir>` with `-` read as `.` (`schema-avro` is `zio.blocks.schema.avro`)
+// unless `ScaladocSnippets.packageOverrides` names another (`http-model` is `zio.http`,
+// `http-model-schema` is `zio.http.schema`, `schema-messagepack` is `zio.blocks.schema.msgpack`,
+// `markdown` is `zio.blocks.docs`, `otel` is `zio.blocks.telemetry.otel`; `datastar`, `htmx` and
+// `dataMigration` have entries too). A module whose package breaks the rule needs an entry first. Not
 // published. The extractor lives in project/ScaladocSnippets.scala so that sbt can run it as a
 // source generator; the Test configuration compiles that file again to unit-test it.
 lazy val fatalWarningFlags: Set[String] = Set("-Werror", "-Xfatal-warnings")
 
-lazy val scaladocCheckedModules: Seq[Project] = Seq(schema.jvm, streams.jvm)
+lazy val scaladocCheckedModules: Seq[Project] =
+  Seq(
+    chunk.jvm,
+    schema.jvm,
+    scope.jvm,
+    streams.jvm,
+    config.jvm,
+    `config-hocon`.jvm,
+    `config-json`.jvm,
+    `config-yaml`.jvm,
+    typeid.jvm,
+    `http-model`.jvm,
+    `http-model-schema`.jvm,
+    `schema-messagepack`.jvm,
+    html.jvm,
+    markdown.jvm,
+    async.jvm,
+    `schema-avro`,
+    `schema-bson`,
+    `schema-csv`.jvm,
+    `schema-thrift`,
+    jwt.jvm,
+    `schema-toon`.jvm,
+    `schema-xml`.jvm,
+    `schema-yaml`.jvm,
+    endpoint.jvm,
+    maybe.jvm,
+    combinators.jvm,
+    context.jvm,
+    openapi.jvm,
+    codegen,
+    smithy,
+    ringbuffer.jvm
+  )
 
 lazy val `scaladoc-check` = project
   .in(file("scaladoc-check"))
   .settings(stdSettings("zio-blocks-scaladoc-check"))
   .dependsOn(scaladocCheckedModules.map(p => p: ClasspathDep[ProjectReference]): _*)
+  .settings(scaladocCheckSettings(scaladocCheckedModules))
   .settings(
-    publish / skip             := true,
-    mimaPreviousArtifacts      := Set(),
-    coverageMinimumStmtTotal   := 0,
-    coverageMinimumBranchTotal := 0,
     libraryDependencies ++= Seq(
       "dev.zio" %% "zio-test"     % "2.1.27" % Test,
       "dev.zio" %% "zio-test-sbt" % "2.1.27" % Test
     ),
     Test / unmanagedSources += (ThisBuild / baseDirectory).value / "project" / "ScaladocSnippets.scala",
-    // Examples are user code: a warning in one (an unused import, say) must not fail the build.
-    Compile / scalacOptions ~= (_.filterNot(fatalWarningFlags)),
-    // Examples are also compiled the way a user compiles them. A Scala 3 user of the main line
-    // (3.9.x, `zio-blocks-*`) does not enable experimental mode, so drop -experimental and
-    // -language:experimental.* below the next line: if a main-line module is ever built with
-    // them again, scalac marks every top-level definition in it @experimental and these examples
-    // fail with "... is marked @experimental". The next line (3.10+, `zio-blocks-next-*`) is
-    // built with -experimental, so its users need the flag too: keep it.
-    Compile / scalacOptions := {
-      val options = (Compile / scalacOptions).value
-      if (scalaVersion.value.startsWith("3.") && !BuildHelper.isScala3NextLine(scalaVersion.value))
-        options.flatMap {
-          case "-experimental"                               => None
-          case language if language.startsWith("-language:") =>
-            // `-language:a,experimental.b` keeps `a` and drops `experimental.b`
-            val features = language.stripPrefix("-language:").split(',').filterNot(_.startsWith("experimental."))
-            if (features.isEmpty) None else Some(features.mkString("-language:", ",", ""))
-          case option => Some(option)
-        }
-      else options
-    },
     // `Test / scalacOptions` delegates to the Compile ones, so put the fatal flags back: the spec and
     // project/ScaladocSnippets.scala are ordinary code. (The generated snippets are Compile sources.)
     Test / scalacOptions := (Test / scalacOptions).value ++ (schema.jvm / Compile / scalacOptions).value
-      .filter(fatalWarningFlags),
-    Compile / sourceGenerators += Def.task {
-      val root       = (ThisBuild / baseDirectory).value
-      val outDir     = (Compile / sourceManaged).value / "scaladoc-snippets"
-      val scalaMajor = CrossVersion.partialVersion(scalaVersion.value).fold(3)(_._1.toInt)
-      // Each module's own source list already holds exactly the shared, jvm and version-specific
-      // (scala-2, scala-3, scala-3.5+ ...) files for the current Scala version.
-      val sources = scaladocCheckedModules.map(m => m / Compile / unmanagedSources).join.value.flatten.collect {
-        case file if file.getName.endsWith(".scala") =>
-          (IO.relativize(root, file).getOrElse(file.getPath).replace('\\', '/'), IO.read(file))
-      }
-      IO.delete(outDir) // drop wrappers of snippets that were removed or moved
-      ScaladocSnippets.generate(sources, scalaMajor).map { case (name, content) =>
-        val file = outDir / name
-        IO.write(file, content)
-        file
-      }
-    }.taskValue
+      .filter(fatalWarningFlags)
   )
+
+// Compiles the Scaladoc examples of the Scala-3-only modules listed in `scaladocCheckedScala3Modules`
+// the way `scaladoc-check` does for the others (same settings, same package rule), on 3.9.x and
+// 3.10.x only. The extractor's unit tests run in `scaladoc-check`. Not published.
+lazy val scaladocCheckedScala3Modules: Seq[Project] =
+  Seq(
+    sql.jvm,
+    `sql-zio`,
+    projection.jvm,
+    dataMigration.jvm,
+    htmx.jvm,
+    datastar.jvm,
+    mux.jvm
+  )
+
+lazy val `scaladoc-check-scala3` = project
+  .in(file("scaladoc-check-scala3"))
+  .settings(stdSettings("zio-blocks-scaladoc-check-scala3", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
+  .dependsOn(scaladocCheckedScala3Modules.map(p => p: ClasspathDep[ProjectReference]): _*)
+  .settings(scaladocCheckSettings(scaladocCheckedScala3Modules))
+
+// Compiles the Scaladoc examples of the modules that need JDK 21 or newer, listed in
+// `scaladocCheckedJdk21Modules`, the way `scaladoc-check` does for the others (same settings, same
+// package rule). The `telemetry` jar is class file 65 and its `log.*` macros run inside the
+// compiler, so even compiling code that uses it needs JDK 21+; `scaladoc-check` also runs on JDK 17,
+// so these modules cannot join it. Run it only on JDK 21+: `testJVMScala2Command` and
+// `testJVMScala3Command` add it through `whenJdkAtLeast(25, ...)`, as for telemetry's own tests.
+// The extractor's unit tests run in `scaladoc-check`. Not published.
+lazy val scaladocCheckedJdk21Modules: Seq[Project] =
+  Seq(
+    telemetry.jvm,
+    otel
+  )
+
+lazy val `scaladoc-check-jdk21` = project
+  .in(file("scaladoc-check-jdk21"))
+  .settings(stdSettings("zio-blocks-scaladoc-check-jdk21"))
+  .dependsOn(scaladocCheckedJdk21Modules.map(p => p: ClasspathDep[ProjectReference]): _*)
+  .settings(scaladocCheckSettings(scaladocCheckedJdk21Modules))
+
+// Settings shared by the example checkers. `modules` are the projects whose Scaladoc examples the
+// checker compiles; the checker must also `dependsOn` them.
+def scaladocCheckSettings(modules: Seq[Project]): Seq[Def.Setting[_]] = Seq(
+  publish / skip             := true,
+  mimaPreviousArtifacts      := Set(),
+  coverageMinimumStmtTotal   := 0,
+  coverageMinimumBranchTotal := 0,
+  // Examples are user code the checker only has to compile. Two categories are inherent to Scaladoc
+  // snippets: a bare expression shown for illustration (E129) and imports/parameters the extractor
+  // cannot prove unused (E198). Silence those in the generated wrapper files only, so -Werror still
+  // fails the build for a genuinely broken example.
+  Compile / scalacOptions ++= Seq(
+    "-Wconf:id=E129&src=.*scaladoc-snippets.*:s",
+    "-Wconf:id=E198&src=.*scaladoc-snippets.*:s"
+  ),
+  // Examples are also compiled the way a user compiles them. A Scala 3 user of the main line
+  // (3.9.x, `zio-blocks-*`) does not enable experimental mode, so drop -experimental and
+  // -language:experimental.* below the next line: if a main-line module is ever built with
+  // them again, scalac marks every top-level definition in it @experimental and these examples
+  // fail with "... is marked @experimental". The next line (3.10+, `zio-blocks-next-*`) is
+  // built with -experimental, so its users need the flag too: keep it.
+  Compile / scalacOptions := {
+    val options = (Compile / scalacOptions).value
+    if (scalaVersion.value.startsWith("3.") && !BuildHelper.isScala3NextLine(scalaVersion.value))
+      options.flatMap {
+        case "-experimental"                               => None
+        case language if language.startsWith("-language:") =>
+          // `-language:a,experimental.b` keeps `a` and drops `experimental.b`
+          val features = language.stripPrefix("-language:").split(',').filterNot(_.startsWith("experimental."))
+          if (features.isEmpty) None else Some(features.mkString("-language:", ",", ""))
+        case option => Some(option)
+      }
+    else options
+  },
+  Compile / sourceGenerators += Def.task {
+    val root       = (ThisBuild / baseDirectory).value
+    val outDir     = (Compile / sourceManaged).value / "scaladoc-snippets"
+    val scalaMajor = CrossVersion.partialVersion(scalaVersion.value).fold(3)(_._1.toInt)
+    // Each module's own source list already holds exactly the shared, jvm and version-specific
+    // (scala-2, scala-3, scala-3.5+ ...) files for the current Scala version.
+    val sources = modules.map(m => m / Compile / unmanagedSources).join.value.flatten.collect {
+      case file if file.getName.endsWith(".scala") =>
+        (IO.relativize(root, file).getOrElse(file.getPath).replace('\\', '/'), IO.read(file))
+    }
+    IO.delete(outDir) // drop wrappers of snippets that were removed or moved
+    ScaladocSnippets.generate(sources, scalaMajor).map { case (name, content) =>
+      val file = outDir / name
+      IO.write(file, content)
+      file
+    }
+  }.taskValue
+)
 
 lazy val benchmarks = project
   .settings(stdSettings("zio-blocks-benchmarks", Seq("3.9.0")))
   .dependsOn(schema.jvm % "compile->compile;test->test")
   .dependsOn(chunk.jvm)
+  .dependsOn(`http-model`.jvm)
+  .dependsOn(`http-model-schema`.jvm)
   .dependsOn(`schema-avro`)
   .dependsOn(`schema-toon`.jvm)
   .enablePlugins(JmhPlugin)
   .settings(
     libraryDependencies ++= Seq(
-      "com.vitthalmirji"                      %% "toon4s-core"           % "0.9.3",
-      "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-macros" % "2.42.1",
+      "com.vitthalmirji"                      %% "toon4s-core"           % "0.9.4",
+      "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-macros" % "2.45.0",
       "com.sksamuel.avro4s"                   %% "avro4s-core"           % "5.0.15",
       "dev.zio"                               %% "zio-json"              % "0.10.0",
       "dev.zio"                               %% "zio-schema-avro"       % "1.8.6",
       "dev.zio"                               %% "zio-schema-json"       % "1.8.6",
-      "io.github.arainko"                     %% "chanterelle"           % "0.1.6", // the last version that depends on Scala 3.7.x
+      "io.github.arainko"                     %% "chanterelle"           % "0.1.7", // the last version that depends on Scala 3.7.x
       "com.softwaremill.quicklens"            %% "quicklens"             % "1.9.15",
       "dev.optics"                            %% "monocle-core"          % "3.3.0",
       "dev.optics"                            %% "monocle-macro"         % "3.3.0",
@@ -1574,10 +1693,10 @@ lazy val `streams-benchmark` = project
     },
     libraryDependencies ++= Seq(
       // fs2 — pull-based functional streams (Cats Effect)
-      "co.fs2"        %% "fs2-core"    % "3.14.0",
+      "co.fs2"        %% "fs2-core"    % "3.16.0",
       "org.typelevel" %% "cats-effect" % "3.7.1",
       // Apache Pekko Streams (Apache-2.0 fork of Akka Streams)
-      "org.apache.pekko" %% "pekko-stream" % "1.7.0",
+      "org.apache.pekko" %% "pekko-stream" % "1.7.1",
       // Kyo — algebraic effect streams (Scala 3 only)
       "io.getkyo" %% "kyo-prelude" % "1.0.0-RC7",
       "io.getkyo" %% "kyo-core"    % "1.0.0-RC7",
@@ -1598,13 +1717,31 @@ lazy val `streams-benchmark` = project
     coverageMinimumBranchTotal := 0
   )
 
+lazy val `http-model-schema-benchmarks` = project
+  .in(file("http-model-schema-benchmarks"))
+  .settings(stdSettings("zio-blocks-http-model-schema-benchmarks", Seq("3.9.0")))
+  .dependsOn(`http-model-schema`.jvm)
+  .enablePlugins(JmhPlugin)
+  .settings(
+    assembly / assemblyJarName       := "http-model-schema-benchmarks.jar",
+    assembly / assemblyMergeStrategy := {
+      case x if x.endsWith("module-info.class") => MergeStrategy.discard
+      case path                                 => MergeStrategy.defaultMergeStrategy(path)
+    },
+    assembly / fullClasspath   := (Jmh / fullClasspath).value,
+    assembly / mainClass       := Some("org.openjdk.jmh.Main"),
+    publish / skip             := true,
+    mimaPreviousArtifacts      := Set(),
+    coverageMinimumStmtTotal   := 0,
+    coverageMinimumBranchTotal := 0
+  )
+
 lazy val docs = project
   .in(file("zio-blocks-docs"))
   .settings(
     moduleName := "zio-blocks-docs",
     scalacOptions -= "-Yno-imports",
     scalacOptions -= "-Xfatal-warnings",
-    scalacOptions += "-experimental",
     projectName  := (ThisBuild / name).value,
     readmeBanner := {
       val logoBase = "https://raw.githubusercontent.com/zio/zio-blocks/main/assets/logo"
@@ -1739,7 +1876,7 @@ lazy val docs = project
     publish / skip := true,
     libraryDependencies ++= Seq(
       "dev.zio"   %% "zio-prelude"    % "1.0.0-RC48",
-      "dev.zio"   %% "zio-sbt-source" % "0.8.6",
+      "dev.zio"   %% "zio-sbt-source" % "0.8.10",
       "org.xerial" % "sqlite-jdbc"    % "3.53.2.0",
       // Lets the PostgreSQL connection-pool guide compile its HikariCP snippets; nothing connects.
       "com.zaxxer" % "HikariCP" % "7.1.0"
@@ -1975,10 +2112,6 @@ lazy val async = crossProject(JSPlatform, JVMPlatform)
     //     + CpsMonad) but NOT `scala-3-dca-direct` (it ships its own
     //     AsyncDirect).
     //   - Scala 3.x < 3.8 → DCA only (older Scala 3 lacks `js.async`).
-    //   - Scala 2 → the shared `scala-2` def-macro (`internal.AsyncMacros`)
-    //     emits a platform-neutral flatMap chain, so no JS-specific source dir
-    //     is needed; JS behavior is covered by
-    //     `js/src/test/scala-2/.../AsyncJsAwaitSpec`.
     //
     // Intentionally validated on the repo default Scala 3.8.3 rather than
     // bumping BuildHelper.Scala3 to 3.8.4-RC1. 3.8.4 fixes the narrow
@@ -1989,9 +2122,8 @@ lazy val async = crossProject(JSPlatform, JVMPlatform)
     // can fail to compile on 3.8.3; revisit when 3.8.4 is stable.
     Compile / unmanagedSourceDirectories ++= {
       val sharedMain = baseDirectory.value.getParentFile / "shared" / "src" / "main"
-      val jsMain     = baseDirectory.value / "src" / "main"
       CrossVersion.partialVersion(scalaVersion.value) match {
-        case Some((3, n)) if n >= 8 => Seq(sharedMain / "scala-3-dca", jsMain / "scala-3.8")
+        case Some((3, n)) if n >= 8 => Seq(sharedMain / "scala-3-dca")
         case Some((3, _))           => Seq(sharedMain / "scala-3-dca", sharedMain / "scala-3-dca-direct")
         case _                      => Seq.empty
       }
@@ -2051,24 +2183,6 @@ lazy val `async-benchmarks` = project
     // control; the repo only auto-suppresses unused warnings under `/test/`
     // paths, so silence it narrowly for the affected benchmark sources here.
     scalacOptions += "-Wconf:id=E198&src=.*AsyncBlock.*:s"
-  )
-
-// Scala-2-only JMH benchmarks for the direct-style `Async.async { ... .await ... }`
-// macro (`internal.AsyncMacros`). Kept SEPARATE from `async-benchmarks` because
-// that module is Scala-3-only (it depends on Kyo) and because Scala 2 def-macros
-// must be exercised from a DOWNSTREAM compilation unit. The gate here is
-// allocation / generated-code shape (run with `-prof gc`), not cross-runtime
-// throughput, so it deliberately pulls no Kyo / Cats Effect comparison deps.
-lazy val `async-benchmarks-scala2` = project
-  .in(file("async-benchmarks-scala2"))
-  .settings(stdSettings("zio-blocks-async-benchmarks-scala2", Seq(BuildHelper.Scala213)))
-  .dependsOn(async.jvm)
-  .enablePlugins(JmhPlugin)
-  .settings(
-    publish / skip             := true,
-    mimaPreviousArtifacts      := Set(),
-    coverageMinimumStmtTotal   := 0,
-    coverageMinimumBranchTotal := 0
   )
 
 // JS-native benchmark gate. JMH is JVM-only, so this is a Scala.js main that

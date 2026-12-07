@@ -146,7 +146,7 @@ object AsyncConcurrentReadersReachableSpec extends StreamsBaseSpec {
       } yield assertTrue(a == Left(ordinary), b == Left(trusted))
     },
     test("generic concurrent long fold yields after its 1024-element budget") {
-      val reader = AsyncConcurrentReaders.mapPar[Int, Int](source((1 to 1025): _*), 1, Async.succeed, JvmType.AnyRef)
+      val reader = AsyncConcurrentReaders.mapPar[Int, Int](source((1 to 1025)*), 1, Async.succeed, JvmType.AnyRef)
       runAsync(genericFold(reader, (acc, value) => Async.succeed(acc + value))).map(sum =>
         assertTrue(sum == 1025L * 1026L / 2L)
       )

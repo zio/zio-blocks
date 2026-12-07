@@ -74,10 +74,10 @@ In this guide, we let the database do both jobs in one statement each: `INSERT .
 Add the `sql` module and the SQLite JDBC driver to your `build.sbt`:
 
 ```scala
-// Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "@VERSION@"
 
-// Scala 3.9 and newer
+// Scala 3.10 and newer
 libraryDependencies += "dev.zio" %% "zio-blocks-next-sql" % "@VERSION@"
 scalacOptions += "-experimental"
 
@@ -544,6 +544,7 @@ sbt compile
 
 ## Going Further
 
+- [How to Insert and Update Many Rows in Batches](./insert-and-update-many-rows-in-batches.md) shows how to size batches and write many rows with `insertBatch` and `insertOrUpdateBatch`.
 - [Repo](../reference/sql/repo.md) documents `insertOrUpdate`, `insertOrUpdateBatch` and `pageAfter` alongside the rest of the repository API.
 - [Frag](../reference/sql/frag.md) covers building, combining and running SQL fragments.
 - [Table](../reference/sql/table.md) and [Ddl](../reference/sql/ddl.md) explain what `createTable` generates, and why it has no primary key.
