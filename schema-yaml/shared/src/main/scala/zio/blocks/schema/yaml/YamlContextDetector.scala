@@ -18,12 +18,21 @@ package zio.blocks.schema.yaml
 
 import zio.blocks.chunk.ChunkBuilder
 
+/**
+ * Finds whether each splice of a `yaml"..."` literal sits in a key, a value or
+ * a quoted string.
+ */
 private[schema] object YamlContextDetector {
+
+  /**
+   * Returns the position of each splice, judged from the literal text before
+   * it.
+   */
   def detectContexts(parts: Seq[String]): Either[String, Seq[YamlInterpolationContext]] =
     if (parts.isEmpty || parts.tail.isEmpty) new Right(Nil)
     else detectContextsImpl(parts)
 
-  private[this] def detectContextsImpl(parts: Seq[String]): Either[String, Seq[YamlInterpolationContext]] = {
+  private def detectContextsImpl(parts: Seq[String]): Either[String, Seq[YamlInterpolationContext]] = {
     val contexts     = ChunkBuilder.make[YamlInterpolationContext]()
     val it           = parts.iterator
     var part: String = null
@@ -34,7 +43,7 @@ private[schema] object YamlContextDetector {
     new Right(contexts.result())
   }
 
-  private[this] def detectSingleContext(part: String): YamlInterpolationContext = {
+  private def detectSingleContext(part: String): YamlInterpolationContext = {
     var idx      = part.length - 1
     var inSingle = false
     var inDouble = false
@@ -77,7 +86,7 @@ private[schema] object YamlContextDetector {
     else YamlInterpolationContext.Key
   }
 
-  private[this] def detectFlowContext(part: String, index: Int): YamlInterpolationContext = {
+  private def detectFlowContext(part: String, index: Int): YamlInterpolationContext = {
     val ch = part.charAt(index)
     if (ch == '[') return YamlInterpolationContext.Value
     if (ch == '{') return YamlInterpolationContext.Key
@@ -99,5 +108,5 @@ private[schema] object YamlContextDetector {
     YamlInterpolationContext.Value
   }
 
-  private[this] def isWhitespace(ch: Char): Boolean = ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+  private def isWhitespace(ch: Char): Boolean = ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
 }

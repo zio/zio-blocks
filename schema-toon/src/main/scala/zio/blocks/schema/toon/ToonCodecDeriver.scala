@@ -28,6 +28,13 @@ import scala.annotation.{switch, tailrec}
 import scala.reflect.ClassTag
 import scala.util.control.NonFatal
 
+/**
+ * The default deriver, which [[ToonFormat]] uses, and the starting point for a
+ * configured one: field and case names as declared, `DiscriminatorKind.Key`,
+ * `ArrayFormat.Auto` with the comma delimiter, extra fields ignored,
+ * enumerations as strings, and `None`, empty collections and default values
+ * left out when encoding and accepted as missing when decoding.
+ */
 object ToonCodecDeriver
     extends ToonCodecDeriver(
       fieldNameMapper = NameMapper.Identity,
@@ -45,6 +52,52 @@ object ToonCodecDeriver
       requireDefaultValueFields = false
     )
 
+/**
+ * Derives a [[ToonCodec]] from a [[zio.blocks.schema.Schema]]. Each `with`
+ * method returns a copy with one setting changed; pass the result to
+ * `Schema#derive` in place of [[ToonFormat]]. The settings of [[WriterConfig]]
+ * and [[ReaderConfig]] other than indentation and strict mode do not reach a
+ * derived codec; they apply to the `DynamicValue` codec.
+ *
+ * Of the schema modifiers, the deriver reads `@Modifier.rename` on fields and
+ * cases, `@Modifier.alias` on fields (and on cases with
+ * `DiscriminatorKind.Field`), and `@Modifier.transient`, whose field it leaves
+ * out when encoding. It does not read `@Modifier.fieldNaming`,
+ * `@Modifier.caseNaming`, `@Modifier.discriminator` or
+ * `@Modifier.noExtraFields`, which the JSON codec honours.
+ *
+ * Fields are handled in this order:
+ *   - when encoding, a field with a default value is left out when it equals
+ *     the default; otherwise a `None` is left out, then an empty collection, as
+ *     the `transient` settings allow;
+ *   - when decoding a missing field, its default value is used; otherwise an
+ *     `Option` becomes `None`, then a collection becomes empty, as the
+ *     `require` settings allow; otherwise decoding fails with
+ *     `Missing required field: name`.
+ *
+ * Each `require` setting also turns off the matching `transient` one. A known
+ * bug: while `withTransientEmptyCollection` is on, the default, a field of type
+ * `Array` is left out of the output even when it is not empty.
+ *
+ * {{{
+ * import zio.blocks.schema._
+ *
+ * case class Order(orderId: Long, customerName: String, giftNote: Option[String] = None)
+ * object Order {
+ *   implicit val schema: Schema[Order] = Schema.derived
+ * }
+ *
+ * val snakeCase = Order.schema.derive(ToonCodecDeriver.withFieldNameMapper(NameMapper.SnakeCase))
+ *
+ * snakeCase.encodeToString(Order(1042L, "Grace"))
+ * // order_id: 1042
+ * // customer_name: Grace
+ * snakeCase.decode("order_id: 7\ncustomer_name: Linus") // Right(Order(7,Linus,None))
+ * }}}
+ *
+ * @see
+ *   [[https://zioblocks.com/reference/schema/built-in-codecs/toon/ TOON]]
+ */
 class ToonCodecDeriver private (
   fieldNameMapper: NameMapper,
   caseNameMapper: NameMapper,
@@ -61,40 +114,184 @@ class ToonCodecDeriver private (
   requireDefaultValueFields: Boolean
 ) extends Deriver[ToonCodec] {
 
+  /**
+   * Returns a deriver that names the fields of every record with
+   * `fieldNameMapper`, such as `NameMapper.SnakeCase`, unless the field has
+   * `@Modifier.rename`. A name that is not a plain identifier, such as a
+   * kebab-case name, is written in quotes: `"user-name": ada`.
+   *
+   * A known bug: the header of a table uses the case name mapper, not this one,
+   * for the field names.
+   *
+   * {{{
+   * import zio.blocks.schema._
+   *
+   * case class Account(userName: String, lastLogin: String)
+   * object Account {
+   *   implicit val schema: Schema[Account] = Schema.derived
+   * }
+   *
+   * Account.schema
+   *   .derive(ToonCodecDeriver.withFieldNameMapper(NameMapper.SnakeCase))
+   *   .encodeToString(Account("ada", "2026-11-01"))
+   * // user_name: ada
+   * // last_login: 2026-11-01
+   * }}}
+   */
   def withFieldNameMapper(fieldNameMapper: NameMapper): ToonCodecDeriver = copy(fieldNameMapper = fieldNameMapper)
 
+  /**
+   * Returns a deriver that names the cases of every sealed trait or enum with
+   * `caseNameMapper`, in discriminators and in enumeration strings, unless the
+   * case has `@Modifier.rename`.
+   */
   def withCaseNameMapper(caseNameMapper: NameMapper): ToonCodecDeriver = copy(caseNameMapper = caseNameMapper)
 
+  /**
+   * Returns a deriver that records the case of every sealed trait or enum as
+   * `discriminatorKind` says, unless the type is an enumeration written as
+   * strings; see [[DiscriminatorKind]]. The default is `DiscriminatorKind.Key`.
+   *
+   * {{{
+   * import zio.blocks.schema._
+   *
+   * sealed trait Payment
+   * case class Card(last4: String) extends Payment
+   * case class Transfer(iban: String) extends Payment
+   * object Payment {
+   *   implicit val schema: Schema[Payment] = Schema.derived
+   * }
+   *
+   * val codec = Payment.schema.derive(ToonCodecDeriver.withDiscriminatorKind(DiscriminatorKind.Field("type")))
+   *
+   * codec.encodeToString(Transfer("DE89370400440532013000"))
+   * // type: Transfer
+   * // iban: DE89370400440532013000
+   * codec.decode("iban: DE02120300000000202051\ntype: Transfer") // Right(Transfer(DE02120300000000202051))
+   * }}}
+   */
   def withDiscriminatorKind(discriminatorKind: DiscriminatorKind): ToonCodecDeriver =
     copy(discriminatorKind = discriminatorKind)
 
+  /**
+   * Returns a deriver that writes sequences in `arrayFormat`; see
+   * [[ArrayFormat]]. The default is `ArrayFormat.Auto`, which writes primitive
+   * elements inline and records as a list. A record field decodes from any of
+   * the three forms, whatever the setting.
+   *
+   * {{{
+   * import zio.blocks.schema._
+   *
+   * case class Item(sku: String, qty: Int, price: Double)
+   * object Item {
+   *   implicit val schema: Schema[Item] = Schema.derived
+   * }
+   * case class Feed(store: String, items: List[Item])
+   * object Feed {
+   *   implicit val schema: Schema[Feed] = Schema.derived
+   * }
+   *
+   * Feed.schema
+   *   .derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.Tabular))
+   *   .encodeToString(Feed("north", List(Item("A-100", 2, 9.5), Item("B-200", 1, 24.0))))
+   * // store: north
+   * // items[2]{sku,qty,price}:
+   * //   A-100,2,9.5
+   * //   B-200,1,24
+   * }}}
+   */
   def withArrayFormat(arrayFormat: ArrayFormat): ToonCodecDeriver = copy(arrayFormat = arrayFormat)
 
+  /**
+   * Returns a deriver that separates inline array values, table rows and table
+   * header fields with `delimiter`, and records it in each array header when it
+   * is not the comma, as in `codes[2|]: 3|7`. The default is `Delimiter.Comma`.
+   * Decoding takes the delimiter from each header, so a record field reads any
+   * of them whatever the setting. A known bug: a top-level sequence written
+   * with `Delimiter.Tab` cannot be decoded, even by the codec that wrote it.
+   */
   def withDelimiter(delimiter: Delimiter): ToonCodecDeriver = copy(delimiter = delimiter)
 
+  /**
+   * Returns a deriver whose record decoders fail on a key that the record does
+   * not have, with `Unexpected field: zone` (`true`), or skip it (`false`, the
+   * default). The discriminator field of `DiscriminatorKind.Field` is not
+   * extra.
+   */
   def withRejectExtraFields(rejectExtraFields: Boolean): ToonCodecDeriver = copy(rejectExtraFields = rejectExtraFields)
 
+  /**
+   * Returns a deriver that writes a sealed trait or enum whose cases all have
+   * no fields as the bare case name, such as `High` (`true`, the default), or
+   * with the discriminator kind like any other variant (`false`), such as
+   * `High:` for `DiscriminatorKind.Key`. Decoding an unknown name as a string
+   * fails with `Unknown enum value: Medium`.
+   */
   def withEnumValuesAsStrings(enumValuesAsStrings: Boolean): ToonCodecDeriver =
     copy(enumValuesAsStrings = enumValuesAsStrings)
 
+  /**
+   * Returns a deriver that leaves an `Option` field that is `None` out of the
+   * encoded record (`true`, the default), or writes it as `field: null`
+   * (`false`). It has no effect with `withRequireOptionFields(true)`, and while
+   * `withTransientDefaultValue` is on, a field with a default value follows it
+   * instead.
+   */
   def withTransientNone(transientNone: Boolean): ToonCodecDeriver = copy(transientNone = transientNone)
 
+  /**
+   * Returns a deriver whose decoders fail on a missing `Option` field with
+   * `Missing required field: email` (`true`), instead of using `None` (`false`,
+   * the default). With `true` the encoders also write `None` as `null`, except
+   * for a field whose default it equals while `withTransientDefaultValue` is
+   * on. A field with a default value still decodes to its default when missing.
+   */
   def withRequireOptionFields(requireOptionFields: Boolean): ToonCodecDeriver =
     copy(requireOptionFields = requireOptionFields)
 
+  /**
+   * Returns a deriver that leaves an empty sequence or map field out of the
+   * encoded record (`true`, the default), or writes it, as `tags[0]:` for a
+   * sequence (`false`). It has no effect with
+   * `withRequireCollectionFields(true)`, and while `withTransientDefaultValue`
+   * is on, a field with a default value follows it instead.
+   *
+   * A known bug: while it is on, a field of type `Array` is left out even when
+   * it is not empty, so it decodes back as an empty array.
+   */
   def withTransientEmptyCollection(transientEmptyCollection: Boolean): ToonCodecDeriver =
     copy(transientEmptyCollection = transientEmptyCollection)
 
+  /**
+   * Returns a deriver whose decoders fail on a missing sequence or map field
+   * with `Missing required field: tags` (`true`), instead of using an empty one
+   * (`false`, the default). With `true` the encoders also write empty
+   * collections, except for a field whose default it equals while
+   * `withTransientDefaultValue` is on. A field with a default value still
+   * decodes to its default when missing.
+   */
   def withRequireCollectionFields(requireCollectionFields: Boolean): ToonCodecDeriver =
     copy(requireCollectionFields = requireCollectionFields)
 
+  /**
+   * Returns a deriver that leaves a field out of the encoded record when it
+   * equals the field's default value (`true`, the default), or always writes it
+   * (`false`). A missing field with a default value decodes to that default
+   * either way.
+   */
   def withTransientDefaultValue(transientDefaultValue: Boolean): ToonCodecDeriver =
     copy(transientDefaultValue = transientDefaultValue)
 
+  /**
+   * Returns a deriver that ignores default values (`true`): a missing field
+   * that has one fails to decode unless it is an `Option` or a collection, and
+   * the encoders write it even when it equals its default. With `false`, the
+   * default, a missing field decodes to its default value.
+   */
   def withRequireDefaultValueFields(requireDefaultValueFields: Boolean): ToonCodecDeriver =
     copy(requireDefaultValueFields = requireDefaultValueFields)
 
-  private[this] def copy(
+  private def copy(
     fieldNameMapper: NameMapper = fieldNameMapper,
     caseNameMapper: NameMapper = caseNameMapper,
     discriminatorKind: DiscriminatorKind = discriminatorKind,
@@ -183,7 +380,7 @@ class ToonCodecDeriver private (
       val len           = fields.length
       if (len == 0) Lazy {
         new ToonCodec[A] {
-          private[this] val constructor = recordBinding.constructor
+          private val constructor = recordBinding.constructor
 
           def decodeValue(in: ToonReader): A = {
             in.skipBlankLines()
@@ -197,10 +394,10 @@ class ToonCodecDeriver private (
         val mapField = fields(0)
         D.instance(mapField.value.metadata).map { mapCodec =>
           new ToonCodec[A] {
-            private[this] val mCodec        = mapCodec.asInstanceOf[ToonCodec[AnyRef]]
-            private[this] val deconstructor = recordBinding.deconstructor
-            private[this] val constructor   = recordBinding.constructor
-            private[this] val usedRegisters = constructor.usedRegisters
+            private val mCodec        = mapCodec.asInstanceOf[ToonCodec[AnyRef]]
+            private val deconstructor = recordBinding.deconstructor
+            private val constructor   = recordBinding.constructor
+            private val usedRegisters = constructor.usedRegisters
 
             def decodeValue(in: ToonReader): A = {
               in.skipBlankLines()
@@ -303,16 +500,16 @@ class ToonCodecDeriver private (
           }
           if (deriveCodecs) discriminatorFields.set(discriminatorFields.get.tail)
           new ToonCodec[A] {
-            private[this] val deconstructor       = recordBinding.deconstructor
-            private[this] val constructor         = recordBinding.constructor
-            private[this] val fieldInfos          = infos
-            private[this] val fieldIndex          = fieldMap
-            private[this] val usedRegisters       = constructor.usedRegisters
-            private[this] val discriminatorField  = discriminatorFields.get.headOption.orNull
-            private[this] val skipNone            = transientNone
-            private[this] val skipEmptyCollection = transientEmptyCollection
-            private[this] val skipDefaultValue    = transientDefaultValue
-            private[this] val doReject            = rejectExtraFields
+            private val deconstructor       = recordBinding.deconstructor
+            private val constructor         = recordBinding.constructor
+            private val fieldInfos          = infos
+            private val fieldIndex          = fieldMap
+            private val usedRegisters       = constructor.usedRegisters
+            private val discriminatorField  = discriminatorFields.get.headOption.orNull
+            private val skipNone            = transientNone
+            private val skipEmptyCollection = transientEmptyCollection
+            private val skipDefaultValue    = transientDefaultValue
+            private val doReject            = rejectExtraFields
 
             def decodeValue(in: ToonReader): A = {
               in.skipBlankLines()
@@ -362,16 +559,16 @@ class ToonCodecDeriver private (
               setMissingAndConstruct(missing, regs)
             }
 
-            private[this] def stripQuotes(s: String, from: Int, to: Int): String =
+            private def stripQuotes(s: String, from: Int, to: Int): String =
               if (to - from >= 2 && s.charAt(from) == '"' && s.charAt(to - 1) == '"') s.substring(from + 1, to - 1)
               else s.substring(from, to)
 
-            private[this] def skipOrReject(in: ToonReader, key: String): Unit =
+            private def skipOrReject(in: ToonReader, key: String): Unit =
               if (doReject && ((discriminatorField eq null) || discriminatorField.name != key)) {
                 error(s"Unexpected field: $key")
               } else in.advanceLine()
 
-            private[this] def setMissingAndConstruct(missing: Array[Boolean], regs: Registers) = {
+            private def setMissingAndConstruct(missing: Array[Boolean], regs: Registers) = {
               var idx = 0
               while (idx < missing.length) {
                 if (missing(idx)) fieldInfos(idx).setMissingValueOrError(regs)
@@ -491,7 +688,7 @@ class ToonCodecDeriver private (
       if (typeId.isOption) {
         D.instance(cases(1).value.asRecord.get.fields(0).value.metadata).map { codec =>
           new ToonCodec[Option[Any]] {
-            private[this] val innerCodec = codec.asInstanceOf[ToonCodec[Any]]
+            private val innerCodec = codec.asInstanceOf[ToonCodec[Any]]
 
             override def decodeValue(in: ToonReader): Option[Any] = {
               in.skipBlankLines()
@@ -543,9 +740,9 @@ class ToonCodecDeriver private (
                 )
               } else {
                 val constructor = caseReflect.asRecord.get.recordBinding
-                  .asInstanceOf[BindingInstance[ToonCodec, _, _]]
+                  .asInstanceOf[BindingInstance[ToonCodec, ?, ?]]
                   .binding
-                  .asInstanceOf[Binding.Record[_]]
+                  .asInstanceOf[Binding.Record[?]]
                   .constructor
                 var name: String = null
                 case_.modifiers.foreach {
@@ -567,8 +764,8 @@ class ToonCodecDeriver private (
             case _                  =>
           }
           new ToonCodec[A] {
-            private[this] val root = new EnumNodeInfo(discr, caseInfos)
-            private[this] val map  = caseMap
+            private val root = new EnumNodeInfo(discr, caseInfos)
+            private val map  = caseMap
 
             def decodeValue(in: ToonReader): A = {
               in.skipBlankLines()
@@ -621,9 +818,9 @@ class ToonCodecDeriver private (
                 }
 
                 new ToonCodec[A] {
-                  private[this] val root                   = new CaseNodeInfo(discr, getInfos(cases))
-                  private[this] val map                    = caseMap
-                  private[this] val discriminatorFieldName = fieldName
+                  private val root                   = new CaseNodeInfo(discr, getInfos(cases))
+                  private val map                    = caseMap
+                  private val discriminatorFieldName = fieldName
 
                   def decodeValue(in: ToonReader): A = {
                     in.skipBlankLines()
@@ -669,7 +866,7 @@ class ToonCodecDeriver private (
                     decodeFromLines(savedLines, discriminatorValue)
                   }
 
-                  private[this] def decodeFromLines(
+                  private def decodeFromLines(
                     savedLines: java.util.ArrayList[String],
                     discriminatorValue: String
                   ): A = {
@@ -724,8 +921,8 @@ class ToonCodecDeriver private (
                   case _                  =>
                 }
                 new ToonCodec[A] {
-                  private[this] val root           = new CaseNodeInfo(discr, caseInfos)
-                  private[this] val caseLeafCodecs = codecs.toArray(new Array[ToonCodec[?]](codecs.size))
+                  private val root           = new CaseNodeInfo(discr, caseInfos)
+                  private val caseLeafCodecs = codecs.toArray(new Array[ToonCodec[?]](codecs.size))
 
                   def decodeValue(in: ToonReader): A = {
                     var idx = 0
@@ -782,8 +979,8 @@ class ToonCodecDeriver private (
                   case _                  =>
                 }
                 new ToonCodec[A] {
-                  private[this] val root = new CaseNodeInfo(discr, caseInfos)
-                  private[this] val map  = caseMap
+                  private val root = new CaseNodeInfo(discr, caseInfos)
+                  private val map  = caseMap
 
                   def decodeValue(in: ToonReader): A = {
                     in.skipBlankLines()
@@ -834,17 +1031,17 @@ class ToonCodecDeriver private (
           case _                   => false
         }
         new ToonCodec[Col[Elem]] {
-          private[this] val deconstructor          = seqBinding.deconstructor
-          private[this] val constructor            = seqBinding.constructor
-          private[this] val elementCodec           = elemCodec.asInstanceOf[ToonCodec[Elem]]
-          private[this] val elemClassTag           = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
-          private[this] val inlineDelimiter        = configuredDelimiter
-          private[this] val useInlineFormat        = useInline
-          private[this] val useTabularFormat       = useTabular
-          private[this] val isRecordElement        = element.isRecord
-          private[this] val hasOnlyPrimitiveFields =
+          private val deconstructor          = seqBinding.deconstructor
+          private val constructor            = seqBinding.constructor
+          private val elementCodec           = elemCodec.asInstanceOf[ToonCodec[Elem]]
+          private val elemClassTag           = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+          private val inlineDelimiter        = configuredDelimiter
+          private val useInlineFormat        = useInline
+          private val useTabularFormat       = useTabular
+          private val isRecordElement        = element.isRecord
+          private val hasOnlyPrimitiveFields =
             isRecordElement && element.asRecord.get.fields.forall(_.value.isPrimitive)
-          private[this] val fieldNames =
+          private val fieldNames =
             if (isRecordElement) {
               element.asRecord.get.fields.map { field =>
                 var name: String = null
@@ -862,13 +1059,13 @@ class ToonCodecDeriver private (
             val content = in.peekTrimmedContent
             if (content == "null") {
               in.advanceLine()
-              return constructor.empty(elemClassTag)
+              return constructor.empty(using elemClassTag)
             }
             val header = in.parseArrayHeader(useInlineFormat)
             val length = header.length
             if (useInlineFormat) decodeInlineArray(in, in.readInlineArray(), length)
             else {
-              val builder     = constructor.newBuilder[Elem]()(elemClassTag)
+              val builder     = constructor.newBuilder[Elem]()(using elemClassTag)
               var actualCount = 0
               if (header.fields != null && header.fields.nonEmpty) {
                 var idx = 0
@@ -959,7 +1156,7 @@ class ToonCodecDeriver private (
             } else encodeAsListFormat(null, x, size, out)
           }
 
-          private[this] def encodeAsListFormat(fieldName: String, x: Col[Elem], size: Int, out: ToonWriter): Unit = {
+          private def encodeAsListFormat(fieldName: String, x: Col[Elem], size: Int, out: ToonWriter): Unit = {
             out.writeArrayHeader(fieldName, size, null, inlineDelimiter)
             out.newLine()
             out.incrementDepth()
@@ -1016,7 +1213,7 @@ class ToonCodecDeriver private (
             if (values.length != expectedLength) {
               error(s"Array count mismatch: expected $expectedLength items but got ${values.length}")
             }
-            val builder = constructor.newBuilder[Elem](expectedLength)(elemClassTag)
+            val builder = constructor.newBuilder[Elem](expectedLength)(using elemClassTag)
             var idx     = 0
             while (idx < values.length) {
               val v         = values(idx)
@@ -1039,7 +1236,7 @@ class ToonCodecDeriver private (
           }
 
           override def decodeListArray(in: ToonReader, expectedLength: Int): Col[Elem] = {
-            val builder     = constructor.newBuilder[Elem](expectedLength)(elemClassTag)
+            val builder     = constructor.newBuilder[Elem](expectedLength)(using elemClassTag)
             var actualCount = 0
             var idx         = 0
             while (idx < expectedLength && in.hasMoreLines) {
@@ -1086,7 +1283,7 @@ class ToonCodecDeriver private (
             expectedLength: Int,
             delimiter: Delimiter
           ): Col[Elem] = {
-            val builder = constructor.newBuilder[Elem](expectedLength)(elemClassTag)
+            val builder = constructor.newBuilder[Elem](expectedLength)(using elemClassTag)
             in.setActiveDelimiter(delimiter)
             val startDepth = in.getDepth
             var idx        = 0
@@ -1125,11 +1322,11 @@ class ToonCodecDeriver private (
       val mapBinding = binding.asInstanceOf[Binding.Map[Map, Key, Value]]
       D.instance(key.metadata).zip(D.instance(value.metadata)).map { case (keyCodec, valueCodec) =>
         new ToonCodec[Map[Key, Value]] {
-          private[this] val deconstructor = mapBinding.deconstructor
-          private[this] val constructor   = mapBinding.constructor
-          private[this] val kCodec        = keyCodec.asInstanceOf[ToonCodec[Key]]
-          private[this] val vCodec        = valueCodec.asInstanceOf[ToonCodec[Value]]
-          private[this] val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
+          private val deconstructor = mapBinding.deconstructor
+          private val constructor   = mapBinding.constructor
+          private val kCodec        = keyCodec.asInstanceOf[ToonCodec[Key]]
+          private val vCodec        = valueCodec.asInstanceOf[ToonCodec[Value]]
+          private val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
 
           def decodeValue(in: ToonReader): Map[Key, Value] = {
             val startDepth =
@@ -1212,9 +1409,9 @@ class ToonCodecDeriver private (
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, B]]
       D.instance(wrapped.metadata).map { codec =>
         new ToonCodec[A] {
-          private[this] val unwrap       = wrapperBinding.unwrap
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val wrappedCodec = codec
+          private val unwrap       = wrapperBinding.unwrap
+          private val wrap         = wrapperBinding.wrap
+          private val wrappedCodec = codec
 
           override def decodeValue(in: ToonReader): A =
             try wrap(wrappedCodec.decodeValue(in))
@@ -1240,44 +1437,57 @@ class ToonCodecDeriver private (
     super.instanceOverrides
   }
 
+  /** Internal placeholder type of the derived codecs. */
   type Elem
+
+  /** Internal placeholder type of the derived codecs. */
   type Key
+
+  /** Internal placeholder type of the derived codecs. */
   type Value
+
+  /** Internal placeholder type of the derived codecs. */
   type Wrapped
+
+  /** Internal placeholder type of the derived codecs. */
   type Col[_]
+
+  /** Internal placeholder type of the derived codecs. */
   type Map[_, _]
+
+  /** Internal placeholder type of the derived codecs. */
   type TC[_]
 
-  private[this] val recursiveRecordCache: ThreadLocal[util.HashMap[TypeId[?], Array[FieldInfo]]] =
+  private val recursiveRecordCache: ThreadLocal[util.HashMap[TypeId[?], Array[FieldInfo]]] =
     new ThreadLocal[java.util.HashMap[TypeId[?], Array[FieldInfo]]] {
       override def initialValue: java.util.HashMap[TypeId[?], Array[FieldInfo]] = new java.util.HashMap
     }
-  private[this] val discriminatorFields: ThreadLocal[List[DiscriminatorFieldInfo]] =
+  private val discriminatorFields: ThreadLocal[List[DiscriminatorFieldInfo]] =
     new ThreadLocal[List[DiscriminatorFieldInfo]] {
       override def initialValue: List[DiscriminatorFieldInfo] = Nil
     }
 
-  private[this] def getDefaultValue[F[_, _], A](fieldReflect: Reflect[F, A]): Option[?] =
+  private def getDefaultValue[F[_, _], A](fieldReflect: Reflect[F, A]): Option[?] =
     if (requireDefaultValueFields) None
     else fieldReflect.asInstanceOf[Reflect[Binding, A]].getDefaultValue
 
-  private[this] def isEnumeration[F[_, _], A](cases: IndexedSeq[Term[F, A, ?]]): Boolean =
+  private def isEnumeration[F[_, _], A](cases: IndexedSeq[Term[F, A, ?]]): Boolean =
     enumValuesAsStrings && cases.forall { case_ =>
       val caseReflect = case_.value
       caseReflect.asRecord.exists(_.fields.isEmpty) ||
       caseReflect.isVariant && caseReflect.asVariant.map(_.cases).forall(isEnumeration)
     }
 
-  private[this] def hasOnlyRecordAndVariantCases[F[_, _], A](cases: IndexedSeq[Term[F, A, ?]]): Boolean =
+  private def hasOnlyRecordAndVariantCases[F[_, _], A](cases: IndexedSeq[Term[F, A, ?]]): Boolean =
     cases.forall { case_ =>
       val caseReflect = case_.value
       caseReflect.isRecord ||
       caseReflect.isVariant && caseReflect.asVariant.map(_.cases).forall(hasOnlyRecordAndVariantCases)
     }
 
-  private[this] def discriminator[F[_, _], A](caseReflect: Reflect[F, A]): Discriminator[A] =
+  private def discriminator[F[_, _], A](caseReflect: Reflect[F, A]): Discriminator[A] =
     caseReflect.asVariant.get.variantBinding
-      .asInstanceOf[BindingInstance[ToonCodec, _, A]]
+      .asInstanceOf[BindingInstance[ToonCodec, ?, A]]
       .binding
       .asInstanceOf[Binding.Variant[A]]
       .discriminator
@@ -1318,10 +1528,10 @@ private final class FieldInfo(
   val isOptional: Boolean,
   val isCollection: Boolean
 ) {
-  private[this] var codec: ToonCodec[?]                   = null
-  private[this] var name: String                          = null
-  private[this] var offset: RegisterOffset.RegisterOffset = 0
-  var nonTransient: Boolean                               = true
+  private var codec: ToonCodec[?]                   = null
+  private var name: String                          = null
+  private var offset: RegisterOffset.RegisterOffset = 0
+  var nonTransient: Boolean                         = true
 
   def getName: String = name
 
@@ -1551,7 +1761,7 @@ private final class FieldInfo(
 
   def setEmptyCollection(regs: Registers): Unit = regs.setObject(offset, emptyCollectionConstructor())
 
-  private[this] def splitFieldNames(s: String, delim: Delimiter): Array[String] = {
+  private def splitFieldNames(s: String, delim: Delimiter): Array[String] = {
     val result  = new scala.collection.mutable.ArrayBuffer[String]
     var start   = 0
     var inQuote = false

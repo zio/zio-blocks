@@ -18,6 +18,7 @@ package zio.http
 
 import zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 object FormSpec extends HttpModelBaseSpec {
   def spec: Spec[TestEnvironment, Any] = suite("Form")(
@@ -34,8 +35,8 @@ object FormSpec extends HttpModelBaseSpec {
         val form = Form("a" -> "1", "b" -> "2")
         assertTrue(
           form.entries.length == 2,
-          form.get("a") == Some("1"),
-          form.get("b") == Some("2")
+          form.get("a").contains("1"),
+          form.get("b").contains("2")
         )
       },
       test("preserves duplicate keys") {
@@ -50,8 +51,8 @@ object FormSpec extends HttpModelBaseSpec {
       test("parses simple form data") {
         val form = Form.fromString("key1=val1&key2=val2")
         assertTrue(
-          form.get("key1") == Some("val1"),
-          form.get("key2") == Some("val2")
+          form.get("key1").contains("val1"),
+          form.get("key2").contains("val2")
         )
       },
       test("parses multi-value keys") {
@@ -60,31 +61,31 @@ object FormSpec extends HttpModelBaseSpec {
       },
       test("handles entries without values") {
         val form = Form.fromString("keyonly")
-        assertTrue(form.get("keyonly") == Some(""))
+        assertTrue(form.get("keyonly").contains(""))
       },
       test("handles entries without values mixed with normal entries") {
         val form = Form.fromString("a=1&keyonly&b=2")
         assertTrue(
-          form.get("a") == Some("1"),
-          form.get("keyonly") == Some(""),
-          form.get("b") == Some("2")
+          form.get("a").contains("1"),
+          form.get("keyonly").contains(""),
+          form.get("b").contains("2")
         )
       },
       test("decodes percent-encoded keys and values") {
         val form = Form.fromString("key%20name=value%26special")
-        assertTrue(form.get("key name") == Some("value&special"))
+        assertTrue(form.get("key name").contains("value&special"))
       },
       test("decodes plus as space") {
         val form = Form.fromString("first+name=John+Doe")
-        assertTrue(form.get("first name") == Some("John Doe"))
+        assertTrue(form.get("first name").contains("John Doe"))
       },
       test("decodes percent-encoded plus as literal plus") {
         val form = Form.fromString("math=1%2B1")
-        assertTrue(form.get("math") == Some("1+1"))
+        assertTrue(form.get("math").contains("1+1"))
       },
       test("decodes percent-encoded equals sign in keys") {
         val form = Form.fromString("a%3Db=value")
-        assertTrue(form.get("a=b") == Some("value"))
+        assertTrue(form.get("a=b").contains("value"))
       },
       test("handles empty string") {
         val form = Form.fromString("")
@@ -92,17 +93,17 @@ object FormSpec extends HttpModelBaseSpec {
       },
       test("handles value containing equals sign") {
         val form = Form.fromString("expr=a=b=c")
-        assertTrue(form.get("expr") == Some("a=b=c"))
+        assertTrue(form.get("expr").contains("a=b=c"))
       }
     ),
     suite("get")(
       test("returns first value for key") {
         val form = Form("a" -> "1", "a" -> "2")
-        assertTrue(form.get("a") == Some("1"))
+        assertTrue(form.get("a").contains("1"))
       },
       test("returns None for missing key") {
         val form = Form("a" -> "1")
-        assertTrue(form.get("b") == None)
+        assertTrue(form.get("b").isAbsent)
       }
     ),
     suite("getAll")(
@@ -119,8 +120,8 @@ object FormSpec extends HttpModelBaseSpec {
       test("appends new entry") {
         val form = Form("a" -> "1").add("b", "2")
         assertTrue(
-          form.get("a") == Some("1"),
-          form.get("b") == Some("2"),
+          form.get("a").contains("1"),
+          form.get("b").contains("2"),
           form.entries.length == 2
         )
       },
@@ -202,19 +203,19 @@ object FormSpec extends HttpModelBaseSpec {
         val form    = Form("first name" -> "John Doe")
         val encoded = form.encode
         val decoded = Form.fromString(encoded)
-        assertTrue(decoded.get("first name") == Some("John Doe"))
+        assertTrue(decoded.get("first name").contains("John Doe"))
       },
       test("handles ampersands in values") {
         val form    = Form("query" -> "a&b")
         val encoded = form.encode
         val decoded = Form.fromString(encoded)
-        assertTrue(decoded.get("query") == Some("a&b"))
+        assertTrue(decoded.get("query").contains("a&b"))
       },
       test("handles equals signs in values") {
         val form    = Form("expr" -> "x=1")
         val encoded = form.encode
         val decoded = Form.fromString(encoded)
-        assertTrue(decoded.get("expr") == Some("x=1"))
+        assertTrue(decoded.get("expr").contains("x=1"))
       }
     )
   )

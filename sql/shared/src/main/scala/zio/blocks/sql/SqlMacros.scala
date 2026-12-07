@@ -18,15 +18,20 @@ package zio.blocks.sql
 
 import scala.quoted._
 
+/** The macros behind the `sql"..."` interpolators. */
 private[sql] object SqlMacros {
 
+  /**
+   * Expands `sql"..."`: checks the parts with `SqlValidator`, writes the SQL to
+   * `Dump` when the `zib.sql.dumpDir` property is set, and builds the [[Frag]].
+   */
   def sqlImpl(sc: Expr[StringContext], tables: Expr[Seq[Table[?]]], args: Expr[Seq[Any]])(using
     Quotes
   ): Expr[Frag] = {
     import quotes.reflect._
 
     val partsOpt: Option[Seq[String]] = sc match {
-      case '{ StringContext(${ Varargs(rawParts) }: _*) } =>
+      case '{ StringContext(${ Varargs(rawParts) }*) } =>
         Some(rawParts.map { case '{ $rawPart: String } => rawPart.valueOrAbort })
       case _ => None
     }
@@ -73,6 +78,10 @@ private[sql] object SqlMacros {
     buildFragExpr(partsOpt, args, sc)
   }
 
+  /**
+   * Expands `StringContext(...).sql(table, ...)(...)`: like `sqlImpl`, plus the
+   * identifier check against the tables' names and fields.
+   */
   def sqlImplChecked(
     sc: Expr[StringContext],
     first: Expr[Table[?]],
@@ -82,7 +91,7 @@ private[sql] object SqlMacros {
     import quotes.reflect._
 
     val partsOpt: Option[Seq[String]] = sc match {
-      case '{ StringContext(${ Varargs(rawParts) }: _*) } =>
+      case '{ StringContext(${ Varargs(rawParts) }*) } =>
         Some(rawParts.map { case '{ $rawPart: String } => rawPart.valueOrAbort })
       case _ => None
     }
@@ -265,7 +274,7 @@ private[sql] object SqlMacros {
     Quotes
   ): Expr[Frag] =
     if (argFrags.isEmpty) {
-      '{ Frag(IndexedSeq(${ Varargs(ps.map(Expr(_))) }: _*), IndexedSeq.empty) }
+      '{ Frag(IndexedSeq(${ Varargs(ps.map(Expr(_))) }*), IndexedSeq.empty) }
     } else {
       val allFrags: Seq[Expr[Frag]] = {
         val buf = Seq.newBuilder[Expr[Frag]]
@@ -278,7 +287,7 @@ private[sql] object SqlMacros {
         }
         buf.result()
       }
-      '{ Frag.sequence(${ Varargs(allFrags) }: _*) }
+      '{ Frag.sequence(${ Varargs(allFrags) }*) }
     }
 
   private def buildInlineFrag(ps: Seq[String], argExprs: Seq[Expr[Any]])(using Quotes): Expr[Frag] = {

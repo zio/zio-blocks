@@ -52,10 +52,20 @@ libraryDependencies += "dev.zio" %% "zio-blocks-telemetry-otel" % "@VERSION@"
 For Scala.js (telemetry core only):
 
 ```scala
+// ZIO Blocks telemetry module
 libraryDependencies += "dev.zio" %%% "zio-blocks-telemetry" % "@VERSION@"
 ```
 
-Supports Scala 2.13.x and 3.x.
+On Scala 3.10 and newer, use the `zio-blocks-next-telemetry` artifact and enable experimental features:
+
+```scala
+// ZIO Blocks telemetry for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-telemetry" % "@VERSION@"
+scalacOptions += "-experimental"
+```
+
+Supports Scala 3.9.x and 3.10.x. On the JVM, the module needs JDK 21 or newer, and that includes code that only calls `log.*`: the log macros run inside the compiler, so on JDK 17 even compiling a `log.info` call fails with `UnsupportedClassVersionError` (class file version 65.0).
+
 
 
 ## Overview
@@ -306,6 +316,9 @@ Scoped, thread-safe propagation of `SpanContext` through call stacks is handled 
 
 ## See Also
 
+- [Instrument a Program with Logs, Traces and Metrics](../../guides/instrument-a-program-with-logs-traces-and-metrics.md) — a step-by-step tutorial for newcomers: logs, nested spans, a counter and a histogram
 - [Telemetry Guide](../../guides/telemetry-guide.md) — architecture, design trade-offs, and real-world usage patterns
+- [Build a Small JSON Backend from Blocks](../../guides/small-json-backend-from-blocks.md) — capstone tutorial that wraps a request handler with logs, spans and a counter
+- [How to Test Code That Logs, Traces and Records Metrics](../../guides/test-telemetry.md) — capture spans, log records and counter values in memory and assert on them in tests
 - [Common Types](./common/index.md) — `Attributes`, `AttributeKey`, `Resource`, and `InstrumentationScope` shared across all three pillars
 - [Context](../context.md) — `Context[R]`, which the otel module's `OtelContext` carries an active `SpanContext` through

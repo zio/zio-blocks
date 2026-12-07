@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.http.HeaderCodecResultOps.*
+
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
 import zio.http.Method
@@ -27,13 +29,13 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("parse *") {
         val result = AccessControlAllowOrigin.parse("*")
         assertTrue(
-          result == Right(AccessControlAllowOrigin.All),
-          result.map(_.headerName) == Right("access-control-allow-origin")
+          result == (AccessControlAllowOrigin.All),
+          result.map(_.headerName) == ("access-control-allow-origin")
         )
       },
       test("parse specific origin") {
         val result = AccessControlAllowOrigin.parse("https://example.com")
-        assertTrue(result == Right(AccessControlAllowOrigin.Specific("https://example.com")))
+        assertTrue(result == (AccessControlAllowOrigin.Specific("https://example.com")))
       },
       test("parse empty returns Left") {
         assertTrue(AccessControlAllowOrigin.parse("").isLeft)
@@ -50,20 +52,20 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = AccessControlAllowOrigin.Specific("https://test.com")
         val rendered = AccessControlAllowOrigin.render(original)
-        assertTrue(AccessControlAllowOrigin.parse(rendered) == Right(original))
+        assertTrue(AccessControlAllowOrigin.parse(rendered) == (original))
       }
     ),
     suite("AccessControlAllowMethods")(
       test("parse single method") {
         val result = AccessControlAllowMethods.parse("GET")
         assertTrue(
-          result == Right(AccessControlAllowMethods(Chunk(Method.GET))),
-          result.map(_.headerName) == Right("access-control-allow-methods")
+          result == (AccessControlAllowMethods(Chunk(Method.GET))),
+          result.map(_.headerName) == ("access-control-allow-methods")
         )
       },
       test("parse multiple methods") {
         val result = AccessControlAllowMethods.parse("GET, POST, PUT")
-        assertTrue(result == Right(AccessControlAllowMethods(Chunk(Method.GET, Method.POST, Method.PUT))))
+        assertTrue(result == (AccessControlAllowMethods(Chunk(Method.GET, Method.POST, Method.PUT))))
       },
       test("parse empty returns Left") {
         assertTrue(AccessControlAllowMethods.parse("").isLeft)
@@ -78,7 +80,7 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = AccessControlAllowMethods(Chunk(Method.DELETE, Method.PATCH))
         val rendered = AccessControlAllowMethods.render(original)
-        assertTrue(AccessControlAllowMethods.parse(rendered) == Right(original))
+        assertTrue(AccessControlAllowMethods.parse(rendered) == (original))
       },
       test("All convenience value covers all standard methods") {
         assertTrue(AccessControlAllowMethods.All == AccessControlAllowMethods(Method.values))
@@ -94,13 +96,13 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("parse single header") {
         val result = AccessControlAllowHeaders.parse("Content-Type")
         assertTrue(
-          result == Right(AccessControlAllowHeaders(Chunk("Content-Type"))),
-          result.map(_.headerName) == Right("access-control-allow-headers")
+          result == (AccessControlAllowHeaders(Chunk("Content-Type"))),
+          result.map(_.headerName) == ("access-control-allow-headers")
         )
       },
       test("parse multiple headers") {
         val result = AccessControlAllowHeaders.parse("Content-Type, Authorization")
-        assertTrue(result == Right(AccessControlAllowHeaders(Chunk("Content-Type", "Authorization"))))
+        assertTrue(result == (AccessControlAllowHeaders(Chunk("Content-Type", "Authorization"))))
       },
       test("parse empty returns Left") {
         assertTrue(AccessControlAllowHeaders.parse("").isLeft)
@@ -112,7 +114,7 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = AccessControlAllowHeaders(Chunk("X-Custom"))
         val rendered = AccessControlAllowHeaders.render(original)
-        assertTrue(AccessControlAllowHeaders.parse(rendered) == Right(original))
+        assertTrue(AccessControlAllowHeaders.parse(rendered) == (original))
       },
       test("All convenience value renders wildcard") {
         assertTrue(
@@ -131,12 +133,12 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("parse true") {
         val result = AccessControlAllowCredentials.parse("true")
         assertTrue(
-          result == Right(AccessControlAllowCredentials(true)),
-          result.map(_.headerName) == Right("access-control-allow-credentials")
+          result == (AccessControlAllowCredentials(true)),
+          result.map(_.headerName) == ("access-control-allow-credentials")
         )
       },
       test("parse false") {
-        assertTrue(AccessControlAllowCredentials.parse("false") == Right(AccessControlAllowCredentials(false)))
+        assertTrue(AccessControlAllowCredentials.parse("false") == (AccessControlAllowCredentials(false)))
       },
       test("parse invalid returns Left") {
         assertTrue(AccessControlAllowCredentials.parse("yes").isLeft)
@@ -150,7 +152,7 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = AccessControlAllowCredentials(true)
         val rendered = AccessControlAllowCredentials.render(original)
-        assertTrue(AccessControlAllowCredentials.parse(rendered) == Right(original))
+        assertTrue(AccessControlAllowCredentials.parse(rendered) == (original))
       },
       test("Allow and Deny convenience values map to booleans") {
         assertTrue(
@@ -164,13 +166,13 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("parse single") {
         val result = AccessControlExposeHeaders.parse("X-Custom")
         assertTrue(
-          result == Right(AccessControlExposeHeaders(Chunk("X-Custom"))),
-          result.map(_.headerName) == Right("access-control-expose-headers")
+          result == (AccessControlExposeHeaders(Chunk("X-Custom"))),
+          result.map(_.headerName) == ("access-control-expose-headers")
         )
       },
       test("parse multiple") {
         val result = AccessControlExposeHeaders.parse("X-A, X-B")
-        assertTrue(result == Right(AccessControlExposeHeaders(Chunk("X-A", "X-B"))))
+        assertTrue(result == (AccessControlExposeHeaders(Chunk("X-A", "X-B"))))
       },
       test("parse empty returns Left") {
         assertTrue(AccessControlExposeHeaders.parse("").isLeft)
@@ -182,7 +184,7 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = AccessControlExposeHeaders(Chunk("Content-Length"))
         val rendered = AccessControlExposeHeaders.render(original)
-        assertTrue(AccessControlExposeHeaders.parse(rendered) == Right(original))
+        assertTrue(AccessControlExposeHeaders.parse(rendered) == (original))
       },
       test("All convenience value renders wildcard") {
         assertTrue(
@@ -200,12 +202,12 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("parse valid") {
         val result = AccessControlMaxAge.parse("3600")
         assertTrue(
-          result == Right(AccessControlMaxAge(3600L)),
-          result.map(_.headerName) == Right("access-control-max-age")
+          result == (AccessControlMaxAge(3600L)),
+          result.map(_.headerName) == ("access-control-max-age")
         )
       },
       test("parse zero") {
-        assertTrue(AccessControlMaxAge.parse("0") == Right(AccessControlMaxAge(0L)))
+        assertTrue(AccessControlMaxAge.parse("0") == (AccessControlMaxAge(0L)))
       },
       test("parse negative returns Left") {
         assertTrue(AccessControlMaxAge.parse("-1").isLeft)
@@ -219,20 +221,20 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = AccessControlMaxAge(600L)
         val rendered = AccessControlMaxAge.render(original)
-        assertTrue(AccessControlMaxAge.parse(rendered) == Right(original))
+        assertTrue(AccessControlMaxAge.parse(rendered) == (original))
       }
     ),
     suite("AccessControlRequestHeaders")(
       test("parse single") {
         val result = AccessControlRequestHeaders.parse("Content-Type")
         assertTrue(
-          result == Right(AccessControlRequestHeaders(Chunk("Content-Type"))),
-          result.map(_.headerName) == Right("access-control-request-headers")
+          result == (AccessControlRequestHeaders(Chunk("Content-Type"))),
+          result.map(_.headerName) == ("access-control-request-headers")
         )
       },
       test("parse multiple") {
         val result = AccessControlRequestHeaders.parse("Content-Type, Authorization")
-        assertTrue(result == Right(AccessControlRequestHeaders(Chunk("Content-Type", "Authorization"))))
+        assertTrue(result == (AccessControlRequestHeaders(Chunk("Content-Type", "Authorization"))))
       },
       test("parse empty returns Left") {
         assertTrue(AccessControlRequestHeaders.parse("").isLeft)
@@ -244,7 +246,7 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = AccessControlRequestHeaders(Chunk("X-Request-Id"))
         val rendered = AccessControlRequestHeaders.render(original)
-        assertTrue(AccessControlRequestHeaders.parse(rendered) == Right(original))
+        assertTrue(AccessControlRequestHeaders.parse(rendered) == (original))
       },
       test("varargs apply builds request-headers list") {
         assertTrue(
@@ -257,12 +259,12 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("parse GET") {
         val result = AccessControlRequestMethod.parse("GET")
         assertTrue(
-          result == Right(AccessControlRequestMethod(Method.GET)),
-          result.map(_.headerName) == Right("access-control-request-method")
+          result == (AccessControlRequestMethod(Method.GET)),
+          result.map(_.headerName) == ("access-control-request-method")
         )
       },
       test("parse POST") {
-        assertTrue(AccessControlRequestMethod.parse("POST") == Right(AccessControlRequestMethod(Method.POST)))
+        assertTrue(AccessControlRequestMethod.parse("POST") == (AccessControlRequestMethod(Method.POST)))
       },
       test("parse unknown returns Left") {
         assertTrue(AccessControlRequestMethod.parse("UNKNOWN").isLeft)
@@ -273,7 +275,7 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("round-trip") {
         val original = AccessControlRequestMethod(Method.PUT)
         val rendered = AccessControlRequestMethod.render(original)
-        assertTrue(AccessControlRequestMethod.parse(rendered) == Right(original))
+        assertTrue(AccessControlRequestMethod.parse(rendered) == (original))
       }
     )
   )

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="704" height="480" viewBox="0 0 704 480" role="img" aria-labelledby="title desc">
+<title id="title">The zio-blocks layers</title>
+<desc id="desc">Three rows of boxes. The top box, Application Blocks, lists sql, config, endpoint, html and telemetry. Arrows lead down to three hub boxes side by side: schema, streams and scope. A short arrow runs from streams to scope. Arrows lead down from the hubs to the bottom box, Foundation Blocks, which lists chunk, maybe, typeid, markdown, context, combinators, async and ringbuffer. Three footnotes sit below.</desc>
+<g font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#4a5470">
+<rect x="40.5" y="24.5" width="623" height="64" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="48" text-anchor="middle" font-size="15" font-weight="700" fill="#141a2e">Application Blocks</text>
+<text x="352" y="72" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#141a2e">sql · config · endpoint · html · telemetry</text>
+<path d="M140 88 V138" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M140 148 L135 138 L145 138 Z" fill="#5b6580"/>
+<path d="M352 88 V138" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M352 148 L347 138 L357 138 Z" fill="#5b6580"/>
+<path d="M564 88 V138" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M564 148 L559 138 L569 138 Z" fill="#5b6580"/>
+<rect x="55.5" y="148.5" width="169" height="64" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="140" y="176" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#141a2e">schema</text>
+<text x="140" y="196" text-anchor="middle">describes your data</text>
+<rect x="267.5" y="148.5" width="169" height="64" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="176" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#141a2e">streams</text>
+<text x="352" y="196" text-anchor="middle">moves data in pieces</text>
+<rect x="479.5" y="148.5" width="169" height="64" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="564" y="176" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#141a2e">scope</text>
+<text x="564" y="196" text-anchor="middle">owns resources</text>
+<path d="M437 180 H471" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M479 180 L469 175 L469 185 Z" fill="#5b6580"/>
+<path d="M140 212 V288" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M140 298 L135 288 L145 288 Z" fill="#5b6580"/>
+<path d="M352 212 V288" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M352 298 L347 288 L357 288 Z" fill="#5b6580"/>
+<path d="M564 212 V288" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M564 298 L559 288 L569 288 Z" fill="#5b6580"/>
+<rect x="40.5" y="300.5" width="623" height="84" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="328" text-anchor="middle" font-size="15" font-weight="700" fill="#141a2e">Foundation Blocks</text>
+<text x="352" y="352" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#141a2e">chunk · maybe · typeid · markdown · context</text>
+<text x="352" y="372" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#141a2e">combinators · async · ringbuffer</text>
+<text x="40" y="416">telemetry uses only context and chunk, so it does not use the hubs.</text>
+<text x="40" y="436">endpoint reaches streams through http-model.</text>
+<text x="40" y="456">sql uses all three hubs; config uses schema and scope; html uses schema.</text>
+</g>
+</svg>

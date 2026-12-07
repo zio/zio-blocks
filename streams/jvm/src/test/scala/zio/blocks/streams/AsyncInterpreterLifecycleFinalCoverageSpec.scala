@@ -63,10 +63,10 @@ object AsyncInterpreterLifecycleFinalCoverageSpec extends StreamsBaseSpec {
     def close(): Async[Unit]                  = { closes.incrementAndGet(); closeEffect() }
   }
 
-  private def awaitPoll(gate: Gate[_]): ZIO[Any, Nothing, Unit] =
+  private def awaitPoll(gate: Gate[?]): ZIO[Any, Nothing, Unit] =
     if (gate.polls.get() > 0) ZIO.unit else ZIO.yieldNow *> ZIO.suspendSucceed(awaitPoll(gate))
 
-  private def typed(source: Source)(handler: String => Async[Stream[_, Any]]): AsyncInterpreter = {
+  private def typed(source: Source)(handler: String => Async[Stream[?, Any]]): AsyncInterpreter = {
     val interpreter = new AsyncInterpreter(source)
     interpreter.addAsyncCatchAll[String](handler)
     interpreter
@@ -95,7 +95,7 @@ object AsyncInterpreterLifecycleFinalCoverageSpec extends StreamsBaseSpec {
     test("recovery close owner is joined, ignores an ignorable replay, and rejects stale completion") {
       val trigger = StreamError.source("typed")
       val close   = new Gate[Unit]
-      val handler = new Gate[Stream[_, Any]]
+      val handler = new Gate[Stream[?, Any]]
       val source  = new Source(() => Async.failTrusted(trigger), () => close)
       val i       = typed(source)(_ => handler)
       val pull    = i.read[Any]("cancelled")
@@ -268,7 +268,7 @@ object AsyncInterpreterLifecycleFinalCoverageSpec extends StreamsBaseSpec {
       val operation = interpreter.setLimit(1)
       val _         = operation.start
       registered.await()
-      val cleanup = Async.cancelWithCleanup(operation.asInstanceOf[Pollable[_]])
+      val cleanup = Async.cancelWithCleanup(operation.asInstanceOf[Pollable[?]])
       cancellation.countDown()
       for {
         result <- runAsync(cleanup.either)

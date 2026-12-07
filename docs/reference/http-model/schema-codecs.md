@@ -421,16 +421,18 @@ val prefixedInt = new QueryCodec[Int] {
     output.add("value", s"custom-$value")
 
   def decode(input: QueryParams): Either[SchemaError, Int] =
-    input.getFirst("value") match {
-      case Some(s) if s.startsWith("custom-") => Right(s.stripPrefix("custom-").toInt)
-      case other                              => Left(SchemaError(s"Expected custom- prefix, got: $other"))
+    input.getFirst("value").fold[Either[SchemaError, Int]](
+      Left(SchemaError("Expected custom- prefix, got: Maybe.absent"))
+    ) { s =>
+      if (s.startsWith("custom-")) Right(s.stripPrefix("custom-").toInt)
+      else Left(SchemaError(s"Expected custom- prefix, got: $s"))
     }
 }
 
 val codec = Schema[Int].deriving(QueryCodecDeriver).instance(TypeId.int, prefixedInt).derive
 ```
 
-The override applies wherever that type appears, so the custom rendering is used on both sides:
+The override applies when the overridden type is the whole schema, so the custom rendering is used on both sides. A record's fields of that type ignore the override in 0.0.56, a known bug:
 
 ```scala mdoc
 codec.encodeToQueryParams(42)
@@ -461,3 +463,5 @@ Use a codec when the collection maps onto a type you already have. Use the exten
 On the HTTP side they produce and consume `Headers`, `HeadersBuilder`, `QueryParams`, and `QueryParamsBuilder` from `zio-blocks-http-model`; see [the HTTP model](./model.md) for those collections and [Header](./headers.md) for the typed single-header model, which is a different mechanism from the whole-record codecs here.
 
 Errors are `SchemaError` from the schema module rather than this module's `HeaderError` and `QueryParamError`, which belong to the field-at-a-time API on [the schema page](./schema.md).
+
+For a worked example that decodes a filter object with a derived `QueryCodec` and turns its `SchemaError` into a 400 response, see [How to Validate Query Parameters and Headers and Answer 400](../../guides/validate-query-parameters-and-headers.md).

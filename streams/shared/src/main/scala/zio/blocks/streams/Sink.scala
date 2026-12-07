@@ -22,10 +22,28 @@ import zio.blocks.streams.internal.{AsyncConcurrentReaders, AsyncInterpreter, En
 import zio.blocks.streams.io.Reader
 
 /**
- * A consumer of elements of type `A` that may fail with `E` and, on completion,
- * produces a result `Z`. Sinks are consumed by passing them to
- * [[Stream.runAsync]] (or a platform-specific terminal): the stream compiles
- * into a [[io.Reader]] and drains it once to produce the final result.
+ * A consumer of a stream: reads elements of type `A` and produces a result of
+ * type `Z`, or fails with a typed error of type `E`. A `Sink` decides how much
+ * of the stream to read, so [[Sink.head]] stops after one element while
+ * [[Sink.count]] reads to the end. Use one to state what a run of a stream
+ * should compute, apart from the stream itself.
+ *
+ * Pass a sink to [[Stream#runAsync]], or to the JVM's blocking `Stream#run`.
+ * The run opens the stream, lets the sink read it, and closes the stream
+ * whatever happens. The companion has the common sinks (`collectAll`, `count`,
+ * `foldLeft`, `foreach`, `head`, `last`, `take`, `sumInt` and more);
+ * `contramap`, `map` and `mapError` adapt a sink, and `Pipeline#andThenSink`
+ * puts a [[Pipeline]] in front of one. To write a custom sink, use
+ * [[Sink.createAsync]] or [[Sink.createBoth]]: a subclass outside the library
+ * cannot implement `Sink`'s abstract members, which are internal.
+ *
+ * {{{
+ * val totalLength: Sink[Nothing, String, Long] = Sink.sumInt.contramap[Int, String](_.length)
+ *
+ * Stream("Zionomicon", "Scala with Cats").run(totalLength) // Right(25)
+ * Stream(1, 2, 3).run(Sink.count)                          // Right(3)
+ * Stream.range(0, 1000).run(Sink.take(3))                  // Right(Chunk(0,1,2))
+ * }}}
  *
  * @tparam E
  *   Error type.
@@ -33,57 +51,58 @@ import zio.blocks.streams.io.Reader
  *   Input element type (contravariant).
  * @tparam Z
  *   Result type.
+ *
+ * @see
+ *   [[https://zioblocks.com/reference/streams/core/sink/ Sink]]
  */
 abstract class Sink[+E, -A, +Z] {
 
   /**
-   * Applies `g` to each element as this sink requests it, then feeds the
-   * transformed element to this sink. Consumption and short-circuiting are
-   * therefore unchanged; `g` is not evaluated for unread input. Exceptions
-   * thrown by `g` are defects, not values in the sink's typed error channel.
+   * Adapts this sink to another input type: each element is converted with `g`
+   * as this sink reads it. How much this sink reads does not change, and `g`
+   * never runs for input it does not read. An exception thrown by `g` is a
+   * defect. The type arguments are `g`'s result type, then the new input type.
    */
   def contramap[A0 <: A, A2](g: A2 => A0)(implicit jtA0: JvmType.Infer[A0]): Sink[E, A2, Z] =
     new Sink.Contramapped(this, g, jtA0.jvmType)
 
   /**
-   * Sequentially applies the asynchronous function `g` to each element as this
-   * sink requests it. Consumption and short-circuiting are unchanged, so `g` is
-   * not started for unread input. Failure or cancellation of `g` fails or
-   * cancels the run as a defect and stops pulling input.
+   * The asynchronous form of [[contramap]]: each element is converted with the
+   * asynchronous `g`, one at a time, as this sink reads it. `g` never starts
+   * for input this sink does not read. A failed `Async` is a defect and stops
+   * the run.
    */
   def contramapAsync[A0 <: A, A2](g: A2 => Async[A0])(implicit jtA0: JvmType.Infer[A0]): Sink[E, A2, Z] =
     new Sink.ContramappedAsync(this, g, jtA0.jvmType)
 
   /**
-   * Transforms this sink's successful result after it completes. This does not
-   * change input consumption or typed errors. Exceptions thrown by `f` are
-   * defects.
+   * Transforms this sink's result with `f` once it completes. What the sink
+   * reads and its typed errors do not change. An exception thrown by `f` is a
+   * defect.
    */
   def map[Z2](f: Z => Z2): Sink[E, A, Z2] = new Sink.Mapped(this, f)
 
   /**
-   * Asynchronously transforms this sink's successful result after it completes.
-   * The effect is not started when the sink fails, and it does not change input
-   * consumption. Effect failure or cancellation fails or cancels the run as a
-   * defect.
+   * Transforms this sink's result with the asynchronous `f` once it completes;
+   * `f` does not start when the sink fails. A failed `Async` is a defect.
    */
   def mapAsync[Z2](f: Z => Async[Z2]): Sink[E, A, Z2] = new Sink.MappedAsync(this, f)
 
   /**
-   * Transforms a typed sink error with `f`, without changing consumption or
-   * successful results. Upstream stream errors and defects are not transformed.
-   * For an infallible sink (`E = Nothing`), the evidence avoids allocating a
-   * wrapper and `f` can never be evaluated.
+   * Transforms this sink's own typed error with `f`. The stream's typed errors,
+   * defects and the result pass through unchanged. For a sink that cannot fail
+   * (`E` is `Nothing`), the `IsNothing` evidence makes it return this same
+   * sink, with no wrapper.
    */
   def mapError[E2](f: E => E2)(implicit isNothing: Sink.IsNothing[E]): Sink[E2, A, Z] =
     if (isNothing.value) this.asInstanceOf[Sink[E2, A, Z]]
     else Sink.mkErrorMapped(this, f)
 
   /**
-   * Asynchronously transforms a typed sink error with `f`. Upstream stream
-   * errors, successful results, and defects are unchanged. For `E = Nothing`,
-   * `f` can never be evaluated; otherwise failure or cancellation of `f` fails
-   * or cancels the run as a defect.
+   * Transforms this sink's own typed error with the asynchronous `f`. The
+   * stream's typed errors, defects and the result pass through unchanged, and a
+   * failed `Async` is a defect. For a sink that cannot fail, it returns this
+   * same sink.
    */
   def mapErrorAsync[E2](f: E => Async[E2])(implicit isNothing: Sink.IsNothing[E]): Sink[E2, A, Z] =
     if (isNothing.value) this.asInstanceOf[Sink[E2, A, Z]]
@@ -92,38 +111,42 @@ abstract class Sink[+E, -A, +Z] {
   /**
    * Drains the reader, consuming all elements and producing a result Z.
    */
-  private[streams] def drain(reader: Reader.SyncReader[_]): Z
+  private[streams] def drain(reader: Reader.SyncReader[?]): Z
 
   /**
    * Drains an asynchronous reader without converting it to a blocking reader.
    */
-  private[streams] def drain(reader: Reader.AsyncReader[_]): Async[Z]
+  private[streams] def drain(reader: Reader.AsyncReader[?]): Async[Z]
 
   /** Drains a synchronous reader through this sink's asynchronous contract. */
-  private[streams] def drainAsync(reader: Reader.SyncReader[_]): Async[Z] =
+  private[streams] def drainAsync(reader: Reader.SyncReader[?]): Async[Z] =
     drain(reader.toAsync)
 }
 
 /**
- * Companion object for [[Sink]]. Provides factory constructors for common
- * consumers: `fail`, `create`, `drain`, `count`, `collectAll`, `foldLeft`,
- * `foreach`, `head`, `last`, `take`, `exists`, `forall`, `find`,
- * `fromOutputStream`, `fromJavaWriter`, `sumInt`, `sumLong`, `sumFloat`, and
- * `sumDouble`.
+ * The built-in sinks and the factories for custom ones. Collecting:
+ * `collectAll`, `take`. Folding: `foldLeft`, `count`, `sumInt`, `sumLong`,
+ * `sumFloat`, `sumDouble`. Searching: `head`, `last`, `find`, `exists`,
+ * `forall`. Effects: `foreach`, `drain`, `fromOutputStream`, `fromJavaWriter`.
+ * Failing: `fail`. Custom: `createAsync`, `createBoth` and, on the JVM,
+ * `create`. The callbacks of the `*Async` sinks run one at a time.
  */
 object Sink extends SinkCompanionPlatformSpecific {
 
   private final class ReaderFailure(val error: StreamError) extends Exception(null, null, true, false)
 
   /**
-   * Consumes the entire input and returns its elements, in order, in a `Chunk`.
-   * Empty input yields an empty chunk. Primitive inputs use specialized chunk
-   * builders. Collection stops if the upstream stream fails or the run is
-   * cancelled.
+   * Reads the whole input and returns its elements, in order, in a `Chunk`
+   * (empty for empty input). Primitive elements are stored unboxed.
+   *
+   * {{{
+   * Stream("Zionomicon", "Scala with Cats").run(Sink.collectAll[String])
+   * // Right(Chunk(Zionomicon,Scala with Cats))
+   * }}}
    */
   def collectAll[A]: Sink[Nothing, A, Chunk[A]] =
     new Sink[Nothing, A, Chunk[A]] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Chunk[A]] = reader.jvmType match {
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Chunk[A]] = reader.jvmType match {
         case JvmType.Boolean =>
           foldAsyncReader[Boolean, ChunkBuilder.Boolean](reader, new ChunkBuilder.Boolean()) { (b, a) =>
             b.addOne(a); Async.succeed(b)
@@ -162,7 +185,7 @@ object Sink extends SinkCompanionPlatformSpecific {
           foldAsyncReader[A, ChunkBuilder[A]](reader, ChunkBuilder.make[A](16)) { (b, a) => b += a; Async.succeed(b) }
             .map(_.result())
       }
-      private[streams] def drain(reader: Reader.SyncReader[_]): Chunk[A] =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Chunk[A] =
         reader.jvmType match {
           case JvmType.Int     => collectAllInt(reader).asInstanceOf[Chunk[A]]
           case JvmType.Long    => collectAllLong(reader).asInstanceOf[Chunk[A]]
@@ -181,67 +204,66 @@ object Sink extends SinkCompanionPlatformSpecific {
     }
 
   /**
-   * Consumes the entire input and returns its element count as a `Long` (`0L`
-   * for empty input). The count wraps on `Long` overflow. Primitive reader
-   * lanes are consumed without boxing where supported.
+   * Reads the whole input and returns how many elements it had (`0L` for empty
+   * input).
    */
   val count: Sink[Nothing, Any, Long] =
     new Sink[Nothing, Any, Long] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Long] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Long] =
         foldAsyncReader[Any, Long](reader, 0L)((n, _) => Async.succeed(n + 1L))
-      private[streams] def drain(reader: Reader.SyncReader[_]): Long =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Long =
         foldSyncReader[Any, Long](reader, 0L)((n, _) => n + 1L)
     }
 
   /**
-   * Creates a sink whose callback receives the run's asynchronous reader and
-   * decides how much input to consume and what result to produce. Returning
-   * early leaves the remaining input unread; the enclosing stream run then
-   * closes its reader, so it is not exposed as reusable leftover input.
+   * Creates a sink from a callback that reads the run's asynchronous reader and
+   * returns the result in an `Async`; works on every platform. The callback
+   * decides how much input to read. Input it leaves unread is closed with the
+   * run, not kept for later. The reader is valid only during the callback and
+   * must not escape it; await each pull before the next.
    *
-   * The callback and reader are valid only for the run and must not be
-   * retained. Reader failures preserve the stream's typed error; callback
-   * exceptions or failed effects are defects. Cancellation is propagated to
-   * pending reader operations and closes the run's resources. On the JVM, a
-   * synchronous terminal blocks on this asynchronous implementation.
+   * A typed stream error raised while reading stays the run's typed error; a
+   * thrown exception or a failed `Async` is a defect. Cancellation reaches the
+   * pending pull and closes the run's resources. A JVM blocking terminal blocks
+   * on the returned `Async`.
    */
   def createAsync[E, A, Z](f: Reader.AsyncReader[A] => Async[Z]): Sink[E, A, Z] =
     new Sink[E, A, Z] {
-      private[streams] def drain(reader: Reader.SyncReader[_]): Z = {
+      private[streams] def drain(reader: Reader.SyncReader[?]): Z = {
         val asyncReader = reader.toAsync.asInstanceOf[Reader.AsyncReader[A]]
         blockOnJvm(readerCallbackAsync(asyncReader)(f))
       }
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z] = {
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z] = {
         val asyncReader = reader.asInstanceOf[Reader.AsyncReader[A]]
         readerCallbackAsync(asyncReader)(f)
       }
     }
 
   /**
-   * Creates a sink with independent native synchronous and asynchronous
-   * callbacks. The terminal selects exactly one callback; both must implement
-   * the same consumption and result semantics.
+   * Creates a sink from two callbacks, one for a blocking reader (`sync`) and
+   * one for an asynchronous reader (`async`). Each run calls exactly one of
+   * them, chosen by the terminal, so the two must read the same input and
+   * return the same result; nothing checks that they do. Use it when the
+   * blocking path can be cheaper than the asynchronous one.
    *
-   * Each callback controls how much input it consumes. Input left unread is
-   * closed with the enclosing run rather than returned as leftovers, and the
-   * reader must not escape the callback. Reader failures remain typed stream
-   * errors; callback exceptions and failed asynchronous effects are defects.
-   * Cancellation of the asynchronous callback propagates through its reader.
+   * The rules of [[createAsync]] apply to both callbacks: input left unread is
+   * closed with the run, the reader must not escape, typed stream errors stay
+   * typed, and an exception or a failed `Async` is a defect.
    */
   def createBoth[E, A, Z](
     sync: Reader.SyncReader[A] => Z,
     async: Reader.AsyncReader[A] => Async[Z]
   ): Sink[E, A, Z] =
     new Sink[E, A, Z] {
-      private[streams] def drain(reader: Reader.SyncReader[_]): Z =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Z =
         readerCallbackSync(reader.asInstanceOf[Reader.SyncReader[A]])(sync)
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z] = {
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z] = {
         val asyncReader = reader.asInstanceOf[Reader.AsyncReader[A]]
         readerCallbackAsync(asyncReader)(async)
       }
     }
 
-  private[streams] final class AsyncPuller[A](reader: Reader.AsyncReader[_]) {
+  private[streams] final class AsyncPuller[A](reader: Reader.AsyncReader[?]) {
     private val longs   = if (reader.jvmType eq JvmType.Long) new Array[Long](1) else null
     private val floats  = if (reader.jvmType eq JvmType.Float) new Array[Float](1) else null
     private val doubles = if (reader.jvmType eq JvmType.Double) new Array[Double](1) else null
@@ -281,16 +303,14 @@ object Sink extends SinkCompanionPlatformSpecific {
   }
 
   /**
-   * Consumes and discards the entire input, returning `Unit`. It stops only at
-   * end-of-stream, upstream failure, or cancellation, and uses specialized
-   * primitive reader lanes where supported.
+   * Reads and discards the whole input, for a stream run only for its effects.
    */
   val drain: Sink[Nothing, Any, Unit] =
     new Sink[Nothing, Any, Unit] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
         if (reader.jvmType eq JvmType.Int) drainNativeAsyncInt(reader.asInstanceOf[Reader.AsyncReader[Int]])
         else foldAsyncReader[Any, Unit](reader, ())((_, _) => Async.succeed(()))
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit = reader match {
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit = reader match {
         case range: Reader.FromRange          => range.discardRemaining()
         case vector: Reader.FromVector[_]     => vector.discardRemaining()
         case iterable: Reader.FromIterable[_] => iterable.discardRemaining()
@@ -299,19 +319,18 @@ object Sink extends SinkCompanionPlatformSpecific {
     }
 
   /**
-   * Tests elements in order and returns `true` at the first one satisfying
-   * `pred`; otherwise consumes the entire input and returns `false` (including
-   * for empty input). After a match, no further elements are pulled and unread
-   * input is closed with the run. Exceptions from `pred` are defects.
+   * Returns `true` at the first element that satisfies `pred`, without reading
+   * further, or `false` at the end (so `false` for empty input). An exception
+   * thrown by `pred` is a defect.
    */
   def exists[A](pred: A => Boolean): Sink[Nothing, A, Boolean] = {
     val safePred: A => Boolean = a =>
       try pred(a)
       catch { case error: StreamError => throw StreamError.untrusted(error) }
     new Sink[Nothing, A, Boolean] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Boolean] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Boolean] =
         predicateAsync[A](reader, eof = false)(a => Async.succeed(safePred(a)))
-      private[streams] def drain(reader: Reader.SyncReader[_]): Boolean = {
+      private[streams] def drain(reader: Reader.SyncReader[?]): Boolean = {
         val et = reader.jvmType
         if (et eq JvmType.Boolean) {
           val f = safePred.asInstanceOf[Boolean => Boolean]; var v = reader.readBooleanPhysical(-1)
@@ -356,28 +375,28 @@ object Sink extends SinkCompanionPlatformSpecific {
   }
 
   /**
-   * Sequentially tests elements with `pred`, returning `true` and stopping at
-   * the first successful predicate, or `false` at end-of-stream. At most one
-   * predicate effect runs at a time; no effect is started for unread input.
-   * Predicate failure or cancellation fails or cancels the run as a defect.
+   * The asynchronous form of [[exists]]: tests elements one at a time and
+   * returns `true` at the first match, without reading further, or `false` at
+   * the end. A failed `Async` is a defect.
    */
   def existsAsync[A](pred: A => Async[Boolean]): Sink[Nothing, A, Boolean] =
     createAsync(reader => predicateAsync[A](reader, eof = false)(a => StreamError.callbackAsync(pred(a))))
 
   /**
-   * A sink that immediately fails with error `e` without consuming any
-   * elements. The failure is reported in the typed error channel; the enclosing
-   * run closes the unread input and its resources.
+   * A sink that fails with the typed error `e` without reading any input; the
+   * run closes the stream.
    */
   def fail[E](e: E): Sink[E, Any, Nothing] =
     new Sink[E, Any, Nothing] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Nothing] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Nothing] =
         Async.failTrusted(StreamError.sink(e))
-      private[streams] def drain(reader: Reader.SyncReader[_]): Nothing =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Nothing =
         throw StreamError.sink(e)
     }
 
   private[streams] trait IsNothing[-A] {
+
+    /** `true` when `A` is `Nothing`. */
     def value: Boolean
   }
 
@@ -388,23 +407,23 @@ object Sink extends SinkCompanionPlatformSpecific {
   }
 
   private[streams] trait LowPriorityIsNothing {
+
+    /** The evidence for any type other than `Nothing`. */
     implicit def isNotNothing[A]: IsNothing[A] = new IsNothing[A] {
       val value = false
     }
   }
 
   /**
-   * Tests elements in order and returns the first one satisfying `pred`.
-   * Returns `None` only after consuming an input with no match. A match
-   * short-circuits without pulling later elements; unread input is closed with
-   * the run. Exceptions from `pred` are defects.
+   * Returns the first element that satisfies `pred` in `Some`, without reading
+   * further, or `None` at the end. An exception thrown by `pred` is a defect.
    */
   def find[A](pred: A => Boolean): Sink[Nothing, A, Option[A]] = {
     val safePred: A => Boolean = a =>
       try pred(a)
       catch { case error: StreamError => throw StreamError.untrusted(error) }
     new Sink[Nothing, A, Option[A]] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Option[A]] = {
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Option[A]] = {
         val puller                              = new AsyncPuller[A](reader)
         def loop(budget: Int): Async[Option[A]] = puller.pull().flatMap {
           case None    => Async.succeed(None)
@@ -415,7 +434,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         }
         loop(255)
       }
-      private[streams] def drain(reader: Reader.SyncReader[_]): Option[A] = {
+      private[streams] def drain(reader: Reader.SyncReader[?]): Option[A] = {
         val et = reader.jvmType
         if (et eq JvmType.Boolean) {
           val f = safePred.asInstanceOf[Boolean => Boolean]; var v = reader.readBooleanPhysical(-1)
@@ -486,10 +505,9 @@ object Sink extends SinkCompanionPlatformSpecific {
   }
 
   /**
-   * Sequentially tests elements and returns the first one for which `pred`
-   * produces `true`, or `None` at end-of-stream. It short-circuits with at most
-   * one predicate effect running; predicate failure or cancellation fails or
-   * cancels the run as a defect.
+   * The asynchronous form of [[find]]: tests elements one at a time and returns
+   * the first match in `Some`, without reading further, or `None` at the end. A
+   * failed `Async` is a defect.
    */
   def findAsync[A](pred: A => Async[Boolean]): Sink[Nothing, A, Option[A]] =
     createAsync { reader =>
@@ -509,10 +527,16 @@ object Sink extends SinkCompanionPlatformSpecific {
     }
 
   /**
-   * Strictly left-folds the entire input from `z`, invoking `f` in encounter
-   * order. Empty input returns `z`. Exceptions from `f` are defects. The
-   * `JvmType.Infer` evidence selects unboxed primitive input/accumulator paths
-   * where supported; it does not alter the result.
+   * Folds the whole input from `z` with `f`, in order, and returns the final
+   * value (`z` for empty input). An exception thrown by `f` is a defect. The
+   * `JvmType.Infer` evidence keeps an `Int`, `Long` or `Double` accumulator
+   * unboxed and does not change the result.
+   *
+   * {{{
+   * val totalLength = Sink.foldLeft[String, Int](0)((acc, title) => acc + title.length)
+   *
+   * Stream("Zionomicon", "Scala with Cats").run(totalLength) // Right(25)
+   * }}}
    */
   def foldLeft[A, Z](z: Z)(f: (Z, A) => Z)(implicit jtZ: JvmType.Infer[Z]): Sink[Nothing, A, Z] =
     if (jtZ.jvmType eq JvmType.Double)
@@ -527,19 +551,17 @@ object Sink extends SinkCompanionPlatformSpecific {
         try f(z, a)
         catch { case error: StreamError => throw StreamError.untrusted(error) }
       new Sink[Nothing, A, Z] {
-        private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z] =
+        private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z] =
           foldAsyncReader[A, Z](reader, z)((acc, a) => Async.succeed(safeF(acc, a)))
-        private[streams] def drain(reader: Reader.SyncReader[_]): Z =
+        private[streams] def drain(reader: Reader.SyncReader[?]): Z =
           foldSyncReader[A, Z](reader, z)(safeF)
       }
     }
 
   /**
-   * Strictly left-folds the entire input from `z`, running one `f` effect at a
-   * time in encounter order. Empty input returns `z`. Effect failure or
-   * cancellation fails or cancels the run as a defect. `JvmType.Infer` keeps
-   * the API aligned with specialized synchronous folds; semantics are
-   * identical.
+   * The asynchronous form of [[foldLeft]]: folds the whole input from `z`, one
+   * `f` at a time and in order, and returns the final value (`z` for empty
+   * input). A failed `Async` is a defect.
    */
   def foldLeftAsync[A, Z](z: Z)(f: (Z, A) => Async[Z])(implicit
     jtZ: JvmType.Infer[Z]
@@ -557,19 +579,18 @@ object Sink extends SinkCompanionPlatformSpecific {
       }
 
   /**
-   * Tests elements in order and returns `false` at the first one that does not
-   * satisfy `pred`; otherwise consumes the entire input and returns `true`
-   * (including for empty input). After a mismatch, unread input is closed with
-   * the run. Exceptions from `pred` are defects.
+   * Returns `false` at the first element that fails `pred`, without reading
+   * further, or `true` at the end (so `true` for empty input). An exception
+   * thrown by `pred` is a defect.
    */
   def forall[A](pred: A => Boolean): Sink[Nothing, A, Boolean] = {
     val safePred: A => Boolean = a =>
       try pred(a)
       catch { case error: StreamError => throw StreamError.untrusted(error) }
     new Sink[Nothing, A, Boolean] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Boolean] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Boolean] =
         predicateAsync[A](reader, eof = true)(a => Async.succeed(safePred(a)))
-      private[streams] def drain(reader: Reader.SyncReader[_]): Boolean = {
+      private[streams] def drain(reader: Reader.SyncReader[?]): Boolean = {
         val et = reader.jvmType
         if (et eq JvmType.Boolean) {
           val f = safePred.asInstanceOf[Boolean => Boolean]; var v = reader.readBooleanPhysical(-1)
@@ -614,140 +635,121 @@ object Sink extends SinkCompanionPlatformSpecific {
   }
 
   /**
-   * Sequentially tests elements, returning `false` and stopping at the first
-   * predicate result of `false`, or `true` at end-of-stream. At most one effect
-   * runs at a time; predicate failure or cancellation fails or cancels the run
-   * as a defect.
+   * The asynchronous form of [[forall]]: tests elements one at a time and
+   * returns `false` at the first failure, without reading further, or `true` at
+   * the end. A failed `Async` is a defect.
    */
   def forallAsync[A](pred: A => Async[Boolean]): Sink[Nothing, A, Boolean] =
     createAsync(reader => predicateAsync[A](reader, eof = true)(a => StreamError.callbackAsync(pred(a))))
 
   /**
-   * Consumes the entire input, invoking `f` once per element in encounter
-   * order, and returns `Unit`. An exception from `f` is a defect and stops
-   * consumption. Primitive reader lanes avoid boxing where supported.
+   * Runs `f` on every element, in order. An exception thrown by `f` is a defect
+   * and stops the run.
    */
   def foreach[A](f: A => Unit): Sink[Nothing, A, Unit] = {
     val safeF: A => Unit = a =>
       try f(a)
       catch { case error: StreamError => throw StreamError.untrusted(error) }
     new Sink[Nothing, A, Unit] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
         foldAsyncReader[A, Unit](reader, ()) { (_, a) => safeF(a); Async.succeed(()) }
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit =
         foldSyncReader[A, Unit](reader, ())((_, value) => safeF(value))
     }
   }
 
   /**
-   * Consumes the entire input, invoking `f` sequentially in encounter order,
-   * and returns `Unit`. At most one callback effect runs at a time. Callback
-   * failure or cancellation fails or cancels the run as a defect and stops
-   * pulling input.
+   * The asynchronous form of [[foreach]]: runs `f` on every element, one at a
+   * time and in order. A failed `Async` is a defect and stops the run.
    */
   def foreachAsync[A](f: A => Async[Unit]): Sink[Nothing, A, Unit] =
     new Sink[Nothing, A, Unit] {
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit                  = blockOnJvm(drain(reader.toAsync))
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit                  = blockOnJvm(drain(reader.toAsync))
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
         if (reader.jvmType eq JvmType.Int)
           foldNativeAsyncIntUnit(reader.asInstanceOf[Reader.AsyncReader[Int]], f.asInstanceOf[Int => Async[Unit]])
         else foldAsyncReader[A, Unit](reader, ())((_, a) => StreamError.callbackAsync(f(a)))
     }
 
   /**
-   * Consumes the entire input and writes each character, in order, to `w`, then
-   * returns `Unit`. Writes are synchronous even during an asynchronous stream
-   * run. This sink neither flushes nor closes the writer; its owner remains
-   * responsible for both. An I/O exception is a defect and stops consumption.
+   * Writes every character, in order, to `w`. It neither flushes nor closes
+   * `w`, which stays the caller's. The writes block, also at an `*Async`
+   * terminal. An `IOException` is a defect and stops the run.
    */
   def fromJavaWriter(w: java.io.Writer): Sink[Nothing, Char, Unit] =
     new Sink[Nothing, Char, Unit] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
         foldAsyncReader[Char, Unit](reader, ()) { (_, c) => w.write(c.toInt); Async.succeed(()) }
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit =
         foldSyncReader[Char, Unit](reader, ())((_, c) => w.write(c.toInt))
     }
 
   /**
-   * Consumes the entire input and writes each byte, in order, to `os`, then
-   * returns `Unit`. Bytes are written as unsigned values from `0` through
-   * `255`. Writes are synchronous even during an asynchronous stream run. This
-   * sink neither flushes nor closes the stream; its owner remains responsible
-   * for both. An I/O exception is a defect and stops consumption.
+   * Writes every byte, in order, to `os`. It neither flushes nor closes `os`,
+   * which stays the caller's. The writes block, also at an `*Async` terminal.
+   * An `IOException` is a defect and stops the run.
    */
   def fromOutputStream(os: java.io.OutputStream): Sink[Nothing, Byte, Unit] =
     new Sink[Nothing, Byte, Unit] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
         foldAsyncReader[Byte, Unit](reader, ()) { (_, b) => os.write(b & 0xff); Async.succeed(()) }
-      private[streams] def drain(reader: Reader.SyncReader[_]): Unit =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Unit =
         foldSyncReader[Byte, Unit](reader, ())((_, b) => os.write(b & 0xff))
     }
 
   /**
-   * Pulls at most one element, returning it in `Some`, or `None` for empty
-   * input. It short-circuits after the first element; remaining input is not
-   * pulled and is closed with the enclosing run. Primitive reader lanes are
-   * used where supported.
+   * Returns the first element in `Some`, or `None` for empty input, and reads
+   * nothing more.
    */
   def head[A]: Sink[Nothing, A, Option[A]] =
     new Sink[Nothing, A, Option[A]] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Option[A]] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Option[A]] =
         new AsyncPuller[A](reader).pull()
-      private[streams] def drain(reader: Reader.SyncReader[_]): Option[A] =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Option[A] =
         pullSync[A](reader)
     }
 
   /**
-   * Consumes the entire input and returns its last element in `Some`, or `None`
-   * for empty input. Primitive reader lanes are consumed without boxing where
-   * supported.
+   * Reads the whole input and returns its last element in `Some`, or `None` for
+   * empty input.
    */
   def last[A]: Sink[Nothing, A, Option[A]] =
     new Sink[Nothing, A, Option[A]] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Option[A]] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Option[A]] =
         foldAsyncReader[A, Option[A]](reader, None)((_, a) => Async.succeed(Some(a)))
-      private[streams] def drain(reader: Reader.SyncReader[_]): Option[A] =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Option[A] =
         foldSyncReader[A, Option[A]](reader, None)((_, value) => Some(value))
     }
 
   /**
-   * Consumes all `Double` elements and sums them from `0.0` using `Double`
-   * arithmetic. Empty input yields `0.0`; overflow, infinities, and `NaN`
-   * follow normal IEEE 754 semantics.
+   * Sums the `Double` elements from `0.0` (`0.0` for empty input), with the
+   * usual floating-point rules for overflow, infinities and `NaN`.
    */
   val sumDouble: Sink[Nothing, Double, Double] = loopDoubleToDouble(0.0)((acc, a) => acc + a)
 
   /**
-   * Consumes all `Float` elements and sums them from `0.0` in a `Double`
-   * accumulator, reducing intermediate rounding loss. Empty input yields `0.0`;
-   * infinities and `NaN` follow normal IEEE 754 semantics. The specialized
-   * float reader path avoids boxing.
+   * Sums the `Float` elements into a `Double`, starting from `0.0`, which loses
+   * less precision than a `Float` sum.
    */
   val sumFloat: Sink[Nothing, Float, Double] = loopFloatToDouble(0.0)((acc, a) => acc + a.toDouble)
 
   /**
-   * Consumes all `Int` elements and sums them from `0L` in a `Long`
-   * accumulator. Empty input yields `0L`; overflow wraps according to `Long`
-   * arithmetic. The specialized int reader path avoids boxing.
+   * Sums the `Int` elements into a `Long`, starting from `0L`, so the sum of
+   * two `Int.MaxValue` does not overflow.
    */
   val sumInt: Sink[Nothing, Int, Long] = loopIntToLong(0L)((acc, a) => acc + a.toLong)
 
-  /**
-   * Consumes all `Long` elements and sums them from `0L`. Empty input yields
-   * `0L`; overflow wraps according to `Long` arithmetic.
-   */
+  /** Sums the `Long` elements from `0L`; the sum wraps around on overflow. */
   val sumLong: Sink[Nothing, Long, Long] = loopLongToLong(0L)((acc, a) => acc + a)
 
   /**
-   * Collects at most the first `n` elements, in order, into a `Chunk`. If
-   * `n <= 0`, it returns an empty chunk without pulling input; if the input
-   * ends first, it returns all available elements. Reaching `n` short-circuits,
-   * and remaining input is closed with the enclosing run rather than returned
-   * as leftovers. Primitive inputs use specialized chunk builders.
+   * Returns the first `n` elements, in order, in a `Chunk`, and reads nothing
+   * more; fewer if the input ends first. `n <= 0` returns an empty chunk
+   * without reading. Input left unread is closed with the run.
    */
   def take[A](n: Int): Sink[Nothing, A, Chunk[A]] =
     new Sink[Nothing, A, Chunk[A]] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Chunk[A]] = {
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Chunk[A]] = {
         def takeAsync[B](b: ChunkBuilder[B]): Async[Chunk[A]] = {
           val puller                                     = new AsyncPuller[B](reader)
           def loop(i: Int, budget: Int): Async[Chunk[A]] = if (i >= n) Async.succeed(b.result().asInstanceOf[Chunk[A]])
@@ -775,7 +777,7 @@ object Sink extends SinkCompanionPlatformSpecific {
             case _               => takeAsync(ChunkBuilder.make[A](n))
           }
       }
-      private[streams] def drain(reader: Reader.SyncReader[_]): Chunk[A] = {
+      private[streams] def drain(reader: Reader.SyncReader[?]): Chunk[A] = {
         val et = reader.jvmType
         if (n <= 0) Chunk.empty
         else if (et eq JvmType.Int) takeInt(reader)
@@ -788,26 +790,26 @@ object Sink extends SinkCompanionPlatformSpecific {
         else if (et eq JvmType.Short) takeShort(reader)
         else takeGeneric(reader)
       }
-      private def takeBoolean(reader: Reader.SyncReader[_]): Chunk[A] = {
+      private def takeBoolean(reader: Reader.SyncReader[?]): Chunk[A] = {
         val b = new ChunkBuilder.Boolean(); var count = 0; var v = reader.readBooleanPhysical(-1)
         while (count < n && v >= 0) {
           b.addOne(v != 0); count += 1; if (count < n) v = reader.readBooleanPhysical(-1)
         }
         b.result().asInstanceOf[Chunk[A]]
       }
-      private def takeByte(reader: Reader.SyncReader[_]): Chunk[A] = {
+      private def takeByte(reader: Reader.SyncReader[?]): Chunk[A] = {
         val b = new ChunkBuilder.Byte(); var count = 0; var v = reader.readBytePhysical()
         while (count < n && v >= 0) { b.addOne(v.toByte); count += 1; if (count < n) v = reader.readBytePhysical() }
         b.result().asInstanceOf[Chunk[A]]
       }
-      private def takeChar(reader: Reader.SyncReader[_]): Chunk[A] = {
+      private def takeChar(reader: Reader.SyncReader[?]): Chunk[A] = {
         val b = new ChunkBuilder.Char(); var count = 0; var v = reader.readCharPhysical(-1)
         while (count < n && v >= 0) {
           b.addOne(v.toChar); count += 1; if (count < n) v = reader.readCharPhysical(-1)
         }
         b.result().asInstanceOf[Chunk[A]]
       }
-      private def takeDouble(reader: Reader.SyncReader[_]): Chunk[A] = {
+      private def takeDouble(reader: Reader.SyncReader[?]): Chunk[A] = {
         val b    = new ChunkBuilder.Double(); val one = new Array[Double](1); var count = 0
         var read = reader.readDoublesPhysical(one, 0, 1)
         while (count < n && read >= 0) {
@@ -816,7 +818,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         }
         b.result().asInstanceOf[Chunk[A]]
       }
-      private def takeFloat(reader: Reader.SyncReader[_]): Chunk[A] = {
+      private def takeFloat(reader: Reader.SyncReader[?]): Chunk[A] = {
         val b = new ChunkBuilder.Float(); var count = 0; val s = Double.MaxValue
         while (count < n) {
           val v = reader.readFloatPhysical(s)
@@ -825,7 +827,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         }
         b.result().asInstanceOf[Chunk[A]]
       }
-      private def takeGeneric(reader: Reader.SyncReader[_]): Chunk[A] = {
+      private def takeGeneric(reader: Reader.SyncReader[?]): Chunk[A] = {
         val buf = ChunkBuilder.make[A](n); var count = 0
         while (count < n) {
           val v = reader.read(EndOfStream)
@@ -834,7 +836,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         }
         buf.result()
       }
-      private def takeInt(reader: Reader.SyncReader[_]): Chunk[A] = {
+      private def takeInt(reader: Reader.SyncReader[?]): Chunk[A] = {
         val b = new ChunkBuilder.Int(); var count = 0; val s = Long.MinValue
         while (count < n) {
           val v = reader.readIntPhysical(s)
@@ -843,7 +845,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         }
         b.result().asInstanceOf[Chunk[A]]
       }
-      private def takeLong(reader: Reader.SyncReader[_]): Chunk[A] = {
+      private def takeLong(reader: Reader.SyncReader[?]): Chunk[A] = {
         val b    = new ChunkBuilder.Long(); val one = new Array[Long](1); var count = 0
         var read = reader.readLongsPhysical(one, 0, 1)
         while (count < n && read >= 0) {
@@ -852,7 +854,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         }
         b.result().asInstanceOf[Chunk[A]]
       }
-      private def takeShort(reader: Reader.SyncReader[_]): Chunk[A] = {
+      private def takeShort(reader: Reader.SyncReader[?]): Chunk[A] = {
         val b = new ChunkBuilder.Short(); var count = 0; var v = reader.readShortPhysical(Int.MinValue)
         while (count < n && v != Int.MinValue) {
           b.addOne(v.toShort); count += 1; if (count < n) v = reader.readShortPhysical(Int.MinValue)
@@ -862,7 +864,7 @@ object Sink extends SinkCompanionPlatformSpecific {
     }
 
   private def asyncMapReader[A, B](
-    source: Reader.AsyncReader[_],
+    source: Reader.AsyncReader[?],
     outputType: JvmType,
     f: A => Async[B]
   ): Reader.AsyncReader[B] = {
@@ -876,39 +878,39 @@ object Sink extends SinkCompanionPlatformSpecific {
         .toReader[B]
   }
 
-  private def collectAllBoolean(reader: Reader.SyncReader[_]): Chunk[Boolean] = {
+  private def collectAllBoolean(reader: Reader.SyncReader[?]): Chunk[Boolean] = {
     val b = new ChunkBuilder.Boolean()
     foldSyncReader[Boolean, Unit](reader, ())((_, v) => b.addOne(v))
     b.result()
   }
 
-  private def collectAllByte(reader: Reader.SyncReader[_]): Chunk[Byte] = {
+  private def collectAllByte(reader: Reader.SyncReader[?]): Chunk[Byte] = {
     val b = new ChunkBuilder.Byte()
     var v = reader.readBytePhysical()
     while (v >= 0) { b.addOne(v.toByte); v = reader.readBytePhysical() }
     b.result()
   }
 
-  private def collectAllChar(reader: Reader.SyncReader[_]): Chunk[Char] = {
+  private def collectAllChar(reader: Reader.SyncReader[?]): Chunk[Char] = {
     val b = new ChunkBuilder.Char()
     foldSyncReader[Char, Unit](reader, ())((_, v) => b.addOne(v))
     b.result()
   }
 
-  private def collectAllDouble(reader: Reader.SyncReader[_]): Chunk[Double] = {
+  private def collectAllDouble(reader: Reader.SyncReader[?]): Chunk[Double] = {
     val b = new ChunkBuilder.Double()
     foldSyncReader[Double, Unit](reader, ())((_, v) => b.addOne(v))
     b.result()
   }
 
-  private def collectAllFloat(reader: Reader.SyncReader[_]): Chunk[Float] = {
+  private def collectAllFloat(reader: Reader.SyncReader[?]): Chunk[Float] = {
     val b = new ChunkBuilder.Float()
     val s = Double.MaxValue; var v = reader.readFloatPhysical(s)
     while (v != s) { b.addOne(v.toFloat); v = reader.readFloatPhysical(s) }
     b.result()
   }
 
-  private def collectAllInt(reader: Reader.SyncReader[_]): Chunk[Int] = {
+  private def collectAllInt(reader: Reader.SyncReader[?]): Chunk[Int] = {
     val b = new ChunkBuilder.Int()
     val s = Long.MinValue
     var v = reader.readIntPhysical(s)
@@ -916,13 +918,13 @@ object Sink extends SinkCompanionPlatformSpecific {
     b.result()
   }
 
-  private def collectAllLong(reader: Reader.SyncReader[_]): Chunk[Long] = {
+  private def collectAllLong(reader: Reader.SyncReader[?]): Chunk[Long] = {
     val b = new ChunkBuilder.Long()
     foldSyncReader[Long, Unit](reader, ())((_, v) => b.addOne(v))
     b.result()
   }
 
-  private def collectAllShort(reader: Reader.SyncReader[_]): Chunk[Short] = {
+  private def collectAllShort(reader: Reader.SyncReader[?]): Chunk[Short] = {
     val b = new ChunkBuilder.Short()
     foldSyncReader[Short, Unit](reader, ())((_, v) => b.addOne(v))
     b.result()
@@ -941,7 +943,7 @@ object Sink extends SinkCompanionPlatformSpecific {
   private[streams] def drainNativeAsyncInt(reader: Reader.AsyncReader[Int]): Async[Unit] =
     new NativeAsyncIntDrain(reader)
 
-  private[streams] def foldAsyncReader[A, Z](reader: Reader.AsyncReader[_], zero: Z)(
+  private[streams] def foldAsyncReader[A, Z](reader: Reader.AsyncReader[?], zero: Z)(
     f: (Z, A) => Async[Z]
   ): Async[Z] = {
     val protectedReader = reader match {
@@ -1172,7 +1174,7 @@ object Sink extends SinkCompanionPlatformSpecific {
   ): Async[Unit] =
     new NativeAsyncIntForeach(reader, f)
 
-  private[streams] def foldSyncReader[A, Z](reader: Reader.SyncReader[_], zero: Z)(f: (Z, A) => Z): Z =
+  private[streams] def foldSyncReader[A, Z](reader: Reader.SyncReader[?], zero: Z)(f: (Z, A) => Z): Z =
     reader.jvmType match {
       case JvmType.Boolean =>
         val step = f.asInstanceOf[(Z, Boolean) => Z]; var acc = zero; var v = reader.readBooleanPhysical(-1)
@@ -2637,7 +2639,7 @@ object Sink extends SinkCompanionPlatformSpecific {
   }
 
   private[streams] def foldTransformedIntLong(
-    reader: Reader.SyncReader[_],
+    reader: Reader.SyncReader[?],
     z: Long,
     map: Int => Int,
     predicate: Int => Boolean,
@@ -2671,7 +2673,7 @@ object Sink extends SinkCompanionPlatformSpecific {
   }
 
   private[streams] def foldMappedChainIntLong(
-    reader: Reader.SyncReader[_],
+    reader: Reader.SyncReader[?],
     z: Long,
     maps: Array[Int => Int],
     fold: (Long, Int) => Long
@@ -2708,9 +2710,9 @@ object Sink extends SinkCompanionPlatformSpecific {
     zero: Double
   )(step: (Double, Double) => Double): Sink[Nothing, Double, Double] =
     new Sink[Nothing, Double, Double] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Double] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Double] =
         foldAsyncReader[Double, Double](reader, zero)((acc, a) => Async.succeed(step(acc, a)))
-      private[streams] def drain(reader: Reader.SyncReader[_]): Double =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Double =
         foldSyncReader[Double, Double](reader, zero)(step)
     }
 
@@ -2720,9 +2722,9 @@ object Sink extends SinkCompanionPlatformSpecific {
    */
   private[streams] def loopFloatToDouble(zero: Double)(step: (Double, Float) => Double): Sink[Nothing, Float, Double] =
     new Sink[Nothing, Float, Double] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Double] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Double] =
         foldAsyncReader[Float, Double](reader, zero)((acc, a) => Async.succeed(step(acc, a)))
-      private[streams] def drain(reader: Reader.SyncReader[_]): Double =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Double =
         foldSyncReader[Float, Double](reader, zero)(step)
     }
 
@@ -2732,9 +2734,9 @@ object Sink extends SinkCompanionPlatformSpecific {
    */
   private[streams] def loopIntToLong(zero: Long)(step: (Long, Int) => Long): Sink[Nothing, Int, Long] =
     new Sink[Nothing, Int, Long] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Long] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Long] =
         foldAsyncReader[Int, Long](reader, zero)((acc, a) => Async.succeed(step(acc, a)))
-      private[streams] def drain(reader: Reader.SyncReader[_]): Long =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Long =
         foldSyncReader[Int, Long](reader, zero)(step)
     }
 
@@ -2744,14 +2746,14 @@ object Sink extends SinkCompanionPlatformSpecific {
    */
   private[streams] def loopLongToLong(zero: Long)(step: (Long, Long) => Long): Sink[Nothing, Long, Long] =
     new Sink[Nothing, Long, Long] {
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Long] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Long] =
         foldAsyncReader[Long, Long](reader, zero)((acc, a) => Async.succeed(step(acc, a)))
-      private[streams] def drain(reader: Reader.SyncReader[_]): Long =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Long =
         foldSyncReader[Long, Long](reader, zero)(step)
     }
 
   private def mapReader[A, B](
-    source: Reader.AsyncReader[_],
+    source: Reader.AsyncReader[?],
     outputType: JvmType,
     f: A => B
   ): Reader.AsyncReader[B] = {
@@ -2775,7 +2777,7 @@ object Sink extends SinkCompanionPlatformSpecific {
   private[streams] def mkErrorMapped[E, E2, A, Z](self: Sink[E, A, Z], f: E => E2): Sink[E2, A, Z] =
     new ErrorMapped[E, E2, A, Z](self, f)
 
-  private def predicateAsync[A](reader: Reader.AsyncReader[_], eof: Boolean)(f: A => Async[Boolean]): Async[Boolean] = {
+  private def predicateAsync[A](reader: Reader.AsyncReader[?], eof: Boolean)(f: A => Async[Boolean]): Async[Boolean] = {
     val puller                            = new AsyncPuller[A](reader)
     def loop(budget: Int): Async[Boolean] =
       puller.pull().flatMap {
@@ -2790,7 +2792,7 @@ object Sink extends SinkCompanionPlatformSpecific {
     loop(255)
   }
 
-  private def pullSync[A](reader: Reader.SyncReader[_]): Option[A] = reader.jvmType match {
+  private def pullSync[A](reader: Reader.SyncReader[?]): Option[A] = reader.jvmType match {
     case JvmType.Boolean => val v = reader.readBooleanPhysical(-1); if (v < 0) None else Some((v != 0).asInstanceOf[A])
     case JvmType.Byte    => val v = reader.readBytePhysical(); if (v < 0) None else Some(v.toByte.asInstanceOf[A])
     case JvmType.Char    => val v = reader.readCharPhysical(-1); if (v < 0) None else Some(v.toChar.asInstanceOf[A])
@@ -2949,7 +2951,7 @@ object Sink extends SinkCompanionPlatformSpecific {
     private val safeG: A2 => A0 = a =>
       try g(a)
       catch { case error: StreamError => throw StreamError.untrusted(error) }
-    private[streams] def drain(reader: Reader.SyncReader[_]): Z = reader match {
+    private[streams] def drain(reader: Reader.SyncReader[?]): Z = reader match {
       case p: SyncInterpreter =>
         p.addMap(p.jvmType, outputType)(safeG)
         self.drain(p)
@@ -2958,7 +2960,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         interpreter.addMap(interpreter.jvmType, outputType)(safeG)
         self.drain(interpreter)
     }
-    private[streams] override def drainAsync(reader: Reader.SyncReader[_]): Async[Z] = reader match {
+    private[streams] override def drainAsync(reader: Reader.SyncReader[?]): Async[Z] = reader match {
       case p: SyncInterpreter =>
         p.addMap(p.jvmType, outputType)(safeG)
         self.drainAsync(p)
@@ -2967,7 +2969,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         interpreter.addMap(interpreter.jvmType, outputType)(safeG)
         self.drainAsync(interpreter)
     }
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z] =
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z] =
       self.drain(mapReader[A2, A0](reader, outputType, safeG))
   }
 
@@ -2978,20 +2980,20 @@ object Sink extends SinkCompanionPlatformSpecific {
     g: A2 => Async[A0],
     outputType: JvmType
   ) extends Sink[E, A2, Z] {
-    private[streams] def drain(reader: Reader.SyncReader[_]): Z                  = blockOnJvm(drain(reader.toAsync))
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z] =
+    private[streams] def drain(reader: Reader.SyncReader[?]): Z                  = blockOnJvm(drain(reader.toAsync))
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z] =
       self.drain(asyncMapReader[A2, A0](reader, outputType, a => StreamError.callbackAsync(g(a))))
   }
 
   /** Sink that transforms the error channel with `f`. */
   private[streams] final class ErrorMapped[E, E2, A, Z](self: Sink[E, A, Z], f: E => E2) extends Sink[E2, A, Z] {
-    private[streams] def drain(reader: Reader.SyncReader[_]): Z =
+    private[streams] def drain(reader: Reader.SyncReader[?]): Z =
       try self.drain(reader)
       catch {
         case e: StreamError if e.isTrusted && e.isSinkOrigin && !e.cleanupFailed =>
           throw StreamError.mapped(e, StreamError.callback(f(e.value.asInstanceOf[E])))
       }
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z] =
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z] =
       self.drain(reader).catchAll {
         case e: StreamError if e.isTrusted && e.isSinkOrigin && !e.cleanupFailed =>
           Async.failTrusted(StreamError.mapped(e, StreamError.callback(f(e.value.asInstanceOf[E]))))
@@ -3001,8 +3003,8 @@ object Sink extends SinkCompanionPlatformSpecific {
 
   private[streams] final class ErrorMappedAsync[E, E2, A, Z](self: Sink[E, A, Z], f: E => Async[E2])
       extends Sink[E2, A, Z] {
-    private[streams] def drain(reader: Reader.SyncReader[_]): Z                  = blockOnJvm(drain(reader.toAsync))
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z] =
+    private[streams] def drain(reader: Reader.SyncReader[?]): Z                  = blockOnJvm(drain(reader.toAsync))
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z] =
       self.drain(reader).catchAll {
         case e: StreamError if e.isTrusted && e.isSinkOrigin && !e.cleanupFailed =>
           StreamError
@@ -3015,7 +3017,7 @@ object Sink extends SinkCompanionPlatformSpecific {
   /** Specialized fold accumulating into a Double to avoid boxing. */
   private[streams] final class FoldLeftDouble[A](z: Double, f0: (Double, A) => Double)
       extends Sink[Nothing, A, Double] {
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Double] = {
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Double] = {
       val fold = (acc: Double, value: A) =>
         try Async.succeed(f0(acc, value))
         catch { case error: StreamError => Async.fail(StreamError.untrusted(error)) }
@@ -3024,7 +3026,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         case _                                         => foldAsyncReader[A, Double](reader, z)(fold)
       }
     }
-    private[streams] def drain(reader: Reader.SyncReader[_]): Double = {
+    private[streams] def drain(reader: Reader.SyncReader[?]): Double = {
       val et = reader.jvmType
       if (et eq JvmType.Int) foldInt(reader)
       else if (et eq JvmType.Long) foldLong(reader)
@@ -3036,12 +3038,12 @@ object Sink extends SinkCompanionPlatformSpecific {
       else if (et eq JvmType.Boolean) foldBoolean(reader)
       else foldGeneric(reader)
     }
-    private def foldBoolean(reader: Reader.SyncReader[_]): Double = {
+    private def foldBoolean(reader: Reader.SyncReader[?]): Double = {
       val f = f0.asInstanceOf[(Double, Boolean) => Double]; var acc = z; var v = reader.readBooleanPhysical(-1)
       while (v >= 0) { acc = StreamError.callback(f(acc, v != 0)); v = reader.readBooleanPhysical(-1) }
       acc
     }
-    private def foldByte(reader: Reader.SyncReader[_]): Double = {
+    private def foldByte(reader: Reader.SyncReader[?]): Double = {
       val fb = f0.asInstanceOf[(Double, Byte) => Double]; var acc = z; var v = reader.readBytePhysical();
       while (v >= 0) {
         try acc = fb(acc, v.toByte)
@@ -3050,17 +3052,17 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldChar(reader: Reader.SyncReader[_]): Double = {
+    private def foldChar(reader: Reader.SyncReader[?]): Double = {
       val f = f0.asInstanceOf[(Double, Char) => Double]; var acc = z; var v = reader.readCharPhysical(-1)
       while (v >= 0) { acc = StreamError.callback(f(acc, v.toChar)); v = reader.readCharPhysical(-1) }
       acc
     }
-    private def foldDouble(reader: Reader.SyncReader[_]): Double =
+    private def foldDouble(reader: Reader.SyncReader[?]): Double =
       foldSyncReader[Double, Double](reader, z) { (acc, value) =>
         try f0.asInstanceOf[(Double, Double) => Double](acc, value)
         catch { case error: StreamError => throw StreamError.untrusted(error) }
       }
-    private def foldFloat(reader: Reader.SyncReader[_]): Double = {
+    private def foldFloat(reader: Reader.SyncReader[?]): Double = {
       val ff = f0.asInstanceOf[(Double, Float) => Double]; var acc = z; val s = Double.MaxValue
       var v  = reader.readFloatPhysical(s);
       while (v != s) {
@@ -3070,7 +3072,7 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldGeneric(reader: Reader.SyncReader[_]): Double = {
+    private def foldGeneric(reader: Reader.SyncReader[?]): Double = {
       var acc = z; var v = reader.read(EndOfStream)
       while (v.asInstanceOf[AnyRef] ne EndOfStream) {
         try acc = f0(acc, v.asInstanceOf[A])
@@ -3079,7 +3081,7 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldInt(reader: Reader.SyncReader[_]): Double = {
+    private def foldInt(reader: Reader.SyncReader[?]): Double = {
       val fi = f0.asInstanceOf[(Double, Int) => Double]; var acc = z; val s = Long.MinValue
       var v  = reader.readIntPhysical(s);
       while (v != s) {
@@ -3089,12 +3091,12 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldLong(reader: Reader.SyncReader[_]): Double =
+    private def foldLong(reader: Reader.SyncReader[?]): Double =
       foldSyncReader[Long, Double](reader, z) { (acc, value) =>
         try f0.asInstanceOf[(Double, Long) => Double](acc, value)
         catch { case error: StreamError => throw StreamError.untrusted(error) }
       }
-    private def foldShort(reader: Reader.SyncReader[_]): Double = {
+    private def foldShort(reader: Reader.SyncReader[?]): Double = {
       val f = f0.asInstanceOf[(Double, Short) => Double]; var acc = z;
       var v = reader.readShortPhysical(Int.MinValue)
       while (v != Int.MinValue) {
@@ -3106,7 +3108,7 @@ object Sink extends SinkCompanionPlatformSpecific {
 
   /** Specialized fold accumulating into an Int to avoid boxing. */
   private[streams] final class FoldLeftInt[A](z: Int, f0: (Int, A) => Int) extends Sink[Nothing, A, Int] {
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Int] = {
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Int] = {
       val fold = (acc: Int, value: A) =>
         try Async.succeed(f0(acc, value))
         catch { case error: StreamError => Async.fail(StreamError.untrusted(error)) }
@@ -3115,7 +3117,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         case _                                         => foldAsyncReader[A, Int](reader, z)(fold)
       }
     }
-    private[streams] def drain(reader: Reader.SyncReader[_]): Int = {
+    private[streams] def drain(reader: Reader.SyncReader[?]): Int = {
       val et = reader.jvmType
       if (et eq JvmType.Int) foldInt(reader)
       else if (et eq JvmType.Long) foldLong(reader)
@@ -3127,12 +3129,12 @@ object Sink extends SinkCompanionPlatformSpecific {
       else if (et eq JvmType.Boolean) foldBoolean(reader)
       else foldGeneric(reader)
     }
-    private def foldBoolean(reader: Reader.SyncReader[_]): Int = {
+    private def foldBoolean(reader: Reader.SyncReader[?]): Int = {
       val f = f0.asInstanceOf[(Int, Boolean) => Int]; var acc = z; var v = reader.readBooleanPhysical(-1)
       while (v >= 0) { acc = StreamError.callback(f(acc, v != 0)); v = reader.readBooleanPhysical(-1) }
       acc
     }
-    private def foldByte(reader: Reader.SyncReader[_]): Int = {
+    private def foldByte(reader: Reader.SyncReader[?]): Int = {
       val fb = f0.asInstanceOf[(Int, Byte) => Int]; var acc = z; var v = reader.readBytePhysical();
       while (v >= 0) {
         try acc = fb(acc, v.toByte)
@@ -3141,12 +3143,12 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldChar(reader: Reader.SyncReader[_]): Int = {
+    private def foldChar(reader: Reader.SyncReader[?]): Int = {
       val f = f0.asInstanceOf[(Int, Char) => Int]; var acc = z; var v = reader.readCharPhysical(-1)
       while (v >= 0) { acc = StreamError.callback(f(acc, v.toChar)); v = reader.readCharPhysical(-1) }
       acc
     }
-    private def foldDouble(reader: Reader.SyncReader[_]): Int = {
+    private def foldDouble(reader: Reader.SyncReader[?]): Int = {
       val fd = f0.asInstanceOf[(Int, Double) => Int]; var acc = z; val one = new Array[Double](1)
       var n  = reader.readDoublesPhysical(one, 0, 1);
       while (n >= 0) {
@@ -3156,7 +3158,7 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldFloat(reader: Reader.SyncReader[_]): Int = {
+    private def foldFloat(reader: Reader.SyncReader[?]): Int = {
       val ff = f0.asInstanceOf[(Int, Float) => Int]; var acc = z; val s = Double.MaxValue
       var v  = reader.readFloatPhysical(s);
       while (v != s) {
@@ -3166,7 +3168,7 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldGeneric(reader: Reader.SyncReader[_]): Int = {
+    private def foldGeneric(reader: Reader.SyncReader[?]): Int = {
       var acc = z; var v = reader.read(EndOfStream)
       while (v.asInstanceOf[AnyRef] ne EndOfStream) {
         try acc = f0(acc, v.asInstanceOf[A])
@@ -3175,7 +3177,7 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldInt(reader: Reader.SyncReader[_]): Int = {
+    private def foldInt(reader: Reader.SyncReader[?]): Int = {
       val fi = f0.asInstanceOf[(Int, Int) => Int]; var acc = z; val s = Long.MinValue
       var v  = reader.readIntPhysical(s);
       while (v != s) {
@@ -3185,7 +3187,7 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldLong(reader: Reader.SyncReader[_]): Int = {
+    private def foldLong(reader: Reader.SyncReader[?]): Int = {
       val fl = f0.asInstanceOf[(Int, Long) => Int]; var acc = z; val one = new Array[Long](1)
       var n  = reader.readLongsPhysical(one, 0, 1);
       while (n >= 0) {
@@ -3195,7 +3197,7 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldShort(reader: Reader.SyncReader[_]): Int = {
+    private def foldShort(reader: Reader.SyncReader[?]): Int = {
       val f = f0.asInstanceOf[(Int, Short) => Int]; var acc = z; var v = reader.readShortPhysical(Int.MinValue)
       while (v != Int.MinValue) {
         acc = StreamError.callback(f(acc, v.toShort)); v = reader.readShortPhysical(Int.MinValue)
@@ -3207,7 +3209,7 @@ object Sink extends SinkCompanionPlatformSpecific {
   /** Specialized fold accumulating into a Long to avoid boxing. */
   private[streams] final class FoldLeftAsyncLong[A](z: Long, f0: (Long, A) => Async[Long])
       extends Sink[Nothing, A, Long] {
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Long] = {
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Long] = {
       val protectedReader = reader match {
         case protectedView: ProtectedAsyncReader[_] =>
           protectedView.underlying.asInstanceOf[Reader.AsyncReader[A]]
@@ -3242,10 +3244,10 @@ object Sink extends SinkCompanionPlatformSpecific {
       }
     }
 
-    private[streams] def drain(reader: Reader.SyncReader[_]): Long =
+    private[streams] def drain(reader: Reader.SyncReader[?]): Long =
       blockOnJvm(drain(reader.toAsync))
 
-    private[streams] override def drainAsync(reader: Reader.SyncReader[_]): Async[Long] =
+    private[streams] override def drainAsync(reader: Reader.SyncReader[?]): Async[Long] =
       if (reader.jvmType eq JvmType.Int)
         foldBorrowedSyncIntLongAsync(
           reader.asInstanceOf[Reader.SyncReader[Int]],
@@ -3266,7 +3268,7 @@ object Sink extends SinkCompanionPlatformSpecific {
   /** Specialized fold accumulating into a Long to avoid boxing. */
   private[streams] final class FoldLeftLong[A](private[streams] val z: Long, private[streams] val f0: (Long, A) => Long)
       extends Sink[Nothing, A, Long] {
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Long] = {
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Long] = {
       val protectedReader = reader match {
         case protectedView: ProtectedAsyncReader[_] =>
           protectedView.underlying.asInstanceOf[Reader.AsyncReader[A]]
@@ -3304,7 +3306,7 @@ object Sink extends SinkCompanionPlatformSpecific {
           )
       }
     }
-    private[streams] def drain(reader: Reader.SyncReader[_]): Long = {
+    private[streams] def drain(reader: Reader.SyncReader[?]): Long = {
       val et = reader.jvmType
       if (et eq JvmType.Int) foldInt(reader)
       else if (et eq JvmType.Long) foldLong(reader)
@@ -3320,12 +3322,12 @@ object Sink extends SinkCompanionPlatformSpecific {
       try f0.asInstanceOf[(Long, Int) => Long](acc, value)
       catch { case error: StreamError => throw StreamError.untrusted(error) }
 
-    private def foldBoolean(reader: Reader.SyncReader[_]): Long = {
+    private def foldBoolean(reader: Reader.SyncReader[?]): Long = {
       val f = f0.asInstanceOf[(Long, Boolean) => Long]; var acc = z; var v = reader.readBooleanPhysical(-1)
       while (v >= 0) { acc = StreamError.callback(f(acc, v != 0)); v = reader.readBooleanPhysical(-1) }
       acc
     }
-    private def foldByte(reader: Reader.SyncReader[_]): Long = {
+    private def foldByte(reader: Reader.SyncReader[?]): Long = {
       val fb       = f0.asInstanceOf[(Long, Byte) => Long]; var acc = z
       var callback = false
       try {
@@ -3339,12 +3341,12 @@ object Sink extends SinkCompanionPlatformSpecific {
         case error: StreamError if callback => throw StreamError.untrusted(error)
       }
     }
-    private def foldChar(reader: Reader.SyncReader[_]): Long = {
+    private def foldChar(reader: Reader.SyncReader[?]): Long = {
       val f = f0.asInstanceOf[(Long, Char) => Long]; var acc = z; var v = reader.readCharPhysical(-1)
       while (v >= 0) { acc = StreamError.callback(f(acc, v.toChar)); v = reader.readCharPhysical(-1) }
       acc
     }
-    private def foldDouble(reader: Reader.SyncReader[_]): Long = {
+    private def foldDouble(reader: Reader.SyncReader[?]): Long = {
       val fd       = f0.asInstanceOf[(Long, Double) => Long]; var acc = z; val one = new Array[Double](1)
       var callback = false
       try {
@@ -3358,7 +3360,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         case error: StreamError if callback => throw StreamError.untrusted(error)
       }
     }
-    private def foldFloat(reader: Reader.SyncReader[_]): Long = {
+    private def foldFloat(reader: Reader.SyncReader[?]): Long = {
       val ff       = f0.asInstanceOf[(Long, Float) => Long]; var acc = z; val s = Double.MaxValue
       var callback = false
       try {
@@ -3372,7 +3374,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         case error: StreamError if callback => throw StreamError.untrusted(error)
       }
     }
-    private def foldGeneric(reader: Reader.SyncReader[_]): Long = {
+    private def foldGeneric(reader: Reader.SyncReader[?]): Long = {
       var acc = z; var v = reader.read(EndOfStream)
       while (v.asInstanceOf[AnyRef] ne EndOfStream) {
         try acc = f0(acc, v.asInstanceOf[A])
@@ -3381,7 +3383,7 @@ object Sink extends SinkCompanionPlatformSpecific {
       };
       acc
     }
-    private def foldInt(reader: Reader.SyncReader[_]): Long = {
+    private def foldInt(reader: Reader.SyncReader[?]): Long = {
       reader match {
         case filtered: Reader.FilteredIntInt => return filtered.foldLong(z, f0.asInstanceOf[AnyRef])
         case mapped: Reader.MappedIntInt     => return mapped.foldLong(z, f0.asInstanceOf[AnyRef])
@@ -3393,7 +3395,7 @@ object Sink extends SinkCompanionPlatformSpecific {
       while (v != s) { acc = applyIntCallback(acc, v.toInt); v = intReader.readInt(s) }
       acc
     }
-    private def foldLong(reader: Reader.SyncReader[_]): Long = {
+    private def foldLong(reader: Reader.SyncReader[?]): Long = {
       val fl       = f0.asInstanceOf[(Long, Long) => Long]; var acc = z; val one = new Array[Long](1)
       var callback = false
       try {
@@ -3407,7 +3409,7 @@ object Sink extends SinkCompanionPlatformSpecific {
         case error: StreamError if callback => throw StreamError.untrusted(error)
       }
     }
-    private def foldShort(reader: Reader.SyncReader[_]): Long = {
+    private def foldShort(reader: Reader.SyncReader[?]): Long = {
       val f = f0.asInstanceOf[(Long, Short) => Long]; var acc = z;
       var v = reader.readShortPhysical(Int.MinValue)
       while (v != Int.MinValue) {
@@ -3419,11 +3421,11 @@ object Sink extends SinkCompanionPlatformSpecific {
 
   /** Sink that transforms the result with `f`. */
   private[streams] final class Mapped[E, A, Z, Z2](self: Sink[E, A, Z], f: Z => Z2) extends Sink[E, A, Z2] {
-    private[streams] def drain(reader: Reader.SyncReader[_]): Z2 = {
+    private[streams] def drain(reader: Reader.SyncReader[?]): Z2 = {
       val value = self.drain(reader)
       StreamError.callback(f(value))
     }
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z2] =
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z2] =
       self.drain(reader).map(value => StreamError.callback(f(value)))
   }
 
@@ -3431,8 +3433,8 @@ object Sink extends SinkCompanionPlatformSpecific {
     private[streams] val self: Sink[E, A, Z],
     private[streams] val f: Z => Async[Z2]
   ) extends Sink[E, A, Z2] {
-    private[streams] def drain(reader: Reader.SyncReader[_]): Z2                  = blockOnJvm(drain(reader.toAsync))
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z2] =
+    private[streams] def drain(reader: Reader.SyncReader[?]): Z2                  = blockOnJvm(drain(reader.toAsync))
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z2] =
       self.drain(reader).flatMap(value => StreamError.callbackAsync(f(value)))
   }
 }

@@ -97,12 +97,14 @@ object AsyncSourceMappedIntIntUseSpec extends StreamsBaseSpec {
   private def mapped[E, B](reader: IntReader)(f: Int => B): Stream[E, B] =
     Stream.fromReaderAsync[E, Int](Async.succeed(reader: Reader[Int])).map(f)
 
-  private def protectedFailure(result: Either[Throwable, _], value: String): Boolean = result.left.exists {
+  private def protectedFailure(result: Either[Throwable, ?], value: String): Boolean = result.left.exists {
     case error: StreamError => error.value == value && !error.isTrusted
     case _                  => false
   }
 
-  def spec: Spec[TestEnvironment with Scope, Any] = suite("AsyncSourceMappedIntIntUse")(
+  // Note: no explicit Spec ascription so the Env intersection compiles on both
+  // Scala 2.13 (`with`) and Scala 3.10 (`&`, where `with` is an error).
+  def spec = suite("AsyncSourceMappedIntIntUse")(
     test("uses the physical Int lane for ready values and EOF with Int and reference maps") {
       val ints = ready(1, 2, 3)
       val refs = ready(4, 5)
@@ -416,7 +418,7 @@ object AsyncSourceMappedIntIntUseSpec extends StreamsBaseSpec {
       } yield assertTrue(calls.get == 1025, reader.closes.get == 1)
     },
     test("yields at the 1024-callback fairness boundary and resumes") {
-      val reader                   = ready((0 to 1024): _*)
+      val reader                   = ready((0 to 1024)*)
       val callbacks                = new AtomicInteger
       val callbacksWhenYieldWokeUp = new AtomicInteger(-1)
       val yieldPermit              = new Completer[Unit]
@@ -431,7 +433,7 @@ object AsyncSourceMappedIntIntUseSpec extends StreamsBaseSpec {
         _      <- run(yieldPermit)
         result <- run(effect)
       } yield assertTrue(
-        firstPoll.isInstanceOf[Pending[_]],
+        firstPoll.isInstanceOf[Pending[?]],
         callbacksWhenYieldWokeUp.get >= 1024,
         callbacksWhenYieldWokeUp.get <= 1025,
         result == Right(524800),

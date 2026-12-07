@@ -18,6 +18,7 @@ It also carries trace context *between* processes. A trace that stops at your se
 Add the module to your build file:
 
 ```scala
+// ZIO Blocks telemetry otel module
 libraryDependencies += "dev.zio" %% "zio-blocks-telemetry-otel" % "@VERSION@"
 ```
 
@@ -36,7 +37,7 @@ final case class ExporterConfig(
 )
 ```
 
-Every field has a default, so `ExporterConfig()` is valid and points at a collector on localhost — the usual local development setup. `endpoint` is the collector's base URL, `headers` carries whatever it needs to accept you (typically an API key or bearer token), and `timeout` bounds a single send attempt:
+Every field has a default, so `ExporterConfig()` is valid and points at a collector on localhost — the usual local development setup. `endpoint` is the collector's base URL, `headers` carries whatever it needs to accept you (typically an API key or bearer token), and `timeout` is the value to pass to `HttpSender.jdk`, which bounds a single send attempt (nothing else reads it):
 
 ```scala mdoc:compile-only
 import zio.blocks.telemetry.otel._
@@ -105,7 +106,7 @@ trait Propagator {
 
 The carrier is whatever holds your headers — a `Map`, your framework's request type — and you supply the accessor, so no HTTP library is assumed. `fields` names the headers a propagator touches, which is what you pass to a CORS or header-allowlist configuration.
 
-Use `W3CTraceContextPropagator` unless something upstream requires otherwise: it implements the W3C `traceparent` standard, which is what OpenTelemetry emits by default and what most backends expect. `B3Propagator` covers Zipkin's format in two shapes — `B3Propagator.single` puts everything in one `b3` header, `B3Propagator.multi` splits it across `X-B3-TraceId`, `X-B3-SpanId`, `X-B3-Sampled`, `X-B3-ParentSpanId`, and `X-B3-Flags`.
+Use `W3CTraceContextPropagator` unless something upstream requires otherwise: it implements the W3C `traceparent` standard, which is what OpenTelemetry emits by default and what most backends expect. `B3Propagator` covers Zipkin's format in two shapes — `B3Propagator.single` puts everything in one `b3` header, `B3Propagator.multi` splits it across `X-B3-TraceId`, `X-B3-SpanId`, and `X-B3-Sampled`, and also reads `X-B3-Flags`, where `1` marks a debug trace that is always sampled.
 
 On the way out, take the active span's context and write it into a header map:
 
@@ -126,7 +127,7 @@ tracer.span("call-inventory", SpanKind.Client) { span =>
 }
 ```
 
-On the way in, `extract` returns `None` when the header is absent or malformed, so a request without trace context simply starts its own trace. An extracted context is marked `isRemote = true`, which is how you tell a continued trace from one that started locally.
+On the way in, `extract` returns `None` for a missing header or one it cannot parse; check `SpanContext#isValid`, since `B3Propagator.single` returns an invalid context for a sampling-only header. A request without trace context simply starts its own trace. An extracted context is marked `isRemote = true`, which is how you tell a continued trace from one that started locally.
 
 Extracting isn't enough on its own, though — the context has to be *active* while your handler runs, or the span you open won't attach to it. Hold the `ContextStorage` you gave the provider and scope the remote context around the work:
 
@@ -206,6 +207,7 @@ An `IsNominalType[OtelContext]` instance is provided, which is what lets the typ
 
 ## See Also
 
+- [How to Correlate Logs and Traces Across Services](../../../guides/correlate-logs-and-traces.md) — inject and extract `traceparent` on an http-model `Request`, continue the trace in the receiving service, and keep log lines correlated across threads
 - [Building an Exporter](./custom-exporter.md) — `OtlpJsonEncoder`, `ExportResult`, and a worked flush function
 - [AttributeValue](../common/any-value.md) — the eight attribute kinds this exporter maps onto OTLP's `AnyValue` JSON shape
 - [Tracing](../tracing/index.md) — opening the spans this module exports, and [`SpanContext`](../tracing/span-context.md), the identity a propagator moves

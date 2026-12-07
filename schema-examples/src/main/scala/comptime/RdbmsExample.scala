@@ -143,7 +143,7 @@ object Rdbms {
     case other                                             => s"'${other.toString.replace("'", "''")}'"
   }
 
-  private def sqlType(reflect: Reflect.Bound[_]): String = reflect match {
+  private def sqlType(reflect: Reflect.Bound[?]): String = reflect match {
     case p: Reflect.Primitive[_, _] =>
       p.primitiveType match {
         case PrimitiveType.Int(_)           => "INTEGER"
