@@ -150,7 +150,7 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
       }
 
       new ConfigDecoder[A] {
-        private[this] val constructor = recordBinding.constructor
+        private val constructor = recordBinding.constructor
 
         def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], A] = {
           val regs   = Registers(constructor.usedRegisters)
@@ -206,7 +206,7 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
       if (typeId.isOption) {
         D.instance(cases(1).value.asRecord.get.fields(0).value.metadata).map { innerDecoder =>
           new ConfigDecoder[Option[Any]] {
-            private[this] val inner = innerDecoder.asInstanceOf[ConfigDecoder[Any]]
+            private val inner = innerDecoder.asInstanceOf[ConfigDecoder[Any]]
 
             def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], Option[Any]] =
               inner.decode(source, prefix) match {
@@ -223,7 +223,7 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
             (case_.name, D.instance(case_.value.metadata).force.asInstanceOf[ConfigDecoder[A]])
           }
           new ConfigDecoder[A] {
-            private[this] val decoderMap = caseDecoders.toMap
+            private val decoderMap = caseDecoders.toMap
 
             def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], A] = {
               val dk      = discriminatorKey
@@ -265,13 +265,13 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { decoder =>
         new ConfigDecoder[Col[Elem]] {
-          private[this] val constructor  = seqBinding.constructor
-          private[this] val elemDecoder  = decoder.asInstanceOf[ConfigDecoder[Elem]]
-          private[this] val elemClassTag = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+          private val constructor  = seqBinding.constructor
+          private val elemDecoder  = decoder.asInstanceOf[ConfigDecoder[Elem]]
+          private val elemClassTag = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
           def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], Col[Elem]] = {
             var errors   = List.empty[ConfigError]
-            val builder  = constructor.newBuilder[Elem](8)(elemClassTag)
+            val builder  = constructor.newBuilder[Elem](8)(using elemClassTag)
             val allKeys  = source.all(prefix)
             var idx      = 0
             var continue = true
@@ -331,9 +331,9 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
       val mapBinding = binding.asInstanceOf[Binding.Map[Map, Key, Value]]
       D.instance(key.metadata).zip(D.instance(value.metadata)).map { case (keyDec, valDec) =>
         new ConfigDecoder[Map[Key, Value]] {
-          private[this] val constructor  = mapBinding.constructor
-          private[this] val keyDecoder   = keyDec.asInstanceOf[ConfigDecoder[Key]]
-          private[this] val valueDecoder = valDec.asInstanceOf[ConfigDecoder[Value]]
+          private val constructor  = mapBinding.constructor
+          private val keyDecoder   = keyDec.asInstanceOf[ConfigDecoder[Key]]
+          private val valueDecoder = valDec.asInstanceOf[ConfigDecoder[Value]]
 
           def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], Map[Key, Value]] = {
             val all       = source.all(prefix)
@@ -403,8 +403,8 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, Wrapped]]
       D.instance(wrapped.metadata).map { decoder =>
         new ConfigDecoder[A] {
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val innerDecoder = decoder.asInstanceOf[ConfigDecoder[Wrapped]]
+          private val wrap         = wrapperBinding.wrap
+          private val innerDecoder = decoder.asInstanceOf[ConfigDecoder[Wrapped]]
 
           def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], A] =
             innerDecoder.decode(source, prefix) match {

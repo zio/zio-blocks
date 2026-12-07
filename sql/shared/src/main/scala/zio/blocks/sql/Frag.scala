@@ -235,7 +235,7 @@ object Frag {
    *   (starting with a letter or underscore), is not one of `table.columns`, or
    *   if `limit` is not positive
    */
-  def keysetAfter(table: Table[_], orderCol: String, lastValue: DbValue, limit: Int): Frag = {
+  def keysetAfter(table: Table[?], orderCol: String, lastValue: DbValue, limit: Int): Frag = {
     require(limit > 0, s"Frag.keysetAfter: limit must be > 0, got $limit")
     val validated = SqlIdentifier.validate("column", orderCol)
     if (!table.columns.contains(validated))
@@ -717,6 +717,7 @@ object Frag {
         case DbValue.DbFloat(v)         => writer.setFloat(idx, v)
         case DbValue.DbBoolean(v)       => writer.setBoolean(idx, v)
         case DbValue.DbString(v)        => writer.setString(idx, v)
+        case DbValue.DbJsonb(v)         => writer.setJsonb(idx, v)
         case DbValue.DbBigDecimal(v)    => writer.setBigDecimal(idx, v.bigDecimal)
         case DbValue.DbBytes(v)         => writer.setBytes(idx, v)
         case DbValue.DbShort(v)         => writer.setShort(idx, v)
@@ -729,6 +730,7 @@ object Frag {
         case DbValue.DbDuration(v)      => writer.setDuration(idx, v)
         case DbValue.DbUUID(v)          => writer.setUUID(idx, v)
         case DbValue.DbArray(t, elems)  => writer.setArray(idx, t, elems)
+        case DbValue.Raw(t, v)          => writer.setRaw(idx, t, v)
       }
       i += 1
     }

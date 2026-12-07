@@ -98,7 +98,7 @@ Tracing already solves the "which steps belong together" half: a trace is one id
 Add the `telemetry`, `telemetry-otel`, `http-model` and `async` modules to your `build.sbt`:
 
 ```scala
-// Scala 2.13 and Scala 3.9
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-telemetry"      % "@VERSION@"
 
 // ZIO Blocks telemetry otel module
@@ -192,14 +192,14 @@ A propagator works with any carrier type, so it takes two functions to read and 
 ```scala mdoc:silent
 object HttpGlue {
   val getHeader: (Request, String) => Option[String] =
-    (request, name) => request.headers.rawGet(name)
+    (request, name) => request.headers.rawGet(name).toOption
 
   val setHeader: (Request, String, String) => Request =
     (request, name, value) => request.setHeader(name, value)
 }
 ```
 
-`Headers#rawGet` reads a header's raw text, ignoring the case of its name, and `Request#setHeader` returns a copy of the request with the header set. The request itself is immutable, so `Request#setHeader` returns the new request rather than changing the old one.
+`Headers#rawGet` reads a header's raw text, ignoring the case of its name, and returns a `Maybe[String]`; `.toOption` turns that into the `Option[String]` the propagator functions expect. `Request#setHeader` returns a copy of the request with the header set. The request itself is immutable, so `Request#setHeader` returns the new request rather than changing the old one.
 
 The checkout service sends the order to the payment service as a POST request:
 

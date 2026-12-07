@@ -204,14 +204,14 @@ private[async] object AsyncRunner {
         // cancel may run reentrantly from inside poll, before a replacement is
         // returned and installed. Forward the signal to that replacement.
         withCancellationContext {
-          if (!nany.isInstanceOf[Failure] && nany.isInstanceOf[Pollable[_]]) {
+          if (!nany.isInstanceOf[Failure] && nany.isInstanceOf[Pollable[?]]) {
             val replacement = nany.asInstanceOf[Pollable[A]]
             if (replacement eq current) cancellationCleanup.noReplacement()
             else cancellationCleanup.replacement(replacement)
           } else cancellationCleanup.noReplacement()
         }
       } else if (nany.isInstanceOf[Failure]) complete(nany)
-      else if (nany.isInstanceOf[Pollable[_]]) {
+      else if (nany.isInstanceOf[Pollable[?]]) {
         val replacement = nany.asInstanceOf[Pollable[A]]
         if (replacement ne current) {
           current = replacement

@@ -255,7 +255,7 @@ abstract class XmlCodec[A] extends BinaryCodec[A] {
    */
   def encodeToString(value: A, config: WriterConfig): String = XmlWriter.write(encodeValue(value), config)
 
-  private[this] def toError(error: Throwable): SchemaError = new SchemaError(
+  private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
       new ExpectationMismatch(
         error match {

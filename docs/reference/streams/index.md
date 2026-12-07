@@ -3,7 +3,7 @@ id: index
 title: "Streams"
 ---
 
-`zio.blocks.streams` is a **pull-based** streaming library for **Scala 3** (and Scala 2.13) with synchronous and asynchronous readers, typed errors, resource safety, and primitive specialization. Streams are lazy descriptions -- nothing executes until a terminal operation is driven. Cross-platform terminals ending in `Async` return `Async[Either[E, Z]]`; the JVM also provides blocking terminals returning `Either[E, Z]`. The library has zero runtime dependencies beyond ZIO Blocks modules, and avoids boxing on primitive element types through JVM-type-specialized internal readers.
+`zio.blocks.streams` is a **pull-based** streaming library for **Scala 3.9 and 3.10** with synchronous and asynchronous readers, typed errors, resource safety, and primitive specialization. Streams are lazy descriptions -- nothing executes until a terminal operation is driven. Cross-platform terminals ending in `Async` return `Async[Either[E, Z]]`; the JVM also provides blocking terminals returning `Either[E, Z]`. The library has zero runtime dependencies beyond ZIO Blocks modules, and avoids boxing on primitive element types through JVM-type-specialized internal readers.
 
 ZIO Blocks Streams is built on three composable primitives:
 
@@ -59,7 +59,7 @@ For Scala.js (JavaScript/Node.js):
 libraryDependencies += "dev.zio" %%% "zio-blocks-streams" % "@VERSION@"
 ```
 
-Supported Scala versions: 2.13.x and 3.x.
+Supported Scala versions: 3.9.x and 3.10.x.
 
 ## Why Streams?
 
@@ -97,42 +97,14 @@ To understand ZIO Blocks Streams fully, it's helpful to see how the three primit
 
 ### Execution Flow
 
-Operations on streams transform the pipeline and ultimately run it against a sink:
+A `Pipeline` turns a `Stream` into a new `Stream`, and running a `Stream` into a `Sink` gives a result:
 
-```
-┌──────────────────────────────────┐
-│ Stream[E, A]                     │
-│ (lazy description)               │
-└──────────────────┬───────────────┘
-                   │
-      .flatMap, .map, .filter, etc.
-                   │
-┌──────────────────▼───────────────┐
-│ Pipeline[-In, +Out]              │
-│ (stream → stream transformation) │
-└──────────────────┬───────────────┘
-                   │
-        .via(pipe)
-                   │
-┌──────────────────▼───────────────┐
-│ Sink[E, A, Z]                    │
-│ (stream consumer → result Z)     │
-└──────────────────┬───────────────┘
-                   │
-         .run(sink)
-                   │
-┌──────────────────▼───────────────┐
-│ Async[Either[E, Z]]              │
-│ (or blocking Either on JVM)      │
-└──────────────────────────────────┘
-```
+![Stream[E, A] goes through .via(pipe), where pipe is a Pipeline[A, B], and becomes Stream[E, B]. Stream[E, B] then splits in two: .run(sink), JVM only, returns Either[E3, Z], and .runAsync(sink) returns Async[Either[E3, Z]]; in both, sink is a Sink[ES, B, Z]. Footnotes: map, filter and flatMap return a Stream directly, with no Pipeline; pipe.andThenSink(sink) plugs the pipeline into the sink instead and returns a Sink; E3 combines the stream's error type E with the sink's ES.](./img/stream-calls-light.svg#gh-light-mode-only)
+![Stream[E, A] goes through .via(pipe), where pipe is a Pipeline[A, B], and becomes Stream[E, B]. Stream[E, B] then splits in two: .run(sink), JVM only, returns Either[E3, Z], and .runAsync(sink) returns Async[Either[E3, Z]]; in both, sink is a Sink[ES, B, Z]. Footnotes: map, filter and flatMap return a Stream directly, with no Pipeline; pipe.andThenSink(sink) plugs the pipeline into the sink instead and returns a Sink; E3 combines the stream's error type E with the sink's ES.](./img/stream-calls-dark.svg#gh-dark-mode-only)
 
-The last box is where the flow forks. The same `Stream` description is materialized either as a
-synchronous reader, drained on the calling thread by a blocking terminal such as `run` or
-`runCollect`, or as an asynchronous reader, driven without blocking by the matching `*Async`
-terminal. Which engine runs is decided by the source and operators the pipeline is built from, not
-by the terminal you call. See [Async Execution](./execution-and-compatibility/async-execution.md) for how that classification
-works.
+`Stream#via` turns one `Stream` into another; nothing runs until a terminal such as `Stream#run` or `Stream#runAsync` feeds the stream into a `Sink` and returns its result.
+
+The two arrows at the bottom are the choice of terminal. `Stream#run` blocks the calling thread until the result is ready and exists only on the JVM; `Stream#runAsync` returns an `Async` that completes with the same `Either`, on the JVM and on Scala.js. In both cases, the source and the operators the stream is built from decide whether a synchronous or an asynchronous reader drains it, not the terminal you call. See [Async Execution](./execution-and-compatibility/async-execution.md) for how that classification works.
 
 
 ### 1) `Stream[E, A]` -- a Lazy Sequence

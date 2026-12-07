@@ -75,7 +75,7 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
    * deterministically supplies their reachable false-commit path in the named tests.
    */
 
-  private def typed(source: Source)(f: String => Async[Stream[_, Any]]): AsyncInterpreter = {
+  private def typed(source: Source)(f: String => Async[Stream[?, Any]]): AsyncInterpreter = {
     val interpreter = new AsyncInterpreter(source)
     interpreter.addAsyncCatchAll[String](f)
     interpreter
@@ -109,7 +109,7 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
       val reject  = new AsyncInterpreter(new Source(() => Async.fail(trigger)))
       reject.addAsyncCatchDefect { case `thrown` => Async.succeed(Some(Stream.empty)) }
       val crash = new AsyncInterpreter(new Source(() => Async.fail(trigger)))
-      crash.addAsyncCatchDefect(new PartialFunction[Throwable, Async[Option[Stream[_, Any]]]] {
+      crash.addAsyncCatchDefect(new PartialFunction[Throwable, Async[Option[Stream[?, Any]]]] {
         def isDefinedAt(t: Throwable): Boolean = throw thrown
         def apply(t: Throwable)                = Async.succeed(Some(Stream.empty))
       })
@@ -155,9 +155,9 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
     },
     test("pending distinct replacement and duplicate reentrant wake install exactly once") {
       val trigger = StreamError.source("typed")
-      val gate    = new Gate[Stream[_, Any]]
-      val second  = new Replace[Stream[_, Any]](gate, wakeTwice = true)
-      val first   = new Replace[Stream[_, Any]](second)
+      val gate    = new Gate[Stream[?, Any]]
+      val second  = new Replace[Stream[?, Any]](gate, wakeTwice = true)
+      val first   = new Replace[Stream[?, Any]](second)
       val calls   = new AtomicInteger
       val i       = typed(new Source(() => Async.failTrusted(trigger))) { _ => calls.incrementAndGet(); first }
       val pull    = i.read[Any]("eof")
@@ -167,7 +167,7 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
     },
     test("cancellation owns callback commit and stale completion cannot install replacement") {
       val trigger = StreamError.source("typed")
-      val gate    = new Gate[Stream[_, Any]]
+      val gate    = new Gate[Stream[?, Any]]
       val i       = typed(new Source(() => Async.failTrusted(trigger)))(_ => gate)
       val pull    = i.read[Any]("cancelled")
       pull.asInstanceOf[Pollable[Any]].poll(noop)
@@ -198,7 +198,7 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
         private[streams] def compile(depth: Int, bufferSize: Int): Reader[Any]   = owner
         private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit =
           throw new UnsupportedOperationException
-        override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+        override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
           val requested = Async.cancelWithCleanup(pull.asInstanceOf[Pollable[Any]])
           Async.startRegistered(requested)(running => cancellation = running)
           pipeline.deferOwnedReaderRoot(owner)
@@ -232,13 +232,13 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
       var pull: Async[Any]          = null
       var cancellation: Async[Unit] = null
       val i                         = new AsyncInterpreter(new Source(() => Async.fail(trigger)))
-      i.addAsyncCatchDefect(new PartialFunction[Throwable, Async[Option[Stream[_, Any]]]] {
+      i.addAsyncCatchDefect(new PartialFunction[Throwable, Async[Option[Stream[?, Any]]]] {
         def isDefinedAt(cause: Throwable): Boolean = {
           val requested = Async.cancelWithCleanup(pull.asInstanceOf[Pollable[Any]])
           Async.startRegistered(requested)(running => cancellation = running)
           true
         }
-        def apply(cause: Throwable): Async[Option[Stream[_, Any]]] = {
+        def apply(cause: Throwable): Async[Option[Stream[?, Any]]] = {
           handlerCalls.incrementAndGet()
           Async.succeed(Some(Stream.succeed("wrong": Any)))
         }
@@ -263,7 +263,7 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
         private[streams] def compile(depth: Int, bufferSize: Int): Reader[Any]   = owner
         private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit =
           throw new UnsupportedOperationException
-        override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+        override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
           pipeline.deferOwnedReaderRoot(owner)
           val requested = Async.cancelWithCleanup(pull.asInstanceOf[Pollable[Any]])
           Async.startRegistered(requested)(running => cancellation = running)
@@ -291,7 +291,7 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
         private[streams] def compile(depth: Int, bufferSize: Int): Reader[Any]   = throw failure
         private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit =
           throw new UnsupportedOperationException
-        override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+        override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
           pipeline.deferOwnedReaderRoot(owner)
           throw failure
         }
@@ -323,7 +323,7 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
         private[streams] def compile(depth: Int, bufferSize: Int): Reader[Any]   = throw failure
         private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit =
           throw new UnsupportedOperationException
-        override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+        override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
           pipeline.deferOwnedReaderRoot(owner)
           throw failure
         }
@@ -351,7 +351,7 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
     },
     test("nested callback cancellation repairs outer frame state") {
       val trigger = StreamError.source("typed")
-      val gate    = new Gate[Stream[_, Any]]
+      val gate    = new Gate[Stream[?, Any]]
       val outer   = new Source(() => Async.succeed(42))
       val inner   = new Source(() => Async.failTrusted(trigger))
       val i       = typed(outer)(_ => gate)
@@ -372,7 +372,7 @@ object AsyncInterpreterRecoveryResidualCoverageSpec extends StreamsBaseSpec {
           def read[A >: String](sentinel: A) = "bad"
           def close(): Unit                  = if (closeFails) throw new RuntimeException("owner-close")
         }
-        val stream = Stream.fromReader[Nothing, String](owner).asInstanceOf[Stream[_, Any]]
+        val stream = Stream.fromReader[Nothing, String](owner).asInstanceOf[Stream[?, Any]]
         val source = new Source(() => Async.failTrusted(trigger)) {
           override def jvmType                                           = JvmType.Int
           override def readInt(sentinel: Long)(implicit ev: Any <:< Int) = Async.failTrusted(trigger)

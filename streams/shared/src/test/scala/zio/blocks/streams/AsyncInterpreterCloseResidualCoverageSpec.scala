@@ -242,7 +242,7 @@ object AsyncInterpreterCloseResidualCoverageSpec extends StreamsBaseSpec {
         _     <- runAsync(cleanup)
         value <- runAsync(interpreter.read[Any]("eof"))
       } yield assertTrue(
-        pending.isInstanceOf[Pollable[_]],
+        pending.isInstanceOf[Pollable[?]],
         self.polls.get() == 2,
         gate.cancels.get() == 0,
         inner.closes.get() == 1,

@@ -27,8 +27,8 @@ import java.nio.charset.StandardCharsets.UTF_8
  * must write `n` elements or `n` key-value pairs.
  */
 final class MessagePackWriter private[msgpack] (
-  private[this] var buf: Array[Byte] = new Array[Byte](32768),
-  private[this] var count: Int = -1
+  private var buf: Array[Byte] = new Array[Byte](32768),
+  private var count: Int = -1
 ) {
   import MessagePackWriter._
 
@@ -285,17 +285,17 @@ final class MessagePackWriter private[msgpack] (
     writeInt(scale)
   }
 
-  private[this] def writePositiveFixintOrUint8(x: Int): Unit = {
+  private def writePositiveFixintOrUint8(x: Int): Unit = {
     if (x > 0x7f) writeRawByte(UINT8)
     writeRawByte(x.toByte)
   }
 
-  private[this] def writeNegativeFixintOrInt8(x: Int): Unit = {
+  private def writeNegativeFixintOrInt8(x: Int): Unit = {
     if (x < -32) writeRawByte(INT8)
     writeRawByte(x.toByte)
   }
 
-  private[this] def writePositiveInt(x: Int): Unit =
+  private def writePositiveInt(x: Int): Unit =
     if (x <= 0x7f) writeRawByte(x.toByte)
     else if (x <= 0xff) {
       writeRawByte(UINT8)
@@ -308,7 +308,7 @@ final class MessagePackWriter private[msgpack] (
       writeIntBE(x)
     }
 
-  private[this] def writeNegativeInt(x: Int): Unit =
+  private def writeNegativeInt(x: Int): Unit =
     if (x >= -32) writeRawByte(x.toByte)
     else if (x >= Byte.MinValue) {
       writeRawByte(INT8)
@@ -321,28 +321,28 @@ final class MessagePackWriter private[msgpack] (
       writeIntBE(x)
     }
 
-  private[this] def writePositiveLong(x: Long): Unit =
+  private def writePositiveLong(x: Long): Unit =
     if (x <= Int.MaxValue) writePositiveInt(x.toInt)
     else {
       writeRawByte(UINT64)
       writeLongBE(x)
     }
 
-  private[this] def writeNegativeLong(x: Long): Unit =
+  private def writeNegativeLong(x: Long): Unit =
     if (x >= Int.MinValue) writeNegativeInt(x.toInt)
     else {
       writeRawByte(INT64)
       writeLongBE(x)
     }
 
-  private[this] def writeShortBE(x: Int): Unit = {
+  private def writeShortBE(x: Int): Unit = {
     ensureCapacity(2)
     buf(count) = (x >> 8).toByte
     buf(count + 1) = x.toByte
     count += 2
   }
 
-  private[this] def writeIntBE(x: Int): Unit = {
+  private def writeIntBE(x: Int): Unit = {
     ensureCapacity(4)
     buf(count) = (x >> 24).toByte
     buf(count + 1) = (x >> 16).toByte
@@ -351,7 +351,7 @@ final class MessagePackWriter private[msgpack] (
     count += 4
   }
 
-  private[this] def writeLongBE(x: Long): Unit = {
+  private def writeLongBE(x: Long): Unit = {
     ensureCapacity(8)
     buf(count) = (x >> 56).toByte
     buf(count + 1) = (x >> 48).toByte
@@ -372,7 +372,7 @@ final class MessagePackWriter private[msgpack] (
     count += len
   }
 
-  private[this] def ensureCapacity(needed: Int): Unit = {
+  private def ensureCapacity(needed: Int): Unit = {
     val required = count + needed
     if (required > buf.length) buf = java.util.Arrays.copyOf(buf, Math.max(buf.length << 1, required))
   }

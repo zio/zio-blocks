@@ -35,7 +35,7 @@ In this guide, we let `ServerSentEvent` produce the wire text, stream it with `B
 Add the HTTP model to your build. It brings the streams module with it:
 
 ```scala
-// Scala 2.13 and Scala 3.9
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-http-model" % "@VERSION@"
 
 // Scala 3.10 and newer
@@ -43,7 +43,7 @@ libraryDependencies += "dev.zio" %% "zio-blocks-next-http-model" % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
-The code in this guide is the same on Scala 2.13 and Scala 3. The HTTP model depends on the ZIO Blocks streams module, which is compiled for Java 21, so run the program on **JDK 21 or newer**. The server parts use `com.sun.net.httpserver`, so they are JVM only.
+The code in this guide is the same on Scala 3.9 and 3.10. The HTTP model depends on the ZIO Blocks streams module, which is compiled for Java 21, so run the program on **JDK 21 or newer**. The server parts use `com.sun.net.httpserver`, so they are JVM only.
 
 You should have read [How to Serve http-model Requests with the JDK HTTP Server](./serve-http-model-requests.md), because we reuse its adapter. For streams, [Your First Streaming Pipeline](./your-first-streaming-pipeline.md) covers creating and running a `Stream`.
 
@@ -140,11 +140,11 @@ Reading the body runs the stream to the end, which is fine for a finite stream:
 ```scala mdoc
 println(s"status: ${firstTwo.status.code}")
 firstTwo.headers.toList.foreach { case (name, value) => println(s"$name: $value") }
-println(s"known body length: ${firstTwo.body.length}")
+println(s"known body length: ${firstTwo.body.length.fold("absent")(_.toString)}")
 print(firstTwo.body.asString())
 ```
 
-The body length is `None` because the body is built with `Stream#flatMap`, so its length is not known until the stream has been read. That is why an SSE response is sent with chunked transfer encoding instead of a `Content-Length` header.
+The body length is `Maybe.absent` because the body is built with `Stream#flatMap`, so its length is not known until the stream has been read. That is why an SSE response is sent with chunked transfer encoding instead of a `Content-Length` header.
 
 ## Sending One Book at a Time
 
@@ -286,7 +286,7 @@ http-model has no typed codec for `Last-Event-ID`, so we read it with `Headers#r
 
 ```scala mdoc:silent
 def lastSeen(request: Request): Int =
-  request.headers.rawGet("last-event-id").flatMap(_.toIntOption).getOrElse(0)
+  request.headers.rawGet("last-event-id").toOption.flatMap(_.toIntOption).getOrElse(0)
 
 def arrivals(request: Request, intervalMillis: Long): Response = {
   val remaining = arrivalsAfter(lastSeen(request))

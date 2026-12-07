@@ -63,7 +63,7 @@ trait DatastarAttributes {
    * div(dataSignals(Signal[Int]("count")) := 0).render // <div data-signals:count="0"></div>
    * }}}
    */
-  def dataSignals(signal: Signal[_]): DataSignalsBuilder =
+  def dataSignals(signal: Signal[?]): DataSignalsBuilder =
     new DataSignalsBuilder(signal.name, CaseModifier.Camel)
 
   /**
@@ -80,10 +80,10 @@ trait DatastarAttributes {
    * // <div data-signals="{&quot;count&quot;: 0, &quot;name&quot;: &quot;Ada&quot;}"></div>
    * }}}
    */
-  def dataSignals(update: SignalUpdate[_], updates: SignalUpdate[_]*): Dom.Attribute =
+  def dataSignals(update: SignalUpdate[?], updates: SignalUpdate[?]*): Dom.Attribute =
     Dom.Attribute.KeyValue(
       "data-signals",
-      Dom.AttributeValue.StringValue(SignalUpdate.objectExpression(update, updates: _*))
+      Dom.AttributeValue.StringValue(SignalUpdate.objectExpression(update, updates*))
     )
 
   /**
@@ -102,7 +102,7 @@ trait DatastarAttributes {
    * input(dataBind(Signal[String]("userName"))).render // <input data-bind:user-name/>
    * }}}
    */
-  def dataBind(signal: Signal[_]): Dom.Attribute =
+  def dataBind(signal: Signal[?]): Dom.Attribute =
     Dom.Attribute.BooleanAttribute("data-bind:" + toKebabCase(signal.name), true)
 
   /**
@@ -192,7 +192,7 @@ trait DatastarAttributes {
    * Returns the `data-computed:<name>` key, which declares a read-only signal
    * whose value is the assigned expression. The name is written in kebab case.
    */
-  def dataComputed(signal: Signal[_]): DatastarAttrKey = DatastarAttrKey("data-computed:" + toKebabCase(signal.name))
+  def dataComputed(signal: Signal[?]): DatastarAttrKey = DatastarAttrKey("data-computed:" + toKebabCase(signal.name))
 
   /**
    * Returns the `data-effect` key, whose expression Datastar runs when the
@@ -205,7 +205,7 @@ trait DatastarAttributes {
    * request started from the element is in flight. The name is written in kebab
    * case.
    */
-  def dataIndicator(signal: Signal[_]): Dom.Attribute =
+  def dataIndicator(signal: Signal[?]): Dom.Attribute =
     Dom.Attribute.BooleanAttribute("data-indicator:" + toKebabCase(signal.name), true)
 
   /**

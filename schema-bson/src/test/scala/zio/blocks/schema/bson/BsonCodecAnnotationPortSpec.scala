@@ -395,14 +395,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = BsonConfigPort.WithoutDiscriminator.A("str")
         val codec   = BsonConfigPort.WithoutDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.WithoutDiscriminator](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.WithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = BsonConfigPort.WithoutDiscriminator.B("str")
         val codec   = BsonConfigPort.WithoutDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.WithoutDiscriminator](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.WithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -417,14 +417,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = BsonConfigPort.WithClassNameTransformOptions.A("str")
         val codec   = BsonConfigPort.WithClassNameTransformOptions.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.WithClassNameTransformOptions](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.WithClassNameTransformOptions](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B with lowercase") {
         val value   = BsonConfigPort.WithClassNameTransformOptions.B("str")
         val codec   = BsonConfigPort.WithClassNameTransformOptions.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.WithClassNameTransformOptions](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.WithClassNameTransformOptions](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -439,14 +439,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = BsonConfigPort.WithDiscriminatorOptions.A("str")
         val codec   = BsonConfigPort.WithDiscriminatorOptions.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.WithDiscriminatorOptions](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.WithDiscriminatorOptions](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = BsonConfigPort.WithDiscriminatorOptions.B("str")
         val codec   = BsonConfigPort.WithDiscriminatorOptions.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.WithDiscriminatorOptions](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.WithDiscriminatorOptions](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -461,14 +461,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = BsonConfigPort.WithoutDiscriminatorOptions.A("str")
         val codec   = BsonConfigPort.WithoutDiscriminatorOptions.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.WithoutDiscriminatorOptions](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.WithoutDiscriminatorOptions](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = BsonConfigPort.WithoutDiscriminatorOptions.B("str")
         val codec   = BsonConfigPort.WithoutDiscriminatorOptions.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.WithoutDiscriminatorOptions](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.WithoutDiscriminatorOptions](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -483,14 +483,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = BsonConfigPort.WithDiscriminator.A("str")
         val codec   = BsonConfigPort.WithDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.WithDiscriminator](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.WithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = BsonConfigPort.WithDiscriminator.B("str")
         val codec   = BsonConfigPort.WithDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.WithDiscriminator](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.WithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -505,14 +505,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = BsonConfigPort.CaseNameEnumLike.A
         val codec   = BsonConfigPort.CaseNameEnumLike.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.CaseNameEnumLike](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.CaseNameEnumLike](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = BsonConfigPort.CaseNameEnumLike.B
         val codec   = BsonConfigPort.CaseNameEnumLike.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.CaseNameEnumLike](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.CaseNameEnumLike](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -527,14 +527,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = BsonConfigPort.CaseNameWithoutDiscriminator.A("str")
         val codec   = BsonConfigPort.CaseNameWithoutDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.CaseNameWithoutDiscriminator](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.CaseNameWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = BsonConfigPort.CaseNameWithoutDiscriminator.B("str")
         val codec   = BsonConfigPort.CaseNameWithoutDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.CaseNameWithoutDiscriminator](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.CaseNameWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -549,14 +549,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = BsonConfigPort.CaseNameWithDiscriminator.A("str")
         val codec   = BsonConfigPort.CaseNameWithDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.CaseNameWithDiscriminator](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.CaseNameWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = BsonConfigPort.CaseNameWithDiscriminator.B("str")
         val codec   = BsonConfigPort.CaseNameWithDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.CaseNameWithDiscriminator](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.CaseNameWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -571,7 +571,7 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = BsonConfigPort.FieldName("str")
         val codec   = BsonConfigPort.FieldName.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[BsonConfigPort.FieldName](codec.decoder)
+        val decoded = encoded.as[BsonConfigPort.FieldName](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -585,7 +585,7 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode with extra fields") {
         val bson    = doc("extra" -> doc(), "a" -> str("str"))
         val codec   = BsonConfigPort.AllowExtraFields.codec
-        val decoded = bson.as[BsonConfigPort.AllowExtraFields](codec.decoder)
+        val decoded = bson.as[BsonConfigPort.AllowExtraFields](using codec.decoder)
         assertTrue(decoded == Right(BsonConfigPort.AllowExtraFields("str")))
       }
     ),
@@ -599,7 +599,7 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode with extra fields fails") {
         val bson    = doc("extra" -> doc(), "a" -> str("str"))
         val codec   = BsonConfigPort.RejectExtraFields.codec
-        val decoded = bson.as[BsonConfigPort.RejectExtraFields](codec.decoder)
+        val decoded = bson.as[BsonConfigPort.RejectExtraFields](using codec.decoder)
         assertTrue(decoded.isLeft && decoded.left.exists(_.message.contains("extra")))
       }
     ),
@@ -613,13 +613,13 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode with default value") {
         val bson    = doc("b" -> int32(1))
         val codec   = BsonConfigPort.TransientField.codec
-        val decoded = bson.as[BsonConfigPort.TransientField](codec.decoder)
+        val decoded = bson.as[BsonConfigPort.TransientField](using codec.decoder)
         assertTrue(decoded == Right(BsonConfigPort.TransientField("defaultValue", 1)))
       },
       test("decode ignores transient field value") {
         val bson    = doc("a" -> str("str"), "b" -> int32(1))
         val codec   = BsonConfigPort.TransientField.codec
-        val decoded = bson.as[BsonConfigPort.TransientField](codec.decoder)
+        val decoded = bson.as[BsonConfigPort.TransientField](using codec.decoder)
         assertTrue(decoded == Right(BsonConfigPort.TransientField("str", 1)))
       }
     )
@@ -637,21 +637,21 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = MixedConfigPort.NoDiscriminator.A("str")
         val codec   = MixedConfigPort.NoDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.NoDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.NoDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = MixedConfigPort.NoDiscriminator.B("str")
         val codec   = MixedConfigPort.NoDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.NoDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.NoDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode C") {
         val value   = MixedConfigPort.NoDiscriminator.C("str")
         val codec   = MixedConfigPort.NoDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.NoDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.NoDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -666,14 +666,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = MixedConfigPort.WithoutDiscriminator.A("str")
         val codec   = MixedConfigPort.WithoutDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.WithoutDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.WithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = MixedConfigPort.WithoutDiscriminator.B("str")
         val codec   = MixedConfigPort.WithoutDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.WithoutDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.WithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -688,14 +688,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = MixedConfigPort.WithDiscriminator.A("str")
         val codec   = MixedConfigPort.WithDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.WithDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.WithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = MixedConfigPort.WithDiscriminator.B("str")
         val codec   = MixedConfigPort.WithDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.WithDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.WithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -710,14 +710,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = MixedConfigPort.CaseNameEnumLike.A
         val codec   = MixedConfigPort.CaseNameEnumLike.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.CaseNameEnumLike](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.CaseNameEnumLike](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = MixedConfigPort.CaseNameEnumLike.B
         val codec   = MixedConfigPort.CaseNameEnumLike.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.CaseNameEnumLike](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.CaseNameEnumLike](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -732,14 +732,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = MixedConfigPort.CaseNameWithoutDiscriminator.A("str")
         val codec   = MixedConfigPort.CaseNameWithoutDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.CaseNameWithoutDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.CaseNameWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = MixedConfigPort.CaseNameWithoutDiscriminator.B("str")
         val codec   = MixedConfigPort.CaseNameWithoutDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.CaseNameWithoutDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.CaseNameWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -754,14 +754,14 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = MixedConfigPort.CaseNameWithDiscriminator.A("str")
         val codec   = MixedConfigPort.CaseNameWithDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.CaseNameWithDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.CaseNameWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       },
       test("encode/decode B") {
         val value   = MixedConfigPort.CaseNameWithDiscriminator.B("str")
         val codec   = MixedConfigPort.CaseNameWithDiscriminator.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.CaseNameWithDiscriminator](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.CaseNameWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -781,37 +781,37 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode A with primary name") {
         val bson    = doc("aName" -> doc("s" -> str("str")))
         val codec   = MixedConfigPort.CaseNameAliasesWithoutDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithoutDiscriminator.A("str")))
       },
       test("decode A with alias1") {
         val bson    = doc("aAlias1" -> doc("s" -> str("str")))
         val codec   = MixedConfigPort.CaseNameAliasesWithoutDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithoutDiscriminator.A("str")))
       },
       test("decode A with alias2") {
         val bson    = doc("aAlias2" -> doc("s" -> str("str")))
         val codec   = MixedConfigPort.CaseNameAliasesWithoutDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithoutDiscriminator.A("str")))
       },
       test("decode B with primary name") {
         val bson    = doc("B" -> doc("s" -> str("str")))
         val codec   = MixedConfigPort.CaseNameAliasesWithoutDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithoutDiscriminator.B("str")))
       },
       test("decode B with alias1") {
         val bson    = doc("bAlias1" -> doc("s" -> str("str")))
         val codec   = MixedConfigPort.CaseNameAliasesWithoutDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithoutDiscriminator.B("str")))
       },
       test("decode B with alias2") {
         val bson    = doc("bAlias2" -> doc("s" -> str("str")))
         val codec   = MixedConfigPort.CaseNameAliasesWithoutDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithoutDiscriminator.B("str")))
       }
     ),
@@ -831,37 +831,37 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode A with primary name") {
         val bson    = doc("$type" -> str("aName"), "s" -> str("str"))
         val codec   = MixedConfigPort.CaseNameAliasesWithDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithDiscriminator.A("str")))
       },
       test("decode A with alias1") {
         val bson    = doc("$type" -> str("aAlias1"), "s" -> str("str"))
         val codec   = MixedConfigPort.CaseNameAliasesWithDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithDiscriminator.A("str")))
       },
       test("decode A with alias2") {
         val bson    = doc("$type" -> str("aAlias2"), "s" -> str("str"))
         val codec   = MixedConfigPort.CaseNameAliasesWithDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithDiscriminator.A("str")))
       },
       test("decode B with primary name") {
         val bson    = doc("$type" -> str("B"), "s" -> str("str"))
         val codec   = MixedConfigPort.CaseNameAliasesWithDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithDiscriminator.B("str")))
       },
       test("decode B with alias1") {
         val bson    = doc("$type" -> str("bAlias1"), "s" -> str("str"))
         val codec   = MixedConfigPort.CaseNameAliasesWithDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithDiscriminator.B("str")))
       },
       test("decode B with alias2") {
         val bson    = doc("$type" -> str("bAlias2"), "s" -> str("str"))
         val codec   = MixedConfigPort.CaseNameAliasesWithDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.CaseNameAliasesWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.CaseNameAliasesWithDiscriminator.B("str")))
       }
     ),
@@ -876,7 +876,7 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
         val value   = MixedConfigPort.FieldName("str")
         val codec   = MixedConfigPort.FieldName.codec
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[MixedConfigPort.FieldName](codec.decoder)
+        val decoded = encoded.as[MixedConfigPort.FieldName](using codec.decoder)
         assertTrue(decoded == Right(value))
       }
     ),
@@ -890,7 +890,7 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode with missing field uses default") {
         val bson    = doc()
         val codec   = MixedConfigPort.FieldDefaultValue.codec
-        val decoded = bson.as[MixedConfigPort.FieldDefaultValue](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.FieldDefaultValue](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.FieldDefaultValue("defaultValue")))
       }
     ),
@@ -904,7 +904,7 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode with extra fields") {
         val bson    = doc("extra" -> doc(), "a" -> str("str"))
         val codec   = MixedConfigPort.AllowExtraFields.codec
-        val decoded = bson.as[MixedConfigPort.AllowExtraFields](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.AllowExtraFields](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.AllowExtraFields("str")))
       }
     ),
@@ -918,7 +918,7 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode with extra fields fails") {
         val bson    = doc("extra" -> doc(), "a" -> str("str"))
         val codec   = MixedConfigPort.RejectExtraFields.codec
-        val decoded = bson.as[MixedConfigPort.RejectExtraFields](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.RejectExtraFields](using codec.decoder)
         assertTrue(decoded.isLeft && decoded.left.exists(_.message.contains("extra")))
       }
     ),
@@ -944,13 +944,13 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode A") {
         val bson    = doc("A" -> doc("s" -> str("str")))
         val codec   = MixedConfigPort.TransientCaseWithoutDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.TransientCaseWithoutDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.TransientCaseWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.TransientCaseWithoutDiscriminator.A("str")))
       },
       test("decode B") {
         val bson    = doc("B" -> doc("s" -> str("str")))
         val codec   = MixedConfigPort.TransientCaseWithoutDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.TransientCaseWithoutDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.TransientCaseWithoutDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.TransientCaseWithoutDiscriminator.B("str")))
       }
     ),
@@ -976,13 +976,13 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode A") {
         val bson    = doc("$type" -> str("A"), "s" -> str("str"))
         val codec   = MixedConfigPort.TransientCaseWithDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.TransientCaseWithDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.TransientCaseWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.TransientCaseWithDiscriminator.A("str")))
       },
       test("decode B") {
         val bson    = doc("$type" -> str("B"), "s" -> str("str"))
         val codec   = MixedConfigPort.TransientCaseWithDiscriminator.codec
-        val decoded = bson.as[MixedConfigPort.TransientCaseWithDiscriminator](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.TransientCaseWithDiscriminator](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.TransientCaseWithDiscriminator.B("str")))
       }
     ),
@@ -996,13 +996,13 @@ object BsonCodecAnnotationPortSpec extends SchemaBaseSpec {
       test("decode with default value") {
         val bson    = doc("b" -> int32(1))
         val codec   = MixedConfigPort.TransientField.codec
-        val decoded = bson.as[MixedConfigPort.TransientField](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.TransientField](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.TransientField("defaultValue", 1)))
       },
       test("decode ignores transient field value") {
         val bson    = doc("a" -> str("str"), "b" -> int32(1))
         val codec   = MixedConfigPort.TransientField.codec
-        val decoded = bson.as[MixedConfigPort.TransientField](codec.decoder)
+        val decoded = bson.as[MixedConfigPort.TransientField](using codec.decoder)
         assertTrue(decoded == Right(MixedConfigPort.TransientField("str", 1)))
       }
     )

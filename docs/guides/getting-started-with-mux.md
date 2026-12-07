@@ -425,7 +425,7 @@ The mux implementation is **thread-safe** for certain operations and **single-th
 
 **Mux-level thread-safe operations** (call from any thread on the mux object):
 - `mux.open(id)` — open a new stream
-- `mux.get(id)` — retrieve a stream by ID
+- `mux.get(id)` — retrieve a stream by ID as a `Maybe`
 - `mux.cancel(id, reason)` — externally cancel a stream (thread-safe alternative to `close()`)
 - `mux.closeAll(reason)` — close all streams
 

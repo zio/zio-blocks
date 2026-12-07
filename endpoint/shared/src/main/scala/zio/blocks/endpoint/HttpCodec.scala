@@ -21,9 +21,10 @@ import scala.annotation.unchecked.uncheckedVariance
 import zio.blocks.chunk.Chunk
 import zio.blocks.combinators.{Eithers, Tuples}
 import zio.blocks.docs.Doc
+import zio.blocks.maybe.Maybe
 import zio.blocks.mediatype.MediaType
 import zio.blocks.schema.{Schema, SchemaError}
-import zio.http.{Header => HttpHeader, Status}
+import zio.http.{Header => HttpHeader, ParseError, Status}
 
 /**
  * The direction of an [[HttpCodec]]: [[CodecKind.Request]] for request parts or
@@ -77,8 +78,7 @@ sealed trait HttpCodec[+K <: CodecKind, A] { self =>
    * Combines this codec with `that`: both sets of parts are present, and their
    * values join with `Tuples`: `Unit` drops out, and adding values one at a
    * time on the right builds a flat tuple. When `that` is itself a combination,
-   * Scala 3 flattens the result and Scala 2 nests it, so on Scala 2
-   * `a ++ (b ++ c)` gives `(A, (B, C))`.
+   * the result is flattened, so `a ++ (b ++ c)` gives `(A, B, C)`.
    */
   def ++[B, C](that: HttpCodec[K @uncheckedVariance, B])(implicit
     combiner: Tuples.Tuples.WithOut[A, B, C]
@@ -120,7 +120,11 @@ object HttpCodec {
 
   private def headerSchema[A](headerType: HttpHeader.Codec[A]): Schema[A] =
     Schema[String].transform[A](
-      value => headerType.parse(value).fold(validationFailure, identity),
+      value =>
+        headerType.parse(value) match {
+          case e: ParseError => validationFailure(e.message)
+          case parsed        => parsed.asInstanceOf[A]
+        },
       value => headerType.render(value)
     )
 
@@ -131,12 +135,12 @@ object HttpCodec {
     Schema[String].transform[A](
       value =>
         HttpHeader.Authorization.parse(value) match {
-          case Right(auth) if extract.isDefinedAt(auth) => extract(auth)
-          case Right(other)                             =>
+          case auth: HttpHeader.Authorization if extract.isDefinedAt(auth) => extract(auth)
+          case other: HttpHeader.Authorization                             =>
             validationFailure(
               s"Expected $expectedScheme authorization header but found ${other.getClass.getSimpleName}"
             )
-          case Left(error) => validationFailure(error)
+          case error: ParseError => validationFailure(error.message)
         },
       value => HttpHeader.Authorization.render(value)
     )
@@ -177,10 +181,10 @@ object HttpCodec {
   final case class Query[A](
     name: String,
     schema: Schema[A],
-    default: Option[A] = None,
+    default: Maybe[A] = Maybe.absent,
     doc: Doc = Doc.empty,
     examples: Chunk[(String, A)] = Chunk.empty,
-    deprecated: Option[Doc] = None
+    deprecated: Maybe[Doc] = Maybe.absent
   ) extends HttpCodec[CodecKind.Request, A]
 
   /**
@@ -191,10 +195,10 @@ object HttpCodec {
   final case class Header[K <: CodecKind, A](
     name: String,
     schema: Schema[A],
-    default: Option[A] = None,
+    default: Maybe[A] = Maybe.absent,
     doc: Doc = Doc.empty,
     examples: Chunk[(String, A)] = Chunk.empty,
-    deprecated: Option[Doc] = None
+    deprecated: Maybe[Doc] = Maybe.absent
   ) extends HttpCodec[K, A]
 
   /**
@@ -206,22 +210,22 @@ object HttpCodec {
   final case class Body[K <: CodecKind, A](
     schema: Schema[A],
     mediaTypes: Chunk[MediaType] = Chunk.empty,
-    name: Option[String] = None,
+    name: Maybe[String] = Maybe.absent,
     doc: Doc = Doc.empty,
     examples: Chunk[(String, A)] = Chunk.empty,
-    deprecated: Option[Doc] = None
+    deprecated: Maybe[Doc] = Maybe.absent
   ) extends HttpCodec[K, A]
 
   /**
    * A response status, with documentation, example statuses and deprecation
-   * note. The predefined codecs and [[HttpCodec.status]] set `status`; `None`
-   * leaves it open.
+   * note. The predefined codecs and [[HttpCodec.status]] set `status`;
+   * `Maybe.absent` leaves it open.
    */
   final case class StatusCodec(
-    status: Option[Status] = None,
+    status: Maybe[Status] = Maybe.absent,
     doc: Doc = Doc.empty,
     examples: Chunk[Status] = Chunk.empty,
-    deprecated: Option[Doc] = None
+    deprecated: Maybe[Doc] = Maybe.absent
   ) extends HttpCodec[CodecKind.Response, Unit]
 
   /**
@@ -234,18 +238,19 @@ object HttpCodec {
    * parameter is missing, and `examples` pairs each example value with a name.
    *
    * {{{
+   * import zio.blocks.maybe.Maybe
    * import zio.blocks.schema.Schema
    *
-   * val limit: HttpCodec.Query[Int] = HttpCodec.query("limit", Schema[Int], default = Some(20))
+   * val limit: HttpCodec.Query[Int] = HttpCodec.query("limit", Schema[Int], default = Maybe.present(20))
    * }}}
    */
   def query[A](
     name: String,
     schema: Schema[A],
-    default: Option[A] = None,
+    default: Maybe[A] = Maybe.absent,
     doc: Doc = Doc.empty,
     examples: Chunk[(String, A)] = Chunk.empty,
-    deprecated: Option[Doc] = None
+    deprecated: Maybe[Doc] = Maybe.absent
   ): HttpCodec.Query[A] =
     Query(name, schema, default, doc, examples, deprecated)
 
@@ -256,10 +261,10 @@ object HttpCodec {
   def requestHeader[A](
     name: String,
     schema: Schema[A],
-    default: Option[A] = None,
+    default: Maybe[A] = Maybe.absent,
     doc: Doc = Doc.empty,
     examples: Chunk[(String, A)] = Chunk.empty,
-    deprecated: Option[Doc] = None
+    deprecated: Maybe[Doc] = Maybe.absent
   ): HttpCodec.Header[CodecKind.Request, A] =
     Header[CodecKind.Request, A](name, schema, default, doc, examples, deprecated)
 
@@ -288,10 +293,10 @@ object HttpCodec {
   def responseHeader[A](
     name: String,
     schema: Schema[A],
-    default: Option[A] = None,
+    default: Maybe[A] = Maybe.absent,
     doc: Doc = Doc.empty,
     examples: Chunk[(String, A)] = Chunk.empty,
-    deprecated: Option[Doc] = None
+    deprecated: Maybe[Doc] = Maybe.absent
   ): HttpCodec.Header[CodecKind.Response, A] =
     Header[CodecKind.Response, A](name, schema, default, doc, examples, deprecated)
 
@@ -315,10 +320,10 @@ object HttpCodec {
   def requestBody[A](
     schema: Schema[A],
     mediaTypes: Chunk[MediaType] = Chunk.empty,
-    name: Option[String] = None,
+    name: Maybe[String] = Maybe.absent,
     doc: Doc = Doc.empty,
     examples: Chunk[(String, A)] = Chunk.empty,
-    deprecated: Option[Doc] = None
+    deprecated: Maybe[Doc] = Maybe.absent
   ): HttpCodec[CodecKind.Request, A] =
     Body[CodecKind.Request, A](schema, mediaTypes, name, doc, examples, deprecated)
 
@@ -329,10 +334,10 @@ object HttpCodec {
   def responseBody[A](
     schema: Schema[A],
     mediaTypes: Chunk[MediaType] = Chunk.empty,
-    name: Option[String] = None,
+    name: Maybe[String] = Maybe.absent,
     doc: Doc = Doc.empty,
     examples: Chunk[(String, A)] = Chunk.empty,
-    deprecated: Option[Doc] = None
+    deprecated: Maybe[Doc] = Maybe.absent
   ): HttpCodec[CodecKind.Response, A] =
     Body[CodecKind.Response, A](schema, mediaTypes, name, doc, examples, deprecated)
 
@@ -349,9 +354,9 @@ object HttpCodec {
     status: Status,
     doc: Doc = Doc.empty,
     examples: Chunk[Status] = Chunk.empty,
-    deprecated: Option[Doc] = None
+    deprecated: Maybe[Doc] = Maybe.absent
   ): HttpCodec[CodecKind.Response, Unit] =
-    StatusCodec(Some(status), doc, examples, deprecated)
+    StatusCodec(Maybe.present(status), doc, examples, deprecated)
 
   /**
    * The `authorization` request header with any scheme

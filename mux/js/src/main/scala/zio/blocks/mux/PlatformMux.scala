@@ -18,6 +18,8 @@ package zio.blocks.mux
 
 import scala.collection.mutable
 
+import zio.blocks.maybe.Maybe
+
 private[mux] object PlatformMux {
 
   def create[Id, In, Out](capacity: Int, streamQueueCapacity: Int = Mux.DefaultStreamQueueCapacity): Mux[Id, In, Out] =
@@ -43,8 +45,8 @@ private[mux] object PlatformMux {
       stream
     }
 
-    def get(id: Id): Option[MuxStream[Id, In, Out]] =
-      streams.get(id)
+    def get(id: Id): Maybe[MuxStream[Id, In, Out]] =
+      Maybe.fromOption(streams.get(id))
 
     def cancel(id: Id, reason: MuxError): Unit = {
       val stream = streams.remove(id)
@@ -79,7 +81,7 @@ private[mux] object PlatformMux {
     private var state: StreamState                    = StreamState.Open
     private val inboundQueue: mutable.ArrayDeque[Out] = mutable.ArrayDeque.empty
     private val outboundQueue: mutable.ArrayDeque[In] = mutable.ArrayDeque.empty
-    private var cancelError: Option[MuxError]         = None
+    private var cancelError: Maybe[MuxError]          = Maybe.absent
 
     /**
      * Lazily cached immutable errors. Each instance is created at most once per
@@ -132,7 +134,7 @@ private[mux] object PlatformMux {
           state = StreamState.HalfClosedLocal
         case StreamState.HalfClosedRemote =>
           state = StreamState.Closed
-          cancelError = Some(streamClosedError)
+          cancelError = Maybe.present(streamClosedError)
           mux.removeStream(streamId)
         case StreamState.HalfClosedLocal | StreamState.Closed =>
           ()
@@ -144,7 +146,7 @@ private[mux] object PlatformMux {
           state = StreamState.HalfClosedRemote
         case StreamState.HalfClosedLocal =>
           state = StreamState.Closed
-          cancelError = Some(streamClosedError)
+          cancelError = Maybe.present(streamClosedError)
           mux.removeStream(streamId)
         case StreamState.HalfClosedRemote | StreamState.Closed =>
           ()
@@ -157,13 +159,13 @@ private[mux] object PlatformMux {
 
     def close(): Unit = {
       state = StreamState.Closed
-      cancelError = Some(streamClosedError)
+      cancelError = Maybe.present(streamClosedError)
       mux.removeStream(streamId)
     }
 
     private[mux] def cancelWith(reason: MuxError): Unit = {
       state = StreamState.Closed
-      cancelError = Some(reason)
+      cancelError = Maybe.present(reason)
     }
   }
 }

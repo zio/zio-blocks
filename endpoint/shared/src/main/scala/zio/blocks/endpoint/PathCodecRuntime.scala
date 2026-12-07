@@ -34,8 +34,8 @@ private[endpoint] object PathCodecRuntime {
    * `prefix` and `suffix` and a `Fallback` as `left | right`; an empty result
    * is `/`.
    */
-  def render(codec: PathCodec[_], prefix: String, suffix: String): String = {
-    def loop(current: PathCodec[_]): String =
+  def render(codec: PathCodec[?], prefix: String, suffix: String): String = {
+    def loop(current: PathCodec[?]): String =
       current match {
         case PathCodec.Segment(segment)       => segment.render(prefix, suffix)
         case PathCodec.Concat(left, right, _) => loop(left) + loop(right)
@@ -54,10 +54,10 @@ private[endpoint] object PathCodecRuntime {
    * known bug), and a `Fallback` branch that is not a single literal, such as
    * two literals or a transformed literal, throws `IllegalStateException`.
    */
-  def expand(codec: PathCodec[_]): List[PathCodec[_]] =
+  def expand(codec: PathCodec[?]): List[PathCodec[?]] =
     codec match {
       case fallback: PathCodec.Fallback =>
-        def loop(codecs: List[PathCodec[_]], result: List[PathCodec[_]]): List[PathCodec[_]] =
+        def loop(codecs: List[PathCodec[?]], result: List[PathCodec[?]]): List[PathCodec[?]] =
           codecs match {
             case Nil          => result
             case head :: tail =>
@@ -103,7 +103,7 @@ private[endpoint] object PathCodecRuntime {
    * cannot. A `Transform` whose `decode` returns `Left` gives no candidate, and
    * a `Fallback` lists the left branch's candidates first.
    */
-  def decodeCodec(codec: PathCodec[_], segments: Chunk[String], index: Int): List[(Any, Int)] =
+  def decodeCodec(codec: PathCodec[?], segments: Chunk[String], index: Int): List[(Any, Int)] =
     codec match {
       case PathCodec.Segment(segment)              => decodeSegment(segment, segments, index)
       case PathCodec.Concat(left, right, combiner) =>
@@ -128,7 +128,7 @@ private[endpoint] object PathCodecRuntime {
    * The candidates for one segment codec; `Trailing` uses all remaining
    * segments.
    */
-  private def decodeSegment(codec: SegmentCodec[_], segments: Chunk[String], index: Int): List[(Any, Int)] =
+  private def decodeSegment(codec: SegmentCodec[?], segments: Chunk[String], index: Int): List[(Any, Int)] =
     codec match {
       case SegmentCodec.Empty                => List(((), index))
       case SegmentCodec.Literal(value, _, _) =>
@@ -190,11 +190,11 @@ private[endpoint] object PathCodecRuntime {
    * lists. A `Fallback` takes the longest branch end, and a path-level
    * `Transform` needs its decoded value, so it calls [[decodeCodec]].
    */
-  def matchesCodec(codec: PathCodec[_], segments: Chunk[String]): Boolean =
+  def matchesCodec(codec: PathCodec[?], segments: Chunk[String]): Boolean =
     matchEnd(codec, segments, 0) == segments.length
 
   /** The end index of the best match of `codec` from `index`, or `-1`. */
-  private def matchEnd(codec: PathCodec[_], segments: Chunk[String], index: Int): Int =
+  private def matchEnd(codec: PathCodec[?], segments: Chunk[String], index: Int): Int =
     codec match {
       case PathCodec.Segment(segment)       => matchSegmentEnd(segment, segments, index)
       case PathCodec.Concat(left, right, _) =>
@@ -208,7 +208,7 @@ private[endpoint] object PathCodecRuntime {
     }
 
   /** The end index of a one-segment match from `index`, or `-1`. */
-  private def matchSegmentEnd(codec: SegmentCodec[_], segments: Chunk[String], index: Int): Int =
+  private def matchSegmentEnd(codec: SegmentCodec[?], segments: Chunk[String], index: Int): Int =
     codec match {
       case SegmentCodec.Empty    => index
       case SegmentCodec.Trailing => segments.length
@@ -223,7 +223,7 @@ private[endpoint] object PathCodecRuntime {
    * reaches. `PathCodec#decode` calls it after a failed decode, to name the
    * failing segment in the error message.
    */
-  def furthestIndex(codec: PathCodec[_], segments: Chunk[String], index: Int): Int =
+  def furthestIndex(codec: PathCodec[?], segments: Chunk[String], index: Int): Int =
     codec match {
       case PathCodec.Segment(segment)       => furthestSegment(segment, segments, index)
       case PathCodec.Concat(left, right, _) =>
@@ -239,7 +239,7 @@ private[endpoint] object PathCodecRuntime {
     }
 
   /** The furthest index one segment codec reaches from `index`. */
-  private def furthestSegment(codec: SegmentCodec[_], segments: Chunk[String], index: Int): Int =
+  private def furthestSegment(codec: SegmentCodec[?], segments: Chunk[String], index: Int): Int =
     codec match {
       case SegmentCodec.Trailing => segments.length
       case _                     =>
@@ -253,7 +253,7 @@ private[endpoint] object PathCodecRuntime {
    * which captures no value, and when a `Transform` encoder returns `Left`; a
    * `Fallback` formats with its left branch.
    */
-  def formatCodec(codec: PathCodec[_], value: Any): Either[String, Path] =
+  def formatCodec(codec: PathCodec[?], value: Any): Either[String, Path] =
     codec match {
       case PathCodec.Segment(segment)              => Right(segment.asInstanceOf[SegmentCodec[Any]].format(value))
       case PathCodec.Concat(left, right, combiner) =>

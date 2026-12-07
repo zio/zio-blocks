@@ -32,17 +32,14 @@ For example, consider `GET /books?limit=20&offset=40&year=2014` handled with not
 import zio.http._
 
 def listBooksByHand(request: Request): Response = {
-  val limit: Either[String, Int] = request.queryParams.getFirst("limit") match {
-    case None      => Right(20)
-    case Some(raw) => raw.toIntOption.toRight(s"limit must be an integer, got '$raw'")
+  val limit: Either[String, Int] = request.queryParams.getFirst("limit").fold(Right(20)) { raw =>
+    raw.toIntOption.toRight(s"limit must be an integer, got '$raw'")
   }
-  val offset: Either[String, Int] = request.queryParams.getFirst("offset") match {
-    case None      => Right(0)
-    case Some(raw) => raw.toIntOption.toRight(s"offset must be an integer, got '$raw'")
+  val offset: Either[String, Int] = request.queryParams.getFirst("offset").fold(Right(0)) { raw =>
+    raw.toIntOption.toRight(s"offset must be an integer, got '$raw'")
   }
-  val year: Either[String, Option[Int]] = request.queryParams.getFirst("year") match {
-    case None      => Right(None)
-    case Some(raw) => raw.toIntOption.map(Some(_)).toRight(s"year must be an integer, got '$raw'")
+  val year: Either[String, Option[Int]] = request.queryParams.getFirst("year").fold[Either[String, Option[Int]]](Right(None)) { raw =>
+    raw.toIntOption.map(Some(_)).toRight(s"year must be an integer, got '$raw'")
   }
   (limit, offset, year) match {
     case (Right(l), Right(o), Right(y)) => Response.text(s"limit=$l offset=$o year=$y")
@@ -62,7 +59,7 @@ In this guide, we let a `Schema` do the parsing, keep the "missing" and "malform
 Add the HTTP model, its schema integration and the schema module (for the JSON error body) to your `build.sbt`:
 
 ```scala
-// Scala 2.13 and Scala 3.9
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-http-model"        % "@VERSION@"
 
 // ZIO Blocks http model schema module
@@ -496,7 +493,7 @@ def requestId(request: Request): Checked[Option[UUID]] =
 ```
 
 :::warning
-Call `header[T]` on `request.headers`, not on the request. `Request` has its own `header(Header.Codec[A]): Option[A]` method, and a class's own method always wins over an extension method with the same name, so `request.header[UUID]("X-Request-Id")` does not compile. On Scala 3.9 the compiler reports `Found: ("X-Request-Id" : String)` and `Required: zio.http.Header.Codec[java.util.UUID]`. The same applies to `Response`. `request.headerAll[T]` and `request.headerOrElse[T]` have no such clash and work on the request directly.
+Call `header[T]` on `request.headers`, not on the request. `Request` has its own `header(Header.Codec[A]): Maybe[A]` method, and a class's own method always wins over an extension method with the same name, so `request.header[UUID]("X-Request-Id")` does not compile. On Scala 3.9 the compiler reports `Found: ("X-Request-Id" : String)` and `Required: zio.http.Header.Codec[java.util.UUID]`. The same applies to `Response`. `request.headerAll[T]` and `request.headerOrElse[T]` have no such clash and work on the request directly.
 :::
 
 `headerOrElse[T](name, default)` is safe for a `String`, because a string never fails to decode. It returns the raw value, though, and `Accept-Language` is a list of language tags with weights. For a header the HTTP model knows, pass its typed `Header.Codec` to `header` instead. `request.headers.header(Header.AcceptLanguage)` returns `Either[HeaderError, Header.AcceptLanguage]` with the parsed ranges:

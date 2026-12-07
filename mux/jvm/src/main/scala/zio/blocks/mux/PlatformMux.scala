@@ -20,6 +20,7 @@ import java.lang.invoke.{MethodHandles, VarHandle}
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 
+import zio.blocks.maybe.Maybe
 import zio.blocks.ringbuffer.MpscRingBuffer
 
 private[mux] object PlatformMux {
@@ -51,8 +52,8 @@ private[mux] object PlatformMux {
       } finally lock.unlock()
     }
 
-    def get(id: Id): Option[MuxStream[Id, In, Out]] =
-      Option(streams.get(id))
+    def get(id: Id): Maybe[MuxStream[Id, In, Out]] =
+      Maybe(streams.get(id))
 
     def cancel(id: Id, reason: MuxError): Unit = {
       lock.lock()

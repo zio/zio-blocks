@@ -68,7 +68,7 @@ In this guide, we let `Mux` own the stream table: it limits how many streams are
 Add the mux module to your `build.sbt`:
 
 ```scala
-// Scala 2.13 and Scala 3.9
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-mux" % "@VERSION@"
 
 // Scala 3.10 and newer (also needs scalacOptions += "-experimental")
@@ -77,28 +77,7 @@ libraryDependencies += "dev.zio" %% "zio-blocks-next-mux" % "@VERSION@"
 
 The code in this guide uses only the JDK besides the mux module. It runs on the JVM: `Mux` is also published for Scala.js, but the examples use `java.net.Socket`, threads and blocking reads, which Scala.js does not have.
 
-The code is written for Scala 3, because it uses the union types that `Mux#open`, `MuxStream#send`, `MuxStream#receive`, `MuxStream#offerInbound` and `MuxStream#takeOutbound` return on Scala 3, and the companion examples use top-level definitions. On Scala 2.13 the same five methods return `Either[MuxError, A]`, so each match changes shape. For example, delivering one message, as the reader loop below does:
-
-<Tabs groupId="scala-version" defaultValue="scala2">
-<TabItem value="scala2" label="Scala 2">
-
-```scala
-import java.util.concurrent.locks.LockSupport
-import scala.annotation.tailrec
-import zio.blocks.mux._
-
-@tailrec def deliver(stream: MuxStream[Int, String, String], message: String): Unit =
-  stream.offerInbound(message) match {
-    case Right(())                   => ()
-    case Left(MuxError.QueueFull(_)) =>
-      LockSupport.parkNanos(1000000L)
-      deliver(stream, message)
-    case Left(_) => () // closed or cancelled on our side: drop the frame
-  }
-```
-
-</TabItem>
-<TabItem value="scala3" label="Scala 3">
+The code is written for Scala 3, because it uses the union types that `Mux#open`, `MuxStream#send`, `MuxStream#receive`, `MuxStream#offerInbound` and `MuxStream#takeOutbound` return on Scala 3, and the companion examples use top-level definitions. For example, delivering one message, as the reader loop below does:
 
 ```scala mdoc:compile-only
 import java.util.concurrent.locks.LockSupport
@@ -115,8 +94,6 @@ import zio.blocks.mux._
   }
 ```
 
-</TabItem>
-</Tabs>
 
 ## How the Pieces Fit
 
@@ -375,6 +352,7 @@ import java.util.concurrent.locks.LockSupport
 
 import scala.annotation.tailrec
 
+import zio.blocks.maybe.Maybe
 import zio.blocks.mux._
 
 // Reads frames off the socket and hands each one to its stream. It is the
@@ -422,20 +400,19 @@ final class ReaderLoop(
   }
 
   // The open stream for `id`, or a new one the first time the peer uses `id`.
-  private def streamFor(id: Int): Option[MessageStream] =
-    mux.get(id) match {
-      case found @ Some(_)                                      => found
-      case None if !acceptStreams || table.usedIds.contains(id) => None // a late frame for a finished stream: drop it
-      case None                                                 =>
+  private def streamFor(id: Int): Maybe[MessageStream] =
+    mux.get(id).orElse {
+      if (!acceptStreams || table.usedIds.contains(id)) Maybe.absent // a late frame for a finished stream: drop it
+      else
         mux.open(id) match {
           case stream: MessageStream =>
             table.track(stream)
             incoming.put(stream)
-            Some(stream)
+            Maybe.present(stream)
           case error: MuxError => // CapacityExceeded: refuse the stream
             table.usedIds.add(id)
             table.sendControl(Frame.Reset(id, s"refused: $error"))
-            None
+            Maybe.absent
         }
     }
 
@@ -720,7 +697,7 @@ println(s"after halfClose: send = ${transfer.send(Message.Text("more"))}")
 println(s"after halfClose: offerInbound = ${transfer.offerInbound(Message.Text("summary"))}")
 println(s"after halfClose: receive = ${transfer.receive()}")
 transfer.signalRemoteClose() // the peer finished too
-println(s"after both: isClosed = ${transfer.isClosed}, mux.get(3) = ${mux.get(3)}")
+println(s"after both: isClosed = ${transfer.isClosed}, stream 3 absent = ${mux.get(3).isAbsent}")
 println(s"after both: receive = ${transfer.receive()}")
 
 room.signalRemoteClose() // the peer finished first
@@ -731,7 +708,7 @@ println(s"peer finished first: send = ${room.send(Message.Text("still talking"))
 
 After `MuxStream#halfClose`, `MuxStream#send` fails with `StreamClosed`, while inbound messages are still accepted and received. Once both sides are done, the stream is closed and gone from the `Mux`, which frees its slot for a new stream, and `MuxStream#receive` returns the terminal error after the queue drains.
 
-The second stream shows why this guide sends `Message.End` in-band. When the peer finishes first, `MuxStream#receive` returns `None` once the queue is empty, exactly as it does when the next message has not arrived yet, and `MuxStream#isHalfClosed` is `true` whichever side finished. Nothing on the stream tells the application that the peer is done, so the reader loop delivers `Message.End` as the last inbound message before it calls `MuxStream#signalRemoteClose`. On the sending side, `MuxConnection#finish` sends `Message.End` through the same outbound queue as the data, so it can't overtake the data, and only then calls `MuxStream#halfClose`.
+The second stream shows why this guide sends `Message.End` in-band. When the peer finishes first, `MuxStream#receive` returns `MuxEmpty` once the queue is empty, exactly as it does when the next message has not arrived yet, and `MuxStream#isHalfClosed` is `true` whichever side finished. Nothing on the stream tells the application that the peer is done, so the reader loop delivers `Message.End` as the last inbound message before it calls `MuxStream#signalRemoteClose`. On the sending side, `MuxConnection#finish` sends `Message.End` through the same outbound queue as the data, so it can't overtake the data, and only then calls `MuxStream#halfClose`.
 
 Over the socket, the server's upload handler stores lines until it receives `Message.End`, then replies with a summary and finishes its own side. The client sends the file, finishes, and keeps receiving on the same stream:
 

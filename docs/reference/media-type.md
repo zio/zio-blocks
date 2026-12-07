@@ -13,7 +13,7 @@ ZIO Blocks MediaType is designed to be a comprehensive and efficient implementat
 - ships with 2,600+ predefined IANA media types auto-generated from the [mime-db](https://github.com/jshttp/mime-db) database
 - provides a `mediaType"..."` string interpolator with compile-time validation
 - supports wildcard and case-insensitive matching
-- is cross-platform (JVM and Scala.js) and cross-version (Scala 2.13 and 3.x)
+- is cross-platform (JVM and Scala.js) and cross-version (Scala 3.9 and 3.10)
 
 ```scala
 final case class MediaType(
@@ -62,7 +62,7 @@ val json = mediaType"application/json"
 
 // Look up by file extension
 val detected = MediaType.forFileExtension("png")
-// Some(MediaType("image", "png", binary = true, ...))
+// Maybe.present(MediaType("image", "png", binary = true, ...))
 
 // Wildcard matching
 val textAny = mediaType"text/*"
@@ -86,7 +86,7 @@ For cross-platform projects (Scala.js):
 libraryDependencies += "dev.zio" %%% "zio-blocks-mediatype" % "@VERSION@"
 ```
 
-Supported Scala versions: 2.13.x and 3.x.
+Supported Scala versions: 3.9.x and 3.10.x.
 
 ## Creating Instances
 
@@ -186,15 +186,15 @@ mediaType"application/"    → "Invalid media type: subtype cannot be empty"
 ```scala mdoc:compile-only
 import zio.blocks.mediatype.MediaType
 
-MediaType.forFileExtension("json")  // Some(MediaType("application", "json", ...))
-MediaType.forFileExtension(".html") // Some(MediaType("text", "html", ...))
-MediaType.forFileExtension("PNG")   // Some(MediaType("image", "png", ...))
-MediaType.forFileExtension("jpg")   // Some(MediaType("image", "jpeg", ...))
-MediaType.forFileExtension("pdf")   // Some(MediaType("application", "pdf", ...))
+MediaType.forFileExtension("json")  // Maybe.present(MediaType("application", "json", ...))
+MediaType.forFileExtension(".html") // Maybe.present(MediaType("text", "html", ...))
+MediaType.forFileExtension("PNG")   // Maybe.present(MediaType("image", "png", ...))
+MediaType.forFileExtension("jpg")   // Maybe.present(MediaType("image", "jpeg", ...))
+MediaType.forFileExtension("pdf")   // Maybe.present(MediaType("application", "pdf", ...))
 
-MediaType.forFileExtension("xyz123") // None (unknown extension)
-MediaType.forFileExtension("")       // None
-MediaType.forFileExtension(".")      // None
+MediaType.forFileExtension("xyz123") // Maybe.absent (unknown extension)
+MediaType.forFileExtension("")       // Maybe.absent
+MediaType.forFileExtension(".")      // Maybe.absent
 ```
 
 ## Predefined Media Types
@@ -346,18 +346,18 @@ Looks up a `MediaType` by file extension. The lookup is case-insensitive and str
 
 ```scala
 object MediaType {
-  def forFileExtension(ext: String): Option[MediaType]
+  def forFileExtension(ext: String): Maybe[MediaType]
 }
 ```
 
 ```scala mdoc:compile-only
 import zio.blocks.mediatype.MediaType
 
-MediaType.forFileExtension("json")  // Some(MediaType("application", "json", ...))
-MediaType.forFileExtension(".html") // Some(MediaType("text", "html", ...))
-MediaType.forFileExtension("PNG")   // Some(MediaType("image", "png", ...))
-MediaType.forFileExtension("")      // None
-MediaType.forFileExtension("xyz")   // None
+MediaType.forFileExtension("json")  // Maybe.present(MediaType("application", "json", ...))
+MediaType.forFileExtension(".html") // Maybe.present(MediaType("text", "html", ...))
+MediaType.forFileExtension("PNG")   // Maybe.present(MediaType("image", "png", ...))
+MediaType.forFileExtension("")      // Maybe.absent
+MediaType.forFileExtension("xyz")   // Maybe.absent
 ```
 
 :::tip
@@ -445,8 +445,9 @@ Combine `forFileExtension` with file path processing to detect content types:
 
 ```scala mdoc:compile-only
 import zio.blocks.mediatype.MediaType
+import zio.blocks.maybe.Maybe
 
-def detectContentType(filename: String): Option[MediaType] = {
+def detectContentType(filename: String): Maybe[MediaType] = {
   val ext = filename.lastIndexOf('.') match {
     case -1 => ""
     case i  => filename.substring(i + 1)
@@ -454,9 +455,9 @@ def detectContentType(filename: String): Option[MediaType] = {
   MediaType.forFileExtension(ext)
 }
 
-detectContentType("report.pdf")   // Some(MediaType("application", "pdf", ...))
-detectContentType("photo.jpg")    // Some(MediaType("image", "jpeg", ...))
-detectContentType("data.json")    // Some(MediaType("application", "json", ...))
-detectContentType("Makefile")     // None
+detectContentType("report.pdf")   // Maybe.present(MediaType("application", "pdf", ...))
+detectContentType("photo.jpg")    // Maybe.present(MediaType("image", "jpeg", ...))
+detectContentType("data.json")    // Maybe.present(MediaType("application", "json", ...))
+detectContentType("Makefile")     // Maybe.absent
 ```
 

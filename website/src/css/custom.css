@@ -148,6 +148,11 @@ html[data-theme='dark'] {
 .markdown a { text-decoration: underline; text-underline-offset: 0.2em; }
 .markdown h1, .markdown h2, .markdown h3 { letter-spacing: -0.01em; }
 .theme-code-block { box-shadow: none; }
+
+/* Light/dark image pairs, GitHub style: ![alt](./img/x-light.svg#gh-light-mode-only) next to ![alt](./img/x-dark.svg#gh-dark-mode-only).
+   Markdown images go through the url loader, which keeps the #hash; ThemedImage cannot take an .svg from require(), which SVGR turns into a component. */
+[data-theme='light'] img[src$='#gh-dark-mode-only'],
+[data-theme='dark'] img[src$='#gh-light-mode-only'] { display: none; }
 .menu__link--active:not(.menu__link--sublist) { font-weight: 700; }
 :focus-visible { outline: 2px solid var(--lifted); outline-offset: 2px; }
 
