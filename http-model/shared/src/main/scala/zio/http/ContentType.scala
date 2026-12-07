@@ -17,6 +17,7 @@
 package zio.http
 
 import zio.blocks.mediatype.{MediaType, MediaTypes}
+import zio.blocks.maybe.Maybe
 
 /**
  * The value of a `Content-Type` header: a media type with an optional boundary
@@ -27,8 +28,8 @@ import zio.blocks.mediatype.{MediaType, MediaTypes}
  */
 final case class ContentType(
   mediaType: MediaType,
-  boundary: Option[Boundary] = None,
-  charset: Option[Charset] = None
+  boundary: Maybe[Boundary] = Maybe.absent,
+  charset: Maybe[Charset] = Maybe.absent
 ) {
 
   /**
@@ -70,8 +71,8 @@ object ContentType {
     MediaType.parse(mediaTypePart) match {
       case Left(err) => Left(err)
       case Right(mt) =>
-        var charset: Option[Charset]   = None
-        var boundary: Option[Boundary] = None
+        var charset: Maybe[Charset]   = Maybe.absent
+        var boundary: Maybe[Boundary] = Maybe.absent
 
         if (paramsPart.nonEmpty) {
           val params = paramsPart.split(';')
@@ -86,7 +87,7 @@ object ContentType {
                 if (key == "charset") {
                   charset = Charset.fromString(value)
                 } else if (key == "boundary") {
-                  boundary = Some(Boundary(value))
+                  boundary = Maybe.present(Boundary(value))
                 }
               }
             }

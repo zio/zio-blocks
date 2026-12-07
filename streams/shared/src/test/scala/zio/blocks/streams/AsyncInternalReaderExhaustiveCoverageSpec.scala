@@ -111,7 +111,7 @@ object AsyncInternalReaderExhaustiveCoverageSpec extends ZIOSpecDefault {
       )
     },
     test("reference buffering covers delegated cached closed and cooperative fill branches") {
-      val reader = AsyncStatefulReader.buffered(source((0 until 258).map(_.toString): _*), 258)
+      val reader = AsyncStatefulReader.buffered(source((0 until 258).map(_.toString)*), 258)
       for {
         delegated <- runAsync(reader.readable()); delegatedTry    = reader.tryReadable
         first     <- runAsync(reader.read[String](null)); cached <- runAsync(reader.readable());
@@ -131,10 +131,10 @@ object AsyncInternalReaderExhaustiveCoverageSpec extends ZIOSpecDefault {
       )
     },
     test("primitive carrier fill and intersperse loops cross their reschedule budgets") {
-      val booleans = AsyncStatefulReader.buffered(source((0 until 258).map(_ % 2 == 0): _*), 258)
-      val chars    = AsyncStatefulReader.buffered(source((0 until 258).map(_.toChar): _*), 258)
-      val shorts   = AsyncStatefulReader.buffered(source((0 until 258).map(_.toShort): _*), 258)
-      val inter    = AsyncStatefulReader.intersperse(source((0 until 258): _*), -1)
+      val booleans = AsyncStatefulReader.buffered(source((0 until 258).map(_ % 2 == 0)*), 258)
+      val chars    = AsyncStatefulReader.buffered(source((0 until 258).map(_.toChar)*), 258)
+      val shorts   = AsyncStatefulReader.buffered(source((0 until 258).map(_.toShort)*), 258)
+      val inter    = AsyncStatefulReader.intersperse(source((0 until 258)*), -1)
       val dest     = new Array[Int](515)
       for {
         z <- runAsync(booleans.readN[Boolean](258)); c <- runAsync(chars.readN[Char](258));

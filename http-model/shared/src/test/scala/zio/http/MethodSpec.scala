@@ -67,25 +67,25 @@ object MethodSpec extends HttpModelBaseSpec {
     ),
     suite("fromString")(
       test("returns Some for valid method name") {
-        assertTrue(Method.fromString("GET") == Some(Method.GET))
+        assertTrue(Method.fromString("GET").contains(Method.GET))
       },
       test("returns None for unknown method") {
-        assertTrue(Method.fromString("UNKNOWN") == None)
+        assertTrue(Method.fromString("UNKNOWN").isAbsent)
       },
       test("is case-sensitive") {
-        assertTrue(Method.fromString("get") == None)
+        assertTrue(Method.fromString("get").isAbsent)
       },
       test("resolves all methods") {
         assertTrue(
-          Method.fromString("GET") == Some(Method.GET),
-          Method.fromString("POST") == Some(Method.POST),
-          Method.fromString("PUT") == Some(Method.PUT),
-          Method.fromString("DELETE") == Some(Method.DELETE),
-          Method.fromString("PATCH") == Some(Method.PATCH),
-          Method.fromString("HEAD") == Some(Method.HEAD),
-          Method.fromString("OPTIONS") == Some(Method.OPTIONS),
-          Method.fromString("TRACE") == Some(Method.TRACE),
-          Method.fromString("CONNECT") == Some(Method.CONNECT)
+          Method.fromString("GET").contains(Method.GET),
+          Method.fromString("POST").contains(Method.POST),
+          Method.fromString("PUT").contains(Method.PUT),
+          Method.fromString("DELETE").contains(Method.DELETE),
+          Method.fromString("PATCH").contains(Method.PATCH),
+          Method.fromString("HEAD").contains(Method.HEAD),
+          Method.fromString("OPTIONS").contains(Method.OPTIONS),
+          Method.fromString("TRACE").contains(Method.TRACE),
+          Method.fromString("CONNECT").contains(Method.CONNECT)
         )
       }
     ),

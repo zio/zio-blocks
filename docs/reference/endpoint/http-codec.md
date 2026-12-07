@@ -63,9 +63,10 @@ Optional fields on `Query` include `default`, `doc`, `examples`, and `deprecated
 
 ```scala mdoc:compile-only
 import zio.blocks.endpoint._
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.Schema
 
-val pageCodec = HttpCodec.query("page", Schema.int, default = Some(1))
+val pageCodec = HttpCodec.query("page", Schema.int, default = Maybe.present(1))
 ```
 
 ### Request headers
@@ -228,8 +229,8 @@ Every atom node (`Query`, `Header`, `Body`, `StatusCodec`) carries optional meta
 | ------------ | ----------------- | ---------------------------------------------- |
 | `doc`        | `Doc`             | Free-text description for OpenAPI output       |
 | `examples`   | `Chunk[(String, A)]` | Example values for the OpenAPI spec         |
-| `deprecated` | `Option[Doc]`     | Marks the field as deprecated with a message   |
-| `default`    | `Option[A]`       | Default value (query and header only)          |
+| `deprecated` | `Maybe[Doc]`      | Marks the field as deprecated with a message   |
+| `default`    | `Maybe[A]`        | Default value (query and header only)          |
 
 To create a query codec with documentation and an example:
 
@@ -237,12 +238,13 @@ To create a query codec with documentation and an example:
 import zio.blocks.chunk.Chunk
 import zio.blocks.docs.Doc
 import zio.blocks.endpoint._
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.Schema
 
 val limitCodec = HttpCodec.query(
   name     = "limit",
   schema   = Schema.int,
-  default  = Some(20),
+  default  = Maybe.present(20),
   doc      = Doc.empty,
   examples = Chunk("default" -> 20, "max" -> 100)
 )

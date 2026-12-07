@@ -198,15 +198,15 @@ object ScaladocSnippetsSpec extends ZIOSpecDefault {
         ScaladocSnippets.objectName(asyncPath, 40) == "Snippet_async_shared_scala_Async_L40"
       )
     },
-    test("moduleImport hides the sql.zio package from sql examples and keeps the default for sql-zio") {
+    test("moduleImport uses the module package for sql and sql-zio") {
       val fragPath = "sql/shared/src/main/scala/zio/blocks/sql/Frag.scala"
       val relPath  = "sql/shared/src/main/scala/zio/blocks/sql/query/Rel.scala"
-      val zioPath  = "sql-zio/src/main/scala/zio/blocks/sql/zio/TransactorZIO.scala"
+      val zioPath  = "sql-zio/src/main/scala/zio/blocks/sql/TransactorZIO.scala"
       assertTrue(
-        ScaladocSnippets.moduleImport(fragPath) == "zio.blocks.sql.{zio => _, _}",
+        ScaladocSnippets.moduleImport(fragPath) == "zio.blocks.sql._",
         ScaladocSnippets.objectName(fragPath, 12) == "Snippet_sql_shared_scala_Frag_L12",
         ScaladocSnippets.objectName(relPath, 3) == "Snippet_sql_shared_scala_query_Rel_L3",
-        ScaladocSnippets.moduleImport(zioPath) == "zio.blocks.sql.zio._",
+        ScaladocSnippets.moduleImport(zioPath) == "zio.blocks.sql._",
         ScaladocSnippets.objectName(zioPath, 41) == "Snippet_sql_zio_scala_TransactorZIO_L41"
       )
     },
@@ -220,12 +220,12 @@ object ScaladocSnippetsSpec extends ZIOSpecDefault {
     },
     test("moduleImport and objectName give an html example the html import and drop the html package") {
       val domPath      = "html/shared/src/main/scala/zio/blocks/html/Dom.scala"
-      val elementsPath = "html/shared/src/main/scala-2/zio/blocks/html/HtmlElements.scala"
+      val elementsPath = "html/shared/src/main/scala/zio/blocks/html/HtmlElements.scala"
       assertTrue(
         ScaladocSnippets.moduleImport(domPath) == "zio.blocks.html._",
         ScaladocSnippets.objectName(domPath, 12) == "Snippet_html_shared_scala_Dom_L12",
         ScaladocSnippets.moduleImport(elementsPath) == "zio.blocks.html._",
-        ScaladocSnippets.objectName(elementsPath, 30) == "Snippet_html_shared_scala_2_HtmlElements_L30"
+        ScaladocSnippets.objectName(elementsPath, 30) == "Snippet_html_shared_scala_HtmlElements_L30"
       )
     },
     test("moduleImport and objectName give a jwt example the jwt import and drop the jwt package") {
@@ -250,30 +250,32 @@ object ScaladocSnippetsSpec extends ZIOSpecDefault {
         ScaladocSnippets.objectName(avro, 3) == "Snippet_schema_avro_scala_AvroFormat_L3"
       )
     },
-    test("moduleImport and objectName keep the version directory of a text-format module's syntax copies apart") {
-      val xml2  = "schema-xml/shared/src/main/scala-2.12-2.13/zio/blocks/schema/xml/syntax.scala"
-      val xml3  = "schema-xml/shared/src/main/scala-3/zio/blocks/schema/xml/syntax.scala"
-      val yaml2 = "schema-yaml/shared/src/main/scala-2/zio/blocks/schema/yaml/package.scala"
-      val toon  = "schema-toon/src/main/scala/zio/blocks/schema/toon/ToonCodec.scala"
+    test("moduleImport and objectName keep a version directory apart") {
+      val md2  = "markdown/shared/src/main/scala-2/zio/blocks/docs/MdInterpolator.scala"
+      val md3  = "markdown/shared/src/main/scala-3/zio/blocks/docs/MdInterpolator.scala"
+      val xml  = "schema-xml/shared/src/main/scala/zio/blocks/schema/xml/syntax.scala"
+      val yaml = "schema-yaml/shared/src/main/scala/zio/blocks/schema/yaml/package.scala"
+      val toon = "schema-toon/src/main/scala/zio/blocks/schema/toon/ToonCodec.scala"
       assertTrue(
-        ScaladocSnippets.moduleImport(xml2) == "zio.blocks.schema.xml._",
-        ScaladocSnippets.objectName(xml2, 7) == "Snippet_schema_xml_shared_scala_2_12_2_13_syntax_L7",
-        ScaladocSnippets.objectName(xml3, 7) == "Snippet_schema_xml_shared_scala_3_syntax_L7",
-        ScaladocSnippets.moduleImport(yaml2) == "zio.blocks.schema.yaml._",
-        ScaladocSnippets.objectName(yaml2, 5) == "Snippet_schema_yaml_shared_scala_2_package_L5",
+        ScaladocSnippets.objectName(md2, 7) == "Snippet_markdown_shared_scala_2_MdInterpolator_L7",
+        ScaladocSnippets.objectName(md3, 7) == "Snippet_markdown_shared_scala_3_MdInterpolator_L7",
+        ScaladocSnippets.moduleImport(xml) == "zio.blocks.schema.xml._",
+        ScaladocSnippets.objectName(xml, 7) == "Snippet_schema_xml_shared_scala_syntax_L7",
+        ScaladocSnippets.moduleImport(yaml) == "zio.blocks.schema.yaml._",
+        ScaladocSnippets.objectName(yaml, 5) == "Snippet_schema_yaml_shared_scala_package_L5",
         ScaladocSnippets.moduleImport(toon) == "zio.blocks.schema.toon._",
         ScaladocSnippets.objectName(toon, 40) == "Snippet_schema_toon_scala_ToonCodec_L40"
       )
     },
     test("moduleImport and objectName use packageOverrides for a module whose package is not its directory") {
       val requestPath = "http-model/shared/src/main/scala/zio/http/Request.scala"
-      val statusPath  = "http-model/shared/src/main/scala-2/zio/http/Status.scala"
+      val statusPath  = "http-model/shared/src/main/scala/zio/http/Status.scala"
       assertTrue(
         ScaladocSnippets.packageOverrides("http-model") == "zio.http",
         ScaladocSnippets.modulePackage(requestPath) == "zio.http",
         ScaladocSnippets.moduleImport(requestPath) == "zio.http._",
         ScaladocSnippets.objectName(requestPath, 12) == "Snippet_http_model_shared_scala_Request_L12",
-        ScaladocSnippets.objectName(statusPath, 5) == "Snippet_http_model_shared_scala_2_Status_L5",
+        ScaladocSnippets.objectName(statusPath, 5) == "Snippet_http_model_shared_scala_Status_L5",
         ScaladocSnippets.modulePackage("schema-avro/src/main/scala/zio/blocks/schema/avro/AvroFormat.scala") ==
           "zio.blocks.schema.avro"
       )

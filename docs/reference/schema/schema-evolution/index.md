@@ -36,7 +36,14 @@ Typical use cases:
 - Persisting to a data format that must be readable back into the same type
 - Bridging two live systems that both produce and consume the same data
 
-## Choosing Between `Into` and `As`
+## Choosing Between `Into`, `As` and `Migration`
+
+![Diagram: the question "What do you need from the change?" leads to three boxes: Into[A, B] for a one-way change, As[A, B] for a change in both directions that keeps field names, and Migration[A, B] for explicit steps you can inspect, such as a rename. Footnotes: As rejects a default value on a one-sided field, and a one-sided Option field comes back as None; Migration#reverse fails at run time for TransformField, ChangeFieldType, OptionalizeField and collection transforms; the compile-time completeness check in build works on Scala 3 only.](./img/transform-choice-light.svg#gh-light-mode-only)
+![Diagram: the question "What do you need from the change?" leads to three boxes: Into[A, B] for a one-way change, As[A, B] for a change in both directions that keeps field names, and Migration[A, B] for explicit steps you can inspect, such as a rename. Footnotes: As rejects a default value on a one-sided field, and a one-sided Option field comes back as None; Migration#reverse fails at run time for TransformField, ChangeFieldType, OptionalizeField and collection transforms; the compile-time completeness check in build works on Scala 3 only.](./img/transform-choice-dark.svg#gh-dark-mode-only)
+
+`Into` and `As` derive the conversion from the two types, while [`Migration`](../migration.md) spells out each step, so pick by what you need to guarantee.
+
+The table compares `Into` and `As`:
 
 | | `Into[A, B]` | `As[A, B]` |
 |---|---|---|

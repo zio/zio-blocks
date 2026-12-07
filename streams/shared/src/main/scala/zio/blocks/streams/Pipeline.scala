@@ -106,7 +106,7 @@ abstract class Pipeline[-In, +Out] {
    */
   def applyToStream[E](stream: Stream[E, In]): Stream[E, Out]
 
-  private[streams] def fuseAsyncReader(reader: Reader.AsyncReader[_]): Reader.AsyncReader[Out] = null
+  private[streams] def fuseAsyncReader(reader: Reader.AsyncReader[?]): Reader.AsyncReader[Out] = null
 }
 
 /**
@@ -230,7 +230,7 @@ object Pipeline {
     jtB: JvmType.Infer[B]
   ): Pipeline[A, B] =
     new Pipeline[A, B] {
-      def applyToSink[E, Z](sink: Sink[E, B, Z]): Sink[E, A, Z] = sink.contramapAsync[B, A](f)(jtB)
+      def applyToSink[E, Z](sink: Sink[E, B, Z]): Sink[E, A, Z] = sink.contramapAsync[B, A](f)(using jtB)
       def applyToStream[E](stream: Stream[E, A]): Stream[E, B]  = stream.mapAsync(f)
     }
 
@@ -264,7 +264,7 @@ object Pipeline {
     }
     def applyToStream[E](stream: Stream[E, A]): Stream[E, C] =
       that.applyToStream[E](self.applyToStream[E](stream))
-    override private[streams] def fuseAsyncReader(reader: Reader.AsyncReader[_]): Reader.AsyncReader[C] = {
+    override private[streams] def fuseAsyncReader(reader: Reader.AsyncReader[?]): Reader.AsyncReader[C] = {
       val first = self.fuseAsyncReader(reader)
       if (first eq null) null else that.fuseAsyncReader(first)
     }
@@ -300,17 +300,17 @@ object Pipeline {
       Pipeline.runViaSink[A, A, E, Z](this, sink)
     def applyToStream[E](stream: Stream[E, A]): Stream[E, A] =
       new Stream.Filtered(stream, pred)
-    override private[streams] def fuseAsyncReader(reader: Reader.AsyncReader[_]): Reader.AsyncReader[A] =
+    override private[streams] def fuseAsyncReader(reader: Reader.AsyncReader[?]): Reader.AsyncReader[A] =
       AsyncInterpreter.fuseFilter[A](reader, reader.jvmType, pred)
   }
 
   /** Pipeline that transforms each element with `f`. */
   private[streams] final class MapPipeline[A, B](f: A => B, jtB: JvmType.Infer[B]) extends Pipeline[A, B] {
     def applyToSink[E, Z](sink: Sink[E, B, Z]): Sink[E, A, Z] =
-      sink.contramap[B, A](f)(jtB)
+      sink.contramap[B, A](f)(using jtB)
     def applyToStream[E](stream: Stream[E, A]): Stream[E, B] =
       Stream.mapped(stream, f, jtB)
-    override private[streams] def fuseAsyncReader(reader: Reader.AsyncReader[_]): Reader.AsyncReader[B] =
+    override private[streams] def fuseAsyncReader(reader: Reader.AsyncReader[?]): Reader.AsyncReader[B] =
       AsyncInterpreter.fuseMap[A, B](reader, reader.jvmType, jtB.jvmType, f)
   }
 
@@ -322,7 +322,7 @@ object Pipeline {
     pipe: Pipeline[A, B],
     sink: Sink[E, B, Z]
   ) extends Sink[E, A, Z] {
-    private[streams] def drain(reader: Reader.SyncReader[_]): Z = {
+    private[streams] def drain(reader: Reader.SyncReader[?]): Z = {
       val input               = Reader.borrowed(reader.asInstanceOf[Reader.SyncReader[A]])
       val synthStream         = Stream.fromReader[E, A](input)
       val piped: Stream[E, B] = pipe.applyToStream[E](synthStream)
@@ -340,7 +340,7 @@ object Pipeline {
       result
     }
 
-    private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z] = {
+    private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z] = {
       var useFailure: Throwable                                     = null
       def drainDerived(acquire: => Reader.AsyncReader[B]): Async[Z] =
         Async.bracketSync[Reader.AsyncReader[B], Z](
@@ -391,7 +391,7 @@ object Pipeline {
       )
     }
 
-    private[streams] override def drainAsync(reader: Reader.SyncReader[_]): Async[Z] = {
+    private[streams] override def drainAsync(reader: Reader.SyncReader[?]): Async[Z] = {
       val input               = Reader.borrowed(reader.asInstanceOf[Reader.SyncReader[A]])
       val synthStream         = Stream.fromReader[E, A](input)
       val piped: Stream[E, B] = pipe.applyToStream[E](synthStream)

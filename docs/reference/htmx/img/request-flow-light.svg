@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="480" viewBox="0 80 1000 480" role="img" aria-labelledby="title desc">
+<title id="title">One htmx request</title>
+<desc id="desc">Two lanes. In the browser lane, htmx handles the event on the element, filtered by the trigger, then prepares the request: it checks the sync rule, resolves the target and collects the parameters. An arrow labelled GET or POST with the HX-Request, HX-Target and HX-Trigger headers leads down to the server lane, where the handler answers with an HTML fragment and optional HX-star response headers. An arrow leads back up to the browser lane, where htmx swaps the fragment into the target, settles it and updates the URL. Three footnotes sit below.</desc>
+<g font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#4a5470">
+<rect x="32.5" y="96.5" width="935" height="190" fill="#fafbfe" stroke="#b8c0e0" stroke-width="1" stroke-dasharray="4 4"/>
+<rect x="32.5" y="310.5" width="935" height="150" fill="#fafbfe" stroke="#b8c0e0" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="48" y="116" font-size="13" font-weight="700">Browser: htmx</text>
+<text x="48" y="330" font-size="13" font-weight="700">Server handler</text>
+<path d="M284 204 H369" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M379 204 L369 199 L369 209 Z" fill="#5b6580"/>
+<path d="M490 248 V339" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M490 349 L485 339 L495 339 Z" fill="#5b6580"/>
+<path d="M600 390 H826" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M826 390 V259" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
+<path d="M826 249 L821 259 L831 259 Z" fill="#5b6580"/>
+<rect x="64.5" y="160.5" width="220" height="88" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="174" y="188" text-anchor="middle" font-size="15" font-weight="700" fill="#141a2e">1. Event</text>
+<text x="174" y="210" text-anchor="middle"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">hxTrigger</tspan> on the element:</text>
+<text x="174" y="230" text-anchor="middle"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">delay</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">changed</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">filter</tspan></text>
+<rect x="380.5" y="160.5" width="220" height="88" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="490" y="188" text-anchor="middle" font-size="15" font-weight="700" fill="#141a2e">2. Prepare</text>
+<text x="490" y="210" text-anchor="middle"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">hxSync</tspan> check, resolve</text>
+<text x="490" y="230" text-anchor="middle"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">hxTarget</tspan>, collect <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">hxParams</tspan></text>
+<rect x="716.5" y="160.5" width="220" height="88" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="826" y="188" text-anchor="middle" font-size="15" font-weight="700" fill="#141a2e">4. Swap</text>
+<text x="826" y="210" text-anchor="middle"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">hxSwap</tspan> into the target,</text>
+<text x="826" y="230" text-anchor="middle">settle, update the URL</text>
+<rect x="380.5" y="350.5" width="220" height="80" fill="#dfe5fa" stroke="#2d3f8f" stroke-width="1"/>
+<text x="490" y="384" text-anchor="middle" font-size="15" font-weight="700" fill="#141a2e">3. Handler</text>
+<text x="490" y="406" text-anchor="middle">answers with an HTML fragment</text>
+<text x="478" y="302" text-anchor="end">GET or POST with <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">HX-Request</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">HX-Target</tspan>, <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">HX-Trigger</tspan></text>
+<text x="612" y="414">HTML fragment, optional <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">HX-*</tspan> headers</text>
+<text x="64" y="496">htmx picks the target before it sends: <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">HX-Target</tspan> carries the target element's id, if it has one.</text>
+<text x="64" y="520"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">HX-Retarget</tspan> and <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">HX-Reswap</tspan> in the response replace <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">hxTarget</tspan> and <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">hxSwap</tspan>.</text>
+<text x="64" y="544">A redirect, location or refresh response header skips the swap.</text>
+</g>
+</svg>

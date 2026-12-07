@@ -37,7 +37,7 @@ We'll learn these concepts through:
 We recommend reading from top to bottom — each section builds on the previous one.
 
 :::info[Scala 3]
-The code examples in this tutorial use **Scala 3 syntax** (`zio-blocks-mux` supports Scala 3.3.7 and 3.9.0 on JVM and Scala.js). For complete API signatures, see the [Mux Reference](../reference/mux.mdx).
+The code examples in this tutorial use **Scala 3 syntax** (`zio-blocks-mux` supports Scala 3.9.0 and 3.10.0 on JVM and Scala.js). For complete API signatures, see the [Mux Reference](../reference/mux.mdx).
 :::
 
 ## The Big Picture
@@ -425,7 +425,7 @@ The mux implementation is **thread-safe** for certain operations and **single-th
 
 **Mux-level thread-safe operations** (call from any thread on the mux object):
 - `mux.open(id)` — open a new stream
-- `mux.get(id)` — retrieve a stream by ID
+- `mux.get(id)` — retrieve a stream by ID as a `Maybe`
 - `mux.cancel(id, reason)` — externally cancel a stream (thread-safe alternative to `close()`)
 - `mux.closeAll(reason)` — close all streams
 

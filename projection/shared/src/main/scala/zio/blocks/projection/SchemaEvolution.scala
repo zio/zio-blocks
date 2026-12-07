@@ -78,7 +78,7 @@ object SchemaEvolution {
   @scala.annotation.nowarn
   def checkAndRebuild[A: Schema: EntityPath](
     store: ProjectionStore[A],
-    eventStore: EventStore[_],
+    eventStore: EventStore[?],
     spec: Projection[A],
     config: SchemaEvolutionConfig = SchemaEvolutionConfig.default,
     migrationOpt: Option[Migration[?, A]] = None
@@ -108,7 +108,7 @@ object SchemaEvolution {
    */
   def rebuild[A](
     store: ProjectionStore[A],
-    eventStore: EventStore[_],
+    eventStore: EventStore[?],
     spec: Projection[A],
     currentHash: String
   ): Task[Unit] =
@@ -123,7 +123,7 @@ object SchemaEvolution {
   @scala.annotation.nowarn
   def rebuildWithHash[A: Schema: EntityPath](
     store: ProjectionStore[A],
-    eventStore: EventStore[_],
+    eventStore: EventStore[?],
     spec: Projection[A]
   ): Task[Unit] = {
     val h = SchemaHash.compute[A]
@@ -132,7 +132,7 @@ object SchemaEvolution {
 
   private def replayAll[A](
     store: ProjectionStore[A],
-    eventStore: EventStore[_],
+    eventStore: EventStore[?],
     spec: Projection[A]
   ): Task[Unit] = {
     val esAny = eventStore.asInstanceOf[EventStore[Any]]
@@ -243,8 +243,8 @@ object SchemaEvolution {
    * statically, as the engine has it.
    */
   def tryMigrationShortcutForSpec(
-    spec: Projection[_],
-    store: ProjectionStore[_],
+    spec: Projection[?],
+    store: ProjectionStore[?],
     migrationOpt: Option[Migration[?, ?]],
     currentHash: String
   ): Task[Boolean] = {
@@ -283,7 +283,7 @@ object SchemaEvolution {
    */
   def lazyRebuildIfNeeded[A: Schema: EntityPath](
     store: ProjectionStore[A],
-    eventStore: EventStore[_],
+    eventStore: EventStore[?],
     spec: Projection[A],
     pendingRef: Ref[Map[String, Boolean]],
     rebuildSem: Semaphore,
@@ -315,9 +315,9 @@ object SchemaEvolution {
    * stays pending.
    */
   def bulkRebuildPending(
-    specs: List[Projection[_]],
-    stores: Map[String, ProjectionStore[_]],
-    eventStores: Map[String, EventStore[_]],
+    specs: List[Projection[?]],
+    stores: Map[String, ProjectionStore[?]],
+    eventStores: Map[String, EventStore[?]],
     pendingRef: Ref[Map[String, Boolean]],
     migrations: Map[String, Migration[?, ?]],
     config: SchemaEvolutionConfig

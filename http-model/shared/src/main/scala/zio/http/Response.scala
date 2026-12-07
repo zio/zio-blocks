@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.blocks.maybe.Maybe
+
 /**
  * An immutable HTTP response: a [[Status]], [[Headers]], a [[Body]] and a
  * [[Version]]. Only the status is required; the other fields default to no
@@ -47,14 +49,14 @@ final case class Response(
    * Returns the first header the codec parses, as [[Headers#get]] does: entries
    * that fail to parse are skipped.
    */
-  def header[A](headerCodec: Header.Codec[A]): Option[A] = headers.get(headerCodec)
+  def header[A](headerCodec: Header.Codec[A]): Maybe[A] = headers.get(headerCodec)
 
   /**
    * Returns the content type from the first `content-type` header that parses,
-   * or else the body's content type, so the result is never `None`.
+   * or else the body's content type. The result is always defined.
    */
-  def contentType: Option[ContentType] =
-    header(Header.ContentType).map(_.value).orElse(Some(body.contentType))
+  def contentType: ContentType =
+    header(Header.ContentType).map(_.value).getOrElse(body.contentType)
 
   /**
    * Parses every `set-cookie` header with `Cookie.parseResponse`, in order. A
@@ -147,7 +149,9 @@ final case class Response(
    * earlier `set-cookie` headers, so each call adds one cookie.
    *
    * {{{
-   * val cookie = ResponseCookie("session", "abc123", path = Some(Path("/")), isSecure = true, isHttpOnly = true)
+   * import zio.blocks.maybe.Maybe
+   *
+   * val cookie = ResponseCookie("session", "abc123", path = Maybe.present(Path("/")), isSecure = true, isHttpOnly = true)
    *
    * Response.ok.addCookie(cookie).headers.rawGetAll("set-cookie")
    * // Chunk(session=abc123; Path=/; Secure; HttpOnly)

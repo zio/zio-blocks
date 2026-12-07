@@ -106,7 +106,7 @@ private[async] object AsyncEncoding {
     val any = a.asInstanceOf[Any]
     any match {
       case w: WrappedPollable               => nest(w).asInstanceOf[Async[A]]
-      case p if p.isInstanceOf[Pollable[_]] =>
+      case p if p.isInstanceOf[Pollable[?]] =>
         wrap(p.asInstanceOf[Pollable[?]]).asInstanceOf[Async[A]]
       case _ => a.asInstanceOf[Async[A]]
     }

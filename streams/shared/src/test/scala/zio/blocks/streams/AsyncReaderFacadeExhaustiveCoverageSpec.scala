@@ -255,7 +255,7 @@ object AsyncReaderFacadeExhaustiveCoverageSpec extends StreamsBaseSpec {
     },
     test("release wrapper delegates every residual scalar, collection, and control method") {
       def released[A: JvmType.Infer](values: A*) =
-        source(values: _*).withReleaseAsync(() => Async.succeed(()))
+        source(values*).withReleaseAsync(() => Async.succeed(()))
       val refs     = released("a", "b")
       val controls = released(1, 2)
       for {

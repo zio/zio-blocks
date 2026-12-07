@@ -8,6 +8,11 @@ ZIO Blocks Schema provides codec derivation for multiple serialization formats. 
 
 ## Built-in Codecs
 
+![Codec pipeline: Schema[A] derives a Deriver[XCodec], which builds an XCodec[A] that encodes to and decodes from a ByteBuffer or CharBuffer](./img/codec-pipeline-light.svg#gh-light-mode-only)
+![Codec pipeline: Schema[A] derives a Deriver[XCodec], which builds an XCodec[A] that encodes to and decodes from a ByteBuffer or CharBuffer](./img/codec-pipeline-dark.svg#gh-dark-mode-only)
+
+*`Schema#derive` takes a format, whose default deriver builds the codec, or a configured deriver; the codec then encodes to and decodes from bytes or text.*
+
 Here's a summary of the codecs currently supported by ZIO Blocks. Most codecs provide a `BinaryFormat` or `TextFormat`; BSON provides a `Deriver` because it operates on native BSON readers, writers, and values. See the dedicated documentation for details:
 
 | Derivation API      | Codec Type            | MIME Type             | Module                          | Documentation                   |
@@ -22,7 +27,7 @@ Here's a summary of the codecs currently supported by ZIO Blocks. Most codecs pr
 | `XmlFormat`         | `XmlCodec[A]`         | `application/xml`     | `zio-blocks-schema-xml`         | [XML](./xml.md)                 |
 | `YamlFormat`        | `YamlCodec[A]`        | `application/yaml`    | `zio-blocks-schema-yaml`        | [YAML](./yaml.md)               |
 
-The module names above are for Scala 2.13 and Scala 3.3 to 3.8. On Scala 3.9 and newer, use the `zio-blocks-next-` modules instead, for example `zio-blocks-next-schema-yaml`, and add `scalacOptions += "-experimental"` (see [How to Add ZIO Blocks to Your Build](../../../getting-started/installation.md)).
+The module names above are for Scala 3.9. On Scala 3.10 and newer, use the `zio-blocks-next-` modules instead, for example `zio-blocks-next-schema-yaml`, and add `scalacOptions += "-experimental"` (see [How to Add ZIO Blocks to Your Build](../../../getting-started/installation.md)).
 
 ## Supported Types
 
