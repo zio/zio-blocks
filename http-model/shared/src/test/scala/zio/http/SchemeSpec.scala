@@ -24,7 +24,7 @@ object SchemeSpec extends HttpModelBaseSpec {
       test("has correct properties") {
         assertTrue(
           Scheme.HTTP.text == "http",
-          Scheme.HTTP.defaultPort == Some(80),
+          Scheme.HTTP.defaultPort.contains(80),
           Scheme.HTTP.isSecure == false,
           Scheme.HTTP.isWebSocket == false
         )
@@ -34,7 +34,7 @@ object SchemeSpec extends HttpModelBaseSpec {
       test("has correct properties") {
         assertTrue(
           Scheme.HTTPS.text == "https",
-          Scheme.HTTPS.defaultPort == Some(443),
+          Scheme.HTTPS.defaultPort.contains(443),
           Scheme.HTTPS.isSecure == true,
           Scheme.HTTPS.isWebSocket == false
         )
@@ -44,7 +44,7 @@ object SchemeSpec extends HttpModelBaseSpec {
       test("has correct properties") {
         assertTrue(
           Scheme.WS.text == "ws",
-          Scheme.WS.defaultPort == Some(80),
+          Scheme.WS.defaultPort.contains(80),
           Scheme.WS.isSecure == false,
           Scheme.WS.isWebSocket == true
         )
@@ -54,7 +54,7 @@ object SchemeSpec extends HttpModelBaseSpec {
       test("has correct properties") {
         assertTrue(
           Scheme.WSS.text == "wss",
-          Scheme.WSS.defaultPort == Some(443),
+          Scheme.WSS.defaultPort.contains(443),
           Scheme.WSS.isSecure == true,
           Scheme.WSS.isWebSocket == true
         )
@@ -65,7 +65,7 @@ object SchemeSpec extends HttpModelBaseSpec {
         val ftp = Scheme.Custom("ftp")
         assertTrue(
           ftp.text == "ftp",
-          ftp.defaultPort == None,
+          ftp.defaultPort.isAbsent,
           ftp.isSecure == false,
           ftp.isWebSocket == false
         )

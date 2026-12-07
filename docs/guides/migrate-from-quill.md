@@ -55,10 +55,10 @@ Nothing in `bornBefore` mentions SQL, and the compiler checks it as Scala. Porti
 Replace the Quill dependencies with the ZIO Blocks `sql` module and your JDBC driver. The `sql` module is published for Scala 3 only, as is Quill's Scala 3 build:
 
 ```scala
-// Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "@VERSION@"
 
-// Scala 3.9 and newer, which also needs -experimental
+// Scala 3.10 and newer, which also needs -experimental
 libraryDependencies += "dev.zio" %% "zio-blocks-next-sql" % "@VERSION@"
 scalacOptions += "-experimental"
 
@@ -525,7 +525,7 @@ ZIO Blocks has the `zio-blocks-sql-zio` module, which provides `TransactorZIO`. 
 ```scala mdoc:reset:silent
 import zio.*
 import zio.blocks.schema.Schema
-import zio.blocks.sql.zio.TransactorZIO
+import zio.blocks.sql.TransactorZIO
 import zio.blocks.sql.*
 
 case class Patient(patientId: Long, name: String, birthYear: Int, phone: Option[String])
@@ -552,7 +552,7 @@ val bornBefore1990: ZIO[TransactorZIO, Throwable, List[Patient]] =
 val program = (countPatients zip bornBefore1990).provide(transactorLayer)
 ```
 
-Keep `import zio.blocks.sql.*` after every other `zio` import, as above: once `sql-zio` is on the classpath, it brings the subpackage `zio.blocks.sql.zio` into scope under the name `zio`, and a later `import zio.blocks...` fails to compile.
+`TransactorZIO` lives in `zio.blocks.sql`, the same package as the core module, so the imports above are all you need.
 
 Quill's `ctx.transaction` inside a ZIO program becomes `TransactorZIO#transact`. `TransactorZIO#transact` opens and closes the connection for you, and `TransactorZIO#transactZIO` takes a block that returns a `ZIO` and closes the connection even when the fiber is interrupted. [How to Use the sql Module from a ZIO Application](./sql-from-zio.md) covers layers, services, retries and mixing database writes with other effects, and [TransactorZIO](../reference/sql/transactor-zio.md) lists every method.
 
@@ -590,7 +590,7 @@ Things that work differently, or don't exist yet:
 Work through these steps in order; each one leaves the project compiling:
 
 1. Make sure the project is on Scala 3.
-2. Replace the Quill dependencies with `zio-blocks-sql` (or `zio-blocks-next-sql` with `-experimental` on Scala 3.9 and newer), and add `zio-blocks-sql-zio` if you use ZIO.
+2. Replace the Quill dependencies with `zio-blocks-sql` (or `zio-blocks-next-sql` with `-experimental` on Scala 3.10 and newer), and add `zio-blocks-sql-zio` if you use ZIO.
 3. Give every entity a `given Schema[E] = Schema.derived`, and rename `id` fields if two joined tables share the name.
 4. Replace `querySchema` and `schemaMeta` with `@Modifier.config("sql.table_name", ...)`, `@Modifier.rename` and `@Modifier.id` on the entity.
 5. Port each `MappedEncoding` pair to one `DbCodec#transform`.

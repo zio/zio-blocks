@@ -20,7 +20,6 @@ import zio.test.*
 import zio.blocks.schema.*
 import zio.blocks.chunk.Chunk
 import java.time.Instant
-import scala.util.Try
 
 object DDLVerificationSpec extends ZIOSpecDefault {
 
@@ -127,14 +126,15 @@ object DDLVerificationSpec extends ZIOSpecDefault {
         val col  = cols.find(_.name == "b").get
         assertTrue(SqlDialect.SQLite.typeName(col.dbValue) == "INTEGER", col.nullable)
       },
-      test("Array[Byte] -> throws (known gap, needs fix for BYTEA/BLOB)") {
-        val result = Try(TableMetadata.columnsFor(summon[Schema[Mixed]]))
-        // Currently Array[Byte] is NOT supported via TableMetadata -> expect exception (gap)
-        assertTrue(result.isFailure)
+      test("Array[Byte] -> TEXT (JSON sequence codec)") {
+        val cols = TableMetadata.columnsFor(summon[Schema[Mixed]])
+        val col  = cols.find(_.name == "bytes").get
+        assertTrue(SqlDialect.SQLite.typeName(col.dbValue) == "TEXT")
       },
-      test("Chunk[Byte] -> throws (known gap, needs fix for BYTEA/BLOB)") {
-        val result = Try(TableMetadata.columnsFor(summon[Schema[ChunkMixed]]))
-        assertTrue(result.isFailure)
+      test("Chunk[Byte] -> TEXT (JSON sequence codec)") {
+        val cols = TableMetadata.columnsFor(summon[Schema[ChunkMixed]])
+        val col  = cols.find(_.name == "chunk_bytes").get
+        assertTrue(SqlDialect.SQLite.typeName(col.dbValue) == "TEXT")
       },
       test("Table.derived[Mixed] createTable SQLite") {
         // Mixed contains Array[Byte] which currently fails; test with Primitives instead
@@ -201,13 +201,15 @@ object DDLVerificationSpec extends ZIOSpecDefault {
         val col  = cols.find(_.name == "a").get
         assertTrue(SqlDialect.PostgreSQL.typeName(col.dbValue) == "TEXT", col.nullable)
       },
-      test("Array[Byte] -> throws (known gap, needs fix for BYTEA)") {
-        val result = Try(TableMetadata.columnsFor(summon[Schema[Mixed]]))
-        assertTrue(result.isFailure)
+      test("Array[Byte] -> JSONB (JSON sequence codec)") {
+        val cols = TableMetadata.columnsFor(summon[Schema[Mixed]])
+        val col  = cols.find(_.name == "bytes").get
+        assertTrue(SqlDialect.PostgreSQL.typeName(col.dbValue) == "JSONB")
       },
-      test("Chunk[Byte] -> throws (known gap, needs fix for BYTEA)") {
-        val result = Try(TableMetadata.columnsFor(summon[Schema[ChunkMixed]]))
-        assertTrue(result.isFailure)
+      test("Chunk[Byte] -> JSONB (JSON sequence codec)") {
+        val cols = TableMetadata.columnsFor(summon[Schema[ChunkMixed]])
+        val col  = cols.find(_.name == "chunk_bytes").get
+        assertTrue(SqlDialect.PostgreSQL.typeName(col.dbValue) == "JSONB")
       },
       test("Table.derived createTable PG") {
         val table = Table.derived[Primitives]

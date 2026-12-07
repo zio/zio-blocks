@@ -322,7 +322,7 @@ object MessagePackFormatSpec extends SchemaBaseSpec {
   case class Email(value: String)
 
   object Email {
-    private[this] val EmailRegex       = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$".r
+    private val EmailRegex             = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$".r
     implicit val typeId: TypeId[Email] = TypeId.of[Email]
     implicit val schema: Schema[Email] =
       Schema[String].transform[Email](

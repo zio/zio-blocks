@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="704" height="504" viewBox="0 0 704 504" role="img" aria-labelledby="titleA descA">
+<title id="titleA">How a Schema becomes a codec for any format</title>
+<desc id="descA">Four boxes in a chain, top to bottom: Schema[A], Deriver[XCodec], XCodec[A], and ByteBuffer or CharBuffer. Schema#derive takes a format, which brings its default deriver, or a configured deriver. The deriver builds a codec for A. The codec encodes a value into the buffer and decodes it back to Either[SchemaError, A].</desc>
+<g font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" fill="#141a2e">
+<rect x="222.5" y="16.5" width="260" height="47" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="45" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Schema[A]</text>
+<rect x="222.5" y="136.5" width="260" height="47" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="165" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">Deriver[XCodec]</text>
+<rect x="222.5" y="256.5" width="260" height="47" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="285" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">XCodec[A]</text>
+<rect x="222.5" y="376.5" width="260" height="47" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
+<text x="352" y="405" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3">ByteBuffer or CharBuffer</text>
+<line x1="352" y1="64" x2="352" y2="127" stroke="#5b6580" stroke-width="2" stroke-linecap="round"/>
+<path d="M352 136 L347 126 L357 126 Z" fill="#5b6580"/>
+<line x1="352" y1="184" x2="352" y2="247" stroke="#5b6580" stroke-width="2" stroke-linecap="round"/>
+<path d="M352 256 L347 246 L357 246 Z" fill="#5b6580"/>
+<line x1="352" y1="314" x2="352" y2="366" stroke="#5b6580" stroke-width="2" stroke-linecap="round"/>
+<path d="M352 304 L347 314 L357 314 Z" fill="#5b6580"/>
+<path d="M352 376 L347 366 L357 366 Z" fill="#5b6580"/>
+<g font-size="13" fill="#4a5470">
+<text x="372" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3" fill="#2d3f8f">derive(XFormat)</text>
+<text x="372" y="104">uses the format's default deriver</text>
+<text x="372" y="124">or derive(a configured deriver)</text>
+<text x="372" y="210">builds one codec for A</text>
+<text x="372" y="230">e.g. JsonCodec[A]</text>
+<text x="372" y="326" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3" fill="#2d3f8f">encode(value, buffer)</text>
+<text x="372" y="346" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13.3" fill="#2d3f8f">decode(buffer)</text>
+<text x="372" y="362">returns Either[SchemaError, A]</text>
+</g>
+<g font-size="12.5" fill="#4a5470">
+<text x="24" y="462">BSON has no Format: derive(BsonCodecDeriver) gives a BsonCodec, which works on BsonValue, not bytes.</text>
+<text x="24" y="482">CSV is the only TextFormat (CharBuffer). Every other built-in format is a BinaryFormat (ByteBuffer).</text>
+</g>
+</g>
+</svg>

@@ -388,7 +388,7 @@ mux.open(1) match {
 }
 ```
 
-**`def get(id: Id): Option[MuxStream[Id, In, Out]]`** — Retrieve an existing stream by ID. Returns `Some(stream)` if the stream is open, `None` otherwise. This is a non-blocking lookup and does not modify any state.
+**`def get(id: Id): Maybe[MuxStream[Id, In, Out]]`** — Retrieve an existing stream by ID. Returns `Maybe.present(stream)` if the stream is open, `Maybe.absent` otherwise. This is a non-blocking lookup and does not modify any state. (`Maybe` comes from `zio.blocks.maybe`.)
 
 Looking up a stream:
 
@@ -661,7 +661,7 @@ val inMux = mux.get(1)
 - JVM: `VarHandle` CAS for stream state transitions
 - JS: `ArrayDeque` fallback
 - No `synchronized`, so it stays friendly to virtual threads
-- Poll hit path (`receive`, `takeOutbound`) returns the message itself with no `Some`/`Option` wrapper; empty polls return the shared `MuxEmpty` singleton. Only the reference already in the queue is returned, so per-poll allocation on the hit path is eliminated (value-type messages still box once when stored, as the queues hold references)
+- Poll hit path (`receive`, `takeOutbound`) returns the message itself with no optional wrapper; empty polls return the shared `MuxEmpty` singleton. Only the reference already in the queue is returned, so per-poll allocation on the hit path is eliminated (value-type messages still box once when stored, as the queues hold references)
 - Immutable errors are cached at their natural lifetimes (one `CapacityExceeded` per mux; lazily-created `QueueFull`/`StreamClosed` per stream): the first signal allocates once, repeats reuse the same instance. Duplicate-`open` rejections allocate per call.
 
 ## See Also

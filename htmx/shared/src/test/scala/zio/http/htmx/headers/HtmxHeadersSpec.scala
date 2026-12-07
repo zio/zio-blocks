@@ -19,9 +19,10 @@ package zio.http.htmx.headers
 import scala.concurrent.duration.DurationInt
 
 import _root_.zio.blocks.html.CssSelector
+import _root_.zio.blocks.maybe.Maybe
 import _root_.zio.blocks.schema.json.Json
 import _root_.zio.http.htmx.{HxSwap, HxTarget, HxUrlUpdate}
-import _root_.zio.http.{Headers, Path, Request, Response, URL}
+import _root_.zio.http.{Headers, ParseError, Path, Request, Response, URL}
 import _root_.zio.test._
 
 object HtmxHeadersSpec extends ZIOSpecDefault {
@@ -29,14 +30,29 @@ object HtmxHeadersSpec extends ZIOSpecDefault {
     suite("request headers")(
       test("HxRequest parses and renders") {
         val parsed = HxRequest.parse("true")
-        assertTrue(parsed == Right(HxRequest(true))) &&
+        assertTrue(parsed == (HxRequest(true))) &&
         assertTrue(HxRequest.render(HxRequest(true)) == "true")
       },
       test("request header booleans and urls reject invalid values") {
-        assertTrue(HxBoosted.parse("false") == Right(HxBoosted(false))) &&
-        assertTrue(HxHistoryRestoreRequest.parse("TRUE") == Right(HxHistoryRestoreRequest(true))) &&
-        assertTrue(HxRequest.parse("maybe") == Left("Invalid HTMX boolean header value: maybe")) &&
-        assertTrue(HxCurrentUrl.parse("   ") == Left("Empty URL value"))
+        assertTrue(HxBoosted.parse("false") == (HxBoosted(false))) &&
+        assertTrue(HxHistoryRestoreRequest.parse("TRUE") == (HxHistoryRestoreRequest(true))) &&
+        assertTrue(HxRequest.parse("maybe") == ParseError("Invalid HTMX boolean header value: maybe")) &&
+        assertTrue(HxCurrentUrl.parse("   ") == ParseError("Empty URL value"))
+      },
+      test("typed codecs expose their names, render both states and reject blank strings") {
+        assertTrue(
+          HxRequest(false).headerName == "hx-request",
+          HxRequest(false).renderedValue == "false",
+          HxBoosted(false).headerName == "hx-boosted",
+          HxBoosted(false).renderedValue == "false",
+          HxTargetId("panel").headerName == "hx-target",
+          HxTargetId.parse("  ") == ParseError("HX-Target must be non-empty"),
+          HxTargetId.render(HxTargetId("panel")) == "panel",
+          HxTriggerId.parse(" ") == ParseError("HX-Trigger must be non-empty"),
+          HxTriggerId.render(HxTriggerId("refresh")) == "refresh",
+          HxTriggerName.parse("  ") == ParseError("HX-Trigger-Name must be non-empty"),
+          HxTriggerName.render(HxTriggerName("click")) == "click"
+        )
       },
       test("request boolean headers render both states") {
         assertTrue(HxBoosted.render(HxBoosted(true)) == "true") &&
@@ -44,14 +60,14 @@ object HtmxHeadersSpec extends ZIOSpecDefault {
       },
       test("HxCurrentUrl parses URL-like strings") {
         val parsed = HxCurrentUrl.parse("https://zio.dev/blocks")
-        assertTrue(parsed == Right(HxCurrentUrl("https://zio.dev/blocks"))) &&
+        assertTrue(parsed == (HxCurrentUrl("https://zio.dev/blocks"))) &&
         assertTrue(HxCurrentUrl(URL.parse("https://zio.dev/htmx").toOption.get).renderedValue == "https://zio.dev/htmx")
       },
       test("simple request headers trim values") {
-        assertTrue(HxTargetId.parse(" result ") == Right(HxTargetId("result"))) &&
-        assertTrue(HxTriggerId.parse(" trigger ") == Right(HxTriggerId("trigger"))) &&
-        assertTrue(HxTriggerName.parse(" search ") == Right(HxTriggerName("search"))) &&
-        assertTrue(HxPrompt.parse(" confirm delete ") == Right(HxPrompt("confirm delete")))
+        assertTrue(HxTargetId.parse(" result ") == (HxTargetId("result"))) &&
+        assertTrue(HxTriggerId.parse(" trigger ") == (HxTriggerId("trigger"))) &&
+        assertTrue(HxTriggerName.parse(" search ") == (HxTriggerName("search"))) &&
+        assertTrue(HxPrompt.parse(" confirm delete ") == (HxPrompt("confirm delete")))
       },
       test("typed request access works through http-model") {
         val request =
@@ -62,9 +78,9 @@ object HtmxHeadersSpec extends ZIOSpecDefault {
     ),
     suite("response headers")(
       test("HxPushUrl parses booleans and URLs") {
-        assertTrue(HxPushUrl.parse("true") == Right(HxPushUrl(HxUrlUpdate.Enabled))) &&
-        assertTrue(HxPushUrl.parse("/next") == Right(HxPushUrl(HxUrlUpdate("/next")))) &&
-        assertTrue(HxReplaceUrl.parse("false") == Right(HxReplaceUrl(HxUrlUpdate.Disabled)))
+        assertTrue(HxPushUrl.parse("true") == (HxPushUrl(HxUrlUpdate.Enabled))) &&
+        assertTrue(HxPushUrl.parse("/next") == (HxPushUrl(HxUrlUpdate("/next")))) &&
+        assertTrue(HxReplaceUrl.parse("false") == (HxReplaceUrl(HxUrlUpdate.Disabled)))
       },
       test("response boolean headers render both states") {
         assertTrue(HxRefresh.render(HxRefresh(true)) == "true") &&
@@ -74,49 +90,59 @@ object HtmxHeadersSpec extends ZIOSpecDefault {
         val header   = HxReswap(HxSwap.InnerHTML.swap(1.second).settle(250.millis))
         val rendered = HxReswap.render(header)
         assertTrue(rendered == "innerHTML swap:1s settle:250ms") &&
-        assertTrue(HxReswap.parse(rendered) == Right(header))
+        assertTrue(HxReswap.parse(rendered) == (header))
       },
       test("HxReswap surfaces HTMX swap parse failures") {
-        assertTrue(HxReswap.parse("innerHTML focusScroll:later") == Left("Invalid boolean value: later"))
+        assertTrue(HxReswap.parse("innerHTML focusScroll:later") == ParseError("Invalid boolean value: later"))
       },
       test("HxRetarget and HxReselect render CSS selectors") {
         assertTrue(HxRetarget.render(HxRetarget(CssSelector.id("result"))) == "#result") &&
         assertTrue(HxReselect.render(HxReselect(CssSelector.raw(".items > li"))) == ".items > li") &&
-        assertTrue(HxRetarget.parse("  .panel ") == Right(HxRetarget(CssSelector.raw(".panel")))) &&
-        assertTrue(HxReselect.parse("  #messages > li ") == Right(HxReselect(CssSelector.raw("#messages > li"))))
+        assertTrue(HxRetarget.parse("  .panel ") == (HxRetarget(CssSelector.raw(".panel")))) &&
+        assertTrue(HxReselect.parse("  #messages > li ") == (HxReselect(CssSelector.raw("#messages > li"))))
       },
       test("HxTrigger supports string and JSON payloads") {
         val jsonPayload = HxTriggerAfterSwap(HxEventPayload.JsonValue(Json.Object("message" -> Json.String("done"))))
         val rendered    = HxTriggerAfterSwap.render(jsonPayload)
         assertTrue(rendered == "{\"message\":\"done\"}") &&
-        assertTrue(HxTriggerAfterSwap.parse(rendered) == Right(jsonPayload)) &&
-        assertTrue(HxTriggerHeader.parse("refresh") == Right(HxTriggerHeader(HxEventPayload.Event("refresh"))))
+        assertTrue(HxTriggerAfterSwap.parse(rendered) == (jsonPayload)) &&
+        assertTrue(HxTriggerHeader.parse("refresh") == (HxTriggerHeader(HxEventPayload.Event("refresh"))))
       },
       test("HxTrigger payload parser handles arrays and invalid json") {
         val parsedArray = HxTriggerAfterSettle.parse("[1,2]")
-        assertTrue(parsedArray.map(_.renderedValue) == Right("[1,2]")) &&
-        assertTrue(HxTriggerHeader.parse("{invalid").isLeft) &&
-        assertTrue(HxTriggerHeader.parse("   ") == Left("HTMX event name must be non-empty"))
+        assertTrue((parsedArray match {
+          case e: ParseError           => e
+          case v: HxTriggerAfterSettle => v.renderedValue
+        }) == "[1,2]") &&
+        assertTrue(HxTriggerHeader.parse("{invalid").isInstanceOf[ParseError]) &&
+        assertTrue(HxTriggerHeader.parse("   ") == ParseError("HTMX event name must be non-empty"))
       },
       test("HxLocation renders typed JSON") {
-        val header = HxLocation("/next", target = Some(HxTarget.closest("section")), swap = Some(HxSwap.AfterEnd))
+        val header =
+          HxLocation(
+            "/next",
+            target = Maybe.present(HxTarget.closest("section")),
+            swap = Maybe.present(HxSwap.AfterEnd)
+          )
         assertTrue(
           HxLocation.render(header) == "{\"path\":\"/next\",\"target\":\"closest section\",\"swap\":\"afterend\"}"
-        ) && assertTrue(HxLocation.parse(HxLocation.render(header)) == Right(header))
+        ) && assertTrue(HxLocation.parse(HxLocation.render(header)) == (header))
       },
       test("HxLocation supports Path and URL overloads and rejects non-objects") {
-        val fromPath = HxLocation(Path("/items/1"), target = Some(HxTarget.This), swap = Some(HxSwap.Delete))
-        val fromUrl  = HxLocation(URL.parse("https://zio.dev/items/1").toOption.get, target = None, swap = None)
+        val fromPath =
+          HxLocation(Path("/items/1"), target = Maybe.present(HxTarget.This), swap = Maybe.present(HxSwap.Delete))
+        val fromUrl =
+          HxLocation(URL.parse("https://zio.dev/items/1").toOption.get, target = Maybe.absent, swap = Maybe.absent)
         assertTrue(fromPath.renderedValue == "{\"path\":\"/items/1\",\"target\":\"this\",\"swap\":\"delete\"}") &&
         assertTrue(fromUrl.renderedValue == "{\"path\":\"https://zio.dev/items/1\"}") &&
-        assertTrue(HxLocation.parse("[]") == Left("HX-Location must be a JSON object"))
+        assertTrue(HxLocation.parse("[]") == ParseError("HX-Location must be a JSON object"))
       },
       test("redirect-like response headers support trimming and URL constructors") {
-        assertTrue(HxRedirect.parse(" /login ") == Right(HxRedirect("/login"))) &&
+        assertTrue(HxRedirect.parse(" /login ") == (HxRedirect("/login"))) &&
         assertTrue(
           HxRedirect(URL.parse("https://zio.dev/login").toOption.get).renderedValue == "https://zio.dev/login"
         ) &&
-        assertTrue(HxRedirect.parse("   ") == Left("Empty URL value"))
+        assertTrue(HxRedirect.parse("   ") == ParseError("Empty URL value"))
       },
       test("typed response access works through http-model") {
         val response = Response.ok.addHeaders(

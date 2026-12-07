@@ -59,6 +59,6 @@ object OpenAPIGen {
    * for `Components.schemas`. When two schemas have the same type name, the
    * later one wins.
    */
-  def schemas(ss: Schema[_]*): Map[String, SchemaObject] =
+  def schemas(ss: Schema[?]*): Map[String, SchemaObject] =
     ss.map(s => s.reflect.typeId.name -> SchemaObject.fromJsonSchema(s.toJsonSchema)).toMap
 }

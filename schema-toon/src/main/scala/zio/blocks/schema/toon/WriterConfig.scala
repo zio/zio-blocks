@@ -168,7 +168,7 @@ class WriterConfig private (
   def withDiscriminatorField(discriminatorField: Option[String]): WriterConfig =
     copy(discriminatorField = discriminatorField)
 
-  private[this] def copy(
+  private def copy(
     indent: Int = indent,
     delimiter: Delimiter = delimiter,
     keyFolding: KeyFolding = keyFolding,

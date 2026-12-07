@@ -23,6 +23,7 @@ import _root_.zio.test._
 import zio.blocks.async.{Async, _}
 import zio.blocks.chunk.Chunk
 import zio.blocks.mediatype.MediaTypes
+import zio.blocks.maybe.Maybe
 import zio.blocks.streams.Stream
 import zio.blocks.streams.io.Reader
 
@@ -48,7 +49,7 @@ object BodyAsyncSpec extends HttpModelBaseSpec with BodyAsyncSpecPlatform {
       val body     = Body.fromString("héllo", Charset.ISO_8859_1)
       val declared = Body.fromArray(
         "héllo".getBytes(Charset.ISO_8859_1.name),
-        ContentType(MediaTypes.text.`plain`, charset = Some(Charset.ISO_8859_1))
+        ContentType(MediaTypes.text.`plain`, charset = Maybe.present(Charset.ISO_8859_1))
       )
       for {
         explicit <- run(body.asStringAsync(Charset.ISO_8859_1))

@@ -159,7 +159,7 @@ object BsonCodecDeriverSpec extends SchemaBaseSpec {
         .deriving(BsonCodecDeriver)
         .modifier(Person.schema.reflect.typeId, "age", Modifier.rename("years"))
         .derive
-      val byDeriver = Person.schema.derive(BsonCodecDeriver.withInstance(stringIntCodec)(TypeId.int))
+      val byDeriver = Person.schema.derive(BsonCodecDeriver.withInstance(stringIntCodec)(using TypeId.int))
 
       val typeDoc    = byType.encoder.toBsonValue(value).asDocument()
       val opticDoc   = byOptic.encoder.toBsonValue(value).asDocument()

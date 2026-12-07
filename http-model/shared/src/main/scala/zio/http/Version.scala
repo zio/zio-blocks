@@ -17,6 +17,7 @@
 package zio.http
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 /**
  * An HTTP protocol version: one of `HTTP/1.0`, `HTTP/1.1`, `HTTP/2.0` and
@@ -51,14 +52,14 @@ object Version {
    * Returns the version named by `s`: `HTTP/1.0`, `HTTP/1.1`, `HTTP/2.0` or
    * `HTTP/3.0`, or the short forms `HTTP/2` and `HTTP/3`. Matching is
    * case-sensitive and does not trim whitespace: `http/1.1`, `"HTTP/1.1 "`,
-   * `HTTP/2.1` and the empty string give `None`.
+   * `HTTP/2.1` and the empty string are absent.
    */
-  def fromString(s: String): Option[Version] = s match {
-    case "HTTP/1.0"            => Some(`HTTP/1.0`)
-    case "HTTP/1.1"            => Some(`HTTP/1.1`)
-    case "HTTP/2.0" | "HTTP/2" => Some(`HTTP/2.0`)
-    case "HTTP/3.0" | "HTTP/3" => Some(`HTTP/3.0`)
-    case _                     => None
+  def fromString(s: String): Maybe[Version] = s match {
+    case "HTTP/1.0"            => Maybe.present(`HTTP/1.0`)
+    case "HTTP/1.1"            => Maybe.present(`HTTP/1.1`)
+    case "HTTP/2.0" | "HTTP/2" => Maybe.present(`HTTP/2.0`)
+    case "HTTP/3.0" | "HTTP/3" => Maybe.present(`HTTP/3.0`)
+    case _                     => Maybe.absent
   }
 
   /** Returns the `text` of `version`. */

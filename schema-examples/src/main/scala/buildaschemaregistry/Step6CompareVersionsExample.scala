@@ -20,8 +20,8 @@ object Step6CompareVersionsExample {
   final case class Change(description: String, breaksOldData: Boolean)
 
   def compare(older: DynamicSchema, newer: DynamicSchema): List[Change] = {
-    def fields(schema: DynamicSchema): Map[String, Reflect.Unbound[_]] =
-      schema.reflect.asRecord.fold(Map.empty[String, Reflect.Unbound[_]])(_.fields.map(f => f.name -> f.value).toMap)
+    def fields(schema: DynamicSchema): Map[String, Reflect.Unbound[?]] =
+      schema.reflect.asRecord.fold(Map.empty[String, Reflect.Unbound[?]])(_.fields.map(f => f.name -> f.value).toMap)
 
     val before = fields(older)
     val after  = fields(newer)

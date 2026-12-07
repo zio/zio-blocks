@@ -19,6 +19,7 @@ package zio.http.htmx
 import scala.concurrent.duration.FiniteDuration
 
 import _root_.zio.blocks.chunk.Chunk
+import _root_.zio.blocks.maybe.Maybe
 
 /**
  * An `hx-swap` value: how htmx puts a response into its target element.
@@ -67,7 +68,7 @@ sealed trait HxSwap extends Product with Serializable {
    *   if `duration` is negative
    */
   def swap(duration: FiniteDuration): HxSwap =
-    value.copy(swapDelay = Some(HtmxSupport.requireNonNegativeDuration(duration, "swap delay")))
+    value.copy(swapDelay = Maybe.present(HtmxSupport.requireNonNegativeDuration(duration, "swap delay")))
 
   /**
    * Sets the `settle:` delay, the time htmx waits between the swap and the
@@ -77,7 +78,7 @@ sealed trait HxSwap extends Product with Serializable {
    *   if `duration` is negative
    */
   def settle(duration: FiniteDuration): HxSwap =
-    value.copy(settleDelay = Some(HtmxSupport.requireNonNegativeDuration(duration, "settle delay")))
+    value.copy(settleDelay = Maybe.present(HtmxSupport.requireNonNegativeDuration(duration, "settle delay")))
 
   /**
    * Adds `transition:true`, which asks htmx to run the swap through the
@@ -90,14 +91,14 @@ sealed trait HxSwap extends Product with Serializable {
    * or bottom of the swapped content after the swap. The
    * `scroll:<selector>:top` form of htmx is not available.
    */
-  def scroll(position: HxSwap.ScrollPosition): HxSwap = value.copy(scroll = Some(position))
+  def scroll(position: HxSwap.ScrollPosition): HxSwap = value.copy(scroll = Maybe.present(position))
 
   /**
    * Adds `show:top` or `show:bottom`, which tells htmx to scroll the swapped
    * content into view, aligned at its top or bottom. The `show:<selector>:top`
    * form of htmx is not available.
    */
-  def show(position: HxSwap.ShowPosition): HxSwap = value.copy(show = Some(position))
+  def show(position: HxSwap.ShowPosition): HxSwap = value.copy(show = Maybe.present(position))
 
   /**
    * Adds `ignoreTitle:true`, so htmx does not update the page title from a
@@ -112,7 +113,7 @@ sealed trait HxSwap extends Product with Serializable {
    * `focusScroll:` token and logs `Unknown modifier in hx-swap`; this is a
    * known bug.
    */
-  def focusScroll(enabled: Boolean): HxSwap = value.copy(focusScroll = Some(enabled))
+  def focusScroll(enabled: Boolean): HxSwap = value.copy(focusScroll = Maybe.present(enabled))
 }
 
 /** The predefined [[HxSwap]] strategies, the modifier types and the parser. */
@@ -222,13 +223,13 @@ object HxSwap {
    */
   final case class Value(
     strategy: Strategy,
-    swapDelay: Option[FiniteDuration] = scala.None,
-    settleDelay: Option[FiniteDuration] = scala.None,
+    swapDelay: Maybe[FiniteDuration] = Maybe.absent,
+    settleDelay: Maybe[FiniteDuration] = Maybe.absent,
     transitionEnabled: Boolean = false,
-    scroll: Option[ScrollPosition] = scala.None,
-    show: Option[ShowPosition] = scala.None,
+    scroll: Maybe[ScrollPosition] = Maybe.absent,
+    show: Maybe[ShowPosition] = Maybe.absent,
     ignoreTitleEnabled: Boolean = false,
-    focusScroll: Option[Boolean] = scala.None
+    focusScroll: Maybe[Boolean] = Maybe.absent
   ) extends HxSwap {
     protected def value: Value = this
 
@@ -307,15 +308,15 @@ object HxSwap {
               if (token == "transition:true") Right(swap.copy(transitionEnabled = true))
               else if (token == "ignoreTitle:true") Right(swap.copy(ignoreTitleEnabled = true))
               else if (token.startsWith("swap:"))
-                HtmxSupport.parseDuration(token.substring(5)).map(d => swap.copy(swapDelay = Some(d)))
+                HtmxSupport.parseDuration(token.substring(5)).map(d => swap.copy(swapDelay = Maybe.present(d)))
               else if (token.startsWith("settle:"))
-                HtmxSupport.parseDuration(token.substring(7)).map(d => swap.copy(settleDelay = Some(d)))
+                HtmxSupport.parseDuration(token.substring(7)).map(d => swap.copy(settleDelay = Maybe.present(d)))
               else if (token.startsWith("scroll:"))
-                parseScroll(token.substring(7)).map(v => swap.copy(scroll = Some(v)))
+                parseScroll(token.substring(7)).map(v => swap.copy(scroll = Maybe.present(v)))
               else if (token.startsWith("show:"))
-                parseShow(token.substring(5)).map(v => swap.copy(show = Some(v)))
+                parseShow(token.substring(5)).map(v => swap.copy(show = Maybe.present(v)))
               else if (token.startsWith("focusScroll:"))
-                parseBoolean(token.substring(12)).map(v => swap.copy(focusScroll = Some(v)))
+                parseBoolean(token.substring(12)).map(v => swap.copy(focusScroll = Maybe.present(v)))
               else Left("Unsupported HTMX swap modifier: " + token)
             }
           }

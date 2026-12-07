@@ -31,7 +31,7 @@ private[sql] object SqlMacros {
     import quotes.reflect._
 
     val partsOpt: Option[Seq[String]] = sc match {
-      case '{ StringContext(${ Varargs(rawParts) }: _*) } =>
+      case '{ StringContext(${ Varargs(rawParts) }*) } =>
         Some(rawParts.map { case '{ $rawPart: String } => rawPart.valueOrAbort })
       case _ => None
     }
@@ -91,7 +91,7 @@ private[sql] object SqlMacros {
     import quotes.reflect._
 
     val partsOpt: Option[Seq[String]] = sc match {
-      case '{ StringContext(${ Varargs(rawParts) }: _*) } =>
+      case '{ StringContext(${ Varargs(rawParts) }*) } =>
         Some(rawParts.map { case '{ $rawPart: String } => rawPart.valueOrAbort })
       case _ => None
     }
@@ -274,7 +274,7 @@ private[sql] object SqlMacros {
     Quotes
   ): Expr[Frag] =
     if (argFrags.isEmpty) {
-      '{ Frag(IndexedSeq(${ Varargs(ps.map(Expr(_))) }: _*), IndexedSeq.empty) }
+      '{ Frag(IndexedSeq(${ Varargs(ps.map(Expr(_))) }*), IndexedSeq.empty) }
     } else {
       val allFrags: Seq[Expr[Frag]] = {
         val buf = Seq.newBuilder[Expr[Frag]]
@@ -287,7 +287,7 @@ private[sql] object SqlMacros {
         }
         buf.result()
       }
-      '{ Frag.sequence(${ Varargs(allFrags) }: _*) }
+      '{ Frag.sequence(${ Varargs(allFrags) }*) }
     }
 
   private def buildInlineFrag(ps: Seq[String], argExprs: Seq[Expr[Any]])(using Quotes): Expr[Frag] = {

@@ -88,7 +88,7 @@ object AsyncInterpreterCloseRecoveryCoverageSpec extends StreamsBaseSpec {
       val empty         = interpreter.closeReadersForTest()
       val one           = owner(1)
       val many          = List(owner(2), owner(3), owner(4))
-      val operation     = interpreter.closeReadersForTest((one :: many): _*)
+      val operation     = interpreter.closeReadersForTest((one :: many)*)
       for {
         _     <- runAsync(empty)
         before = events.get()
@@ -130,7 +130,7 @@ object AsyncInterpreterCloseRecoveryCoverageSpec extends StreamsBaseSpec {
       for {
         _ <- runAsync(operation)
       } yield assertTrue(
-        initial.isInstanceOf[Pollable[_]],
+        initial.isInstanceOf[Pollable[?]],
         first.polls.get() == 1,
         replacement.polls.get() == 1,
         gate.polls.get() >= 1,
@@ -202,8 +202,8 @@ object AsyncInterpreterCloseRecoveryCoverageSpec extends StreamsBaseSpec {
         _ <- runAsync(close)
         _ <- runAsync(interpreter.closeForTest())
       } yield assertTrue(
-        first.isInstanceOf[Pollable[_]],
-        duplicate.isInstanceOf[Pollable[_]],
+        first.isInstanceOf[Pollable[?]],
+        duplicate.isInstanceOf[Pollable[?]],
         source.closes.get() == 1,
         gate.cancels.get() == 0
       )
@@ -292,7 +292,7 @@ object AsyncInterpreterCloseRecoveryCoverageSpec extends StreamsBaseSpec {
     },
     test("typed recovery covers ready success null stream and handler defect") {
       val trigger                                  = StreamError.source("typed")
-      def recovered(effect: Async[Stream[_, Any]]) = {
+      def recovered(effect: Async[Stream[?, Any]]) = {
         val interpreter = new AsyncInterpreter(new Source(() => Async.failTrusted(trigger)))
         interpreter.addAsyncCatchAll[String](_ => effect)
         interpreter
@@ -313,7 +313,7 @@ object AsyncInterpreterCloseRecoveryCoverageSpec extends StreamsBaseSpec {
     },
     test("defect recovery covers None null Option and null failure") {
       val trigger                                                            = new RuntimeException("trigger")
-      def recovered(cause: Throwable, effect: Async[Option[Stream[_, Any]]]) = {
+      def recovered(cause: Throwable, effect: Async[Option[Stream[?, Any]]]) = {
         val interpreter = new AsyncInterpreter(new Source(() => Async.fail(cause)))
         interpreter.addAsyncCatchDefect { case _ => effect }
         interpreter
@@ -339,10 +339,10 @@ object AsyncInterpreterCloseRecoveryCoverageSpec extends StreamsBaseSpec {
       undefined.addAsyncCatchDefect(PartialFunction.empty)
 
       val nullEffect = new AsyncInterpreter(new Source(() => Async.failTrusted(typed)))
-      nullEffect.addAsyncCatchAll[String](_ => null.asInstanceOf[Async[Stream[_, Any]]])
+      nullEffect.addAsyncCatchAll[String](_ => null.asInstanceOf[Async[Stream[?, Any]]])
 
       val nullStream = new AsyncInterpreter(new Source(() => Async.fail(trigger)))
-      nullStream.addAsyncCatchDefect { case _ => Async.succeed(Some(null.asInstanceOf[Stream[_, Any]])) }
+      nullStream.addAsyncCatchDefect { case _ => Async.succeed(Some(null.asInstanceOf[Stream[?, Any]])) }
 
       val readFailure = new RuntimeException("replacement-read")
       val throwing    = new Reader.AsyncReader[Any] {
@@ -368,7 +368,7 @@ object AsyncInterpreterCloseRecoveryCoverageSpec extends StreamsBaseSpec {
     },
     test("pending recovery handler coalesces duplicate wakeups and installs one replacement") {
       val trigger     = StreamError.source("typed")
-      val terminal    = new WakeTwiceThen[Stream[_, Any]](Async.succeed(Stream.succeed("done": Any)))
+      val terminal    = new WakeTwiceThen[Stream[?, Any]](Async.succeed(Stream.succeed("done": Any)))
       val calls       = new AtomicInteger(0)
       val interpreter = new AsyncInterpreter(new Source(() => Async.failTrusted(trigger)))
       interpreter.addAsyncCatchAll[String] { _ => calls.incrementAndGet(); terminal }
@@ -378,7 +378,7 @@ object AsyncInterpreterCloseRecoveryCoverageSpec extends StreamsBaseSpec {
     },
     test("cancellation during a pending recovery callback cancels callback cleanup and repairs root state") {
       val trigger     = StreamError.source("typed")
-      val gate        = new CancellableGate[Stream[_, Any]]
+      val gate        = new CancellableGate[Stream[?, Any]]
       val interpreter = new AsyncInterpreter(new Source(() => Async.failTrusted(trigger)))
       interpreter.addAsyncCatchAll[String](_ => gate)
       val pull = interpreter.read[Any]("cancelled")

@@ -35,7 +35,7 @@ object QueryRenderer {
    */
   def render[A](query: SqlQuery[A], @scala.annotation.unused dialect: SqlDialect): Frag = {
     // SELECT clause: t0."col", t1."col", ...
-    val allTables: Vector[(Table[_], String)] =
+    val allTables: Vector[(Table[?], String)] =
       Vector((query.source, "t0")) ++ query.joins.map(j => (j.table, j.alias))
 
     val selectCols: Vector[String] = allTables.flatMap { case (tbl, alias) =>
