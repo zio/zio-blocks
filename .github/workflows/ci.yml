@@ -289,7 +289,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    if: ${{ (github.event_name == 'release') && (github.event.action == 'published') }}
+    if: ${{ (github.repository == 'zio/zio-blocks') && ((github.event_name == 'release') && (github.event.action == 'published')) }}
     steps:
     - name: Git Checkout
       uses: actions/checkout@v7.0.1
