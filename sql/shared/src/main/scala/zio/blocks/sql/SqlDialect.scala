@@ -69,6 +69,7 @@ object SqlDialect {
       case _: DbValue.DbFloat         => "REAL"
       case _: DbValue.DbBoolean       => "BOOLEAN"
       case _: DbValue.DbString        => "TEXT"
+      case _: DbValue.DbJsonb         => "JSONB"
       case _: DbValue.DbBigDecimal    => "NUMERIC"
       case _: DbValue.DbBytes         => "BYTEA"
       case _: DbValue.DbShort         => "SMALLINT"
@@ -81,6 +82,7 @@ object SqlDialect {
       case _: DbValue.DbDuration      => "INTERVAL"
       case _: DbValue.DbUUID          => "UUID"
       case _: DbValue.DbArray         => "TEXT[]"
+      case r: DbValue.Raw             => r.sqlType
     }
 
     /** Returns `?`. */
@@ -106,6 +108,7 @@ object SqlDialect {
       case _: DbValue.DbFloat         => "REAL"
       case _: DbValue.DbBoolean       => "INTEGER"
       case _: DbValue.DbString        => "TEXT"
+      case _: DbValue.DbJsonb         => "TEXT"
       case _: DbValue.DbBigDecimal    => "TEXT"
       case _: DbValue.DbBytes         => "BLOB"
       case _: DbValue.DbShort         => "INTEGER"
@@ -118,6 +121,7 @@ object SqlDialect {
       case _: DbValue.DbDuration      => "TEXT"
       case _: DbValue.DbUUID          => "TEXT"
       case _: DbValue.DbArray         => "TEXT"
+      case r: DbValue.Raw             => r.sqlType
     }
 
     /** Returns `?`. */

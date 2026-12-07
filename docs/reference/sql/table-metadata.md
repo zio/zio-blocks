@@ -19,6 +19,8 @@ object TableMetadata {
     schema: Schema[A],
     columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase
   ): IndexedSeq[ColumnMeta]
+
+  def columnsFor[A](schema: Schema[A], codec: DbCodec[A]): IndexedSeq[ColumnMeta]
 }
 
 final case class ColumnMeta(name: String, dbValue: DbValue, nullable: Boolean)
@@ -78,7 +80,7 @@ table3.name
 
 ## Key Points
 
-**`columnsFor`** — Walks a schema's structure and returns metadata for each column, respecting `@Modifier.transient` (skip field), `@Modifier.rename` (override name), and `Option[A]` / `Maybe[A]` (mark nullable).
+**`columnsFor`** — Returns metadata for each column of the row codec, respecting `@Modifier.transient` (skip field), `@Modifier.rename` (override name), and `Option[A]` / `Maybe[A]` (mark nullable). A nested record field is one JSON column unless it is inlined; a collection, map, dynamic value or sealed trait with fields is one JSON column. The `(schema, codec)` overload lets the codec's `representativeColumns` (a native array or a driver-specific type) override the DDL type.
 
 **ColumnMeta** — Holds the column name, a representative `DbValue` for type inference, and a nullable flag. The actual value in `dbValue` doesn't matter—only its variant is used by `SqlDialect#typeName`.
 

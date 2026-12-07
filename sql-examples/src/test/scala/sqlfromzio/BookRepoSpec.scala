@@ -3,7 +3,6 @@ package sqlfromzio
 import zio.*
 import zio.test.*
 import zio.blocks.schema.Schema
-import zio.blocks.sql.zio.*
 import zio.blocks.sql.*
 import java.nio.file.Files
 

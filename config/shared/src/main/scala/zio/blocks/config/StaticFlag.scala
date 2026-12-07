@@ -96,7 +96,7 @@ abstract class StaticFlag[A](default: A)(implicit reader: Flag.Reader[A], displa
  */
 object StaticFlag {
 
-  private[config] def deriveName(clazz: Class[_]): String = {
+  private[config] def deriveName(clazz: Class[?]): String = {
     val raw = clazz.getName
     validateObjectName(raw)
     raw
@@ -155,7 +155,7 @@ object StaticFlag {
         )
     }
 
-  private[config] def register(flag: StaticFlag[_]): Unit = {
+  private[config] def register(flag: StaticFlag[?]): Unit = {
     val existing = Flag.registry.putIfAbsent(flag.name, flag)
     if (existing != null && (existing.asInstanceOf[AnyRef] ne flag.asInstanceOf[AnyRef]))
       throw FlagException.FlagDuplicateNameException(flag.name)

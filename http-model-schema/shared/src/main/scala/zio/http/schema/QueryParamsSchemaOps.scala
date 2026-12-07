@@ -67,9 +67,11 @@ final class QueryParamsSchemaOps(private val qp: QueryParams) extends AnyVal {
    * values of the key are ignored.
    */
   def query[T](key: String)(implicit schema: Schema[T]): Either[QueryParamError, T] =
-    qp.getFirst(key) match {
-      case None      => Left(QueryParamError.Missing(key))
-      case Some(raw) => StringDecoder.decode(raw, schema).left.map(e => QueryParamError.Malformed(key, raw, e))
+    qp.getFirst(key).fold[Either[QueryParamError, T]](Left(QueryParamError.Missing(key))) { raw =>
+      ParamPrimitiveCodec
+        .decode(raw, schema)
+        .left
+        .map(e => QueryParamError.Malformed(key, ParamPrimitiveCodec.truncateEcho(raw), e))
     }
 
   /**
@@ -78,20 +80,24 @@ final class QueryParamsSchemaOps(private val qp: QueryParams) extends AnyVal {
    * value that does not decode with [[QueryParamError.Malformed]] for it.
    */
   def queryAll[T](key: String)(implicit schema: Schema[T]): Either[QueryParamError, Chunk[T]] =
-    qp.get(key) match {
-      case None         => Left(QueryParamError.Missing(key))
-      case Some(values) =>
-        val builder = Chunk.newBuilder[T]
-        var i       = 0
-        while (i < values.length) {
-          StringDecoder.decode(values(i), schema) match {
-            case Right(v) => builder += v
-            case Left(e)  => return Left(QueryParamError.Malformed(key, values(i), e))
-          }
-          i += 1
-        }
-        Right(builder.result())
+    qp.get(key).fold[Either[QueryParamError, Chunk[T]]](Left(QueryParamError.Missing(key))) { values =>
+      decodeAll(key, values)
     }
+
+  private def decodeAll[T](key: String, values: Chunk[String])(implicit
+    schema: Schema[T]
+  ): Either[QueryParamError, Chunk[T]] = {
+    val builder = Chunk.newBuilder[T]
+    var i       = 0
+    while (i < values.length) {
+      ParamPrimitiveCodec.decode(values(i), schema) match {
+        case Right(v) => builder += v
+        case Left(e)  => return Left(QueryParamError.Malformed(key, ParamPrimitiveCodec.truncateEcho(values(i)), e))
+      }
+      i += 1
+    }
+    Right(builder.result())
+  }
 
   /**
    * Decodes the first value of `key` as a `T`, or returns `default` when the

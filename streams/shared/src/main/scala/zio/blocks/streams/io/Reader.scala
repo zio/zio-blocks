@@ -289,19 +289,19 @@ object Reader {
      * Closes `owner` after it failed with `primary`, recording any cleanup
      * failure.
      */
-    def reject(owner: SyncReader[_], primary: Throwable): Unit
+    def reject(owner: SyncReader[?], primary: Throwable): Unit
 
     /** Records that cleanup failed with `cleanup` after `primary`. */
     def cleanupFailed(primary: Throwable, cleanup: Throwable): Unit
   }
 
-  private[streams] def validateArrayRange(array: Array[_], offset: Int, length: Int): Unit = {
+  private[streams] def validateArrayRange(array: Array[?], offset: Int, length: Int): Unit = {
     if (array eq null) throw new NullPointerException("array")
     if (offset < 0 || length < 0 || offset > array.length - length)
       throw new IndexOutOfBoundsException(s"offset=$offset, length=$length, array.length=${array.length}")
   }
 
-  private def validateArrayRangeAsync(array: Array[_], offset: Int, length: Int): Async[Unit] =
+  private def validateArrayRangeAsync(array: Array[?], offset: Int, length: Int): Async[Unit] =
     try { validateArrayRange(array, offset, length); Async.succeed(()) }
     catch { case cause: Throwable => Async.fail(cause) }
 
@@ -1913,7 +1913,7 @@ object Reader {
     def source: AsyncReader[A]
   }
 
-  private[streams] trait AsyncToSyncTestView { self: SyncReader[_] =>
+  private[streams] trait AsyncToSyncTestView { self: SyncReader[?] =>
     private[streams] def afterCloseCaptureForTest(hook: () => Unit): Unit
     private[streams] def beforeAwaitCloseInterruptForTest(hook: () => Unit): Unit
   }
@@ -1940,7 +1940,7 @@ object Reader {
   ) {
     private var result: Completer[Unit]        = null
     private var constructingThread: Thread     = null
-    private var closeRunning: Async.Running[_] = null
+    private var closeRunning: Async.Running[?] = null
 
     private def claim(): Async[Unit] = {
       val (completion, leader, reentrant) = synchronized {
@@ -2787,12 +2787,12 @@ object Reader {
     override def skip(n: Long): Async[Unit]              = super.skip(n)
   }
 
-  private[streams] def clearConcatActiveResetForTest(reader: AsyncReader[_]): Unit = reader match {
+  private[streams] def clearConcatActiveResetForTest(reader: AsyncReader[?]): Unit = reader match {
     case concat: AsyncConcatReader[_] => concat.clearActiveResetForTest()
     case _                            => ()
   }
 
-  private[streams] def beforeConcatNextForTest(reader: AsyncReader[_], hook: () => Unit): Unit = reader match {
+  private[streams] def beforeConcatNextForTest(reader: AsyncReader[?], hook: () => Unit): Unit = reader match {
     case concat: AsyncConcatReader[_] => concat.beforeNextForTest(hook)
     case _                            => ()
   }
@@ -2872,28 +2872,28 @@ object Reader {
     override def skip(n: Long): Async[Unit]        = delegated(control)(inner.skip(n))
   }
 
-  private[streams] def beforeRepeatedAdmissionForTest(reader: AsyncReader[_], hook: () => Unit): Unit = reader match {
+  private[streams] def beforeRepeatedAdmissionForTest(reader: AsyncReader[?], hook: () => Unit): Unit = reader match {
     case repeated: AsyncRepeated[_] => repeated.beforeAdmissionForTest(hook)
     case _                          => ()
   }
 
-  private[streams] def beforeRepeatedLoopForTest(reader: AsyncReader[_], hook: () => Unit): Unit = reader match {
+  private[streams] def beforeRepeatedLoopForTest(reader: AsyncReader[?], hook: () => Unit): Unit = reader match {
     case repeated: AsyncRepeated[_] => repeated.beforeLoopForTest(hook)
     case _                          => ()
   }
 
-  private[streams] def beforeUnfoldRunRegistrationForTest(reader: AsyncReader[_], hook: () => Unit): Unit =
+  private[streams] def beforeUnfoldRunRegistrationForTest(reader: AsyncReader[?], hook: () => Unit): Unit =
     reader match {
       case unfold: UnfoldAsync[_, _] => unfold.beforeRunRegistrationForTest(hook)
       case _                         => ()
     }
 
-  private[streams] def beforeUnfoldPullAcquiredForTest(reader: AsyncReader[_], hook: () => Unit): Unit = reader match {
+  private[streams] def beforeUnfoldPullAcquiredForTest(reader: AsyncReader[?], hook: () => Unit): Unit = reader match {
     case unfold: UnfoldAsync[_, _] => unfold.beforePullAcquiredForTest(hook)
     case _                         => ()
   }
 
-  private[streams] def beforeUnfoldSettleForTest(reader: AsyncReader[_], hook: () => Unit): Unit = reader match {
+  private[streams] def beforeUnfoldSettleForTest(reader: AsyncReader[?], hook: () => Unit): Unit = reader match {
     case unfold: UnfoldAsync[_, _] => unfold.beforeSettleForTest(hook)
     case _                         => ()
   }
@@ -3178,7 +3178,7 @@ object Reader {
   }
 
   /** Skips `n` elements using the non-colliding identity sentinel path. */
-  private[streams] def skipViaSentinel(reader: SyncReader[_], n: Long): Unit = {
+  private[streams] def skipViaSentinel(reader: SyncReader[?], n: Long): Unit = {
     val et = reader.jvmType
     var r  = n
     while (r > 0) {
@@ -3646,7 +3646,7 @@ object Reader {
    * Wraps a Double-specialized source reader and applies a single predicate.
    */
   private[streams] final class FilteredDouble(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     val pred: AnyRef
   ) extends SyncReader[Any]
       with WrappedReader {
@@ -3696,7 +3696,7 @@ object Reader {
 
   /** Wraps a Float-specialized source reader and applies a single predicate. */
   private[streams] final class FilteredFloat(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     val pred: AnyRef
   ) extends SyncReader[Any]
       with WrappedReader {
@@ -3743,7 +3743,7 @@ object Reader {
    * Loops on rejection. The filter doesn't change the element type so `jvmType`
    * delegates to the source.
    */
-  private[streams] final class FilteredIntInt(val source: SyncReader[_], val pred: AnyRef)
+  private[streams] final class FilteredIntInt(val source: SyncReader[?], val pred: AnyRef)
       extends SyncReader[Any]
       with WrappedReader {
     override def jvmType: JvmType         = JvmType.Int
@@ -3798,7 +3798,7 @@ object Reader {
   }
 
   private[streams] final class FilteredInt(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     val pred: AnyRef,
     val inType: JvmType = JvmType.Int
   ) extends SyncReader[Any]
@@ -3890,7 +3890,7 @@ object Reader {
 
   /** Wraps a Long-specialized source reader and applies a single predicate. */
   private[streams] final class FilteredLong(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     val pred: AnyRef
   ) extends SyncReader[Any]
       with WrappedReader {
@@ -3943,7 +3943,7 @@ object Reader {
    * predicate.
    */
   private[streams] final class FilteredRef(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     val pred: AnyRef
   ) extends SyncReader[Any]
       with WrappedReader {
@@ -4229,7 +4229,7 @@ object Reader {
 
   /** FlatMap reader for Double-specialized sources. */
   private[streams] final class FlatMappedDouble(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     f: AnyRef,
     compileInner: AnyRef => SyncReader[Any],
     outType: JvmType
@@ -4244,7 +4244,7 @@ object Reader {
 
   /** FlatMap reader for Float-specialized sources. */
   private[streams] final class FlatMappedFloat(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     f: AnyRef,
     compileInner: AnyRef => SyncReader[Any],
     outType: JvmType
@@ -4259,7 +4259,7 @@ object Reader {
 
   /** FlatMap reader for Int-specialized sources. */
   private[streams] final class FlatMappedInt(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     f: AnyRef,
     compileInner: AnyRef => SyncReader[Any],
     outType: JvmType,
@@ -4296,7 +4296,7 @@ object Reader {
 
   /** FlatMap reader for Long-specialized sources. */
   private[streams] final class FlatMappedLong(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     f: AnyRef,
     compileInner: AnyRef => SyncReader[Any],
     outType: JvmType
@@ -4311,7 +4311,7 @@ object Reader {
 
   /** FlatMap reader for reference-type (AnyRef) sources. */
   private[streams] final class FlatMappedRef(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     f: AnyRef,
     compileInner: AnyRef => SyncReader[Any],
     outType: JvmType
@@ -4373,10 +4373,10 @@ object Reader {
         val i = idx; idx += 1; lowByte(chunk(i))
       } else -1
     override def readBoolean(sentinel: Int)(implicit ev: A <:< Boolean): Int =
-      if (idx < effectiveLen) { val i = idx; idx += 1; if (chunk.boolean(i)(ev)) 1 else 0 }
+      if (idx < effectiveLen) { val i = idx; idx += 1; if (chunk.boolean(i)(using ev)) 1 else 0 }
       else sentinel
     override def readChar(sentinel: Int)(implicit ev: A <:< Char): Int =
-      if (idx < effectiveLen) { val i = idx; idx += 1; chunk.char(i)(ev).toInt }
+      if (idx < effectiveLen) { val i = idx; idx += 1; chunk.char(i)(using ev).toInt }
       else sentinel
     override def readDouble(sentinel: Double)(implicit ev: A <:< Double): Double =
       if (idx < effectiveLen) { val i = idx; idx += 1; chunk(i).asInstanceOf[Double] }
@@ -4409,7 +4409,7 @@ object Reader {
       count
     }
     override def readShort(sentinel: Int)(implicit ev: A <:< Short): Int =
-      if (idx < effectiveLen) { val i = idx; idx += 1; chunk.short(i)(ev).toInt }
+      if (idx < effectiveLen) { val i = idx; idx += 1; chunk.short(i)(using ev).toInt }
       else sentinel
     def close(): Unit          = idx = effectiveLen
     override def reset(): Unit = {
@@ -5065,7 +5065,7 @@ object Reader {
    * function.
    */
   private[streams] final class MappedDouble(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     val f: AnyRef,
     val outType: JvmType
   ) extends SyncReader[Any]
@@ -5196,7 +5196,7 @@ object Reader {
    * function.
    */
   private[streams] final class MappedFloat(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     val f: AnyRef,
     val outType: JvmType
   ) extends SyncReader[Any]
@@ -5572,7 +5572,7 @@ object Reader {
   }
 
   private[streams] final class MappedInt(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     val f: AnyRef,
     val outType: JvmType,
     val inType: JvmType = JvmType.Int
@@ -5745,7 +5745,7 @@ object Reader {
    * function.
    */
   private[streams] final class MappedLong(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     val f: AnyRef,
     val outType: JvmType
   ) extends SyncReader[Any]
@@ -5876,7 +5876,7 @@ object Reader {
    * map function.
    */
   private[streams] final class MappedRef(
-    val source: SyncReader[_],
+    val source: SyncReader[?],
     val f: AnyRef,
     val outType: JvmType
   ) extends SyncReader[Any]
@@ -6156,7 +6156,7 @@ object Reader {
     private var closed                          = false
     private var resetting                       = false
     private var generation                      = 0L
-    private var active: Pollable[_]             = null
+    private var active: Pollable[?]             = null
     private var terminalFailure: Throwable      = null
     private var terminalFailed                  = false
     private var beforeAdmissionHook: () => Unit = null
@@ -6182,7 +6182,7 @@ object Reader {
       if (hook ne null) hook()
     }
 
-    private def cancelAndJoin(operation: Pollable[_]): Async[Unit] =
+    private def cancelAndJoin(operation: Pollable[?]): Async[Unit] =
       if (operation eq null) Async.succeed(())
       else Async.cancelWithCleanup(operation)
 
@@ -6194,7 +6194,7 @@ object Reader {
       }
 
     private def makeCloseOwner(): MemoizedClose = {
-      var operation: Pollable[_] = null
+      var operation: Pollable[?] = null
       new MemoizedClose(
         () =>
           synchronized {
@@ -6999,8 +6999,8 @@ object Reader {
     private var resetReservation                      = 0L
     private var callbackInFlight                      = false
     private var activeRead: Completer[Unit]           = null
-    private var activeRun: Async.Running[_]           = null
-    private var activeOperation: Pollable[_]          = null
+    private var activeRun: Async.Running[?]           = null
+    private var activeOperation: Pollable[?]          = null
     private var activeOwner: AnyRef                   = null
     private var closingRead: Async[Unit]              = Async.succeed(())
     private var terminalFailure: Throwable            = null
@@ -7048,7 +7048,7 @@ object Reader {
       var used = false
     }
 
-    private def cancelAndJoin(operation: Pollable[_], owner: AnyRef): Async[Unit] =
+    private def cancelAndJoin(operation: Pollable[?], owner: AnyRef): Async[Unit] =
       if (operation eq null) Async.succeed(())
       else {
         val cleanup = Async.withExecutionOwner(owner) {
@@ -7057,7 +7057,7 @@ object Reader {
         Async.startRegisteredOwned(cleanup, owner)(_ => ())
       }
 
-    private def releasePull(resource: PullResource[_]): Async[Unit] =
+    private def releasePull(resource: PullResource[?]): Async[Unit] =
       if (resource.completion eq null) Async.succeed(())
       else {
         def settle(): Async[Unit] = {
@@ -7103,8 +7103,8 @@ object Reader {
       }
 
     private def makeCloseOwner(): MemoizedClose = {
-      var operation: Pollable[_] = null
-      var run: Pollable[_]       = null
+      var operation: Pollable[?] = null
+      var run: Pollable[?]       = null
       var operationOwner: AnyRef = null
       new MemoizedClose(
         () =>
@@ -7360,7 +7360,7 @@ object Reader {
     }
   }
 
-  private[streams] def invalidateUnfoldRunRegistrationForTest(reader: AsyncReader[_]): Unit = reader match {
+  private[streams] def invalidateUnfoldRunRegistrationForTest(reader: AsyncReader[?]): Unit = reader match {
     case unfold: UnfoldAsync[_, _] => unfold.invalidateRunRegistrationForTest()
     case _                         => ()
   }
@@ -7374,7 +7374,7 @@ object Reader {
   private[streams] sealed trait WrappedReader {
 
     /** The reader this wrapper maps or filters. */
-    def source: SyncReader[_]
+    def source: SyncReader[?]
 
     /**
      * Rebuilds this wrapper as a `SyncInterpreter` that can take more

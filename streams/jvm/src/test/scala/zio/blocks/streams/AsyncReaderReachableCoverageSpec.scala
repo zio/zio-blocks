@@ -39,7 +39,7 @@ object AsyncReaderReachableCoverageSpec extends StreamsBaseSpec {
     case complete             => complete
   }
 
-  private def closeBeforeCommit(reader: Reader.AsyncReader[_], commits: Int): Unit = {
+  private def closeBeforeCommit(reader: Reader.AsyncReader[?], commits: Int): Unit = {
     val remaining        = new AtomicInteger(commits)
     var hook: () => Unit = null
     hook = () =>
@@ -64,7 +64,7 @@ object AsyncReaderReachableCoverageSpec extends StreamsBaseSpec {
   }
 
   private final class CloseOnAvailability[A](value: A, jt: JvmType = JvmType.AnyRef) extends Reader.AsyncReader[A] {
-    var boundary: Reader.AsyncReader[_] = null
+    var boundary: Reader.AsyncReader[?] = null
     private var emitted                 = false
     private var closeOnAvailability     = true
 
@@ -88,7 +88,7 @@ object AsyncReaderReachableCoverageSpec extends StreamsBaseSpec {
   }
 
   private final class CloseOnRead[A](value: A) extends Reader.AsyncReader[A] {
-    var boundary: Reader.AsyncReader[_] = null
+    var boundary: Reader.AsyncReader[?] = null
     private var emitted                 = false
 
     def close()                   = Async.succeed(())
@@ -182,7 +182,7 @@ object AsyncReaderReachableCoverageSpec extends StreamsBaseSpec {
     },
     test("primitive intersperse preserves pending separators and crosses its ready budget") {
       val small = AsyncStatefulReader.intersperse(source(1, 2), 0)
-      val large = AsyncStatefulReader.intersperse(source((0 to 260): _*), -1)
+      val large = AsyncStatefulReader.intersperse(source((0 to 260)*), -1)
       val one   = new Array[Int](1)
       for {
         _    <- runAsync(small.readInts(one, 0, 1)); pending <- runAsync(small.readable())
@@ -191,7 +191,7 @@ object AsyncReaderReachableCoverageSpec extends StreamsBaseSpec {
       } yield assertTrue(one(0) == 1, pending, tail == Chunk(0, 2), values.length == 521, values.last == 260, !closed)
     },
     test("primitive intersperse yields while draining a pending separator") {
-      val reader = AsyncStatefulReader.intersperse(source((0 until 260): _*), -1)
+      val reader = AsyncStatefulReader.intersperse(source((0 until 260)*), -1)
       val prefix = new Array[Int](2)
       val rest   = new Array[Int](517)
       val last   = new Array[Int](1)
@@ -228,10 +228,10 @@ object AsyncReaderReachableCoverageSpec extends StreamsBaseSpec {
       )
     },
     test("generic stateful boundaries cover readable, EOF, budget, close, and stale reads") {
-      val buffered = AsyncStatefulReader.buffered(source((0 to 260).map(_.toString): _*), 300)
+      val buffered = AsyncStatefulReader.buffered(source((0 to 260).map(_.toString)*), 300)
       val chunked  = AsyncStatefulReader.chunked(source("a", "b", "c"), 2)
       val inter    = AsyncStatefulReader.intersperse(source("a", "b"), "|")
-      val sliding  = AsyncStatefulReader.sliding(source((0 to 260).map(_.toString): _*), 257, 2)
+      val sliding  = AsyncStatefulReader.sliding(source((0 to 260).map(_.toString)*), 257, 2)
       for {
         br <- runAsync(buffered.readable()); bv                      <- runAsync(buffered.readAll[String]())
         cv <- runAsync(chunked.readAll[Chunk[String]]()); iv         <- runAsync(inter.readAll[String]())
@@ -565,7 +565,7 @@ object AsyncReaderReachableCoverageSpec extends StreamsBaseSpec {
       for {
         _           <- runAsync(resetEntered)
         closing      = outer.close()
-        closePending = poll(closing).isInstanceOf[Pollable[_]]
+        closePending = poll(closing).isInstanceOf[Pollable[?]]
         _            = resetGate.succeed(())
         rr          <- runAsync(reset).either
         _           <- runAsync(closing)

@@ -40,21 +40,21 @@ object BsonCodecConfigSpec extends SchemaBaseSpec {
       test("allow extra fields by default") {
         val bson    = doc("a" -> str("test"), "extra" -> str("ignored"))
         val codec   = BsonSchemaCodec.bsonCodec(SimpleRecord.schema, BsonSchemaCodec.Config)
-        val decoded = bson.as[SimpleRecord](codec.decoder)
+        val decoded = bson.as[SimpleRecord](using codec.decoder)
         assertTrue(decoded == Right(SimpleRecord("test")))
       },
       test("allow extra fields when configured") {
         val bson    = doc("a" -> str("test"), "extra" -> str("ignored"))
         val config  = BsonSchemaCodec.Config.withIgnoreExtraFields(true)
         val codec   = BsonSchemaCodec.bsonCodec(SimpleRecord.schema, config)
-        val decoded = bson.as[SimpleRecord](codec.decoder)
+        val decoded = bson.as[SimpleRecord](using codec.decoder)
         assertTrue(decoded == Right(SimpleRecord("test")))
       },
       test("reject extra fields when configured") {
         val bson    = doc("a" -> str("test"), "extra" -> str("unexpected"))
         val config  = BsonSchemaCodec.Config.withIgnoreExtraFields(false)
         val codec   = BsonSchemaCodec.bsonCodec(SimpleRecord.schema, config)
-        val decoded = bson.as[SimpleRecord](codec.decoder)
+        val decoded = bson.as[SimpleRecord](using codec.decoder)
         assertTrue(decoded.isLeft && decoded.left.exists(_.message.contains("extra")))
       },
       test("DiscriminatorField mode works with strict validation") {
@@ -72,7 +72,7 @@ object BsonCodecConfigSpec extends SchemaBaseSpec {
 
         // When we encode, we get { "mk_type": "StrictCase", "a": 123 }
         val encoded = codec.encoder.toBsonValue(value)
-        val decoded = encoded.as[StrictSum](codec.decoder)
+        val decoded = encoded.as[StrictSum](using codec.decoder)
 
         assertTrue(decoded == Right(value))
       }
@@ -81,13 +81,13 @@ object BsonCodecConfigSpec extends SchemaBaseSpec {
       test("use default value when field is missing") {
         val bson    = doc("a" -> str("test"))
         val codec   = BsonSchemaCodec.bsonCodec(RecordWithDefault.schema, BsonSchemaCodec.Config)
-        val decoded = bson.as[RecordWithDefault](codec.decoder)
+        val decoded = bson.as[RecordWithDefault](using codec.decoder)
         assertTrue(decoded == Right(RecordWithDefault("test", 42)))
       },
       test("override default value when field is present") {
         val bson    = doc("a" -> str("test"), "b" -> int32(100))
         val codec   = BsonSchemaCodec.bsonCodec(RecordWithDefault.schema, BsonSchemaCodec.Config)
-        val decoded = bson.as[RecordWithDefault](codec.decoder)
+        val decoded = bson.as[RecordWithDefault](using codec.decoder)
         assertTrue(decoded == Right(RecordWithDefault("test", 100)))
       }
     ),
@@ -108,10 +108,10 @@ object BsonCodecConfigSpec extends SchemaBaseSpec {
 
         val encodedCC = codec.encoder.toBsonValue(cc)
 
-        val decodedCC = encodedCC.as[Payment](codec.decoder)
+        val decodedCC = encodedCC.as[Payment](using codec.decoder)
 
         val encodedPP = codec.encoder.toBsonValue(pp)
-        val decodedPP = encodedPP.as[Payment](codec.decoder)
+        val decodedPP = encodedPP.as[Payment](using codec.decoder)
 
         assertTrue(
           encodedCC.asDocument().containsKey("number"),
@@ -143,7 +143,7 @@ object BsonCodecConfigSpec extends SchemaBaseSpec {
         val obj     = TransientField("hidden", 10)
         val codec   = BsonSchemaCodec.bsonCodec(TransientField.schema, BsonSchemaCodec.Config)
         val bson    = codec.encoder.toBsonValue(obj)
-        val decoded = bson.as[TransientField](codec.decoder)
+        val decoded = bson.as[TransientField](using codec.decoder)
 
         assertTrue(
           !bson.asDocument().containsKey("field"),
@@ -163,7 +163,7 @@ object BsonCodecConfigSpec extends SchemaBaseSpec {
         val codec  = BsonSchemaCodec.bsonCodec(Payment.schema, config)
 
         val encoded = codec.encoder.toBsonValue(cc)
-        val decoded = encoded.as[Payment](codec.decoder)
+        val decoded = encoded.as[Payment](using codec.decoder)
 
         assertTrue(
           encoded.asDocument().containsKey("CREDITCARD"),
@@ -185,7 +185,7 @@ object BsonCodecConfigSpec extends SchemaBaseSpec {
         // Construct BSON using alias "Alive"
         val bson = doc("Alive" -> doc("since" -> int32(2022)))
 
-        val decoded = bson.as[Status](codec.decoder)
+        val decoded = bson.as[Status](using codec.decoder)
 
         assertTrue(decoded == Right(active))
       }

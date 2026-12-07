@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.blocks.maybe.Maybe
+
 /**
  * The scheme of a URL, such as `http` or `wss`.
  *
@@ -29,10 +31,11 @@ sealed trait Scheme {
   def text: String
 
   /**
-   * The port used when a URL names none: `Some(80)` for `http` and `ws`,
-   * `Some(443)` for `https` and `wss`, `None` for a [[Scheme.Custom]].
+   * The port used when a URL names none: `Maybe.present(80)` for `http` and
+   * `ws`, `Maybe.present(443)` for `https` and `wss`, absent for a
+   * [[Scheme.Custom]].
    */
-  def defaultPort: Option[Int]
+  def defaultPort: Maybe[Int]
 
   /** Whether the scheme runs over TLS (`https` and `wss`). */
   def isSecure: Boolean
@@ -52,7 +55,7 @@ object Scheme {
     val text: String = "http"
 
     /** The default port of the scheme. */
-    val defaultPort: Option[Int] = Some(80)
+    val defaultPort: Maybe[Int] = Maybe.present(80)
 
     /** Whether the scheme is secure. */
     val isSecure: Boolean = false
@@ -68,7 +71,7 @@ object Scheme {
     val text: String = "https"
 
     /** The default port of the scheme. */
-    val defaultPort: Option[Int] = Some(443)
+    val defaultPort: Maybe[Int] = Maybe.present(443)
 
     /** Whether the scheme is secure. */
     val isSecure: Boolean = true
@@ -84,7 +87,7 @@ object Scheme {
     val text: String = "ws"
 
     /** The default port of the scheme. */
-    val defaultPort: Option[Int] = Some(80)
+    val defaultPort: Maybe[Int] = Maybe.present(80)
 
     /** Whether the scheme is secure. */
     val isSecure: Boolean = false
@@ -100,7 +103,7 @@ object Scheme {
     val text: String = "wss"
 
     /** The default port of the scheme. */
-    val defaultPort: Option[Int] = Some(443)
+    val defaultPort: Maybe[Int] = Maybe.present(443)
 
     /** Whether the scheme is secure. */
     val isSecure: Boolean = true
@@ -116,8 +119,8 @@ object Scheme {
    */
   final case class Custom(text: String) extends Scheme {
 
-    /** Always `None`. */
-    val defaultPort: Option[Int] = None
+    /** Always absent. */
+    val defaultPort: Maybe[Int] = Maybe.absent
 
     /** Always `false`. */
     val isSecure: Boolean = false

@@ -17,7 +17,7 @@ final case class RouteTree[A](
 final case class SegmentSubtree[A](
   literals: Map[String, SegmentSubtree[A]],
   others: ListMap[SegmentCodec.Key, (SegmentCodec[_], SegmentSubtree[A])],
-  value: Option[A]
+  value: Maybe[A]
 )
 ```
 
@@ -46,17 +46,18 @@ val tree = RouteTree.empty[String]
 
 ## Lookup
 
-`RouteTree#get` looks up a `(Method, Path)` pair and returns the associated value if a match is found:
+`RouteTree#get` looks up a `(Method, Path)` pair and returns the associated value as a `Maybe`: `Maybe.present(value)` when a match is found, `Maybe.absent` otherwise:
 
 ```scala mdoc:compile-only
 import zio.blocks.endpoint._
 import zio.blocks.endpoint.RoutePattern._
+import zio.blocks.maybe.Maybe
 import zio.http.{Method, Path}
 
 val tree = RouteTree.empty[String]
   .add(Method.GET / "users" / PathCodec.int("id"), "get-user")
 
-val result: Option[String] = tree.get(Method.GET, Path("/users/42"))
+val result: Maybe[String] = tree.get(Method.GET, Path("/users/42"))
 ```
 
 A HEAD request with no matching HEAD route falls back to the GET subtree, matching the HTTP specification. The fallback also applies when a HEAD route exists but none of them matches the path.
@@ -108,4 +109,4 @@ This means `/users/42` matches an `Int` route even if a `String` route is also r
 - **`literals`**: a `Map[String, SegmentSubtree[A]]` for O(1) exact-match lookups.
 - **`others`**: a `ListMap[SegmentCodec.Key, (SegmentCodec[_], SegmentSubtree[A])]` ordered by priority for dynamic segment matching.
 
-The `value: Option[A]` field holds the registered value when a complete path terminates at this node. Trailing segments have special handling: if a `Trailing` codec is registered and the current index is past the end of the path segments, the lookup returns its subtree value.
+The `value: Maybe[A]` field holds the registered value when a complete path terminates at this node. Trailing segments have special handling: if a `Trailing` codec is registered and the current index is past the end of the path segments, the lookup returns its subtree value.

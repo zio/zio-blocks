@@ -18,6 +18,7 @@ package zio.http
 
 import zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 object QueryParamsSpec extends HttpModelBaseSpec {
   def spec: Spec[TestEnvironment, Any] = suite("QueryParams")(
@@ -38,28 +39,28 @@ object QueryParamsSpec extends HttpModelBaseSpec {
         val qp = QueryParams("a" -> "1", "a" -> "2")
         assertTrue(
           qp.size == 1,
-          qp.get("a") == Some(Chunk("1", "2"))
+          qp.get("a").contains(Chunk("1", "2"))
         )
       }
     ),
     suite("get")(
       test("returns Some for existing key") {
         val qp = QueryParams("a" -> "1", "b" -> "2")
-        assertTrue(qp.get("a") == Some(Chunk("1")))
+        assertTrue(qp.get("a").contains(Chunk("1")))
       },
       test("returns None for missing key") {
         val qp = QueryParams("a" -> "1")
-        assertTrue(qp.get("c") == None)
+        assertTrue(qp.get("c").isAbsent)
       }
     ),
     suite("getFirst")(
       test("returns first value for key") {
         val qp = QueryParams("a" -> "1", "a" -> "2")
-        assertTrue(qp.getFirst("a") == Some("1"))
+        assertTrue(qp.getFirst("a").contains("1"))
       },
       test("returns None for missing key") {
         val qp = QueryParams("a" -> "1")
-        assertTrue(qp.getFirst("b") == None)
+        assertTrue(qp.getFirst("b").isAbsent)
       }
     ),
     suite("has")(
@@ -75,26 +76,26 @@ object QueryParamsSpec extends HttpModelBaseSpec {
     suite("add")(
       test("adds to existing key (multi-value)") {
         val qp = QueryParams("a" -> "1").add("a", "2")
-        assertTrue(qp.get("a") == Some(Chunk("1", "2")))
+        assertTrue(qp.get("a").contains(Chunk("1", "2")))
       },
       test("adds new key") {
         val qp = QueryParams("a" -> "1").add("b", "2")
         assertTrue(
           qp.size == 2,
-          qp.getFirst("b") == Some("2")
+          qp.getFirst("b").contains("2")
         )
       }
     ),
     suite("set")(
       test("replaces all values for key") {
         val qp = QueryParams("a" -> "1", "a" -> "2").set("a", "3")
-        assertTrue(qp.get("a") == Some(Chunk("3")))
+        assertTrue(qp.get("a").contains(Chunk("3")))
       },
       test("preserves other keys") {
         val qp = QueryParams("a" -> "1", "b" -> "2").set("a", "3")
         assertTrue(
-          qp.getFirst("a") == Some("3"),
-          qp.getFirst("b") == Some("2")
+          qp.getFirst("a").contains("3"),
+          qp.getFirst("b").contains("2")
         )
       }
     ),
@@ -134,8 +135,8 @@ object QueryParamsSpec extends HttpModelBaseSpec {
       test("parses simple pairs") {
         val qp = QueryParams.fromEncoded("a=1&b=2")
         assertTrue(
-          qp.getFirst("a") == Some("1"),
-          qp.getFirst("b") == Some("2")
+          qp.getFirst("a").contains("1"),
+          qp.getFirst("b").contains("2")
         )
       },
       test("handles empty string") {
@@ -143,16 +144,16 @@ object QueryParamsSpec extends HttpModelBaseSpec {
       },
       test("multi-value key") {
         val qp = QueryParams.fromEncoded("a=1&a=2")
-        assertTrue(qp.get("a") == Some(Chunk("1", "2")))
+        assertTrue(qp.get("a").contains(Chunk("1", "2")))
       },
       test("key without value") {
         val qp = QueryParams.fromEncoded("key")
-        assertTrue(qp.getFirst("key") == Some(""))
+        assertTrue(qp.getFirst("key").contains(""))
       },
       test("decodes special characters") {
         val qp = QueryParams.fromEncoded("key%20name=value%26special")
         assertTrue(
-          qp.getFirst("key name") == Some("value&special")
+          qp.getFirst("key name").contains("value&special")
         )
       }
     ),
@@ -200,9 +201,9 @@ object QueryParamsSpec extends HttpModelBaseSpec {
         val qp2      = QueryParams("b" -> "3", "c" -> "4")
         val combined = qp1 ++ qp2
         assertTrue(
-          combined.get("a") == Some(Chunk("1")),
-          combined.get("b") == Some(Chunk("2", "3")),
-          combined.get("c") == Some(Chunk("4"))
+          combined.get("a").contains(Chunk("1")),
+          combined.get("b").contains(Chunk("2", "3")),
+          combined.get("c").contains(Chunk("4"))
         )
       },
       test("empty ++ qp returns qp") {
@@ -220,8 +221,8 @@ object QueryParamsSpec extends HttpModelBaseSpec {
         val qp2    = QueryParams("a" -> "2", "b" -> "3")
         val merged = qp1.addAll(qp2)
         assertTrue(
-          merged.get("a") == Some(Chunk("1", "2")),
-          merged.get("b") == Some(Chunk("3"))
+          merged.get("a").contains(Chunk("1", "2")),
+          merged.get("b").contains(Chunk("3"))
         )
       },
       test("empty.addAll(qp) returns qp") {
@@ -234,8 +235,8 @@ object QueryParamsSpec extends HttpModelBaseSpec {
         val qp  = QueryParams("a" -> "1", "a" -> "2", "b" -> "3")
         val map = qp.toMap
         assertTrue(
-          map.get("a") == Some(Chunk("1", "2")),
-          map.get("b") == Some(Chunk("3")),
+          map.get("a").contains(Chunk("1", "2")),
+          map.get("b").contains(Chunk("3")),
           map.size == 2
         )
       },
@@ -274,8 +275,8 @@ object QueryParamsSpec extends HttpModelBaseSpec {
         val qp = builder.build()
         assertTrue(
           qp.size == 2,
-          qp.getFirst("x") == Some("1"),
-          qp.getFirst("y") == Some("2")
+          qp.getFirst("x").contains("1"),
+          qp.getFirst("y").contains("2")
         )
       },
       test("merges values for same key") {
@@ -283,7 +284,7 @@ object QueryParamsSpec extends HttpModelBaseSpec {
         builder.add("x", "1")
         builder.add("x", "2")
         val qp = builder.build()
-        assertTrue(qp.get("x") == Some(Chunk("1", "2")))
+        assertTrue(qp.get("x").contains(Chunk("1", "2")))
       }
     )
   )

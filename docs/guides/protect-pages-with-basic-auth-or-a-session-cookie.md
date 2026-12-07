@@ -55,17 +55,17 @@ ZIO Blocks gives us the typed pieces: `Header.Authorization.Basic` decodes Basic
 Add the HTTP model and the HTML module to your `build.sbt`. The HTML module builds the pages and escapes the text we put in them:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-http-model" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-html"       % "@VERSION@"
-)
+// Scala 3.9
+libraryDependencies += "dev.zio" %% "zio-blocks-http-model" % "@VERSION@"
 
-// Scala 3.9 and newer
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-next-http-model" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-html"       % "@VERSION@"
-)
+// ZIO Blocks html module
+libraryDependencies += "dev.zio" %% "zio-blocks-html"       % "@VERSION@"
+
+// Scala 3.10 and newer
+libraryDependencies += "dev.zio" %% "zio-blocks-next-http-model" % "@VERSION@"
+
+// ZIO Blocks html for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-html"       % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
@@ -371,7 +371,9 @@ Each check takes a noticeable fraction of a second on purpose: that cost is what
 With HTTP Basic authentication, the client sends `Authorization: Basic <credentials>` with its requests to the protected area, where `<credentials>` is `username:password` in Base64. The HTTP model already decodes it: `Request#header(Header.Authorization)` returns a `Header.Authorization.Basic` with the username and the password, split at the first colon, so a password may contain colons. We only need to pick that case:
 
 ```scala mdoc:silent
-def basicCredentials(request: Request): Option[Header.Authorization.Basic] =
+import zio.blocks.maybe.Maybe
+
+def basicCredentials(request: Request): Maybe[Header.Authorization.Basic] =
   request.header(Header.Authorization).collect { case basic: Header.Authorization.Basic => basic }
 ```
 
@@ -406,7 +408,7 @@ def describe(request: Request): String =
 def base64(text: String): String = Base64.getEncoder.encodeToString(text.getBytes(UTF_8))
 ```
 
-The scheme name is case-insensitive and a colon in the password survives. Invalid Base64, another scheme and a missing header all give `None`:
+The scheme name is case-insensitive and a colon in the password survives. Invalid Base64, another scheme and a missing header all give an absent `Maybe`:
 
 ```scala mdoc
 println(describe(adminRequest(Some(adaHeader))))
@@ -452,8 +454,9 @@ The `basicAuth` wrapper answers the challenge when there are no Basic credential
 def basicAuth(handler: (String, Request) => Response): Request => Response =
   request =>
     basicCredentials(request) match {
-      case None        => basicChallenge
-      case Some(basic) =>
+      case credentials if credentials.isAbsent => basicChallenge
+      case credentials =>
+        val basic = credentials.get
         Staff.authenticate(basic.username, basic.password) match {
           case Some(user) => handler(user, request)
           case None       =>
@@ -596,11 +599,10 @@ def logIn(request: Request): Response = {
   val user      = for {
     username <- submitted.get("username")
     password <- submitted.get("password")
-    user     <- Staff.authenticate(username, password)
-  } yield user
-  user match {
-    case Some(name) => Response.seeOther("/admin").addCookie(sessionCookie(Sessions.start(name)))
-    case None       => loginPage("Wrong username or password.").copy(status = Status.Forbidden)
+    name     <- Maybe.fromOption(Staff.authenticate(username, password))
+  } yield name
+  user.fold(loginPage("Wrong username or password.").copy(status = Status.Forbidden)) { name =>
+    Response.seeOther("/admin").addCookie(sessionCookie(Sessions.start(name)))
   }
 }
 ```

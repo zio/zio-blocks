@@ -151,7 +151,7 @@ object BsonSchemaCodec {
     def withNativeObjectId(useNativeObjectId: Boolean): Config =
       copy(useNativeObjectId = useNativeObjectId)
 
-    private[this] def copy(
+    private def copy(
       sumTypeHandling: SumTypeHandling = sumTypeHandling,
       classNameMapping: TermMapping = classNameMapping,
       ignoreExtraFields: Boolean = ignoreExtraFields,
