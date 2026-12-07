@@ -414,10 +414,21 @@ object CiWorkflow {
         ),
         SetupCoursier("25"),
         CacheScalaDependencies,
+        // Resolve the version through sbt instead of matching the shape of a snapshot version:
+        // on a tagged release `version` is `0.0.57`, while on main it is
+        // `0.0.56+258-f2d111cb-SNAPSHOT`. A snapshot-only regex silently yields an empty
+        // version on a release, and the example builds then fail with
+        // "Revision cannot be empty". SBT_OPTS enables -XX:+PrintCommandLineFlags, so the JVM
+        // banner and sbt's trailing terminal escape also reach stdout; strip the escape and
+        // pull out the version token explicitly. Validate it before using it.
         SingleStep(
           name = "Publish local modules for example projects",
           run = Some(
-            """|VERSION=$(sbt -batch "print version" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+-[0-9a-f]+[^ )]*' | tail -1)
+            """|VERSION=$(sbt -batch -error "print schemaJVM/version" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z][0-9A-Za-z.+-]*)?' | tail -1)
+               |case "$VERSION" in
+               |  [0-9]*.[0-9]*.[0-9]*) ;;
+               |  *) echo "::error::could not determine zio-blocks version (got '$VERSION')"; exit 1 ;;
+               |esac
                |echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
                |sbt "++3.9.0; publishLocal"""".stripMargin
           )
