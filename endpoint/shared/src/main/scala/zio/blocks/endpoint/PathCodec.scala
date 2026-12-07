@@ -50,21 +50,21 @@ import zio.http.Path
 sealed trait PathCodec[A] { self =>
 
   /**
-   * A type-level marker: [[SegmentCodec.NoPathVars]] when this path captures
-   * nothing (the empty path and literal-only paths),
-   * [[SegmentCodec.HasPathVars]] when a segment captures a value. It exists
-   * only at compile time and does not change `A`. `++`, `/`, `SegmentCodec.~`,
-   * `transform`, `transformOrFail` and `unused` carry it along, so [[orElse]]
-   * can reject a capturing branch at compile time. A codec whose marker is
-   * unknown counts as capturing.
+   * Ordered, purely phantom registry of the path variables this codec captures:
+   * a bare `PathVar[Name, Type]` for one capture, a tuple of entries for
+   * several, `PathVar.Ignored[Name, Type]` for an explicitly unused capture,
+   * and [[SegmentCodec.NoPathVars]] (the empty tuple) when nothing is captured.
+   * It exists only at compile time and does not change `A`. `++`, `/`,
+   * `SegmentCodec.~`, `transform` and `transformOrFail` carry it along, and
+   * [[orElse]] requires both branches to carry the empty registry.
    */
   type PathVars
 
   /**
    * Appends the segments of `that` to this path. The decoded values join with
    * `Tuples`: a literal side adds nothing, so `int("id") ++ string("slug")`
-   * decodes to `(Int, String)`. The result captures when either side captures
-   * (see [[SegmentCodec.CombinePathVars]]).
+   * decodes to `(Int, String)`. The registries of both sides concatenate in
+   * path order (see [[SegmentCodec.NoPathVars]]).
    *
    * Joining two codecs whose value is `Unit`, such as two literal-only paths
    * (`PathCodec.literal("api") / PathCodec.literal("v1")`) or a literal and an
@@ -76,8 +76,10 @@ sealed trait PathCodec[A] { self =>
   final def ++[B, C, PV2, PVC](that: PathCodec[B] { type PathVars = PV2 })(implicit
     combiner: Tuples.Tuples.WithOut[A, B, C],
     pathVarsCombiner: SegmentCodec.CombinePathVars[self.PathVars, PV2, PVC]
-  ): PathCodec[C] { type PathVars = PVC } =
+  ): PathCodec[C] { type PathVars = PVC } = {
+    val _ = pathVarsCombiner
     PathCodec.combineUnrefined(self, that)(using combiner).asInstanceOf[PathCodec[C] { type PathVars = PVC }]
+  }
 
   /**
    * Same as `++`: `PathCodec("notes") / PathCodec.int("id")` matches
@@ -231,11 +233,10 @@ sealed trait PathCodec[A] { self =>
   final def transform[B, PV](decode: A => B, encode: B => A)(implicit
     ev: SegmentCodec.CombinePathVars[self.PathVars, SegmentCodec.NoPathVars, PV]
   ): PathCodec[B] { type PathVars = PV } = {
-    // `ev` reifies `self`'s marker to a concrete type (identity OR with
-    // `NoPathVars`): precise when `self` is refined, `HasPathVars` when it is
-    // unknown. The result never carries an abstract marker projection, which
-    // keeps Scala 2.13 codegen stable (no `stabilizer` backend crash when the
-    // result meets a plain type annotation).
+    // `ev` reifies `self`'s registry to a concrete type (identity
+    // concatenation with the empty registry). The result never carries an
+    // abstract projection, which keeps Scala 2.13 codegen stable on the modules
+    // that still cross-build there.
     val _ = ev
     PathCodec
       .Transform(self, (value: A) => Right(decode(value)), (value: B) => Right(encode(value)))
@@ -279,7 +280,8 @@ sealed trait PathCodec[A] { self =>
   )(implicit ev: SegmentCodec.CombinePathVars[self.PathVars, SegmentCodec.NoPathVars, PV]): PathCodec[B] {
     type PathVars = PV
   } = {
-    // Marker reification: see `transform` (identity OR with `NoPathVars`).
+    // Registry reification: see `transform` (identity concatenation with the
+    // empty registry).
     val _ = ev
     PathCodec.Transform(self, decode, encode).asInstanceOf[PathCodec[B] { type PathVars = PV }]
   }
@@ -289,18 +291,19 @@ sealed trait PathCodec[A] { self =>
    * captured value the handler does not need. `PathCodec.int("id").unused`
    * still matches only integer segments such as `/42` and renders `/{id}`.
    *
-   * The marker is kept: an unused literal-only path stays `NoPathVars`, an
-   * unused capturing path stays `HasPathVars`. `format` always fails on the
-   * unused part, as there is no value to write into it: `Left(Cannot format an
-   * unused path segment: /{id} captures no value)`.
+   * At the type level the capture is relabeled from `PathVar[Name, Type]` to
+   * `PathVar.Ignored[Name, Type]`, so name-aware consumers can tell an ignored
+   * capture from a required one; a literal-only path keeps the empty registry.
+   * `format` always fails on the unused part, as there is no value to write
+   * into it:
+   * `Left(Cannot format an unused path segment: /{id} captures no value)`.
    *
    * @return
    *   a path codec with value type `Unit` and the same route shape as `self`
    */
   final def unused[PV](implicit
-    ev: SegmentCodec.CombinePathVars[self.PathVars, SegmentCodec.NoPathVars, PV]
+    ev: SegmentCodec.IgnorePathVars[self.PathVars, PV]
   ): PathCodec[Unit] { type PathVars = PV } = {
-    // Marker reification: see `transform` (identity OR with `NoPathVars`).
     val _ = ev
     PathCodec.Ignored(self).asInstanceOf[PathCodec[Unit] { type PathVars = PV }]
   }
@@ -383,11 +386,10 @@ object PathCodec extends PathCodecPlatformSpecific {
   final case class Segment[A](segment: SegmentCodec[A]) extends PathCodec[A] {
 
     /**
-     * Left abstract: only `PathCodec.apply(segment)` and the
-     * `segmentToPathCodec` conversion, which know the segment's own marker,
-     * give it a concrete one.
+     * A pass-through of the wrapped segment's registry. `PathCodec.apply`
+     * refines it to the exact registry.
      */
-    type PathVars
+    type PathVars = segment.PathVars
   }
 
   /**
@@ -401,11 +403,11 @@ object PathCodec extends PathCodecPlatformSpecific {
   ) extends PathCodec[C] {
 
     /**
-     * Left abstract: only `++` and `/`, which combine both sides' markers with
-     * `CombinePathVars`, and `PathCodec.apply(String)`, which builds literals
-     * only, give it a concrete one.
+     * An ordered placeholder: the precise, flattened registry is carried by
+     * `++`/`/`'s refined return type, which concatenates both sides with
+     * `Tuples`.
      */
-    type PathVars
+    type PathVars = (left.PathVars, right.PathVars)
   }
 
   /**
@@ -419,10 +421,10 @@ object PathCodec extends PathCodecPlatformSpecific {
   ) extends PathCodec[B] {
 
     /**
-     * Left abstract: only `transform` and `transformOrFail`, which carry the
-     * inner codec's marker over, give it a concrete one.
+     * A pass-through of the inner codec's registry. `transform` and
+     * `transformOrFail` refine it to the exact registry.
      */
-    type PathVars
+    type PathVars = codec.PathVars
   }
 
   /**
@@ -433,10 +435,10 @@ object PathCodec extends PathCodecPlatformSpecific {
   ) extends PathCodec[Unit] {
 
     /**
-     * Left abstract: only `unused`, which carries the inner codec's marker
-     * over, gives it a concrete one.
+     * A pass-through of the inner codec's registry. `unused` relabels it to
+     * `PathVar.Ignored` entries.
      */
-    type PathVars
+    type PathVars = codec.PathVars
   }
 
   /**
@@ -445,10 +447,9 @@ object PathCodec extends PathCodecPlatformSpecific {
   final case class Fallback(left: PathCodec[Unit], right: PathCodec[Unit]) extends PathCodec[Unit] {
 
     /**
-     * Left abstract: only `orElse`, which checks that both branches capture
-     * nothing, gives it `NoPathVars`.
+     * Both branches are literal-only, so the registry is empty.
      */
-    type PathVars
+    type PathVars = SegmentCodec.NoPathVars
   }
 
   /**
@@ -487,7 +488,7 @@ object PathCodec extends PathCodecPlatformSpecific {
    * assets.decode(Path("/assets"))              // Right(/)
    * }}}
    */
-  val trailing: PathCodec[Path] { type PathVars = SegmentCodec.HasPathVars } =
+  val trailing: PathCodec[Path] { type PathVars = SegmentCodec.NoPathVars } =
     apply(SegmentCodec.Trailing)
 
   /**

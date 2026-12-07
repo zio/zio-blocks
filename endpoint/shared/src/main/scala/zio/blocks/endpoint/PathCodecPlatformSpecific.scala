@@ -28,7 +28,7 @@ private[endpoint] trait PathCodecPlatformSpecific {
    * Captures one segment as a `Boolean`. Only `true` and `false` in lower case
    * match. `render` shows the capture as `{name}`.
    */
-  def bool[N <: String & Singleton](name: N): PathCodec[Boolean] { type PathVars = SegmentCodec.HasPathVars } =
+  def bool[N <: String & Singleton](name: N): PathCodec[Boolean] { type PathVars = PathVar[N, Boolean] } =
     PathCodec.apply(SegmentCodec.bool(name))
 
   /**
@@ -37,7 +37,7 @@ private[endpoint] trait PathCodecPlatformSpecific {
    * segment and values outside the `Int` range do not. `render` shows the
    * capture as `{name}`.
    */
-  def int[N <: String & Singleton](name: N): PathCodec[Int] { type PathVars = SegmentCodec.HasPathVars } =
+  def int[N <: String & Singleton](name: N): PathCodec[Int] { type PathVars = PathVar[N, Int] } =
     PathCodec.apply(SegmentCodec.int(name))
 
   /**
@@ -45,7 +45,7 @@ private[endpoint] trait PathCodecPlatformSpecific {
    * `9999999999` matches, while `+1`, `1.0`, an empty segment and values
    * outside the `Long` range do not. `render` shows the capture as `{name}`.
    */
-  def long[N <: String & Singleton](name: N): PathCodec[Long] { type PathVars = SegmentCodec.HasPathVars } =
+  def long[N <: String & Singleton](name: N): PathCodec[Long] { type PathVars = PathVar[N, Long] } =
     PathCodec.apply(SegmentCodec.long(name))
 
   /**
@@ -53,7 +53,7 @@ private[endpoint] trait PathCodecPlatformSpecific {
    * in the middle of a path (`/users//5`). A path that ends before this segment
    * does not match. `render` shows the capture as `{name}`.
    */
-  def string[N <: String & Singleton](name: N): PathCodec[String] { type PathVars = SegmentCodec.HasPathVars } =
+  def string[N <: String & Singleton](name: N): PathCodec[String] { type PathVars = PathVar[N, String] } =
     PathCodec.apply(SegmentCodec.string(name))
 
   /**
@@ -63,6 +63,6 @@ private[endpoint] trait PathCodecPlatformSpecific {
    */
   def uuid[N <: String & Singleton](
     name: N
-  ): PathCodec[java.util.UUID] { type PathVars = SegmentCodec.HasPathVars } =
+  ): PathCodec[java.util.UUID] { type PathVars = PathVar[N, java.util.UUID] } =
     PathCodec.apply(SegmentCodec.uuid(name))
 }
