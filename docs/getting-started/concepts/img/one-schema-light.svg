@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="540" viewBox="0 24 1000 540" role="img" aria-labelledby="title desc">
 <title id="title">One schema feeds every format and feature</title>
-<desc id="desc">A case class Customer leads, through Schema.derived, to one box, Schema of Customer, a single description of the type. Four arrows lead down from it to four boxes: JSON, with toJsonString and fromJson built into the schema block; other formats, YAML, Avro, BSON, CSV, MessagePack, Thrift, TOON and XML, each derived with derive(Format) in its own block; schema features, optics, patches, schema evolution and toJsonSchema; and other blocks, SQL rows and Config files. Three footnotes sit below.</desc>
+<desc id="desc">A case class Customer leads, through Schema.derived, to one box, Schema of Customer, a single description of the type. Four arrows lead down from it to four boxes: JSON, with toJsonString and fromJson built into the schema block; other formats, YAML, Avro, BSON, CSV, MessagePack, Thrift, TOON and XML, each derived with derive(Format) or derive(Deriver) in its own block; schema features, optics, patches, schema evolution and toJsonSchema; and other blocks, SQL rows and Config files. Three footnotes sit below.</desc>
 <g font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#4a5470">
 <rect x="390.5" y="40.5" width="220" height="64" fill="#ffffff" stroke="#5b6580" stroke-width="1"/>
 <text x="500" y="78" text-anchor="middle" font-size="15" font-weight="700" fill="#141a2e">case class <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">Customer</tspan></text>
@@ -24,9 +24,9 @@
 <rect x="286.5" y="296.5" width="200" height="150" fill="#f3f5fc" stroke="#2d3f8f" stroke-width="1"/>
 <text x="386" y="325" text-anchor="middle" font-size="15" font-weight="700" fill="#141a2e">Other formats</text>
 <text x="386" y="347" text-anchor="middle" fill="#4a5470">YAML, Avro, BSON, CSV,</text>
-<text x="386" y="367" text-anchor="middle" fill="#4a5470">MessagePack, Thrift,</text>
-<text x="386" y="387" text-anchor="middle" fill="#4a5470">TOON, XML:</text>
-<text x="386" y="407" text-anchor="middle" fill="#4a5470"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">derive(Format)</tspan>, each in</text>
+<text x="386" y="367" text-anchor="middle" fill="#4a5470">MessagePack, Thrift, TOON,</text>
+<text x="386" y="387" text-anchor="middle" fill="#4a5470">XML: <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">derive(Format)</tspan> or</text>
+<text x="386" y="407" text-anchor="middle" fill="#4a5470"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.5" fill="#141a2e">derive(Deriver)</tspan>, each in</text>
 <text x="386" y="427" text-anchor="middle" fill="#4a5470">its own block</text>
 <path d="M616 264 L616 285" stroke="#5b6580" stroke-width="2" stroke-linecap="round" fill="none"/>
 <path d="M616 295 L611 285 L621 285 Z" fill="#5b6580"/>
