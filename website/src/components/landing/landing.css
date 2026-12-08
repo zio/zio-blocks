@@ -196,6 +196,25 @@ html:has(.lp-page) { scroll-padding-top: var(--ifm-navbar-height); }
 .lp-note { margin: 0 0 0.75rem; color: var(--fg-soft); font-size: 0.9375rem; }
 .lp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: var(--seam); margin: 1rem 0 0; }
 .lp-tile { display: flex; flex-direction: column; gap: 0.5rem; padding: 1rem; background: var(--surface); border: 1px solid var(--rule); min-width: 0; }
+/* Hover cue (Option A): a 3px accent bar draws across the tile's top edge in about 200ms, and the border turns accent.
+   Hover applies only on devices that hover (touch gets no sticky state); keyboard focus shows the same cue. The bar is
+   absolutely placed on the tile's own border, so nothing changes size or pushes neighbours. Reduced motion: the bar and
+   border appear at once, with no draw. */
+.lp-tile { position: relative; transition: border-color 180ms ease; }
+.lp-tile::before {
+  content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 3px;
+  background: var(--accent); transform: scaleX(0); transform-origin: left center;
+  transition: transform 200ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+@media (hover: hover) {
+  .lp-tile:hover { border-color: var(--accent); }
+  .lp-tile:hover::before { transform: scaleX(1); }
+}
+.lp-tile:focus-within { border-color: var(--accent); }
+.lp-tile:focus-within::before { transform: scaleX(1); }
+@media (prefers-reduced-motion: reduce) {
+  .lp-tile, .lp-tile::before { transition: none; }
+}
 .lp-tile h4 { margin: 0; font-size: 1rem; font-weight: 800; }
 .lp-desc { margin: 0; color: var(--fg-soft); font-size: 0.875rem; flex: 1; }
 .lp-artifact { overflow-wrap: anywhere; font-size: 0.75rem; }
