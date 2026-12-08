@@ -1,6 +1,6 @@
 //> using scala 3.9.0
 //> using dep dev.zio::zio-blocks-schema-bson:0.0.56
-//> using dep org.mongodb:mongodb-driver-sync:5.13.0
+//> using dep org.mongodb:mongodb-driver-sync:5.16.0
 //> using options -experimental
 //> using file Model.scala
 //> using file TicketCodec.scala
