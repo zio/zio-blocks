@@ -161,9 +161,8 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
         val bang      = PathCodec(SegmentCodec.string("word") ~ SegmentCodec.literal("!"))
         val positive  = PathCodec
           .int("id")
-          .transformOrFail(
-            value => if (value > 0) Right(value) else Left("must be positive"),
-            (value: Int) => Right(value)
+          .transformOrFail(value => if (value > 0) Right(value) else Left("must be positive"))((value: Int) =>
+            Right(value)
           )
         val fallback = PathCodec.literal("users").orElse(PathCodec.literal("posts"))
         val trailing = PathCodec.literal("assets") / PathCodec.trailing
@@ -306,7 +305,7 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
         assertTrue(codec.alternatives.length == 1)
       },
       test("orElse accepts a literal-only codec mapped through transform") {
-        val unit  = PathCodec.literal("users").transform((_: Unit) => (), (_: Unit) => ())
+        val unit  = PathCodec.literal("users").transform((_: Unit) => ())((_: Unit) => ())
         val codec = unit.orElse(PathCodec.literal("posts"))
         assertTrue(codec.decode(Path("/users")).isRight, codec.decode(Path("/posts")).isRight)
       },
@@ -315,7 +314,7 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
           typeCheck("""
             import zio.blocks.endpoint._
 
-            val capturing = PathCodec.int("id").transform(_ => (), (_: Unit) => 0)
+            val capturing = PathCodec.int("id").transform(_ => ())((_: Unit) => 0)
             val invalid: PathCodec[Unit] = capturing.orElse(PathCodec.literal("users"))
           """)
         )(isLeft)
@@ -325,7 +324,7 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
           typeCheck("""
             import zio.blocks.endpoint._
 
-            val capturing = PathCodec.int("id").transform(_ => (), (_: Unit) => 0)
+            val capturing = PathCodec.int("id").transform(_ => ())((_: Unit) => 0)
             val invalid: PathCodec[Unit] = PathCodec.literal("users").orElse(capturing)
           """)
         )(isLeft)
@@ -355,7 +354,7 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
         // `/` below threads.
         // (Lambdas are annotated for the same dialect's inference.)
         val id =
-          SegmentCodec.string("id").transform((s: String) => s.toUpperCase, (s: String) => s.toLowerCase)
+          SegmentCodec.string("id").transform((s: String) => s.toUpperCase)((s: String) => s.toLowerCase)
         val route = RoutePattern(Method.GET, PathCodec.literal("users") / id)
         assertTrue(
           id.decode(Path("/abc")) == Right("ABC"),
@@ -369,9 +368,8 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
         // capture markers threaded above.
         val combined =
           SegmentCodec.literal("v") ~ SegmentCodec.int("major") ~ SegmentCodec.string("suffix")
-        val codec = combined.transform(
-          { case (major, suffix) => Versioned(major, suffix) },
-          (versioned: Versioned) => (versioned.major, versioned.suffix)
+        val codec = combined.transform { case (major, suffix) => Versioned(major, suffix) }((versioned: Versioned) =>
+          (versioned.major, versioned.suffix)
         )
         assertTrue(
           codec.decode(Path("/v42stable")) == Right(Versioned(42, "stable")),
@@ -383,7 +381,7 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
           typeCheck("""
             import zio.blocks.endpoint._
 
-            val left = SegmentCodec.string("left").transform(identity, identity)
+            val left = SegmentCodec.string("left").transform(identity)(identity)
             val invalid = left ~ SegmentCodec.string("right")
           """)
         )(isLeft)
@@ -442,7 +440,7 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
         )
       },
       test("unused-after-transform drops the domain value but keeps matching") {
-        val codec = PathCodec.int("id").transform((i: Int) => i + 1, (i: Int) => i - 1).unused
+        val codec = PathCodec.int("id").transform((i: Int) => i + 1)((i: Int) => i - 1).unused
         assertTrue(
           codec.render == "/{id}",
           codec.decode(Path("/41")) == Right(()),
@@ -450,7 +448,7 @@ object PathCodecRoutingSpec extends ZIOSpecDefault {
         )
       },
       test("transform-after-unused maps Unit") {
-        val codec = PathCodec.int("id").unused.transform((_: Unit) => "hit", (_: String) => ())
+        val codec = PathCodec.int("id").unused.transform((_: Unit) => "hit")((_: String) => ())
         assertTrue(
           codec.render == "/{id}",
           codec.decode(Path("/42")) == Right("hit"),

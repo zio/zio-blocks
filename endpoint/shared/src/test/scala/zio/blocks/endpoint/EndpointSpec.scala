@@ -122,7 +122,7 @@ object EndpointSpec extends ZIOSpecDefault {
         assertTrue(codec.decode(zio.http.Path("/pre123post")).isRight)
       },
       test("transform lifts a segment into a PathCodec") {
-        val codec: PathCodec[String] = SegmentCodec.string("id").transform(_.toUpperCase, _.toLowerCase)
+        val codec: PathCodec[String] = SegmentCodec.string("id").transform(_.toUpperCase)(_.toLowerCase)
         assertTrue(
           codec.decode(zio.http.Path("/abc")) == Right("ABC"),
           codec.format("ABC").map(_.render) == Right("/abc")
@@ -132,8 +132,7 @@ object EndpointSpec extends ZIOSpecDefault {
         final case class Versioned(major: Int, suffix: String)
         val combined: SegmentCodec[(Int, String)] =
           SegmentCodec.literal("v") ~ SegmentCodec.int("major") ~ SegmentCodec.string("suffix")
-        val codec: PathCodec[Versioned] = combined.transform(
-          { case (major, suffix) => Versioned(major, suffix) },
+        val codec: PathCodec[Versioned] = combined.transform { case (major, suffix) => Versioned(major, suffix) }(
           versioned => (versioned.major, versioned.suffix)
         )
         assertTrue(
@@ -144,7 +143,7 @@ object EndpointSpec extends ZIOSpecDefault {
       test("transformed segment codec decodes and formats") {
         val uuid                     = UUID.fromString("550e8400-e29b-41d4-a716-446655440000")
         val codec: PathCodec[String] =
-          SegmentCodec.uuid("id").transform(_.toString, UUID.fromString)
+          SegmentCodec.uuid("id").transform(_.toString)(UUID.fromString)
 
         assertTrue(
           codec.decode(zio.http.Path(s"/$uuid")) == Right(uuid.toString),
@@ -156,13 +155,13 @@ object EndpointSpec extends ZIOSpecDefault {
           typeCheck("""
             import zio.blocks.endpoint._
 
-            val left = SegmentCodec.string("left").transform(identity, identity)
+            val left = SegmentCodec.string("left").transform(identity)(identity)
             val invalid = left ~ SegmentCodec.string("right")
           """)
         )(isLeft)
       },
       test("transformed path codec decodes and formats") {
-        val codec = PathCodec.int("id").transform(_.toString, _.toInt)
+        val codec = PathCodec.int("id").transform(_.toString)(_.toInt)
 
         assertTrue(
           codec.decode(zio.http.Path("/42")) == Right("42"),

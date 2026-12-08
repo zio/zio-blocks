@@ -127,7 +127,7 @@ sealed trait SegmentCodec[A] { self =>
   /**
    * Maps the decoded segment value to another type, returning a one-segment
    * [[PathCodec]] (see [[PathCodec#transform]]), as in
-   * `SegmentCodec.string("slug").transform(NoteSlug(_), (s: NoteSlug) =>
+   * `SegmentCodec.string("slug").transform(NoteSlug(_))((s: NoteSlug) =>
    * s.value)`.
    *
    * @param decode
@@ -139,15 +139,15 @@ sealed trait SegmentCodec[A] { self =>
    *   a path codec with the transformed value type and the same route shape as
    *   `self`
    */
-  final def transform[B, PV](decode: A => B, encode: B => A)(implicit
-    ev: SegmentCodec.CombinePathVars[self.PathVars, SegmentCodec.NoPathVars, PV]
+  final def transform[B, PV](decode: A => B)(encode: B => A)(implicit
+    ev: SegmentCodec.TransformPathVars[self.PathVars, A, B, PV]
   ): PathCodec[B] { type PathVars = PV } = {
-    // Registry reification: solved at the call site against the caller's
-    // refined `self` type (identity concatenation with the empty registry).
+    // Registry retyping: solved at the call site against the caller's refined
+    // `self` type; a single capture is retyped to `B`.
     val _ = ev
     PathCodec
       .Segment(self)
-      .transform(decode, encode)
+      .transform(decode)(encode)
       .asInstanceOf[PathCodec[B] { type PathVars = PV }]
   }
 
@@ -158,16 +158,17 @@ sealed trait SegmentCodec[A] { self =>
    * matching fail; when `encode` returns `Left`, `format` returns it.
    */
   final def transformOrFail[B, PV](
-    decode: A => Either[String, B],
+    decode: A => Either[String, B]
+  )(
     encode: B => Either[String, A]
   )(implicit
-    ev: SegmentCodec.CombinePathVars[self.PathVars, SegmentCodec.NoPathVars, PV]
+    ev: SegmentCodec.TransformPathVars[self.PathVars, A, B, PV]
   ): PathCodec[B] { type PathVars = PV } = {
-    // Registry reification: see `transform` above.
+    // Registry retyping: see `transform` above.
     val _ = ev
     PathCodec
       .Segment(self)
-      .transformOrFail(decode, encode)
+      .transformOrFail(decode)(encode)
       .asInstanceOf[PathCodec[B] { type PathVars = PV }]
   }
 
@@ -319,6 +320,38 @@ object SegmentCodec extends SegmentCodecPlatformSpecific {
       val _ = combiner
       new CombinePathVars[L, R, Out] {}
     }
+  }
+
+  /**
+   * Compile-time evidence retyping a registry on `transform`/`transformOrFail`.
+   * A single capture (`PathVar[N, A]`) becomes `PathVar[N, B]`; an ignored
+   * capture becomes `PathVar.Ignored[N, B]`; an empty registry stays empty.
+   * Multi-capture registries keep their source entries (a whole-path transform
+   * maps the tuple as a unit, so individual entries cannot be attributed);
+   * transform segments individually to retype each capture.
+   */
+  sealed trait TransformPathVars[In, A, B, Out]
+
+  object TransformPathVars extends TransformPathVarsLowPriority {
+
+    /** A single capture is retyped from `T` to `B`. */
+    implicit def capture[N <: String, T, B]: TransformPathVars[PathVar[N, T], T, B, PathVar[N, B]] =
+      new TransformPathVars[PathVar[N, T], T, B, PathVar[N, B]] {}
+
+    /** An ignored capture is retyped from `Unit` to `B` (it stays ignored). */
+    implicit def ignored[N <: String, T, B]: TransformPathVars[PathVar.Ignored[N, T], Unit, B, PathVar.Ignored[N, B]] =
+      new TransformPathVars[PathVar.Ignored[N, T], Unit, B, PathVar.Ignored[N, B]] {}
+
+    /** An empty registry stays empty. */
+    implicit def empty[A, B]: TransformPathVars[EmptyTuple, A, B, EmptyTuple] =
+      new TransformPathVars[EmptyTuple, A, B, EmptyTuple] {}
+  }
+
+  trait TransformPathVarsLowPriority {
+
+    /** Multi-capture and unknown registries keep their source entries. */
+    implicit def identity[PV, A, B]: TransformPathVars[PV, A, B, PV] =
+      new TransformPathVars[PV, A, B, PV] {}
   }
 
   /**
