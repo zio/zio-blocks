@@ -10,7 +10,7 @@ addSbtPlugin("com.github.sbt"     % "sbt-header"               % "5.11.0")
 addSbtPlugin("org.portable-scala" % "sbt-scalajs-crossproject" % "1.4.0")
 addSbtPlugin("org.scala-js"       % "sbt-scalajs"              % "1.23.0")
 addSbtPlugin("org.scalameta"      % "sbt-scalafmt"             % "2.6.2")
-addSbtPlugin("org.scoverage"      % "sbt-scoverage"            % "2.4.4")
+addSbtPlugin("org.scoverage"      % "sbt-scoverage"            % "2.4.5")
 addSbtPlugin("com.eed3si9n"       % "sbt-salad-days"           % "0.2.0")
 
 // `build.sbt` calls `SbtGit.useReadableConsoleGit` so sbt can start inside a git worktree (#1139).
