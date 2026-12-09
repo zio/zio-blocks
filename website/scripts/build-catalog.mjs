@@ -56,11 +56,15 @@ export const BRAND_ASSETS = [
  */
 export const LANDING_SOURCE = 'docs/dev/landing.md';
 
-/** docs/index.md (the tagline and catalog) followed by the landing source, parsed as one document. */
+/**
+ * docs/index.md (the tagline and catalog) followed by the landing source, parsed as one document. The landing source
+ * links to pages with `../guides/...` (it sits in docs/dev/, so its links are relative to that folder, which the fresh
+ * website check needs); they are read here as the `./guides/...` links of docs/, which parseIndex expects.
+ */
 export async function readLandingDocument(repoRoot = REPO_ROOT) {
   const index = await readFile(join(repoRoot, 'docs/index.md'), 'utf8');
   const landing = await readFile(join(repoRoot, LANDING_SOURCE), 'utf8');
-  return `${index}\n${landing}`;
+  return `${index}\n${landing.replaceAll('](../', '](./')}`;
 }
 
 export async function build({ repoRoot = REPO_ROOT, outDir = LANDING_ROOT, version } = {}) {

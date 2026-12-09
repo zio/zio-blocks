@@ -1933,7 +1933,10 @@ lazy val docs = project
       val landingMdoc   = mdocOut.value / "dev" / "landing.md"
       // Puts the landing sections back where the README has always had them: "What Is" and the principles
       // before "Getting Started", the walkthroughs and the compatibility table before "Guides".
-      def mergeLanding(index: String, landing: String): String = {
+      // The landing source links with `../guides/...` (it sits in docs/dev/); the README sits at the repo root and
+      // expects the `./guides/...` form of docs/ links, which prefixUrlsWith then re-anchors under docs/.
+      def mergeLanding(index: String, landingSource: String): String = {
+        val landing = landingSource.replace("](../", "](./")
         def cut(text: String, marker: String): Int = {
           val at = text.indexOf(marker)
           if (at < 0) sys.error(s"README source has no `$marker` section")
