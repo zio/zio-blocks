@@ -25,7 +25,10 @@ lazy val commonSettings = Seq(
   publish / skip := true,
   run / fork     := true,
   scalacOptions ++= Seq("-deprecation", "-encoding", "UTF-8", "-feature", "-unchecked"),
-  scalacOptions ++= (if (scalaVersion.value.startsWith("3.")) Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s") else Nil), // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
+  scalacOptions ++= (if (scalaVersion.value.startsWith("3."))
+                       Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s")
+                     else
+                       Nil), // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
   // Scala 3.8+ artifacts are published with `@experimental` APIs, which consumers must opt into.
   scalacOptions ++= {
     CrossVersion.partialVersion(scalaVersion.value) match {
@@ -65,7 +68,7 @@ lazy val effectIntegration = (project in file("effect-integration"))
       zioBlocks("streams").value,
       zioBlocks("async").value,
       zioBlocks("scope").value,
-      "org.xerial"     % "sqlite-jdbc" % "3.54.1.0",
+      "org.xerial"     % "sqlite-jdbc" % "3.55.0.0",
       "dev.zio"       %% "zio"         % "2.1.27",
       "dev.zio"       %% "zio-streams" % "2.1.27",
       "org.typelevel" %% "cats-effect" % "3.7.1",
