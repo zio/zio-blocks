@@ -25,7 +25,6 @@ The philosophy is simple: **use what you need, nothing more**. Each block is ind
 - **High Performance**: Implementations that avoid boxing, minimize allocations, and use platform-specific features where they pay off.
 - **Type Safety**: Scala's type system carries the correctness guarantees, without runtime overhead.
 
-To call ZIO Blocks from a ZIO or cats-effect application, see [How to Use ZIO Blocks in a ZIO or cats-effect Application](docs/./guides/use-zio-blocks-in-zio-or-cats-effect.md).
 
 ## Getting Started
 
@@ -55,11 +54,11 @@ val jsonStr = alice.toJsonString                      // {"name":"Alice","age":3
 val parsed  = """{"name":"Bob","age":25}""".fromJson[Person]
 ```
 
-New to ZIO Blocks? [Getting Started](docs/./getting-started/index.md) is a short tour of the core ideas, and the [Your First Schema](docs/./guides/your-first-schema.md) tutorial is the first hands-on lesson.
+New to ZIO Blocks? Start with [Getting Started](docs/./getting-started/index.md), a short tour of the core ideas, and then read the [Your First Schema](docs/./guides/your-first-schema.md) tutorial for the first hands-on lesson.
 
-The four blocks below get a full walkthrough because they have no close
-equivalent elsewhere in Scala. Every other block is one row away in the catalog,
-and each row links to its own reference page.
+To call ZIO Blocks from a ZIO or cats-effect application, see [How to Use ZIO Blocks in a ZIO or cats-effect Application](docs/./guides/use-zio-blocks-in-zio-or-cats-effect.md).
+
+Every block is listed in the catalog below. Each row links to its own reference page, and the [Getting Started](docs/./getting-started/index.md) tour explains the ideas the blocks share.
 
 ## All Blocks
 
@@ -381,6 +380,7 @@ import zio.blocks.async._
 // Constructors collapse to bare values; transformers inline with no allocation
 val computed: Int =
   Async.succeed(20).map(_ + 1).flatMap(n => Async.succeed(n * 2)).block
+// computed: Int = 42
 ```
 
 ### Key Features
@@ -509,7 +509,6 @@ ZIO Blocks works with any Scala stack:
 | Plain Scala | ✅ |
 
 Each block has zero dependencies on effect systems. Use the blocks directly, or integrate them with your effect system of choice.
-
 ## Guides
 
 - [How to Add ZIO Blocks to Your Build](docs/./getting-started/installation.md) - Pick the modules you need and add them to an sbt or scala-cli build, for any Scala version and for Scala.js
@@ -520,7 +519,7 @@ Each block has zero dependencies on effect systems. Use the blocks directly, or 
 - [Build a Small JSON Backend from Blocks](docs/./guides/small-json-backend-from-blocks.md) - Capstone: combine schema, config, scope, SQL, the HTTP model and telemetry into one small JSON backend
 - [Share One Model Between a Scala.js Page and a JVM Server](docs/./guides/share-one-model-between-scala-js-and-the-jvm.md) - Describe one model with `Schema`, encode it on a JVM server and decode it in Scala.js
 
-These six follow the learning path, from installing the library to a small working backend. The [guides index](https://zioblocks.com/guides/) on the website lists every tutorial, how-to guide, migration guide and deep dive.
+These guides follow the learning path, from installing the library to a small working backend. The [guides index](https://zioblocks.com/guides/) on the website lists every tutorial, how-to guide, migration guide and deep dive.
 
 ## Full API Reference
 
