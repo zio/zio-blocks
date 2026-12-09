@@ -87,7 +87,8 @@ private[async] trait AsyncSyntaxVersionSpecific {
       val r: Any = fa
       if (r.isInstanceOf[Failure])
         try f(r.asInstanceOf[Failure].cause).asInstanceOf[Async[A1]]
-        catch { case t: Throwable => Async.fail(t).asInstanceOf[Async[A1]] }
+        // Not `case t: Throwable`: from Scala 3.10.1 that warns in the caller's inlined code.
+        catch { case t => Async.fail(t).asInstanceOf[Async[A1]] }
       else if (r.isInstanceOf[Pollable[?]])
         Async.slowPath.catchAllAsync[A, A1](r, (t: Throwable) => f(t))
       else r.asInstanceOf[Async[A1]]
@@ -252,7 +253,8 @@ private[async] trait AsyncSyntaxVersionSpecific {
         // Guarded like the pending path (CatchAllPollable): a throwing mapper
         // is reified as the failure, never thrown at the call site.
         try Async.fail(f(r.asInstanceOf[Failure].cause))
-        catch { case t: Throwable => Async.fail(t) }
+        // Not `case t: Throwable`: from Scala 3.10.1 that warns in the caller's inlined code.
+        catch { case t => Async.fail(t) }
       else if (r.isInstanceOf[Pollable[?]])
         Async.slowPath.catchAllAsync[A, A](r, (t: Throwable) => Async.fail(f(t)))
       else r.asInstanceOf[Async[A]]
@@ -274,7 +276,8 @@ private[async] trait AsyncSyntaxVersionSpecific {
         // Guarded like the pending path (CatchAllPollable): a throwing
         // onFailure is reified as the failure, never thrown at the call site.
         try Async.succeed(onFailure(r.asInstanceOf[Failure].cause))
-        catch { case t: Throwable => Async.fail(t) }
+        // Not `case t: Throwable`: from Scala 3.10.1 that warns in the caller's inlined code.
+        catch { case t => Async.fail(t) }
       else if (r.isInstanceOf[Pollable[?]]) {
         Async.slowPath.foldCauseAsync[A, B](r, (t: Throwable) => onFailure(t), (a: A) => onSuccess(a))
       } else {
