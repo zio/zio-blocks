@@ -1939,13 +1939,13 @@ lazy val docs = project
           if (at < 0) sys.error(s"README source has no `$marker` section")
           at + 1
         }
-        val lead              = landing.substring(0, cut(landing, "\n## Schema\n"))
-        val walkthroughs      = landing.substring(cut(landing, "\n## Schema\n"))
-        val guidesAt          = cut(index, "\n## Guides\n")
-        val gettingStartedAt  = cut(index, "\n## Getting Started\n")
-        val head              = index.substring(0, gettingStartedAt)
-        val middle            = index.substring(gettingStartedAt, guidesAt)
-        val guides            = index.substring(guidesAt)
+        val lead             = landing.substring(0, cut(landing, "\n## Schema\n"))
+        val walkthroughs     = landing.substring(cut(landing, "\n## Schema\n"))
+        val guidesAt         = cut(index, "\n## Guides\n")
+        val gettingStartedAt = cut(index, "\n## Getting Started\n")
+        val head             = index.substring(0, gettingStartedAt)
+        val middle           = index.substring(gettingStartedAt, guidesAt)
+        val guides           = index.substring(guidesAt)
         head + lead + middle + walkthroughs + guides
       }
       val (sourceFile, rawBody) =
