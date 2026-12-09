@@ -1926,11 +1926,36 @@ lazy val docs = project
       // that keeps evaluated `scala mdoc` output in the README. Otherwise fall back to the source
       // page, substituting the mdoc variables and dropping the mdoc fence modifiers by hand so the
       // README can be regenerated without running mdoc.
+      // The README also carries the landing page's text (the "What Is" lead, the principles, the four
+      // walkthroughs and the compatibility table), which lives in docs/dev/landing.md, not docs/index.md.
+      // Same as the landing generator (website/scripts/build-catalog.mjs), the two are joined into one page.
+      val landingSource = rootDir / "docs" / "dev" / "landing.md"
+      val landingMdoc   = mdocOut.value / "dev" / "landing.md"
+      // Puts the landing sections back where the README has always had them: "What Is" and the principles
+      // before "Getting Started", the walkthroughs and the compatibility table before "Guides".
+      def mergeLanding(index: String, landing: String): String = {
+        def cut(text: String, marker: String): Int = {
+          val at = text.indexOf(marker)
+          if (at < 0) sys.error(s"README source has no `$marker` section")
+          at + 1
+        }
+        val lead              = landing.substring(0, cut(landing, "\n## Schema\n"))
+        val walkthroughs      = landing.substring(cut(landing, "\n## Schema\n"))
+        val guidesAt          = cut(index, "\n## Guides\n")
+        val gettingStartedAt  = cut(index, "\n## Getting Started\n")
+        val head              = index.substring(0, gettingStartedAt)
+        val middle            = index.substring(gettingStartedAt, guidesAt)
+        val guides            = index.substring(guidesAt)
+        head + lead + middle + walkthroughs + guides
+      }
       val (sourceFile, rawBody) =
-        if (mdocIndex.exists && mdocIndex.lastModified >= docsIndex.lastModified) (mdocIndex, IO.read(mdocIndex))
+        if (
+          mdocIndex.exists && mdocIndex.lastModified >= docsIndex.lastModified &&
+          landingMdoc.exists && landingMdoc.lastModified >= landingSource.lastModified
+        )
+          (mdocIndex, mergeLanding(IO.read(mdocIndex), IO.read(landingMdoc)))
         else {
-          val substituted = IO
-            .read(docsIndex)
+          val substituted = mergeLanding(IO.read(docsIndex), IO.read(landingSource))
             .replace("@PROJECT_BADGES@", badges)
             .replace("@VERSION@", versionText)
             .replaceAll("(?m)^```scala[ \\t]+mdoc\\S*[ \\t]*$", "```scala")
