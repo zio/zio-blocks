@@ -1936,7 +1936,7 @@ lazy val docs = project
       // The landing source links with `../guides/...` (it sits in docs/dev/); the README sits at the repo root and
       // expects the `./guides/...` form of docs/ links, which prefixUrlsWith then re-anchors under docs/.
       def mergeLanding(index: String, landingSource: String): String = {
-        val landing = landingSource.replace("](../", "](./")
+        val landing                                = landingSource.replace("](../", "](./")
         def cut(text: String, marker: String): Int = {
           val at = text.indexOf(marker)
           if (at < 0) sys.error(s"README source has no `$marker` section")
