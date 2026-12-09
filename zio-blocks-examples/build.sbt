@@ -1,7 +1,7 @@
 ThisBuild / version      := "0.1.0"
 ThisBuild / scalaVersion := "3.9.0"
 
-val zioBlocksVersion = "0.0.56"
+val zioBlocksVersion = "0.0.57"
 
 // For Scala 3.10+, artifacts are published as `zio-blocks-next-*`; older Scala versions use `zio-blocks-*`.
 def zioBlocks(module: String) = Def.setting {
