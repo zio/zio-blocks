@@ -39,18 +39,18 @@ import zio.blocks.mux._
   println("\n--- Protocol extracts messages (no crosstalk) ---")
   // Extract messages — they stay on their own stream
   val out1 = stream1.takeOutbound() match {
-    case Some(msg)   => msg
-    case None        => "(empty)"
+    case msg: String => msg
+    case MuxEmpty    => "(empty)"
     case e: MuxError => s"error: $e"
   }
   val out2 = stream2.takeOutbound() match {
-    case Some(msg)   => msg
-    case None        => "(empty)"
+    case msg: String => msg
+    case MuxEmpty    => "(empty)"
     case e: MuxError => s"error: $e"
   }
   val out3 = stream3.takeOutbound() match {
-    case Some(msg)   => msg
-    case None        => "(empty)"
+    case msg: String => msg
+    case MuxEmpty    => "(empty)"
     case e: MuxError => s"error: $e"
   }
   println(s"Stream 1 outbound: '$out1'")
@@ -73,18 +73,18 @@ import zio.blocks.mux._
   println("\n--- Application receives on each stream (no crosstalk) ---")
   // Receive on each stream — no crosstalk
   val in1 = stream1.receive() match {
-    case Some(msg)   => msg
-    case None        => "(empty)"
+    case msg: String => msg
+    case MuxEmpty    => "(empty)"
     case e: MuxError => s"error: $e"
   }
   val in2 = stream2.receive() match {
-    case Some(msg)   => msg
-    case None        => "(empty)"
+    case msg: String => msg
+    case MuxEmpty    => "(empty)"
     case e: MuxError => s"error: $e"
   }
   val in3 = stream3.receive() match {
-    case Some(msg)   => msg
-    case None        => "(empty)"
+    case msg: String => msg
+    case MuxEmpty    => "(empty)"
     case e: MuxError => s"error: $e"
   }
   println(s"Stream 1 inbound: '$in1'")

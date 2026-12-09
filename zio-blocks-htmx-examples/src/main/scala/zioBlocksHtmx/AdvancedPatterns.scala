@@ -92,13 +92,13 @@ object AdvancedPatterns {
     val eventDelegation = ul(
       id        := "items",
       hxPost    := "/api/item-clicked",
-      hxTrigger := HxTrigger.click.target("li"),
+      hxTrigger := HxTrigger.click.target(CssSelector.element("li")),
       hxSwap    := HxSwap.InnerHTML,
       li("Item 1"),
       li("Item 2"),
       li("Item 3")
     )
-    println(s"""  Trigger: ${HxTrigger.click.target("li").render}""")
+    println(s"""  Trigger: ${HxTrigger.click.target(CssSelector.element("li")).render}""")
     println(s"  Element: $eventDelegation\n")
 
     // Example 7: JavaScript filtering
@@ -125,12 +125,12 @@ object AdvancedPatterns {
       button(
         id        := "search-btn",
         hxPost    := "/api/search",
-        hxTrigger := HxTrigger.click.from("#query-input"),
+        hxTrigger := HxTrigger.click.from(CssSelector.id("query-input")),
         hxTarget  := HxTarget.next("div"),
         "Search"
       )
     )
-    println(s"""  Button trigger: ${HxTrigger.click.from("#query-input").render}""")
+    println(s"""  Button trigger: ${HxTrigger.click.from(CssSelector.id("query-input")).render}""")
     println(s"  Element: $sourceControl\n")
 
     // Example 9: Intersection observer with threshold

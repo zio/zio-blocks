@@ -2,6 +2,7 @@ package returnhtmxfragments
 
 import java.util.concurrent.atomic.AtomicInteger
 import zio.blocks.html._
+import zio.blocks.maybe.Maybe
 import zio.http._
 import zio.http.htmx._
 import zio.http.htmx.headers._
@@ -46,7 +47,7 @@ object Step4RedirectAfterPostExample {
       val number = orderNumbers.incrementAndGet()
       cart.clear()
       htmlResponse("")
-        .addHeader(HxLocation(s"/orders/$number", target = Some(HxTarget.css("#main"))))
+        .addHeader(HxLocation(s"/orders/$number", target = Maybe.present(HxTarget.css("#main"))))
         .addHeader(HxTriggerHeader(HxEventPayload.Event("cart-updated")))
     }
 

@@ -27,8 +27,8 @@ object Login {
   def logIn(request: Request): Response = {
     val submitted = Form.fromString(request.body.text)
     val user      = for {
-      username <- submitted.get("username")
-      password <- submitted.get("password")
+      username <- submitted.get("username").toOption
+      password <- submitted.get("password").toOption
       user     <- Staff.authenticate(username, password)
     } yield user
     user match {

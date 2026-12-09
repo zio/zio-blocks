@@ -4,6 +4,7 @@ import zio.blocks.chunk.Chunk
 import zio.blocks.docs.Doc
 import zio.blocks.endpoint._
 import zio.blocks.mediatype.MediaTypes
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.Schema
 
 /**
@@ -21,7 +22,7 @@ import zio.blocks.schema.Schema
   // --- Smart constructors ---
 
   // Query parameter with an optional default value
-  val pageCodec  = HttpCodec.query("page", Schema.int, default = Some(1))
+  val pageCodec  = HttpCodec.query("page", Schema.int, default = Maybe.present(1))
   val limitCodec = HttpCodec.query("limit", Schema.int)
 
   println(s"Query 'page'  default: ${pageCodec.default}")
@@ -68,7 +69,7 @@ import zio.blocks.schema.Schema
   val richQuery = HttpCodec.query(
     name = "limit",
     schema = Schema.int,
-    default = Some(20),
+    default = Maybe.present(20),
     doc = Doc.empty,
     examples = Chunk("default" -> 20, "max" -> 100)
   )

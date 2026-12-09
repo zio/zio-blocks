@@ -8,7 +8,7 @@ import zio.http._
  */
 object HttpGlue {
   val getHeader: (Request, String) => Option[String] =
-    (request, name) => request.headers.rawGet(name)
+    (request, name) => request.headers.rawGet(name).toOption
 
   val setHeader: (Request, String, String) => Request =
     (request, name, value) => request.setHeader(name, value)

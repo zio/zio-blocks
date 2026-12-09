@@ -23,8 +23,8 @@ import zio.http.{Method, Path, Status}
   // --- Domain type with a typed path codec ---
   final case class UserId(value: Int)
 
-  val userIdPath: PathCodec[UserId] =
-    PathCodec.int("id").transform(UserId(_), _.value)
+  val userIdPath =
+    PathCodec.int("id").transform(UserId(_))((u: UserId) => u.value)
 
   // --- Endpoint definitions ---
 
