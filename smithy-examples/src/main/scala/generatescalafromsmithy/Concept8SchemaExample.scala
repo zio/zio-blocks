@@ -1,6 +1,6 @@
 //> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-smithy:0.0.56
-//> using dep dev.zio::zio-blocks-codegen:0.0.56
+//> using dep dev.zio::zio-blocks-smithy:0.0.58
+//> using dep dev.zio::zio-blocks-codegen:0.0.58
 //> using options -experimental
 //> using file OrdersModel.scala
 // Run from this folder:  scala-cli run Concept8SchemaExample.scala OrdersModel.scala

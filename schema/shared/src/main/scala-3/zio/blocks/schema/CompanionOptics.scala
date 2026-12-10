@@ -83,7 +83,7 @@ transparent trait CompanionOptics[S] {
     /**
      * In a path, focuses on the value of type `B` inside a wrapper, such as a
      * schema built with `Schema#transform`. On Scala 2 the expansion also needs
-     * `import zio.blocks.schema.binding.Binding` (a known bug in 0.0.56).
+     * `import zio.blocks.schema.binding.Binding` (a known bug in 0.0.58).
      * Compiles only inside `$` and `optic`.
      */
     inline def wrapped[B]: B = error("Can only be used inside `$(_)` and `optic(_)` macros")

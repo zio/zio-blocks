@@ -1,7 +1,7 @@
 //> using scala 3.9.0
 //> using options -experimental
-//> using dep dev.zio::zio-blocks-schema:0.0.56
-//> using dep dev.zio::zio-blocks-streams:0.0.56
+//> using dep dev.zio::zio-blocks-schema:0.0.58
+//> using dep dev.zio::zio-blocks-streams:0.0.58
 //> using file Model.scala
 
 package readandwritejsonlines

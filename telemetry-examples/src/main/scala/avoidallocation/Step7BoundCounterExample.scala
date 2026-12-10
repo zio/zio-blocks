@@ -1,6 +1,6 @@
 //> using scala 3.9.0
 //> using jvm 21
-//> using dep dev.zio::zio-blocks-next-telemetry:0.0.56
+//> using dep dev.zio::zio-blocks-next-telemetry:0.0.58
 //> using options -experimental
 //> using file Allocation.scala
 // Run from this folder:        scala-cli run Step7BoundCounterExample.scala

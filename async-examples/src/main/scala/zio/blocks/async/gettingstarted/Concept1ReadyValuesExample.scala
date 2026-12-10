@@ -1,5 +1,5 @@
 //> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-async:0.0.56
+//> using dep dev.zio::zio-blocks-async:0.0.58
 // Run from this folder:     scala-cli run Concept1ReadyValuesExample.scala
 // Or from async-examples:   sbt "runMain zio.blocks.async.gettingstarted.Concept1ReadyValuesExample"
 
