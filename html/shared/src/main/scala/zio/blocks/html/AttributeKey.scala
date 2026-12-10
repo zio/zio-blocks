@@ -38,6 +38,13 @@ final class AttributeKey(val attrName: String) {
   def :=(value: String): Dom.Attribute =
     Dom.Attribute.KeyValue(attrName, Dom.AttributeValue.StringValue(value))
 
+  /**
+   * Sets the attribute to `value`'s HTML keyword, such as `method :=
+   * FormMethod.Post` rendering `method="post"`.
+   */
+  def :=(value: FormMethod): Dom.Attribute =
+    :=(value.value)
+
   /** Sets the attribute to the decimal form of `value`. */
   def :=(value: Int): Dom.Attribute =
     Dom.Attribute.KeyValue(attrName, Dom.AttributeValue.StringValue(value.toString))
