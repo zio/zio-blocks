@@ -392,7 +392,7 @@ jobs:
       env:
         PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
         SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
-        CI_RELEASE: ++3.9.0; publishSigned; ++3.10.0; publishSigned; ++2.13.18; chunkJVM/publishSigned; typeidJVM/publishSigned; maybeJVM/publishSigned; markdownJVM/publishSigned; schemaJVM/publishSigned
+        CI_RELEASE: ++3.9.0; publishSigned; ++3.10.1; publishSigned; ++2.13.18; chunkJVM/publishSigned; typeidJVM/publishSigned; maybeJVM/publishSigned; markdownJVM/publishSigned; schemaJVM/publishSigned
         SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
         PGP_SECRET: ${{ secrets.PGP_SECRET }}
   release-213:
@@ -498,7 +498,7 @@ jobs:
         retry_wait_seconds: 1800
         command: sbt ci-release
       env:
-        CI_SNAPSHOT_RELEASE: ++3.10.0 publish
+        CI_SNAPSHOT_RELEASE: ++3.10.1 publish
         PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
         SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
         SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
