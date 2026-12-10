@@ -247,7 +247,7 @@ sealed abstract class Method(val name: String, val ordinal: Int)
 
 ### Predefined Methods
 
-The nine standard HTTP methods are predefined as case objects:
+The ten standard HTTP methods are predefined as case objects:
 
 ```scala mdoc:compile-only
 import zio.http.Method
@@ -261,6 +261,7 @@ Method.HEAD     // Retrieve headers only (no body)
 Method.OPTIONS  // Describe communication options
 Method.TRACE    // Echo the request back (for debugging)
 Method.CONNECT  // Establish a tunnel (for proxies)
+Method.QUERY    // Run a safe, idempotent query with a request body (RFC 10008)
 ```
 
 ### Parsing Methods
@@ -284,7 +285,7 @@ import zio.http.Method
 
 val m = Method.GET
 m.name       // "GET"
-m.ordinal    // 0 to 8 for the standard methods, -1 for Method.ANY and Method.Methods
+m.ordinal    // 0 to 9 for the standard methods, -1 for Method.ANY and Method.Methods
 m.toString   // "GET"
 ```
 

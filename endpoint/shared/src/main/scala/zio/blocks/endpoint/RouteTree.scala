@@ -68,7 +68,7 @@ final case class RouteTree[A](
 
   /**
    * Adds `value` under every method and path that `pattern.alternatives` gives
-   * (so `Method.ANY` adds it under all nine standard methods). A route with the
+   * (so `Method.ANY` adds it under all ten standard methods). A route with the
    * same method and segment shapes as an existing one replaces it; the capture
    * names do not count, so `/notes/{id}` and `/notes/{n}` (both `Int`) are the
    * same route.

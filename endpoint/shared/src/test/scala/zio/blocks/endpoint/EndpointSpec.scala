@@ -266,6 +266,17 @@ object EndpointSpec extends ZIOSpecDefault {
         val route = RoutePattern.any
         assertTrue(route.alternatives.map(_.method).toSet == Method.standardMethods)
       },
+      test("route pattern alternatives expand ANY into QUERY") {
+        val route = RoutePattern.any
+        assertTrue(route.alternatives.map(_.method).contains(Method.QUERY))
+      },
+      test("QUERY route pattern decodes QUERY requests") {
+        val route = Method.QUERY / "search"
+        assertTrue(
+          route.decode(Method.QUERY, zio.http.Path("/search")).isRight,
+          route.decode(Method.GET, zio.http.Path("/search")).isLeft
+        )
+      },
       test("route pattern alternatives expand combined methods") {
         val route = RoutePattern(Method.GET #| Method.POST, PathCodec.literal("users"))
         assertTrue(route.alternatives.map(_.method).toSet == Set(Method.GET, Method.POST))
