@@ -50,6 +50,7 @@ object DatastarEndpointActionSpec extends ZIOSpecDefault {
           Method.POST   -> "@post(&#x27;/chat&#x27;)",
           Method.PUT    -> "@put(&#x27;/chat&#x27;)",
           Method.PATCH  -> "@patch(&#x27;/chat&#x27;)",
+          Method.QUERY  -> "@query(&#x27;/chat&#x27;)",
           Method.DELETE -> "@delete(&#x27;/chat&#x27;)"
         )
 
@@ -59,31 +60,37 @@ object DatastarEndpointActionSpec extends ZIOSpecDefault {
 
         assertTrue(rendered.forall(identity))
       },
+      test("an explicitly declared QUERY endpoint renders a query action") {
+        assertTrue(
+          handlerAction(Endpoint(Method.QUERY / "search")) ==
+            "<button data-on:click=\"@query(&#x27;/search&#x27;)\"></button>"
+        )
+      },
       test("a HEAD endpoint is rejected because Datastar has no head action") {
         assertTrue(
           renderedErrorMessage(handlerAction(Endpoint(Method.HEAD / "chat"))) == Some(
-            "Invalid Datastar endpoint method 'HEAD'. A Datastar action supports only GET, POST, PUT, PATCH and DELETE."
+            "Invalid Datastar endpoint method 'HEAD'. A Datastar action supports only GET, POST, PUT, PATCH, QUERY and DELETE."
           )
         )
       },
       test("an OPTIONS endpoint is rejected because Datastar has no options action") {
         assertTrue(
           renderedErrorMessage(handlerAction(Endpoint(Method.OPTIONS / "chat"))) == Some(
-            "Invalid Datastar endpoint method 'OPTIONS'. A Datastar action supports only GET, POST, PUT, PATCH and DELETE."
+            "Invalid Datastar endpoint method 'OPTIONS'. A Datastar action supports only GET, POST, PUT, PATCH, QUERY and DELETE."
           )
         )
       },
       test("a TRACE endpoint is rejected because Datastar has no trace action") {
         assertTrue(
           renderedErrorMessage(handlerAction(Endpoint(Method.TRACE / "chat"))) == Some(
-            "Invalid Datastar endpoint method 'TRACE'. A Datastar action supports only GET, POST, PUT, PATCH and DELETE."
+            "Invalid Datastar endpoint method 'TRACE'. A Datastar action supports only GET, POST, PUT, PATCH, QUERY and DELETE."
           )
         )
       },
       test("a CONNECT endpoint is rejected because Datastar has no connect action") {
         assertTrue(
           renderedErrorMessage(handlerAction(Endpoint(Method.CONNECT / "chat"))) == Some(
-            "Invalid Datastar endpoint method 'CONNECT'. A Datastar action supports only GET, POST, PUT, PATCH and DELETE."
+            "Invalid Datastar endpoint method 'CONNECT'. A Datastar action supports only GET, POST, PUT, PATCH, QUERY and DELETE."
           )
         )
       },

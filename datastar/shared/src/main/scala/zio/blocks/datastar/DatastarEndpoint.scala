@@ -25,16 +25,16 @@ import zio.http.Method
  * attributes without writing the URL by hand.
  *
  * The action is `@<method>('<path>')`: the method lowered to ASCII, and the
- * path template of the endpoint's route, written literally. Datastar has six
- * action verbs - `get`, `post`, `put`, `patch`, `query` and `delete` - and five
- * of them name a method of the same name. `query` has no `zio.http.Method` of
- * its own yet, so it comes only from an [[Method.ANY]] route, resolved as
- * described below. A method with no action, such as `HEAD` or `OPTIONS`, is
- * rejected. A single quote, backslash or control character in the path is
- * escaped as `\'`, `\\` and `\uXXXX`, because the action passes the path as a
- * JavaScript string literal. A path variable stays in its template form
- * (`{id}`), because a signal-driven path needs an expression the action text
- * cannot carry; write a `js"..."` expression for those.
+ * path template of the endpoint's route, written literally. A concrete verb
+ * renders as the action of the same name: `GET` -> `get`, `POST` -> `post`,
+ * `PUT` -> `put`, `PATCH` -> `patch`, `QUERY` -> `query` and `DELETE` ->
+ * `delete`. A method with no action, such as `HEAD`, `OPTIONS`, `TRACE` or
+ * `CONNECT`, is rejected, as is a route that matches several methods as a set.
+ * A single quote, backslash or control character in the path is escaped as
+ * `\'`, `\\` and `\uXXXX`, because the action passes the path as a JavaScript
+ * string literal. A path variable stays in its template form (`{id}`), because
+ * a signal-driven path needs an expression the action text cannot carry; write
+ * a `js"..."` expression for those.
  *
  * A route typed [[Method.ANY]] allows every method, so it is resolved to the
  * one verb its request shape allows: `query` when the endpoint declares a
@@ -43,9 +43,7 @@ import zio.http.Method
  * may carry a request body - Datastar documents `@query()` as working like
  * `@get()` - so it is the general-purpose verb here: it sends the body without
  * implying the mutation that `POST` would. `GET` is used only when no body is
- * sent, because a `GET` may not legally carry one. `zio.http.Method` has no
- * `QUERY` value today, so `@query` arises only from ANY; adding a `QUERY`
- * method would need one extra case in `actionMethod`. A Datastar action always
+ * sent, because a `GET` may not legally carry one. A Datastar action always
  * names exactly one verb, so a route that matches several methods as a set,
  * built with `#|`, has no single action and throws an
  * `IllegalArgumentException` instead. The same applies to a path with
@@ -80,8 +78,8 @@ private[datastar] trait DatastarEndpointInstances {
    *
    * @throws java.lang.IllegalArgumentException
    *   if the endpoint's route matches several methods as a set built with `#|`,
-   *   uses a method other than `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, or
-   *   has an alternative path built with `orElse`
+   *   uses a method other than `GET`, `POST`, `PUT`, `PATCH`, `QUERY` or
+   *   `DELETE`, or has an alternative path built with `orElse`
    */
   implicit def endpointToDatastarExpr[PathInput, Input, Err, Output, Auth <: AuthType]
     : ToDatastarExpr[Endpoint[PathInput, Input, Err, Output, Auth]] =
@@ -102,14 +100,12 @@ private[datastar] trait DatastarEndpointInstances {
    */
   private def actionMethod[Input](method: Method, input: HttpCodec[CodecKind.Request, Input]): String =
     method match {
-      case Method.GET    => "get"
-      case Method.POST   => "post"
-      case Method.PUT    => "put"
-      case Method.PATCH  => "patch"
-      case Method.DELETE => "delete"
-      // `zio.http.Method` has no QUERY value yet, so `@query` is reachable only
-      // through ANY. When a `Method.QUERY` is added, one line here makes it a
-      // directly renderable verb: `case Method.QUERY => "query"`.
+      case Method.GET        => "get"
+      case Method.POST       => "post"
+      case Method.PUT        => "put"
+      case Method.PATCH      => "patch"
+      case Method.QUERY      => "query"
+      case Method.DELETE     => "delete"
       case Method.ANY        => if (hasRequestBody(input)) "query" else "get"
       case _: Method.Methods =>
         throw new IllegalArgumentException(
@@ -117,7 +113,7 @@ private[datastar] trait DatastarEndpointInstances {
         )
       case other =>
         throw new IllegalArgumentException(
-          s"Invalid Datastar endpoint method '${Method.render(other)}'. A Datastar action supports only GET, POST, PUT, PATCH and DELETE."
+          s"Invalid Datastar endpoint method '${Method.render(other)}'. A Datastar action supports only GET, POST, PUT, PATCH, QUERY and DELETE."
         )
     }
 
