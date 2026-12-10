@@ -2095,7 +2095,7 @@ lazy val datastar = crossProject(JSPlatform, JVMPlatform)
     Compile / scalaJSLinkerConfig ~= (_.withOptimizer(false).withParallel(false)),
     Test / scalaJSLinkerConfig ~= (_.withOptimizer(false).withParallel(false))
   )
-  .dependsOn(html, `http-model`)
+  .dependsOn(html, `http-model`, endpoint)
   .settings(
     libraryDependencies ++= Seq(
       "dev.zio" %%% "zio-test"     % "2.1.27" % Test,
