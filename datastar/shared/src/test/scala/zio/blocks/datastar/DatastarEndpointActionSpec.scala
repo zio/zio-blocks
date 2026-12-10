@@ -27,6 +27,14 @@ object DatastarEndpointActionSpec extends ZIOSpecDefault {
   private def handlerAction[P, I, E, O, A <: AuthType](endpoint: Endpoint[P, I, E, O, A]): String =
     button(dataOn.click := endpoint).render
 
+  private def renderedErrorMessage(action: => String): Option[String] =
+    try {
+      action
+      None
+    } catch {
+      case e: IllegalArgumentException => Some(e.getMessage)
+    }
+
   def spec = suite("DatastarEndpointActionSpec")(
     suite("handler action")(
       test("a POST endpoint renders the lowercase method and the quoted path as the handler") {
@@ -35,24 +43,50 @@ object DatastarEndpointActionSpec extends ZIOSpecDefault {
             "<button data-on:click=\"@post(&#x27;/chat/send&#x27;)\"></button>"
         )
       },
-      test("every standard method renders its own lowercase name before the path") {
-        val methods = List(
-          Method.GET,
-          Method.POST,
-          Method.PUT,
-          Method.DELETE,
-          Method.PATCH,
-          Method.HEAD,
-          Method.OPTIONS,
-          Method.TRACE
+      test("every standard method renders its hardcoded lowercase name before the path") {
+        val expected: List[(Method, String)] = List(
+          Method.GET     -> "@get(&#x27;/chat&#x27;)",
+          Method.POST    -> "@post(&#x27;/chat&#x27;)",
+          Method.PUT     -> "@put(&#x27;/chat&#x27;)",
+          Method.DELETE  -> "@delete(&#x27;/chat&#x27;)",
+          Method.PATCH   -> "@patch(&#x27;/chat&#x27;)",
+          Method.HEAD    -> "@head(&#x27;/chat&#x27;)",
+          Method.OPTIONS -> "@options(&#x27;/chat&#x27;)",
+          Method.TRACE   -> "@trace(&#x27;/chat&#x27;)",
+          Method.CONNECT -> "@connect(&#x27;/chat&#x27;)"
         )
 
-        val rendered = methods.map { method =>
-          val action = "@" + method.name.toLowerCase(java.util.Locale.ROOT) + "(&#x27;/chat&#x27;)"
+        val rendered = expected.map { case (method, action) =>
           handlerAction(Endpoint(method / "chat")) == "<button data-on:click=\"" + action + "\"></button>"
         }
 
         assertTrue(rendered.forall(identity))
+      },
+      test("a route that matches every method is rejected instead of rendering a get action") {
+        assertTrue(
+          renderedErrorMessage(handlerAction(Endpoint(Method.ANY / "chat"))) == Some(
+            "Invalid Datastar endpoint method 'ANY'. A Datastar action needs one method, but this route matches every method."
+          )
+        )
+      },
+      test("a route that matches several methods is rejected instead of rendering an invalid action") {
+        assertTrue(
+          renderedErrorMessage(handlerAction(Endpoint((Method.GET #| Method.POST) / "chat"))) == Some(
+            "Invalid Datastar endpoint method 'GET#|POST'. A Datastar action needs one method, but this route matches several."
+          )
+        )
+      },
+      test("a single quote in the path is escaped so the action stays a valid string literal") {
+        assertTrue(
+          handlerAction(Endpoint(Method.POST / "o'brien")) ==
+            "<button data-on:click=\"@post(&#x27;/o\\&#x27;brien&#x27;)\"></button>"
+        )
+      },
+      test("a backslash in the path is escaped so the action stays a valid string literal") {
+        assertTrue(
+          handlerAction(Endpoint(Method.POST / "notes\\draft")) ==
+            "<button data-on:click=\"@post(&#x27;/notes\\\\draft&#x27;)\"></button>"
+        )
       },
       test("a route with a path variable renders the template literally instead of a value") {
         assertTrue(

@@ -17,6 +17,7 @@
 package zio.http.datastar
 
 import zio.blocks.endpoint.{AuthType, Endpoint}
+import zio.http.Method
 
 /**
  * Lets a `zio.blocks.endpoint.Endpoint` stand for the Datastar action that
@@ -24,10 +25,16 @@ import zio.blocks.endpoint.{AuthType, Endpoint}
  * attributes without writing the URL by hand.
  *
  * The action is `@<method>('<path>')`: the method lowered to ASCII, and the
- * path template of the endpoint's route, written literally. A path variable
- * stays in its template form (`{id}`), because a signal-driven path needs an
- * expression the action text cannot carry; write a `js"..."` expression for
- * those.
+ * path template of the endpoint's route, written literally. A single quote or
+ * backslash in the path is escaped as `\'` and `\\`, because the action passes
+ * the path as a JavaScript string literal. A path variable stays in its
+ * template form (`{id}`), because a signal-driven path needs an expression the
+ * action text cannot carry; write a `js"..."` expression for those.
+ *
+ * A route that matches more than one method, such as [[Method.ANY]] or a set
+ * built with `#|`, has no single action: rendering it throws an
+ * `IllegalArgumentException` instead of guessing a method. Give the endpoint
+ * one concrete method.
  *
  * An `Endpoint` is written as given, without further checks, so pass only
  * routes from your own code.
@@ -49,12 +56,33 @@ private[datastar] trait DatastarEndpointInstances {
   /**
    * Renders the Datastar action that calls `endpoint`: `@post('/chat/send')`
    * for a `POST /chat/send` route.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if the endpoint's route matches more than one method, such as
+   *   `Method.ANY` or a set built with `#|`
    */
   implicit def endpointToDatastarExpr[PathInput, Input, Err, Output, Auth <: AuthType]
     : ToDatastarExpr[Endpoint[PathInput, Input, Err, Output, Auth]] =
     new ToDatastarExpr[Endpoint[PathInput, Input, Err, Output, Auth]] {
       def toDatastarExpr(endpoint: Endpoint[PathInput, Input, Err, Output, Auth]): String =
-        "@" + endpoint.route.method.name.toLowerCase(java.util.Locale.ROOT) +
-          "('" + endpoint.route.pathCodec.render + "')"
+        "@" + actionMethod(endpoint.route.method) + "('" + pathLiteral(endpoint.route.pathCodec.render) + "')"
     }
+
+  /** Returns the method name of a single-method route, rejecting the others. */
+  private def actionMethod(method: Method): String =
+    method match {
+      case Method.ANY =>
+        throw new IllegalArgumentException(
+          "Invalid Datastar endpoint method 'ANY'. A Datastar action needs one method, but this route matches every method."
+        )
+      case _: Method.Methods =>
+        throw new IllegalArgumentException(
+          s"Invalid Datastar endpoint method '${Method.render(method)}'. A Datastar action needs one method, but this route matches several."
+        )
+      case _ => method.name.toLowerCase(java.util.Locale.ROOT)
+    }
+
+  /** Escapes `path` for the single-quoted JavaScript string of the action. */
+  private def pathLiteral(path: String): String =
+    path.replace("\\", "\\\\").replace("'", "\\'")
 }
