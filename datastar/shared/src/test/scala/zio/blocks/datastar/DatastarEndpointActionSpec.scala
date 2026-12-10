@@ -19,6 +19,7 @@ package zio.http.datastar
 import zio.blocks.endpoint.{AuthType, Endpoint, PathCodec, RoutePattern}
 import zio.blocks.endpoint.RoutePattern._
 import zio.blocks.html._
+import zio.blocks.schema.Schema
 import zio.http.Method
 import zio.test._
 
@@ -95,11 +96,16 @@ object DatastarEndpointActionSpec extends ZIOSpecDefault {
           )
         )
       },
-      test("a route that matches every method is rejected instead of rendering a get action") {
+      test("an ANY route without a request body renders a get action") {
         assertTrue(
-          renderedErrorMessage(handlerAction(Endpoint(Method.ANY / "chat"))) == Some(
-            "Invalid Datastar endpoint method 'ANY'. A Datastar action needs one method, but this route matches every method."
-          )
+          handlerAction(Endpoint(Method.ANY / "chat")) ==
+            "<button data-on:click=\"@get(&#x27;/chat&#x27;)\"></button>"
+        )
+      },
+      test("an ANY route with a request body renders a query action") {
+        assertTrue(
+          handlerAction(Endpoint(Method.ANY / "chat").in(Schema[String])) ==
+            "<button data-on:click=\"@query(&#x27;/chat&#x27;)\"></button>"
         )
       },
       test("a route that matches several methods is rejected instead of rendering an invalid action") {

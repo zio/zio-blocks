@@ -16,7 +16,7 @@
 
 package zio.http.datastar
 
-import zio.blocks.endpoint.{AuthType, Endpoint, PathCodec}
+import zio.blocks.endpoint.{AuthType, CodecKind, Endpoint, HttpCodec, PathCodec}
 import zio.http.Method
 
 /**
@@ -25,20 +25,32 @@ import zio.http.Method
  * attributes without writing the URL by hand.
  *
  * The action is `@<method>('<path>')`: the method lowered to ASCII, and the
- * path template of the endpoint's route, written literally. Only the five
- * Datastar action verbs are renderable - `GET`, `POST`, `PUT`, `PATCH` and
- * `DELETE`; any other method has no action and is rejected. A single quote,
- * backslash or control character in the path is escaped as `\'`, `\\` and
- * `\uXXXX`, because the action passes the path as a JavaScript string literal.
- * A path variable stays in its template form (`{id}`), because a signal-driven
- * path needs an expression the action text cannot carry; write a `js"..."`
- * expression for those.
+ * path template of the endpoint's route, written literally. Datastar has six
+ * action verbs - `get`, `post`, `put`, `patch`, `query` and `delete` - and five
+ * of them name a method of the same name. `query` has no `zio.http.Method` of
+ * its own yet, so it comes only from an [[Method.ANY]] route, resolved as
+ * described below. A method with no action, such as `HEAD` or `OPTIONS`, is
+ * rejected. A single quote, backslash or control character in the path is
+ * escaped as `\'`, `\\` and `\uXXXX`, because the action passes the path as a
+ * JavaScript string literal. A path variable stays in its template form
+ * (`{id}`), because a signal-driven path needs an expression the action text
+ * cannot carry; write a `js"..."` expression for those.
  *
- * A route that matches more than one method, such as [[Method.ANY]] or a set
- * built with `#|`, has no single action: rendering it throws an
- * `IllegalArgumentException` instead of guessing a method. The same applies to
- * a path with alternatives built with `orElse`, which needs one concrete path.
- * Give the endpoint one concrete method and one concrete path.
+ * A route typed [[Method.ANY]] allows every method, so it is resolved to the
+ * one verb its request shape allows: `query` when the endpoint declares a
+ * request body, and `get` otherwise. `QUERY` is defined by
+ * [[https://www.rfc-editor.org/rfc/rfc10008 RFC 10008]] as a safe method that
+ * may carry a request body - Datastar documents `@query()` as working like
+ * `@get()` - so it is the general-purpose verb here: it sends the body without
+ * implying the mutation that `POST` would. `GET` is used only when no body is
+ * sent, because a `GET` may not legally carry one. `zio.http.Method` has no
+ * `QUERY` value today, so `@query` arises only from ANY; adding a `QUERY`
+ * method would need one extra case in `actionMethod`. A Datastar action always
+ * names exactly one verb, so a route that matches several methods as a set,
+ * built with `#|`, has no single action and throws an
+ * `IllegalArgumentException` instead. The same applies to a path with
+ * alternatives built with `orElse`, which needs one concrete path. Give such an
+ * endpoint one concrete method and one concrete path.
  *
  * An `Endpoint` is written as given, without further checks, so pass only
  * routes from your own code.
@@ -61,11 +73,15 @@ private[datastar] trait DatastarEndpointInstances {
    * Renders the Datastar action that calls `endpoint`: `@post('/chat/send')`
    * for a `POST /chat/send` route.
    *
+   * A [[Method.ANY]] route renders the verb its request shape allows: `query`
+   * when `endpoint` declares a request body and `get` when it does not, because
+   * `QUERY` is safe and may carry a body while `GET` may not legally carry one.
+   * A set of methods built with `#|` is still rejected.
+   *
    * @throws java.lang.IllegalArgumentException
-   *   if the endpoint's route matches more than one method, such as
-   *   `Method.ANY` or a set built with `#|`, uses a method other than `GET`,
-   *   `POST`, `PUT`, `PATCH` or `DELETE`, or has an alternative path built with
-   *   `orElse`
+   *   if the endpoint's route matches several methods as a set built with `#|`,
+   *   uses a method other than `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, or
+   *   has an alternative path built with `orElse`
    */
   implicit def endpointToDatastarExpr[PathInput, Input, Err, Output, Auth <: AuthType]
     : ToDatastarExpr[Endpoint[PathInput, Input, Err, Output, Auth]] =
@@ -76,24 +92,25 @@ private[datastar] trait DatastarEndpointInstances {
           throw new IllegalArgumentException(
             s"Invalid Datastar endpoint path '${pathCodec.render}'. A Datastar action needs one concrete path, but this route matches several."
           )
-        "@" + actionMethod(endpoint.route.method) + "('" + pathLiteral(pathCodec.render) + "')"
+        "@" + actionMethod(endpoint.route.method, endpoint.input) + "('" + pathLiteral(pathCodec.render) + "')"
       }
     }
 
   /**
-   * Returns the Datastar verb of a single-method route, rejecting the others.
+   * Returns the Datastar verb of a route, resolving [[Method.ANY]] from the
+   * request body and rejecting the methods that have no action.
    */
-  private def actionMethod(method: Method): String =
+  private def actionMethod[Input](method: Method, input: HttpCodec[CodecKind.Request, Input]): String =
     method match {
       case Method.GET    => "get"
       case Method.POST   => "post"
       case Method.PUT    => "put"
       case Method.PATCH  => "patch"
       case Method.DELETE => "delete"
-      case Method.ANY    =>
-        throw new IllegalArgumentException(
-          "Invalid Datastar endpoint method 'ANY'. A Datastar action needs one method, but this route matches every method."
-        )
+      // `zio.http.Method` has no QUERY value yet, so `@query` is reachable only
+      // through ANY. When a `Method.QUERY` is added, one line here makes it a
+      // directly renderable verb: `case Method.QUERY => "query"`.
+      case Method.ANY        => if (hasRequestBody(input)) "query" else "get"
       case _: Method.Methods =>
         throw new IllegalArgumentException(
           s"Invalid Datastar endpoint method '${Method.render(method)}'. A Datastar action needs one method, but this route matches several."
@@ -102,6 +119,19 @@ private[datastar] trait DatastarEndpointInstances {
         throw new IllegalArgumentException(
           s"Invalid Datastar endpoint method '${Method.render(other)}'. A Datastar action supports only GET, POST, PUT, PATCH and DELETE."
         )
+    }
+
+  /**
+   * Whether `codec` declares a request body anywhere in its shape. `codec` is a
+   * request codec, so any [[HttpCodec.Body]] node inside it is a request body
+   * and needs no kind test.
+   */
+  private def hasRequestBody(codec: HttpCodec[CodecKind.Request, ?]): Boolean =
+    codec match {
+      case HttpCodec.Body(_, _, _, _, _, _)   => true
+      case HttpCodec.Combine(left, right, _)  => hasRequestBody(left) || hasRequestBody(right)
+      case HttpCodec.Fallback(left, right, _) => hasRequestBody(left) || hasRequestBody(right)
+      case _                                  => false
     }
 
   /** Whether `path` has an `orElse` branch anywhere in its shape. */
