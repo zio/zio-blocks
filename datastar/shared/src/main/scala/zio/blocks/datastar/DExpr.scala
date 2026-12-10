@@ -33,9 +33,9 @@ package zio.http.datastar
  * val connected = Signal[Boolean]("connected")
  * val loaded    = Signal[Boolean]("loaded")
  *
- * div(dataShow := !connected).render         // <div data-show="!connected"></div>
- * div(dataClass("off") := !connected).render // <div data-class:off="!connected"></div>
- * li(dataShow := connected && loaded).render // <li data-show="(connected &amp;&amp; loaded)"></li>
+ * div(dataShow := !connected).render         // <div data-show="!$connected"></div>
+ * div(dataClass("off") := !connected).render // <div data-class:off="!$connected"></div>
+ * li(dataShow := connected && loaded).render // <li data-show="($connected &amp;&amp; $loaded)"></li>
  * }}}
  *
  * @see
@@ -53,7 +53,7 @@ sealed trait DExpr {
    *
    * val connected = Signal[Boolean]("connected")
    *
-   * div(dataShow := !(!connected)).render // <div data-show="!!connected"></div>
+   * div(dataShow := !(!connected)).render // <div data-show="!!$connected"></div>
    * }}}
    */
   def unary_! : DExpr = Not(this)
