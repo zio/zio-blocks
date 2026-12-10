@@ -1,7 +1,7 @@
 addSbtPlugin("dev.zio"            % "zio-sbt-website"          % "0.8.10")
 addSbtPlugin("dev.zio"            % "zio-sbt-ci"               % "0.8.15")
 addSbtPlugin("com.timushev.sbt"   % "sbt-updates"              % "0.7.1")
-addSbtPlugin("pl.project13.scala" % "sbt-jmh"                  % "0.4.8")
+addSbtPlugin("com.github.sbt"     % "sbt-jmh"                  % "0.4.9")
 addSbtPlugin("com.eed3si9n"       % "sbt-assembly"             % "2.5.0")
 addSbtPlugin("com.eed3si9n"       % "sbt-buildinfo"            % "0.14.0")
 addSbtPlugin("com.github.sbt"     % "sbt-ci-release"           % "1.12.1")
