@@ -2,6 +2,7 @@ package returnhtmxfragments
 
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import zio.blocks.html._
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.json.Json
 import zio.http._
 import zio.http.htmx._
@@ -112,7 +113,7 @@ object CompleteShop {
     aside(
       id        := "cart-summary",
       hxGet     := "/cart/summary",
-      hxTrigger := HxTrigger("cart-updated").from("body"),
+      hxTrigger := HxTrigger("cart-updated").from(CssSelector.element("body")),
       hxSwap    := HxSwap.OuterHTML
     )(s"${cart.count} items, ${price(cart.totalCents)}")
 
@@ -196,7 +197,7 @@ object CompleteShop {
       val number = orderNumbers.incrementAndGet()
       cart.clear()
       htmlResponse("")
-        .addHeader(HxLocation(s"/orders/$number", target = Some(HxTarget.css("#main"))))
+        .addHeader(HxLocation(s"/orders/$number", target = Maybe.present(HxTarget.css("#main"))))
         .addHeader(HxTriggerHeader(HxEventPayload.Event("cart-updated")))
     }
 
@@ -226,7 +227,7 @@ object CompleteShop {
 
   def catalogRoute(request: Request): Response = {
     val response = catalogPage(request)
-    request.queryParams.getFirst("sort") match {
+    request.queryParams.getFirst("sort").toOption match {
       case Some(sort) if wantsFragment(request) =>
         val category = request.queryParams.getFirst("category").getOrElse("")
         response.addHeader(HxReplaceUrl(HxUrlUpdate(catalogUrl(category, sort))))

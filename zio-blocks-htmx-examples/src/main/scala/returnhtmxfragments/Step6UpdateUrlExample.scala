@@ -20,7 +20,7 @@ import TeaShop._
 object Step6UpdateUrlExample {
   def catalogRoute(request: Request): Response = {
     val response = catalogPage(request)
-    request.queryParams.getFirst("sort") match {
+    request.queryParams.getFirst("sort").toOption match {
       case Some(sort) if wantsFragment(request) =>
         val category = request.queryParams.getFirst("category").getOrElse("")
         response.addHeader(HxReplaceUrl(HxUrlUpdate(catalogUrl(category, sort))))

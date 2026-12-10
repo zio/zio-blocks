@@ -1,7 +1,7 @@
 ThisBuild / version      := "0.1.0"
 ThisBuild / scalaVersion := "3.9.0"
 
-val zioBlocksVersion = "0.0.56"
+val zioBlocksVersion = "0.0.58"
 
 // For Scala 3.10+, artifacts are published as `zio-blocks-next-*`; older Scala versions use `zio-blocks-*`.
 def zioBlocks(module: String) = Def.setting {
@@ -88,15 +88,15 @@ lazy val gettingStarted = (project in file("getting-started"))
     )
   )
 
-// Examples for "How to Use Iron Refined Types and Typed IDs with Schema": Iron 3.4 is built with Scala 3.9,
-// where ZIO Blocks is `zio-blocks-next-*`. Iron's module depends on `zio-blocks-schema` (same packages),
-// so that artifact is excluded. Run with: sbt "ironRefinedTypes/runMain ironrefinedtypes.<Object>"
+// Examples for "How to Use Iron Refined Types and Typed IDs with Schema": Iron 3.4 depends on the
+// main-line `zio-blocks-schema`, which is the same package as the version this build selects.
+// Run with: sbt "ironRefinedTypes/runMain ironrefinedtypes.<Object>"
 lazy val ironRefinedTypes = (project in file("iron-refined-types"))
   .settings(
     commonSettings,
     name := "iron-refined-types",
     libraryDependencies ++= Seq(
-      "dev.zio"             %% "zio-blocks-next-schema" % zioBlocksVersion,
+      zioBlocks("schema").value,
       ("io.github.iltotore" %% "iron-zio-blocks-schema" % "3.4.1").exclude("dev.zio", "zio-blocks-schema_3")
     )
   )
