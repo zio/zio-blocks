@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readLandingDocument } from '../../scripts/build-catalog.mjs';
 import { CatalogError } from '../../scripts/lib/markdown.mjs';
 import { docsUrl, firstSentence, parseIndex, resolveProseLinks } from '../../scripts/lib/parse-index.mjs';
 
@@ -279,10 +280,10 @@ function failsWith2(md, opts, message) {
   assert.throws(() => parseIndex(md, opts), (e) => e instanceof CatalogError && e.message === message);
 }
 
-test('parseIndex accepts the real docs/index.md', () => {
+test('parseIndex accepts the real docs/index.md with its landing source', async () => {
   const docsRoot = new URL('../../../docs/', import.meta.url);
   const exists = (rel) => existsSync(new URL(rel, docsRoot));
-  const real = parseIndex(readFileSync(new URL('index.md', docsRoot), 'utf8'), { exists });
+  const real = parseIndex(await readLandingDocument(), { exists });
   assert.deepEqual(real.deepDives.map((d) => d.id), ['schema', 'scope', 'async', 'sql']);
   assert.ok(real.categories.length > 0);
   for (const b of real.categories.flatMap((c) => c.blocks)) {
