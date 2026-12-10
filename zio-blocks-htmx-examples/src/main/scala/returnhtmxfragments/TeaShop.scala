@@ -106,7 +106,7 @@ object TeaShop {
     aside(
       id        := "cart-summary",
       hxGet     := "/cart/summary",
-      hxTrigger := HxTrigger("cart-updated").from("body"),
+      hxTrigger := HxTrigger("cart-updated").from(CssSelector.element("body")),
       hxSwap    := HxSwap.OuterHTML
     )(s"${cart.count} items, ${price(cart.totalCents)}")
 

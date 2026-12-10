@@ -6,7 +6,10 @@ publish / skip := true
 run / fork     := true
 
 scalacOptions ++= Seq("-deprecation", "-encoding", "UTF-8", "-feature", "-unchecked")
-scalacOptions ++= (if (scalaVersion.value.startsWith("3.")) Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s") else Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
+scalacOptions ++= (if (scalaVersion.value.startsWith("3."))
+                     Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s")
+                   else
+                     Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
 
 // Scala 3.8+ artifacts are published with `@experimental` APIs, which consumers must opt into.
 scalacOptions ++= {
@@ -16,10 +19,10 @@ scalacOptions ++= {
   }
 }
 
-val zioBlocksVersion = sys.props.getOrElse("zio.blocks.version", "0.0.56")
+val zioBlocksVersion = sys.props.getOrElse("zio.blocks.version", "0.0.58")
 
 // `publishLocal` publishes the current 3.9 snapshot as `zio-blocks-*`; the released
-// 0.0.56 artifacts for 3.9 use the `zio-blocks-next-*` name.
+// For Scala 3.10+, artifacts are published as `zio-blocks-next-*`.
 val localSnapshot = sys.props.contains("zio.blocks.version")
 
 def zioBlocks(module: String) = Def.setting {
@@ -27,7 +30,7 @@ def zioBlocks(module: String) = Def.setting {
     if (localSnapshot) "zio-blocks"
     else
       CrossVersion.partialVersion(scalaVersion.value) match {
-        case Some((3, minor)) if minor >= 9 => "zio-blocks-next"
+        case Some((3, minor)) if minor >= 10 => "zio-blocks-next"
         case _                              => "zio-blocks"
       }
   "dev.zio" %% s"$prefix-$module" % zioBlocksVersion
@@ -51,7 +54,7 @@ libraryDependencies ++= Seq(
   zioBlocks("streams").value,
   zioBlocks("sql-zio").value,
   zioBlocks("data-migration").value,
-  "org.xerial"     % "sqlite-jdbc"  % "3.54.1.0",
+  "org.xerial"     % "sqlite-jdbc"  % "3.55.0.0",
   "org.postgresql" % "postgresql"   % "42.7.14",
   "com.zaxxer"     % "HikariCP"     % "7.1.0",
   "dev.zio"       %% "zio-test"     % "2.1.27" % Test,
