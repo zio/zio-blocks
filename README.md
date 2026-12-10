@@ -33,7 +33,7 @@ type to adopt:
 
 ```scala
 // ZIO Blocks schema module
-libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.58"
 ```
 
 That line is for Scala 2.13 and Scala 3.9. On Scala 3.10 and newer, use `zio-blocks-next-schema` and add `scalacOptions += "-experimental"`. See [How to Add ZIO Blocks to Your Build](docs/./getting-started/installation.md) for Scala.js, scala-cli, and cross-building.
@@ -219,7 +219,7 @@ val thriftCodec  = Schema[Person].derive(ThriftFormat)      // Thrift
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.58"
 ```
 
 See the [Schemas & Serialization](#schemas--serialization) rows above for the optional format modules.
@@ -318,7 +318,7 @@ Scope.global.scoped { scope =>
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-scope" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-scope" % "0.0.58"
 ```
 
 ### Example
@@ -393,7 +393,7 @@ val computed: Int =
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-async" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-async" % "0.0.58"
 ```
 
 ### Example
@@ -459,10 +459,10 @@ val frag = sql"SELECT * FROM user WHERE email = ${"alice@example.com"}"
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "0.0.58"
 
 // Optional ZIO integration
-libraryDependencies += "dev.zio" %% "zio-blocks-sql-zio" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-sql-zio" % "0.0.58"
 ```
 
 ### Example
