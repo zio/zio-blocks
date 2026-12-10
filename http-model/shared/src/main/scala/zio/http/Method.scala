@@ -20,12 +20,12 @@ import zio.blocks.chunk.Chunk
 import zio.blocks.maybe.Maybe
 
 /**
- * An HTTP request method. The nine standard methods of RFC 9110 and RFC 5789
- * are case objects in the companion (`Method.GET`, `Method.POST`, ...), each
- * with an `ordinal` from 0 to 8. Two more values serve route matching rather
- * than requests: [[Method.ANY]] matches every method, and [[Method.Methods]] is
- * a set of methods built with `#|`. Both have the ordinal -1. There is no value
- * for a method outside the nine, such as `PROPFIND`.
+ * An HTTP request method. The ten standard methods of RFC 9110, RFC 5789 and
+ * RFC 10008 are case objects in the companion (`Method.GET`, `Method.POST`,
+ * ...), each with an `ordinal` from 0 to 9. Two more values serve route
+ * matching rather than requests: [[Method.ANY]] matches every method, and
+ * [[Method.Methods]] is a set of methods built with `#|`. Both have the ordinal
+ * -1. There is no value for a method outside the ten, such as `PROPFIND`.
  *
  * {{{
  * Method.fromString("POST")    // Maybe.present(POST)
@@ -42,7 +42,7 @@ import zio.blocks.maybe.Maybe
  *   the method as written in a request line, such as `GET`. For [[Method.ANY]]
  *   it is `GET`, and for [[Method.Methods]] the sorted names joined with `#|`
  * @param ordinal
- *   0 to 8 for the standard methods, -1 for [[Method.ANY]] and
+ *   0 to 9 for the standard methods, -1 for [[Method.ANY]] and
  *   [[Method.Methods]]
  * @see
  *   [[https://zioblocks.com/reference/http-model/model/#method Method]]
@@ -134,6 +134,14 @@ object Method {
   case object CONNECT extends Method("CONNECT", 8)
 
   /**
+   * `QUERY`: run a safe, idempotent query whose parameters travel in the
+   * request body rather than the URI, as defined by RFC 10008. Like `GET` it
+   * only reads, and it may carry a request body; a server may still answer
+   * `405` for routes that do not opt in to the method. Ordinal 9.
+   */
+  case object QUERY extends Method("QUERY", 9)
+
+  /**
    * A wildcard that matches every method, for routes. It renders as `*`, but
    * its `name` is `GET` and its ordinal -1, so do not put it in a request line.
    * It is not in [[values]] and [[fromString]] never returns it.
@@ -149,10 +157,10 @@ object Method {
   final case class Methods(methods: Set[Method])
       extends Method(methods.toList.sortBy(Method.render).map(Method.render).mkString("#|"), -1)
 
-  /** The nine standard methods, in ordinal order from `GET` to `CONNECT`. */
-  val values: Chunk[Method] = Chunk(GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS, TRACE, CONNECT)
+  /** The ten standard methods, in ordinal order from `GET` to `QUERY`. */
+  val values: Chunk[Method] = Chunk(GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS, TRACE, CONNECT, QUERY)
 
-  /** The nine standard methods, as a set. */
+  /** The ten standard methods, as a set. */
   val standardMethods: Set[Method] = values.iterator.toSet
 
   private val byName: Map[String, Method] = values.iterator.map(m => m.name -> m).toMap
