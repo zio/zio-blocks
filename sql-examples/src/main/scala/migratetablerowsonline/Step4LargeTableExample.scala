@@ -1,6 +1,6 @@
 //> using scala 3.9.0
 //> using options -experimental
-//> using dep dev.zio::zio-blocks-next-data-migration:0.0.56
+//> using dep dev.zio::zio-blocks-next-data-migration:0.0.58
 //> using dep org.postgresql:postgresql:42.7.14
 //> using file Customers.scala
 //> using file ShopDatabase.scala

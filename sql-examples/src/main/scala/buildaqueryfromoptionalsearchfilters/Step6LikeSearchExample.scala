@@ -1,6 +1,6 @@
 //> using scala 3.9.0
 //> using options -experimental
-//> using dep dev.zio::zio-blocks-next-sql:0.0.56
+//> using dep dev.zio::zio-blocks-next-sql:0.0.58
 //> using dep org.xerial:sqlite-jdbc:3.53.4.0
 //> using file Helpdesk.scala SearchConditions.scala
 // Run from this folder: scala-cli run Step6LikeSearchExample.scala

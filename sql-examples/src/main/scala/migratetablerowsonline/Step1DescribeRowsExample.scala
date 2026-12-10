@@ -1,6 +1,6 @@
 //> using scala 3.9.0
 //> using options -experimental
-//> using dep dev.zio::zio-blocks-next-data-migration:0.0.56
+//> using dep dev.zio::zio-blocks-next-data-migration:0.0.58
 //> using file Customers.scala
 // Run from this folder:    scala-cli run Step1DescribeRowsExample.scala
 // Or from sql-examples:    sbt "runMain migratetablerowsonline.Step1DescribeRowsExample"

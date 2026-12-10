@@ -1,5 +1,5 @@
 //> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-maybe:0.0.56
+//> using dep dev.zio::zio-blocks-maybe:0.0.58
 //> using options -experimental
 //> using file Allocation.scala
 // Run from this folder:      scala-cli run Step6MaybeExample.scala
