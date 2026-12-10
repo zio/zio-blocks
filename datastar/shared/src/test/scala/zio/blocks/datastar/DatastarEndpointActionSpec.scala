@@ -43,17 +43,13 @@ object DatastarEndpointActionSpec extends ZIOSpecDefault {
             "<button data-on:click=\"@post(&#x27;/chat/send&#x27;)\"></button>"
         )
       },
-      test("every standard method renders its hardcoded lowercase name before the path") {
+      test("every supported method renders its exact lowercase action") {
         val expected: List[(Method, String)] = List(
-          Method.GET     -> "@get(&#x27;/chat&#x27;)",
-          Method.POST    -> "@post(&#x27;/chat&#x27;)",
-          Method.PUT     -> "@put(&#x27;/chat&#x27;)",
-          Method.DELETE  -> "@delete(&#x27;/chat&#x27;)",
-          Method.PATCH   -> "@patch(&#x27;/chat&#x27;)",
-          Method.HEAD    -> "@head(&#x27;/chat&#x27;)",
-          Method.OPTIONS -> "@options(&#x27;/chat&#x27;)",
-          Method.TRACE   -> "@trace(&#x27;/chat&#x27;)",
-          Method.CONNECT -> "@connect(&#x27;/chat&#x27;)"
+          Method.GET    -> "@get(&#x27;/chat&#x27;)",
+          Method.POST   -> "@post(&#x27;/chat&#x27;)",
+          Method.PUT    -> "@put(&#x27;/chat&#x27;)",
+          Method.PATCH  -> "@patch(&#x27;/chat&#x27;)",
+          Method.DELETE -> "@delete(&#x27;/chat&#x27;)"
         )
 
         val rendered = expected.map { case (method, action) =>
@@ -61,6 +57,43 @@ object DatastarEndpointActionSpec extends ZIOSpecDefault {
         }
 
         assertTrue(rendered.forall(identity))
+      },
+      test("a HEAD endpoint is rejected because Datastar has no head action") {
+        assertTrue(
+          renderedErrorMessage(handlerAction(Endpoint(Method.HEAD / "chat"))) == Some(
+            "Invalid Datastar endpoint method 'HEAD'. A Datastar action supports only GET, POST, PUT, PATCH and DELETE."
+          )
+        )
+      },
+      test("an OPTIONS endpoint is rejected because Datastar has no options action") {
+        assertTrue(
+          renderedErrorMessage(handlerAction(Endpoint(Method.OPTIONS / "chat"))) == Some(
+            "Invalid Datastar endpoint method 'OPTIONS'. A Datastar action supports only GET, POST, PUT, PATCH and DELETE."
+          )
+        )
+      },
+      test("a TRACE endpoint is rejected because Datastar has no trace action") {
+        assertTrue(
+          renderedErrorMessage(handlerAction(Endpoint(Method.TRACE / "chat"))) == Some(
+            "Invalid Datastar endpoint method 'TRACE'. A Datastar action supports only GET, POST, PUT, PATCH and DELETE."
+          )
+        )
+      },
+      test("a CONNECT endpoint is rejected because Datastar has no connect action") {
+        assertTrue(
+          renderedErrorMessage(handlerAction(Endpoint(Method.CONNECT / "chat"))) == Some(
+            "Invalid Datastar endpoint method 'CONNECT'. A Datastar action supports only GET, POST, PUT, PATCH and DELETE."
+          )
+        )
+      },
+      test("a route with alternative paths is rejected instead of choosing a branch") {
+        assertTrue(
+          renderedErrorMessage(
+            handlerAction(Endpoint(Method.POST / PathCodec("users").orElse(PathCodec("members"))))
+          ) == Some(
+            "Invalid Datastar endpoint path '/users | /members'. A Datastar action needs one concrete path, but this route matches several."
+          )
+        )
       },
       test("a route that matches every method is rejected instead of rendering a get action") {
         assertTrue(
@@ -86,6 +119,14 @@ object DatastarEndpointActionSpec extends ZIOSpecDefault {
         assertTrue(
           handlerAction(Endpoint(Method.POST / "notes\\draft")) ==
             "<button data-on:click=\"@post(&#x27;/notes\\\\draft&#x27;)\"></button>"
+        )
+      },
+      test("a control character in the path is escaped as a unicode escape in the action") {
+        val escapedNewline = "\\" + "u000a"
+
+        assertTrue(
+          handlerAction(Endpoint(Method.POST / "line\nbreak")) ==
+            "<button data-on:click=\"@post(&#x27;/line" + escapedNewline + "break&#x27;)\"></button>"
         )
       },
       test("a route with a path variable renders the template literally instead of a value") {
