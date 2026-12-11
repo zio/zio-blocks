@@ -26,12 +26,13 @@ import zio.blocks.schema.Schema
  * [[Signal#ref]], and to send new values from the server with `:=` and
  * [[DatastarEvent.patchSignals]].
  *
- * A name is one or more segments separated by dots. Each segment starts with an
- * ASCII letter or `_` and continues with ASCII letters, digits or `_`; the `\$`
- * prefix, `-` and `.` separators are never part of a segment, and the name must
- * not contain `__`, which Datastar uses for modifiers. `Signal("...")` checks a
- * literal name at compile time and any other name at run time;
- * [[Signal.dynamic]] always checks at run time.
+ * A name is one or more segments separated by dots. Each segment starts with a
+ * character that Java accepts at the start of an identifier (such as a letter,
+ * `_` or `\$`; Java also accepts currency signs such as `€`, which JavaScript
+ * rejects, a known bug) and continues with characters Java accepts inside one,
+ * and the name must not contain `__`, which Datastar uses for modifiers.
+ * `Signal("...")` checks a literal name at compile time and any other name at
+ * run time; [[Signal.dynamic]] always checks at run time.
  *
  * {{{
  * val count = Signal[Int]("count")
@@ -177,27 +178,15 @@ object Signal extends SignalVersionSpecific {
 
   private def isValidSegment(name: String, start: Int, end: Int): Boolean = {
     if (start >= end) return false
-    if (!isWordStart(name.charAt(start))) return false
+    if (!Character.isJavaIdentifierStart(name.charAt(start))) return false
 
     var i = start + 1
     while (i < end) {
-      if (!isWordChar(name.charAt(i))) return false
+      if (!Character.isJavaIdentifierPart(name.charAt(i))) return false
       i += 1
     }
     true
   }
-
-  /**
-   * Datastar signal-name word characters: ASCII `[A-Za-z0-9_]`. In particular
-   * `$` (the expression prefix) and `-`/`.` (nested-path separators) are never
-   * valid inside a segment, matching Datastar's
-   * `\$([a-zA-Z_\d]\w*(?:[.-]\w+)*)` expression grammar.
-   */
-  private def isWordChar(c: Char): Boolean =
-    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c == '_')
-
-  private def isWordStart(c: Char): Boolean =
-    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c == '_')
 
   /**
    * Renders a signal in JavaScript as its reference, `\$name`, so a signal can
