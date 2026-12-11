@@ -18,6 +18,7 @@ package zio.http.datastar
 
 import scala.util.Try
 import zio.blocks.html.{dataAttr => _, _}
+import zio.blocks.maybe.Maybe
 import zio.test._
 
 object SubmissionSpec extends ZIOSpecDefault {
@@ -69,7 +70,10 @@ object SubmissionSpec extends ZIOSpecDefault {
       },
       test("supports eventId and retry") {
         val submission = Submission("tab-1", "req-9", 5L)
-        val result     = submission.accept(ref.patch(SubmitEditor.savedRev := 6L)).eventId("ack-1").retry(2000L).renderSSE
+        val result     = submission
+          .accept(ref.patch(SubmitEditor.savedRev := 6L))
+          .copy(eventId = Maybe.present("ack-1"), retryMillis = Maybe.present(2000L))
+          .renderSSE
         assertTrue(
           result ==
             "event: datastar-patch-signals\n" +

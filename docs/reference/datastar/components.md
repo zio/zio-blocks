@@ -86,7 +86,7 @@ Definitions declare their requirement via `requiredRuntime` (core by default; Ro
 ```scala
 RocketNote.ref("r1").element("x", corePage) // throws: requires the Rocket runtime
 ComponentPage().validate(ref)               // same check for fragment senders
-DatastarEvent.patchComponent(ref, update).validateOn(page) // chainable fragment check
+DatastarEvent.patchComponent(ref, update).validateOn(page) // throws when the page cannot serve it
 DatastarEvent.removeComponent(ref, selector).validateOn(page)
 ```
 
@@ -153,7 +153,7 @@ Changed public props may replace the local edit per that component's contract â€
 
 ## Full-string specs
 
-Component rendering and update serialization are pinned by full-string specs, not substring checks: `PageRuntimeSpec` covers runtime selection, the mismatch diagnostic (render, standalone fragments, and `validateOn` for patch and removal builders), removal rendering, and the no-Rocket assertion on core pages; `ExternalComponentSpec` covers the `sb-modal` wrapper rendering, the shared `ref`/`element`/patch interface, the factory, asset validation, and page asset collection. Behavioral guarantees (upgrade timing, morph preservation, reconnect replay, two-tab isolation) need a real browser and are tracked by the QA checklist below.
+Component rendering and update serialization are pinned by full-string specs, not substring checks: `PageRuntimeSpec` covers runtime selection, the mismatch diagnostic (render, standalone fragments, and `validateOn` for patch and removal fragments), removal rendering, and the no-Rocket assertion on core pages; `ExternalComponentSpec` covers the `sb-modal` wrapper rendering, the shared `ref`/`element`/patch interface, the factory, asset validation, and page asset collection. Behavioral guarantees (upgrade timing, morph preservation, reconnect replay, two-tab isolation) need a real browser and are tracked by the QA checklist below.
 
 ## Browser QA checklist
 
