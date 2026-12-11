@@ -146,8 +146,10 @@ object DatastarEvent {
      * selector. The selector is written as `s.render` returns it, so it must
      * not contain a line break; use selectors from your own code.
      */
-    def selector(s: CssSelector): PatchElementsBuilder =
+    def selector(s: CssSelector): PatchElementsBuilder = {
+      ServerSentEvent.validateSingleLineField(s.render, "selector")
       new PatchElementsBuilder(elements, Maybe.present(s), mode, useViewTransition, namespace, eventId, retryMillis)
+    }
 
     /**
      * Sets where the elements go relative to the target and adds a `mode` line.
@@ -170,7 +172,15 @@ object DatastarEvent {
      * break; use values from your own code.
      */
     def namespace(ns: String): PatchElementsBuilder =
-      new PatchElementsBuilder(elements, selector, mode, useViewTransition, Maybe.present(ns), eventId, retryMillis)
+      new PatchElementsBuilder(
+        elements,
+        selector,
+        mode,
+        useViewTransition,
+        Maybe.present(ServerSentEvent.validateSingleLineField(ns, "namespace")),
+        eventId,
+        retryMillis
+      )
 
     /**
      * Sets the SSE `id:` field, which a reconnecting browser sends back in the
@@ -304,22 +314,8 @@ object DatastarEvent {
    * // "event: datastar-patch-signals\ndata: signals {\"price\":19.99,\"quantity\":3}\n\n"
    * }}}
    */
-  def patchSignals(first: SignalUpdate[?], rest: SignalUpdate[?]*): PatchSignalsBuilder = {
-    val sb = new java.lang.StringBuilder(64)
-    sb.append('{')
-    appendJsonString(sb, first.name)
-    sb.append(':').append(first.serialized)
-    var i = 0
-    while (i < rest.length) {
-      sb.append(',')
-      val u = rest(i)
-      appendJsonString(sb, u.name)
-      sb.append(':').append(u.serialized)
-      i += 1
-    }
-    sb.append('}')
-    new PatchSignalsBuilder(sb.toString, false, Maybe.absent, Maybe.absent)
-  }
+  def patchSignals(first: SignalUpdate[?], rest: SignalUpdate[?]*): PatchSignalsBuilder =
+    new PatchSignalsBuilder(signalsJson(first +: rest), false, Maybe.absent, Maybe.absent)
 
   /**
    * Starts a `datastar-patch-signals` event whose `signals` value is `json`,
@@ -330,6 +326,180 @@ object DatastarEvent {
    */
   def patchSignalsRaw(json: String): PatchSignalsBuilder =
     new PatchSignalsBuilder(json, false, Maybe.absent, Maybe.absent)
+
+  /**
+   * Patches local signals of one mounted component instance.
+   *
+   * Each [[LocalSignalUpdate]] is resolved against `ref` to its deterministic
+   * bound path (`<namespace>.<local>`), so the emitted `datastar-patch-signals`
+   * event targets only that instance; sibling instances are never patched
+   * (broadcast isolation). Bound paths are computed server-side from the
+   * component tag and instance key — no browser namespace discovery. The
+   * payload renders bound paths as nested objects (`{"<namespace>": {"<local>":
+   * v}}`) because Datastar's patch-signals merge does not expand dotted keys; a
+   * flat dotted key would land as a literal property the bound expressions
+   * never read.
+   *
+   * For nested instances address the full derived key (see
+   * [[ComponentScope.childKey]]) when creating the reference.
+   *
+   * {{{
+   * import zio.blocks.html._
+   *
+   * object ReplyEditor extends Component[String]("reply-editor") {
+   *   val draft = Signal.local[String]("draft", "")
+   *   def view(props: String)(implicit scope: Scope): Dom = div(dataBind(draft))
+   * }
+   *
+   * DatastarEvent.patchComponent(ReplyEditor.ref("edit-reply-17"), ReplyEditor.draft := "x").renderSSE
+   * }}}
+   *
+   * @throws IllegalArgumentException
+   *   if any update was declared by a different component
+   */
+  def patchComponent[P](
+    ref: ComponentRef[P],
+    first: LocalSignalUpdate[?, ?],
+    rest: LocalSignalUpdate[?, ?]*
+  ): PatchComponent = {
+    val resolved: Seq[SignalUpdate[?]] = ref.patch(first) +: rest.map(update => ref.patch(update))
+    PatchComponent(
+      ref.tag,
+      ref.key,
+      ref.namespace,
+      ref.requiredRuntime.includesRocket,
+      resolved
+    )
+  }
+
+  /**
+   * An instance-targeted signal patch for one mounted component.
+   *
+   * Renders the same `datastar-patch-signals` wire format as
+   * [[PatchSignalsBuilder]]; the payload paths are the deterministic bound
+   * paths resolved by [[patchComponent]]. [[targetTag]], [[targetKey]], and
+   * [[targetNamespace]] identify the addressed instance for diagnostics.
+   *
+   * Fragments that cross a runtime boundary must be validated with
+   * [[validateOn]] (or [[ComponentPage.validate]]) before sending: patching a
+   * Rocket-required instance on a core page throws with a diagnostic instead of
+   * patching a page that cannot resolve the target.
+   *
+   * Every variation of the event is a constructor field: [[updates]] are the
+   * updates already resolved to this instance's bound paths, and the SSE
+   * options default to absent, so setting one is an ordinary named argument or
+   * `copy` rather than a call that builds a modified event.
+   */
+  final case class PatchComponent(
+    targetTag: String,
+    targetKey: String,
+    targetNamespace: String,
+    targetsRocket: Boolean,
+    updates: Seq[SignalUpdate[?]],
+    onlyIfMissing: Boolean = false,
+    eventId: Maybe[String] = Maybe.absent,
+    retryMillis: Maybe[Long] = Maybe.absent
+  ) {
+
+    /**
+     * Validates this fragment against the page the receiving client serves.
+     *
+     * @throws IllegalArgumentException
+     *   if the addressed instance requires the Rocket runtime but `page` runs
+     *   under Datastar core
+     */
+    def validateOn(page: ComponentPage): Unit =
+      if (targetsRocket && !page.runtime.includesRocket)
+        throw new IllegalArgumentException(
+          s"Component instance '$targetKey' requires the Rocket runtime, but this page runs under the Datastar core runtime. " +
+            s"Render it on a ComponentPage(PageRuntime.rocket) instead; switching runtimes requires navigation/reinitialization, " +
+            s"a Rocket component cannot silently upgrade a running core-only page."
+        )
+
+    def renderSSE: String =
+      PatchSignals(signalsJson(updates), onlyIfMissing, eventId, retryMillis).renderSSE
+
+    /**
+     * Returns the UTF-8 bytes of `renderSSE`. It throws the same exceptions as
+     * `renderSSE`.
+     */
+    def renderSSEBytes: Array[Byte] = renderSSE.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+  }
+
+  /**
+   * A submit reply: the acknowledgement of one [[Submission]], accepted or
+   * rejected.
+   *
+   * [[renderSSE]] is the unconditional wire form (the status patch);
+   * [[resolve]] applies the generation guard against the server's
+   * [[SubmissionLedger]].
+   *
+   * Every variation of the event is a constructor field, so
+   * [[Submission.accept]] and [[Submission.reject]] return a value whose status
+   * and SSE options are already set; no method builds a modified reply.
+   */
+  final case class SubmissionReply(
+    submission: Submission,
+    updates: Seq[SignalUpdate[?]],
+    accepted: Boolean,
+    eventId: Maybe[String] = Maybe.absent,
+    retryMillis: Maybe[Long] = Maybe.absent
+  ) {
+
+    def renderSSE: String =
+      PatchSignals(signalsJson(updates), false, eventId, retryMillis).renderSSE
+
+    /**
+     * Returns the UTF-8 bytes of `renderSSE`. It throws the same exceptions as
+     * `renderSSE`.
+     */
+    def renderSSEBytes: Array[Byte] = renderSSE.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+
+    /**
+     * Guards the reply: duplicate requests replay the identical patch, unknown
+     * mounts drop without writing, and generations older than the mount's
+     * applied high-water mark drop as stale so newer drafts survive. When
+     * [[accepted]] is true the reply confirms the submit; when it is false the
+     * reply rejects it, typically carrying an error message.
+     */
+    def resolve(ledger: SubmissionLedger): SubmissionAck =
+      resolveSubmission(submission, accepted, signalsJson(updates), eventId, retryMillis, ledger)
+  }
+
+  private def resolveSubmission(
+    submission: Submission,
+    accepted: Boolean,
+    payload: String,
+    eventId: Maybe[String],
+    retryMillis: Maybe[Long],
+    ledger: SubmissionLedger
+  ): SubmissionAck = {
+    val verb = if (accepted) "Accepted" else "Rejected"
+    // Unknown-mount membership comes first: a recorded `(mountToken, requestId)`
+    // pair must never replay into a write for a mount the server never
+    // registered, so unregistered mounts always drop before any replay branch.
+    if (!ledger.generations.contains(submission.mountToken))
+      new SubmissionAck.Dropped(
+        s"$verb request '${submission.requestId}' targets unknown mount '${submission.mountToken}'; no signals written."
+      )
+    else if (ledger.requests.contains((submission.mountToken, submission.requestId)))
+      new SubmissionAck.Applied(
+        s"$verb duplicate request '${submission.requestId}' for mount '${submission.mountToken}'; replayed identical patch.",
+        PatchSignals(payload, false, eventId, retryMillis).renderSSE
+      )
+    else {
+      val applied = ledger.generations(submission.mountToken)
+      if (submission.generation < applied)
+        new SubmissionAck.Dropped(
+          s"$verb request '${submission.requestId}' is stale (generation ${submission.generation} older than applied generation $applied for mount '${submission.mountToken}'); no signals written."
+        )
+      else
+        new SubmissionAck.Applied(
+          s"$verb request '${submission.requestId}' for mount '${submission.mountToken}' at generation ${submission.generation}.",
+          PatchSignals(payload, false, eventId, retryMillis).renderSSE
+        )
+    }
+  }
 
   /**
    * Builds a `datastar-patch-elements` event in `remove` mode, which removes
@@ -390,7 +560,8 @@ object DatastarEvent {
    * // "event: datastar-patch-elements\ndata: selector #banner\ndata: mode remove\ndata: elements \n\n"
    * }}}
    */
-  def removeElements(selector: CssSelector): RemoveElementsBuilder =
+  def removeElements(selector: CssSelector): RemoveElementsBuilder = {
+    ServerSentEvent.validateSingleLineField(selector.render, "selector")
     new RemoveElementsBuilder(
       new PatchElementsBuilder(
         Dom.Empty,
@@ -402,6 +573,116 @@ object DatastarEvent {
         Maybe.absent
       )
     )
+  }
+
+  /**
+   * Removes one mounted component instance through the supported removal API.
+   *
+   * Renders two core-only SSE events and nothing else (no hidden JS lifecycle
+   * shim): a `datastar-patch-elements` removal for `selector` (the host element
+   * the caller mounted), plus a `datastar-patch-signals` cleanup that nulls the
+   * instance namespace root, releasing the owned signal slots. Datastar core
+   * has no signal-deletion primitive, so cleanup nulls the namespace root
+   * rather than deleting names; full tab state is released on navigation.
+   *
+   * Removing the host element by any other means (arbitrary external DOM
+   * removal) carries no automatic cleanup guarantee: the owned signals stay in
+   * place. Fragments that cross a runtime boundary must be validated with
+   * [[RemoveComponent.validateOn]] (or [[ComponentPage.validate]]) before
+   * sending.
+   *
+   * {{{
+   * import zio.blocks.html._
+   *
+   * object ReplyEditor extends Component[String]("reply-editor") {
+   *   val draft = Signal.local[String]("draft", "")
+   *   def view(props: String)(implicit scope: Scope): Dom = div(dataBind(draft))
+   * }
+   *
+   * DatastarEvent.removeComponent(ReplyEditor.ref("edit-reply-17"), CssSelector.id("edit-17")).renderSSE
+   * }}}
+   */
+  def removeComponent(ref: ComponentRef[?], selector: CssSelector): RemoveComponent = {
+    ServerSentEvent.validateSingleLineField(selector.render, "selector")
+    RemoveComponent(
+      ref.tag,
+      ref.key,
+      ref.namespace,
+      ref.requiredRuntime.includesRocket,
+      selector
+    )
+  }
+
+  /**
+   * The supported component removal: DOM removal plus owned-state cleanup,
+   * rendered with core operations only.
+   *
+   * [[renderSSE]] concatenates the removal event and the namespace cleanup
+   * event as two blocks of one SSE stream. [[targetTag]], [[targetKey]], and
+   * [[targetNamespace]] identify the removed instance for diagnostics.
+   *
+   * Every variation of the events is a constructor field, so the removal, its
+   * element-patch options, and its SSE options are all named arguments or a
+   * `copy` rather than calls that build a modified event.
+   */
+  final case class RemoveComponent(
+    targetTag: String,
+    targetKey: String,
+    targetNamespace: String,
+    targetsRocket: Boolean,
+    selector: CssSelector,
+    useViewTransition: Boolean = false,
+    namespace: Maybe[String] = Maybe.absent,
+    eventId: Maybe[String] = Maybe.absent,
+    retryMillis: Maybe[Long] = Maybe.absent
+  ) {
+    // Datastar writes the namespace verbatim on one `data:` line, so a value
+    // with a line break would break the framing. Reject it when the value is
+    // supplied, exactly as the `namespace` option always has, rather than when
+    // the stream renders.
+    namespace.foreach(ns => ServerSentEvent.validateSingleLineField(ns, "namespace"))
+
+    /**
+     * Validates this fragment against the page the receiving client serves.
+     *
+     * @throws IllegalArgumentException
+     *   if the removed instance requires the Rocket runtime but `page` runs
+     *   under Datastar core
+     */
+    def validateOn(page: ComponentPage): Unit =
+      if (targetsRocket && !page.runtime.includesRocket)
+        throw new IllegalArgumentException(
+          s"Component instance '$targetKey' requires the Rocket runtime, but this page runs under the Datastar core runtime. " +
+            s"Render it on a ComponentPage(PageRuntime.rocket) instead; switching runtimes requires navigation/reinitialization, " +
+            s"a Rocket component cannot silently upgrade a running core-only page."
+        )
+
+    def renderSSE: String = {
+      val removal = PatchElements(
+        Dom.Empty,
+        Maybe.present(selector),
+        ElementPatchMode.Remove,
+        useViewTransition,
+        namespace,
+        eventId,
+        retryMillis
+      ).renderSSE
+      val cleanupJson = {
+        val sb = new java.lang.StringBuilder(targetNamespace.length + 8)
+        sb.append('{')
+        DatastarStringEscape.appendQuotedString(sb, targetNamespace)
+        sb.append(":null}")
+        sb.toString
+      }
+      removal + PatchSignals(cleanupJson, false, eventId, retryMillis).renderSSE
+    }
+
+    /**
+     * Returns the UTF-8 bytes of `renderSSE`. It throws the same exceptions as
+     * `renderSSE`.
+     */
+    def renderSSEBytes: Array[Byte] = renderSSE.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+  }
 
   /**
    * Starts an event that runs `code` in the browser. It is an element patch
@@ -418,10 +699,15 @@ object DatastarEvent {
    * }}}
    */
   def executeScript(code: Js): PatchElementsBuilder = {
-    val scriptElement = Dom.Element.Script(
-      Chunk(Dom.Attribute.KeyValue("data-effect", Dom.AttributeValue.StringValue("el.remove()"))),
-      Chunk(Dom.Text(code.value))
-    )
+    // Route through inlineJs so `</` is neutralized to `<\/` before render:
+    // building the Script children directly would let `</script>` in `code`
+    // break out of the script element. (Render escapes again idempotently.)
+    val scriptElement = Dom.Element
+      .Script(
+        Chunk(Dom.Attribute.KeyValue("data-effect", Dom.AttributeValue.StringValue("el.remove()"))),
+        Chunk.empty[Dom]
+      )
+      .inlineJs(code)
     new PatchElementsBuilder(
       scriptElement,
       Maybe.present(CssSelector.element("body")),
@@ -435,4 +721,221 @@ object DatastarEvent {
 
   private def appendJsonString(sb: java.lang.StringBuilder, s: String): Unit =
     DatastarStringEscape.appendQuotedString(sb, s)
+
+  private def signalsJson(updates: Seq[SignalUpdate[?]]): String = {
+    // Datastar's datastar-patch-signals merge does NOT expand dotted keys
+    // (its attribute init path does, via path expansion): a flat
+    // {"ns.local": v} payload would land as a literal property and never
+    // update the nested slot that data-bind/data-text/data-on expressions
+    // read. Render nested objects ({"ns": {"local": v}}) instead, merging
+    // shared prefixes in first-seen order; conflicting shapes resolve
+    // last-write-wins. Names without dots render exactly as before.
+    val roots = new scala.collection.mutable.LinkedHashMap[String, SignalsNode]()
+    var i     = 0
+    while (i < updates.length) {
+      val u = updates(i)
+      insertSignalPath(roots, u.name.split('.'), u.serialized)
+      i += 1
+    }
+    val sb = new java.lang.StringBuilder(64)
+    appendSignalsNodeMap(sb, roots)
+    sb.toString
+  }
+
+  private sealed trait SignalsNode
+
+  private final class SignalsLeaf(var serialized: String) extends SignalsNode
+
+  private final class SignalsBranch(val children: scala.collection.mutable.LinkedHashMap[String, SignalsNode])
+      extends SignalsNode
+
+  private def insertSignalPath(
+    roots: scala.collection.mutable.LinkedHashMap[String, SignalsNode],
+    segments: Array[String],
+    serialized: String
+  ): Unit = {
+    var map = roots
+    var k   = 0
+    while (k < segments.length - 1) {
+      map.get(segments(k)) match {
+        case Some(branch: SignalsBranch) =>
+          map = branch.children
+        case _ =>
+          val branch =
+            new SignalsBranch(new scala.collection.mutable.LinkedHashMap[String, SignalsNode]())
+          map.put(segments(k), branch)
+          map = branch.children
+      }
+      k += 1
+    }
+    map.put(segments(segments.length - 1), new SignalsLeaf(serialized))
+  }
+
+  private def appendSignalsNodeMap(
+    sb: java.lang.StringBuilder,
+    map: scala.collection.mutable.LinkedHashMap[String, SignalsNode]
+  ): Unit = {
+    sb.append('{')
+    var first = true
+    val it    = map.iterator
+    while (it.hasNext) {
+      val (key, node) = it.next()
+      if (!first) sb.append(',')
+      first = false
+      appendJsonString(sb, key)
+      sb.append(':')
+      node match {
+        case leaf: SignalsLeaf     => sb.append(leaf.serialized)
+        case branch: SignalsBranch => appendSignalsNodeMap(sb, branch.children)
+      }
+    }
+    sb.append('}')
+  }
+}
+
+/**
+ * A request-bound submission envelope for acknowledging one client submit.
+ *
+ * The envelope binds the submit to the tab/session that sent it (`mountToken`),
+ * the individual submit attempt (`requestId`), and the client edit generation
+ * observed at submit time (`generation`, bumped per keystroke). Use [[accept]]
+ * to confirm with the canonical values and [[reject]] to report a failure; both
+ * only ever patch the supplied status paths, never the draft itself, so newer
+ * typing is preserved structurally.
+ *
+ * Guards are evaluated with [[DatastarEvent.SubmissionReply.resolve]] against a
+ * [[SubmissionLedger]]: duplicate deliveries replay the identical patch
+ * (idempotent), an older generation arriving after a newer one was applied is
+ * dropped (stale ack), and an unknown mount token is dropped without writing
+ * (missing target). Keys are `(mountToken, requestId)` pairs, so tabs stay
+ * isolated from each other.
+ *
+ * {{{
+ * import zio.blocks.html._
+ *
+ * object ReplyEditor extends Component[String]("reply-editor") {
+ *   val savedRev = Signal.local[Long]("savedRev", 1L)
+ *   def view(props: String)(implicit scope: Scope): Dom = div(props)
+ * }
+ *
+ * val ledger     = SubmissionLedger.empty.mount("tab-1")
+ * val submission = Submission("tab-1", "req-9", 5L)
+ * val ack        = submission.accept(ReplyEditor.ref("edit-17").patch(ReplyEditor.savedRev := 6L)).resolve(ledger)
+ * }}}
+ */
+final class Submission private[datastar] (
+  val mountToken: String,
+  val requestId: String,
+  val generation: Long
+) {
+
+  /**
+   * Confirms the submit, patching the supplied status updates on success.
+   */
+  def accept(first: SignalUpdate[?], rest: SignalUpdate[?]*): DatastarEvent.SubmissionReply =
+    DatastarEvent.SubmissionReply(this, first +: rest, accepted = true)
+
+  /**
+   * Rejects the submit, patching the supplied status updates (for example an
+   * error message) on failure.
+   */
+  def reject(first: SignalUpdate[?], rest: SignalUpdate[?]*): DatastarEvent.SubmissionReply =
+    DatastarEvent.SubmissionReply(this, first +: rest, accepted = false)
+}
+
+object Submission {
+
+  /**
+   * Binds one submit attempt to its originating tab, request, and edit
+   * generation.
+   *
+   * @throws IllegalArgumentException
+   *   if either token is empty or `generation` is negative
+   */
+  def apply(mountToken: String, requestId: String, generation: Long): Submission = {
+    if (mountToken == null || mountToken.isEmpty)
+      throw new IllegalArgumentException("Invalid mount token ''. Mount tokens must be non-empty.")
+    if (requestId == null || requestId.isEmpty)
+      throw new IllegalArgumentException("Invalid request ID ''. Request IDs must be non-empty.")
+    if (generation < 0L)
+      throw new IllegalArgumentException(
+        s"Invalid submission generation $generation. Generations must be non-negative."
+      )
+    new Submission(mountToken, requestId, generation)
+  }
+}
+
+/**
+ * Immutable view of what the server has already applied per mount.
+ *
+ * Register each serving tab with [[mount]] when its page renders, then
+ * [[record]] every submission whose acknowledgement was applied. Guards in
+ * [[DatastarEvent.SubmissionReply.resolve]] consult this view: unknown mounts
+ * drop without writing, older generations arriving after a newer applied one
+ * drop as stale, and already-recorded requests replay their identical patch.
+ */
+final class SubmissionLedger private[datastar] (
+  val generations: Map[String, Long],
+  val requests: Set[(String, String)]
+) {
+
+  /**
+   * Registers a serving tab; unknown mounts resolve to a missing-target
+   * no-write until registered.
+   */
+  def mount(mountToken: String): SubmissionLedger = {
+    if (mountToken == null || mountToken.isEmpty)
+      throw new IllegalArgumentException("Invalid mount token ''. Mount tokens must be non-empty.")
+    if (generations.contains(mountToken)) this
+    else new SubmissionLedger(generations + (mountToken -> -1L), requests)
+  }
+
+  /**
+   * Records an applied submission: advances the mount's generation high-water
+   * mark and marks the `(mountToken, requestId)` pair as processed for
+   * idempotent replay.
+   */
+  def record(submission: Submission): SubmissionLedger = {
+    val last = generations.getOrElse(submission.mountToken, -1L)
+    val next =
+      if (submission.generation > last) submission.generation else last
+    new SubmissionLedger(
+      generations + (submission.mountToken -> next),
+      requests + ((submission.mountToken, submission.requestId))
+    )
+  }
+}
+
+object SubmissionLedger {
+
+  /** An empty ledger with no registered mounts. */
+  val empty: SubmissionLedger = new SubmissionLedger(Map.empty, Set.empty)
+}
+
+/**
+ * The guarded outcome of acknowledging one submission.
+ *
+ * [[applied]] is true when the acknowledgement writes signals; [[renderSSE]] is
+ * the patch event then, and the empty string (no-write) when the
+ * acknowledgement was dropped. [[diagnostic]] always explains the outcome.
+ */
+sealed trait SubmissionAck {
+  def applied: Boolean
+  def diagnostic: String
+  def renderSSE: String
+}
+
+object SubmissionAck {
+
+  final class Applied private[datastar] (
+    val diagnostic: String,
+    val renderSSE: String
+  ) extends SubmissionAck {
+    def applied: Boolean = true
+  }
+
+  final class Dropped private[datastar] (val diagnostic: String) extends SubmissionAck {
+    def applied: Boolean  = false
+    def renderSSE: String = ""
+  }
 }

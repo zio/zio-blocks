@@ -69,6 +69,29 @@ final class Signal[A] private[datastar] (val name: String) {
     val serialized = schema.jsonCodec.encodeToString(value)
     new SignalUpdate[A](name, serialized)
   }
+
+  /**
+   * Builds a client-side toggle expression for a boolean signal.
+   *
+   * Renders `$name = !$name`, which flips the single named signal slot in the
+   * browser. Unlike `:=` (server patch data), the result is a Datastar
+   * expression for `dataOn`/`dataShow`-style positions. Only available for
+   * `Signal[Boolean]`; other types fail to compile.
+   */
+  def toggle(implicit ev: A =:= Boolean): ClientOperation =
+    new ClientOperation("$" + name + " = !$" + name)
+
+  /**
+   * Builds a client-side assignment expression pairing this signal with
+   * `value`.
+   *
+   * Renders `$name = <json>`, assigning the schema-serialized value to the
+   * single named signal slot in the browser. Unlike `:=` (server patch data),
+   * the result is a Datastar expression for `dataOn`/`dataShow`-style
+   * positions.
+   */
+  def set(value: A)(implicit schema: Schema[A]): ClientOperation =
+    new ClientOperation("$" + name + " = " + schema.jsonCodec.encodeToString(value))
 }
 
 /**
@@ -89,6 +112,39 @@ object Signal extends SignalVersionSpecific {
    *   if `name` is not a valid signal name, such as `user-name` or `a__b`
    */
   def dynamic[A](name: String): Signal[A] = checkedApply(name)
+
+  /**
+   * Declares a component-owned relative signal without a default value.
+   *
+   * Requires a [[Component]] definition context: the implicit
+   * [[ComponentOwner]] evidence is available only inside `Component`
+   * subclasses, so declarations outside a component definition fail to compile.
+   * The declaration must be bound with `ComponentScope.bind` before use; it is
+   * not a standalone patch target.
+   */
+  def local[A](name: String)(implicit owner: ComponentOwner): LocalSignal[A, owner.O] = {
+    requireValidName(name)
+    new LocalSignal[A, owner.O](name, None, owner.ownerRef)
+  }
+
+  /**
+   * Declares a component-owned relative signal with a constant default value.
+   *
+   * The default is serialized eagerly with `schema` and rendered per instance
+   * as `data-signals__ifmissing` initialization, which initializes the slot
+   * without resetting existing input.
+   *
+   * Requires an implicit [[zio.blocks.schema.Schema]] for `A` (used only to
+   * serialize the default); if none is in scope the compiler reports a missing
+   * `Schema[A]` implicit — derive or import one for the value type.
+   */
+  def local[A](name: String, initial: A)(implicit
+    schema: Schema[A],
+    owner: ComponentOwner
+  ): LocalSignal[A, owner.O] = {
+    requireValidName(name)
+    new LocalSignal[A, owner.O](name, Some(schema.jsonCodec.encodeToString(initial)), owner.ownerRef)
+  }
 
   private[datastar] def unsafeApply[A](name: String): Signal[A] = new Signal[A](name)
 
