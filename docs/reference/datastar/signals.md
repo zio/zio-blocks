@@ -175,6 +175,26 @@ js"$price * $quantity".value
 
 Interpolating the signal itself is equivalent to interpolating its ref, which is why most code never mentions `DatastarRef` explicitly.
 
+## Client Operations
+
+`Signal#toggle` (boolean signals only) and `Signal#set` (any type with a `Schema`) build typed expressions that assign one signal slot in the browser:
+
+```scala
+val open  = Signal[Boolean]("open")
+val query = Signal[String]("query")
+
+div(dataOn.click := open.toggle, dataShow := open)
+div(dataOn.click := query.set(""))
+```
+
+Both return a `ClientOperation`, which is a Datastar expression rather than server patch data: unlike the `SignalUpdate` that `:=` produces, the browser evaluates it. Use it wherever an expression is accepted — `dataOn`, `dataShow`, `dataText`, and the rest. Sequence several operations with `and`, applied left to right:
+
+```scala
+div(dataOn.click := open.toggle.and(query.set("x")))
+```
+
+`toggle` is available only for `Signal[Boolean]`; on a signal of any other element type it does not compile. Each operation addresses exactly one signal slot, including a component bound path, so patching a component local never broadcasts to sibling instances (see [Components](./components.md)).
+
 ## SignalUpdate
 
 `SignalUpdate[A]` carries a name and its serialized value. Beyond being consumed by `DatastarEvent.patchSignals` and the `dataSignals` attribute, it renders as a JavaScript object literal.
