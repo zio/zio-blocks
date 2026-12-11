@@ -18,6 +18,7 @@ package zio.http.datastar
 
 import scala.util.Try
 import zio.blocks.html.{dataAttr => _, _}
+import zio.blocks.maybe.Maybe
 import zio.test._
 
 object PageRuntimeSpec extends ZIOSpecDefault {
@@ -122,7 +123,7 @@ object PageRuntimeSpec extends ZIOSpecDefault {
         assertTrue(core.failed.get.getMessage.contains("requires the Rocket runtime")) &&
         assertTrue(rocket.isSuccess) &&
         assertTrue(
-          rocket.get.renderSSE ==
+          fragment.renderSSE ==
             "event: datastar-patch-signals\n" +
             s"data: signals {\"${rocketNoteNs}\":{\"text\":\"x\"}}\n" +
             "\n"
@@ -133,7 +134,7 @@ object PageRuntimeSpec extends ZIOSpecDefault {
         val result   = Try(fragment.validateOn(ComponentPage()))
         assertTrue(result.isSuccess) &&
         assertTrue(
-          result.get.renderSSE ==
+          fragment.renderSSE ==
             "event: datastar-patch-signals\n" +
             s"data: signals {\"${noteNs}\":{\"text\":\"x\"}}\n" +
             "\n"
@@ -166,18 +167,20 @@ object PageRuntimeSpec extends ZIOSpecDefault {
         assertTrue(!result.contains("<script"))
       },
       test("exposes the removed instance for diagnostics") {
-        val builder = DatastarEvent.removeComponent(Note.ref("n1"), CssSelector.id("n1"))
-        assertTrue(builder.targetTag == "note-box") &&
-        assertTrue(builder.targetKey == "n1") &&
-        assertTrue(builder.targetNamespace == noteNs)
+        val fragment = DatastarEvent.removeComponent(Note.ref("n1"), CssSelector.id("n1"))
+        assertTrue(fragment.targetTag == "note-box") &&
+        assertTrue(fragment.targetKey == "n1") &&
+        assertTrue(fragment.targetNamespace == noteNs)
       },
       test("supports viewTransition, namespace, eventId, and retry") {
         val result = DatastarEvent
           .removeComponent(Note.ref("n1"), CssSelector.id("n1"))
-          .viewTransition
-          .namespace("ns")
-          .eventId("evt-1")
-          .retry(1000L)
+          .copy(
+            useViewTransition = true,
+            namespace = Maybe.present("ns"),
+            eventId = Maybe.present("evt-1"),
+            retryMillis = Maybe.present(1000L)
+          )
           .renderSSE
         assertTrue(
           result ==

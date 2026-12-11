@@ -19,6 +19,7 @@ package zio.http.datastar
 import scala.util.Try
 import zio.blocks.chunk.Chunk
 import zio.blocks.html.{dataAttr => _, _}
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.Schema
 import zio.test._
 
@@ -297,7 +298,9 @@ object DatastarEventSpec extends ZIOSpecDefault {
       },
       test("removeComponent namespace with a newline is rejected") {
         val result = Try(
-          DatastarEvent.removeComponent(ScriptHost.ref("s1"), CssSelector.id("s1")).namespace("a\nb")
+          DatastarEvent
+            .removeComponent(ScriptHost.ref("s1"), CssSelector.id("s1"))
+            .copy(namespace = Maybe.present("a\nb"))
         )
         assertTrue(result.isFailure) &&
         assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException]) &&

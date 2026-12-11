@@ -361,17 +361,14 @@ object DatastarEvent {
     ref: ComponentRef[P],
     first: LocalSignalUpdate[?, ?],
     rest: LocalSignalUpdate[?, ?]*
-  ): PatchComponentBuilder = {
+  ): PatchComponent = {
     val resolved: Seq[SignalUpdate[?]] = ref.patch(first) +: rest.map(update => ref.patch(update))
-    new PatchComponentBuilder(
+    PatchComponent(
       ref.tag,
       ref.key,
       ref.namespace,
       ref.requiredRuntime.includesRocket,
-      signalsJson(resolved),
-      false,
-      Maybe.absent,
-      Maybe.absent
+      resolved
     )
   }
 
@@ -387,53 +384,22 @@ object DatastarEvent {
    * [[validateOn]] (or [[ComponentPage.validate]]) before sending: patching a
    * Rocket-required instance on a core page throws with a diagnostic instead of
    * patching a page that cannot resolve the target.
+   *
+   * Every variation of the event is a constructor field: [[updates]] are the
+   * updates already resolved to this instance's bound paths, and the SSE
+   * options default to absent, so setting one is an ordinary named argument or
+   * `copy` rather than a call that builds a modified event.
    */
-  final class PatchComponentBuilder private[datastar] (
-    val targetTag: String,
-    val targetKey: String,
-    val targetNamespace: String,
-    private val targetsRocket: Boolean,
-    private val signalsJson: String,
-    private val emitOnlyIfMissing: Boolean,
-    private val eventId: Maybe[String],
-    private val retryMillis: Maybe[Long]
+  final case class PatchComponent(
+    targetTag: String,
+    targetKey: String,
+    targetNamespace: String,
+    targetsRocket: Boolean,
+    updates: Seq[SignalUpdate[?]],
+    onlyIfMissing: Boolean = false,
+    eventId: Maybe[String] = Maybe.absent,
+    retryMillis: Maybe[Long] = Maybe.absent
   ) {
-
-    def onlyIfMissing: PatchComponentBuilder =
-      new PatchComponentBuilder(
-        targetTag,
-        targetKey,
-        targetNamespace,
-        targetsRocket,
-        signalsJson,
-        true,
-        eventId,
-        retryMillis
-      )
-
-    def eventId(id: String): PatchComponentBuilder =
-      new PatchComponentBuilder(
-        targetTag,
-        targetKey,
-        targetNamespace,
-        targetsRocket,
-        signalsJson,
-        emitOnlyIfMissing,
-        Maybe.present(id),
-        retryMillis
-      )
-
-    def retry(millis: Long): PatchComponentBuilder =
-      new PatchComponentBuilder(
-        targetTag,
-        targetKey,
-        targetNamespace,
-        targetsRocket,
-        signalsJson,
-        emitOnlyIfMissing,
-        eventId,
-        Maybe.present(millis)
-      )
 
     /**
      * Validates this fragment against the page the receiving client serves.
@@ -442,18 +408,16 @@ object DatastarEvent {
      *   if the addressed instance requires the Rocket runtime but `page` runs
      *   under Datastar core
      */
-    def validateOn(page: ComponentPage): PatchComponentBuilder = {
+    def validateOn(page: ComponentPage): Unit =
       if (targetsRocket && !page.runtime.includesRocket)
         throw new IllegalArgumentException(
           s"Component instance '$targetKey' requires the Rocket runtime, but this page runs under the Datastar core runtime. " +
             s"Render it on a ComponentPage(PageRuntime.rocket) instead; switching runtimes requires navigation/reinitialization, " +
             s"a Rocket component cannot silently upgrade a running core-only page."
         )
-      this
-    }
 
     def renderSSE: String =
-      PatchSignals(signalsJson, emitOnlyIfMissing, eventId, retryMillis).renderSSE
+      PatchSignals(signalsJson(updates), onlyIfMissing, eventId, retryMillis).renderSSE
 
     /**
      * Returns the UTF-8 bytes of `renderSSE`. It throws the same exceptions as
@@ -463,62 +427,24 @@ object DatastarEvent {
   }
 
   /**
-   * A submit confirmation builder.
+   * A submit reply: the acknowledgement of one [[Submission]], accepted or
+   * rejected.
    *
    * [[renderSSE]] is the unconditional wire form (the status patch);
    * [[resolve]] applies the generation guard against the server's
    * [[SubmissionLedger]].
-   */
-  final class AcceptBuilder private[datastar] (
-    private val submission: Submission,
-    private val updates: Seq[SignalUpdate[?]],
-    private val eventId: Maybe[String],
-    private val retryMillis: Maybe[Long]
-  ) {
-
-    def eventId(id: String): AcceptBuilder =
-      new AcceptBuilder(submission, updates, Maybe.present(id), retryMillis)
-
-    def retry(millis: Long): AcceptBuilder =
-      new AcceptBuilder(submission, updates, eventId, Maybe.present(millis))
-
-    def renderSSE: String =
-      PatchSignals(signalsJson(updates), false, eventId, retryMillis).renderSSE
-
-    /**
-     * Returns the UTF-8 bytes of `renderSSE`. It throws the same exceptions as
-     * `renderSSE`.
-     */
-    def renderSSEBytes: Array[Byte] = renderSSE.getBytes(java.nio.charset.StandardCharsets.UTF_8)
-
-    /**
-     * Guards the confirmation: duplicate requests replay the identical patch,
-     * unknown mounts drop without writing, and generations older than the
-     * mount's applied high-water mark drop as stale so newer drafts survive.
-     */
-    def resolve(ledger: SubmissionLedger): SubmissionAck =
-      resolveSubmission(submission, accepted = true, signalsJson(updates), eventId, retryMillis, ledger)
-  }
-
-  /**
-   * A submit rejection builder.
    *
-   * [[renderSSE]] is the unconditional wire form (the status patch, typically
-   * carrying an error message); [[resolve]] applies the generation guard
-   * against the server's [[SubmissionLedger]].
+   * Every variation of the event is a constructor field, so
+   * [[Submission.accept]] and [[Submission.reject]] return a value whose status
+   * and SSE options are already set; no method builds a modified reply.
    */
-  final class RejectBuilder private[datastar] (
-    private val submission: Submission,
-    private val updates: Seq[SignalUpdate[?]],
-    private val eventId: Maybe[String],
-    private val retryMillis: Maybe[Long]
+  final case class SubmissionReply(
+    submission: Submission,
+    updates: Seq[SignalUpdate[?]],
+    accepted: Boolean,
+    eventId: Maybe[String] = Maybe.absent,
+    retryMillis: Maybe[Long] = Maybe.absent
   ) {
-
-    def eventId(id: String): RejectBuilder =
-      new RejectBuilder(submission, updates, Maybe.present(id), retryMillis)
-
-    def retry(millis: Long): RejectBuilder =
-      new RejectBuilder(submission, updates, eventId, Maybe.present(millis))
 
     def renderSSE: String =
       PatchSignals(signalsJson(updates), false, eventId, retryMillis).renderSSE
@@ -530,12 +456,14 @@ object DatastarEvent {
     def renderSSEBytes: Array[Byte] = renderSSE.getBytes(java.nio.charset.StandardCharsets.UTF_8)
 
     /**
-     * Guards the rejection: duplicate requests replay the identical patch,
-     * unknown mounts drop without writing, and generations older than the
-     * mount's applied high-water mark drop as stale so newer drafts survive.
+     * Guards the reply: duplicate requests replay the identical patch, unknown
+     * mounts drop without writing, and generations older than the mount's
+     * applied high-water mark drop as stale so newer drafts survive. When
+     * [[accepted]] is true the reply confirms the submit; when it is false the
+     * reply rejects it, typically carrying an error message.
      */
     def resolve(ledger: SubmissionLedger): SubmissionAck =
-      resolveSubmission(submission, accepted = false, signalsJson(updates), eventId, retryMillis, ledger)
+      resolveSubmission(submission, accepted, signalsJson(updates), eventId, retryMillis, ledger)
   }
 
   private def resolveSubmission(
@@ -660,8 +588,8 @@ object DatastarEvent {
    * Removing the host element by any other means (arbitrary external DOM
    * removal) carries no automatic cleanup guarantee: the owned signals stay in
    * place. Fragments that cross a runtime boundary must be validated with
-   * [[RemoveComponentBuilder.validateOn]] (or [[ComponentPage.validate]])
-   * before sending.
+   * [[RemoveComponent.validateOn]] (or [[ComponentPage.validate]]) before
+   * sending.
    *
    * {{{
    * import zio.blocks.html._
@@ -674,18 +602,14 @@ object DatastarEvent {
    * DatastarEvent.removeComponent(ReplyEditor.ref("edit-reply-17"), CssSelector.id("edit-17")).renderSSE
    * }}}
    */
-  def removeComponent(ref: ComponentRef[?], selector: CssSelector): RemoveComponentBuilder = {
+  def removeComponent(ref: ComponentRef[?], selector: CssSelector): RemoveComponent = {
     ServerSentEvent.validateSingleLineField(selector.render, "selector")
-    new RemoveComponentBuilder(
+    RemoveComponent(
       ref.tag,
       ref.key,
       ref.namespace,
       ref.requiredRuntime.includesRocket,
-      selector,
-      false,
-      Maybe.absent,
-      Maybe.absent,
-      Maybe.absent
+      selector
     )
   }
 
@@ -696,70 +620,27 @@ object DatastarEvent {
    * [[renderSSE]] concatenates the removal event and the namespace cleanup
    * event as two blocks of one SSE stream. [[targetTag]], [[targetKey]], and
    * [[targetNamespace]] identify the removed instance for diagnostics.
+   *
+   * Every variation of the events is a constructor field, so the removal, its
+   * element-patch options, and its SSE options are all named arguments or a
+   * `copy` rather than calls that build a modified event.
    */
-  final class RemoveComponentBuilder private[datastar] (
-    val targetTag: String,
-    val targetKey: String,
-    val targetNamespace: String,
-    private val targetsRocket: Boolean,
-    private val selector: CssSelector,
-    private val useViewTransition: Boolean,
-    private val namespace: Maybe[String],
-    private val eventId: Maybe[String],
-    private val retryMillis: Maybe[Long]
+  final case class RemoveComponent(
+    targetTag: String,
+    targetKey: String,
+    targetNamespace: String,
+    targetsRocket: Boolean,
+    selector: CssSelector,
+    useViewTransition: Boolean = false,
+    namespace: Maybe[String] = Maybe.absent,
+    eventId: Maybe[String] = Maybe.absent,
+    retryMillis: Maybe[Long] = Maybe.absent
   ) {
-
-    def viewTransition: RemoveComponentBuilder =
-      new RemoveComponentBuilder(
-        targetTag,
-        targetKey,
-        targetNamespace,
-        targetsRocket,
-        selector,
-        true,
-        namespace,
-        eventId,
-        retryMillis
-      )
-
-    def namespace(ns: String): RemoveComponentBuilder =
-      new RemoveComponentBuilder(
-        targetTag,
-        targetKey,
-        targetNamespace,
-        targetsRocket,
-        selector,
-        useViewTransition,
-        Maybe.present(ServerSentEvent.validateSingleLineField(ns, "namespace")),
-        eventId,
-        retryMillis
-      )
-
-    def eventId(id: String): RemoveComponentBuilder =
-      new RemoveComponentBuilder(
-        targetTag,
-        targetKey,
-        targetNamespace,
-        targetsRocket,
-        selector,
-        useViewTransition,
-        namespace,
-        Maybe.present(id),
-        retryMillis
-      )
-
-    def retry(millis: Long): RemoveComponentBuilder =
-      new RemoveComponentBuilder(
-        targetTag,
-        targetKey,
-        targetNamespace,
-        targetsRocket,
-        selector,
-        useViewTransition,
-        namespace,
-        eventId,
-        Maybe.present(millis)
-      )
+    // Datastar writes the namespace verbatim on one `data:` line, so a value
+    // with a line break would break the framing. Reject it when the value is
+    // supplied, exactly as the `namespace` option always has, rather than when
+    // the stream renders.
+    namespace.foreach(ns => ServerSentEvent.validateSingleLineField(ns, "namespace"))
 
     /**
      * Validates this fragment against the page the receiving client serves.
@@ -768,15 +649,13 @@ object DatastarEvent {
      *   if the removed instance requires the Rocket runtime but `page` runs
      *   under Datastar core
      */
-    def validateOn(page: ComponentPage): RemoveComponentBuilder = {
+    def validateOn(page: ComponentPage): Unit =
       if (targetsRocket && !page.runtime.includesRocket)
         throw new IllegalArgumentException(
           s"Component instance '$targetKey' requires the Rocket runtime, but this page runs under the Datastar core runtime. " +
             s"Render it on a ComponentPage(PageRuntime.rocket) instead; switching runtimes requires navigation/reinitialization, " +
             s"a Rocket component cannot silently upgrade a running core-only page."
         )
-      this
-    }
 
     def renderSSE: String = {
       val removal = PatchElements(
@@ -924,12 +803,12 @@ object DatastarEvent {
  * only ever patch the supplied status paths, never the draft itself, so newer
  * typing is preserved structurally.
  *
- * Guards are evaluated with [[DatastarEvent.AcceptBuilder.resolve]] /
- * [[DatastarEvent.RejectBuilder.resolve]] against a [[SubmissionLedger]]:
- * duplicate deliveries replay the identical patch (idempotent), an older
- * generation arriving after a newer one was applied is dropped (stale ack), and
- * an unknown mount token is dropped without writing (missing target). Keys are
- * `(mountToken, requestId)` pairs, so tabs stay isolated from each other.
+ * Guards are evaluated with [[DatastarEvent.SubmissionReply.resolve]] against a
+ * [[SubmissionLedger]]: duplicate deliveries replay the identical patch
+ * (idempotent), an older generation arriving after a newer one was applied is
+ * dropped (stale ack), and an unknown mount token is dropped without writing
+ * (missing target). Keys are `(mountToken, requestId)` pairs, so tabs stay
+ * isolated from each other.
  *
  * {{{
  * import zio.blocks.html._
@@ -953,15 +832,15 @@ final class Submission private[datastar] (
   /**
    * Confirms the submit, patching the supplied status updates on success.
    */
-  def accept(first: SignalUpdate[?], rest: SignalUpdate[?]*): DatastarEvent.AcceptBuilder =
-    new DatastarEvent.AcceptBuilder(this, first +: rest, Maybe.absent, Maybe.absent)
+  def accept(first: SignalUpdate[?], rest: SignalUpdate[?]*): DatastarEvent.SubmissionReply =
+    DatastarEvent.SubmissionReply(this, first +: rest, accepted = true)
 
   /**
    * Rejects the submit, patching the supplied status updates (for example an
    * error message) on failure.
    */
-  def reject(first: SignalUpdate[?], rest: SignalUpdate[?]*): DatastarEvent.RejectBuilder =
-    new DatastarEvent.RejectBuilder(this, first +: rest, Maybe.absent, Maybe.absent)
+  def reject(first: SignalUpdate[?], rest: SignalUpdate[?]*): DatastarEvent.SubmissionReply =
+    DatastarEvent.SubmissionReply(this, first +: rest, accepted = false)
 }
 
 object Submission {
@@ -991,8 +870,7 @@ object Submission {
  *
  * Register each serving tab with [[mount]] when its page renders, then
  * [[record]] every submission whose acknowledgement was applied. Guards in
- * [[DatastarEvent.AcceptBuilder.resolve]] /
- * [[DatastarEvent.RejectBuilder.resolve]] consult this view: unknown mounts
+ * [[DatastarEvent.SubmissionReply.resolve]] consult this view: unknown mounts
  * drop without writing, older generations arriving after a newer applied one
  * drop as stale, and already-recorded requests replay their identical patch.
  */

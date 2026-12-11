@@ -18,6 +18,7 @@ package zio.http.datastar
 
 import scala.util.Try
 import zio.blocks.html.{dataAttr => _, _}
+import zio.blocks.maybe.Maybe
 import zio.test._
 
 object ComponentPatchSpec extends ZIOSpecDefault {
@@ -112,17 +113,19 @@ object ComponentPatchSpec extends ZIOSpecDefault {
         )
       },
       test("exposes the addressed instance for diagnostics") {
-        val builder = DatastarEvent.patchComponent(PatchEditor.ref("edit-reply-17"), PatchEditor.draft := "x")
-        assertTrue(builder.targetTag == "reply-editor") &&
-        assertTrue(builder.targetKey == "edit-reply-17") &&
-        assertTrue(builder.targetNamespace == edit17Ns)
+        val fragment = DatastarEvent.patchComponent(PatchEditor.ref("edit-reply-17"), PatchEditor.draft := "x")
+        assertTrue(fragment.targetTag == "reply-editor") &&
+        assertTrue(fragment.targetKey == "edit-reply-17") &&
+        assertTrue(fragment.targetNamespace == edit17Ns)
       },
       test("supports onlyIfMissing, eventId, and retry") {
         val result = DatastarEvent
           .patchComponent(PatchEditor.ref("edit-reply-17"), PatchEditor.draft := "x")
-          .onlyIfMissing
-          .eventId("evt-1")
-          .retry(1000L)
+          .copy(
+            onlyIfMissing = true,
+            eventId = Maybe.present("evt-1"),
+            retryMillis = Maybe.present(1000L)
+          )
           .renderSSE
         assertTrue(
           result ==
