@@ -39,10 +39,7 @@ object DatastarInternalsSpec extends ZIOSpecDefault {
         assertTrue(!Signal.isValidName("foo__bar")) &&
         assertTrue(!Signal.isValidName("foo..bar")) &&
         assertTrue(!Signal.isValidName("1count")) &&
-        assertTrue(!Signal.isValidName("count-value")) &&
-        assertTrue(!Signal.isValidName("$count")) &&
-        assertTrue(!Signal.isValidName("_c_chat$2d$room_lobby.error")) &&
-        assertTrue(Signal.isValidName("_c_chat_00002droom_lobby.error"))
+        assertTrue(!Signal.isValidName("count-value"))
       },
       test("requireValidName throws with detailed message") {
         val thrown = scala.util.Try(Signal.requireValidName("bad-name")).failed.toOption

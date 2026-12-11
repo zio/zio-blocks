@@ -241,6 +241,18 @@ object DatastarEventSpec extends ZIOSpecDefault {
             "\n"
         )
       },
+      test("escapes every closing tag opener in script content") {
+        val code   = js"</sCrIpT><div></DIV>"
+        val result = DatastarEvent.executeScript(code).renderSSE
+        assertTrue(
+          result ==
+            "event: datastar-patch-elements\n" +
+            "data: selector body\n" +
+            "data: mode append\n" +
+            "data: elements <script data-effect=\"el.remove()\"><\\/sCrIpT><div><\\/DIV></script>\n" +
+            "\n"
+        )
+      },
       test("neutralizes an embedded script close tag") {
         val code   = js"alert('</script><script>alert(1)')"
         val result = DatastarEvent.executeScript(code).renderSSE
