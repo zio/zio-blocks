@@ -26,13 +26,12 @@ import zio.blocks.schema.Schema
  * [[Signal#ref]], and to send new values from the server with `:=` and
  * [[DatastarEvent.patchSignals]].
  *
- * A name is one or more segments separated by dots. Each segment starts with a
- * character that Java accepts at the start of an identifier (such as a letter,
- * `_` or `\$`; Java also accepts currency signs such as `€`, which JavaScript
- * rejects, a known bug) and continues with characters Java accepts inside one,
- * and the name must not contain `__`, which Datastar uses for modifiers.
- * `Signal("...")` checks a literal name at compile time and any other name at
- * run time; [[Signal.dynamic]] always checks at run time.
+ * A name is one or more segments separated by dots. Each segment starts with an
+ * ASCII letter or `_` and continues with ASCII letters, digits or `_`; the `\$`
+ * prefix, `-` and `.` separators are never part of a segment, and the name must
+ * not contain `__`, which Datastar uses for modifiers. `Signal("...")` checks a
+ * literal name at compile time and any other name at run time;
+ * [[Signal.dynamic]] always checks at run time.
  *
  * {{{
  * val count = Signal[Int]("count")
@@ -69,6 +68,29 @@ final class Signal[A] private[datastar] (val name: String) {
     val serialized = schema.jsonCodec.encodeToString(value)
     new SignalUpdate[A](name, serialized)
   }
+
+  /**
+   * Builds a client-side toggle expression for a boolean signal.
+   *
+   * Renders `$name = !$name`, which flips the single named signal slot in the
+   * browser. Unlike `:=` (server patch data), the result is a Datastar
+   * expression for `dataOn`/`dataShow`-style positions. Only available for
+   * `Signal[Boolean]`; other types fail to compile.
+   */
+  def toggle(implicit ev: A =:= Boolean): ClientOperation =
+    new ClientOperation("$" + name + " = !$" + name)
+
+  /**
+   * Builds a client-side assignment expression pairing this signal with
+   * `value`.
+   *
+   * Renders `$name = <json>`, assigning the schema-serialized value to the
+   * single named signal slot in the browser. Unlike `:=` (server patch data),
+   * the result is a Datastar expression for `dataOn`/`dataShow`-style
+   * positions.
+   */
+  def set(value: A)(implicit schema: Schema[A]): ClientOperation =
+    new ClientOperation("$" + name + " = " + schema.jsonCodec.encodeToString(value))
 }
 
 /**
@@ -89,6 +111,39 @@ object Signal extends SignalVersionSpecific {
    *   if `name` is not a valid signal name, such as `user-name` or `a__b`
    */
   def dynamic[A](name: String): Signal[A] = checkedApply(name)
+
+  /**
+   * Declares a component-owned relative signal without a default value.
+   *
+   * Requires a [[Component]] definition context: the implicit
+   * [[ComponentOwner]] evidence is available only inside `Component`
+   * subclasses, so declarations outside a component definition fail to compile.
+   * The declaration must be bound with `ComponentScope.bind` before use; it is
+   * not a standalone patch target.
+   */
+  def local[A](name: String)(implicit owner: ComponentOwner): LocalSignal[A, owner.O] = {
+    requireValidName(name)
+    new LocalSignal[A, owner.O](name, None, owner.ownerRef)
+  }
+
+  /**
+   * Declares a component-owned relative signal with a constant default value.
+   *
+   * The default is serialized eagerly with `schema` and rendered per instance
+   * as `data-signals__ifmissing` initialization, which initializes the slot
+   * without resetting existing input.
+   *
+   * Requires an implicit [[zio.blocks.schema.Schema]] for `A` (used only to
+   * serialize the default); if none is in scope the compiler reports a missing
+   * `Schema[A]` implicit — derive or import one for the value type.
+   */
+  def local[A](name: String, initial: A)(implicit
+    schema: Schema[A],
+    owner: ComponentOwner
+  ): LocalSignal[A, owner.O] = {
+    requireValidName(name)
+    new LocalSignal[A, owner.O](name, Some(schema.jsonCodec.encodeToString(initial)), owner.ownerRef)
+  }
 
   private[datastar] def unsafeApply[A](name: String): Signal[A] = new Signal[A](name)
 
@@ -122,15 +177,27 @@ object Signal extends SignalVersionSpecific {
 
   private def isValidSegment(name: String, start: Int, end: Int): Boolean = {
     if (start >= end) return false
-    if (!Character.isJavaIdentifierStart(name.charAt(start))) return false
+    if (!isWordStart(name.charAt(start))) return false
 
     var i = start + 1
     while (i < end) {
-      if (!Character.isJavaIdentifierPart(name.charAt(i))) return false
+      if (!isWordChar(name.charAt(i))) return false
       i += 1
     }
     true
   }
+
+  /**
+   * Datastar signal-name word characters: ASCII `[A-Za-z0-9_]`. In particular
+   * `$` (the expression prefix) and `-`/`.` (nested-path separators) are never
+   * valid inside a segment, matching Datastar's
+   * `\$([a-zA-Z_\d]\w*(?:[.-]\w+)*)` expression grammar.
+   */
+  private def isWordChar(c: Char): Boolean =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c == '_')
+
+  private def isWordStart(c: Char): Boolean =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c == '_')
 
   /**
    * Renders a signal in JavaScript as its reference, `\$name`, so a signal can
