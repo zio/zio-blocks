@@ -31,7 +31,7 @@ def zioBlocks(module: String) = Def.setting {
     else
       CrossVersion.partialVersion(scalaVersion.value) match {
         case Some((3, minor)) if minor >= 10 => "zio-blocks-next"
-        case _                              => "zio-blocks"
+        case _                               => "zio-blocks"
       }
   "dev.zio" %% s"$prefix-$module" % zioBlocksVersion
 }
@@ -57,6 +57,6 @@ libraryDependencies ++= Seq(
   "org.xerial"     % "sqlite-jdbc"  % "3.55.0.0",
   "org.postgresql" % "postgresql"   % "42.7.14",
   "com.zaxxer"     % "HikariCP"     % "7.1.0",
-  "dev.zio"       %% "zio-test"     % "2.1.27" % Test,
-  "dev.zio"       %% "zio-test-sbt" % "2.1.27" % Test
+  "dev.zio"       %% "zio-test"     % "2.1.28" % Test,
+  "dev.zio"       %% "zio-test-sbt" % "2.1.28" % Test
 )

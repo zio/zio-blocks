@@ -6,13 +6,16 @@ publish / skip := true
 run / fork     := true
 
 scalacOptions ++= Seq("-deprecation", "-encoding", "UTF-8", "-feature", "-unchecked")
-scalacOptions ++= (if (scalaVersion.value.startsWith("3.")) Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s") else Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
+scalacOptions ++= (if (scalaVersion.value.startsWith("3."))
+                     Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s")
+                   else
+                     Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
 
 // Scala 3.10+ artifacts are published with `@experimental` APIs, which consumers must opt into.
 scalacOptions ++= {
   CrossVersion.partialVersion(scalaVersion.value) match {
     case Some((3, minor)) if minor >= 10 => Seq("-experimental")
-    case _                              => Seq.empty
+    case _                               => Seq.empty
   }
 }
 
@@ -22,7 +25,7 @@ val zioBlocksVersion = "0.0.58"
 def zioBlocks(module: String) = Def.setting {
   val prefix = CrossVersion.partialVersion(scalaVersion.value) match {
     case Some((3, minor)) if minor >= 10 => "zio-blocks-next"
-    case _                              => "zio-blocks"
+    case _                               => "zio-blocks"
   }
   "dev.zio" %% s"$prefix-$module" % zioBlocksVersion
 }
@@ -32,8 +35,8 @@ libraryDependencies ++= Seq(
   zioBlocks("telemetry-otel").value,
   zioBlocks("http-model").value,
   zioBlocks("async").value,
-  "dev.zio" %% "zio-test"     % "2.1.27" % Test,
-  "dev.zio" %% "zio-test-sbt" % "2.1.27" % Test
+  "dev.zio" %% "zio-test"     % "2.1.28" % Test,
+  "dev.zio" %% "zio-test-sbt" % "2.1.28" % Test
 )
 
 // The telemetry module is compiled for Java 21, and its `log.*` macros run inside the compiler, so
@@ -65,4 +68,6 @@ Compile / unmanagedSources := skipOnScala2(
 Test / unmanagedSources := skipOnScala2(
   skipBelowJdk21((Test / unmanagedSources).value, streams.value.log),
   scalaVersion.value
-).filterNot(f => CrossVersion.partialVersion(scalaVersion.value).exists(_._1 == 2) && f.getName == "GlobalTelemetrySpec.scala")
+).filterNot(f =>
+  CrossVersion.partialVersion(scalaVersion.value).exists(_._1 == 2) && f.getName == "GlobalTelemetrySpec.scala"
+)
