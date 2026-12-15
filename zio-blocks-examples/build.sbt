@@ -69,8 +69,8 @@ lazy val effectIntegration = (project in file("effect-integration"))
       zioBlocks("async").value,
       zioBlocks("scope").value,
       "org.xerial"     % "sqlite-jdbc" % "3.55.0.0",
-      "dev.zio"       %% "zio"         % "2.1.27",
-      "dev.zio"       %% "zio-streams" % "2.1.27",
+      "dev.zio"       %% "zio"         % "2.1.28",
+      "dev.zio"       %% "zio-streams" % "2.1.28",
       "org.typelevel" %% "cats-effect" % "3.7.1",
       "co.fs2"        %% "fs2-core"    % "3.16.0"
     )

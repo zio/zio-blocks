@@ -15,7 +15,7 @@ scalacOptions ++= (if (scalaVersion.value.startsWith("3."))
 scalacOptions ++= {
   CrossVersion.partialVersion(scalaVersion.value) match {
     case Some((3, minor)) if minor >= 10 => Seq("-experimental")
-    case _                              => Seq.empty
+    case _                               => Seq.empty
   }
 }
 
@@ -25,7 +25,7 @@ val zioBlocksVersion = "0.0.58"
 def zioBlocks(module: String) = Def.setting {
   val prefix = CrossVersion.partialVersion(scalaVersion.value) match {
     case Some((3, minor)) if minor >= 10 => "zio-blocks-next"
-    case _                              => "zio-blocks"
+    case _                               => "zio-blocks"
   }
   "dev.zio" %% s"$prefix-$module" % zioBlocksVersion
 }
@@ -40,8 +40,8 @@ libraryDependencies ++= Seq(
   zioBlocks("http-model-schema").value,
   zioBlocks("telemetry").value,
   "org.xerial" % "sqlite-jdbc"  % "3.55.0.0",
-  "dev.zio"   %% "zio-test"     % "2.1.27" % Test,
-  "dev.zio"   %% "zio-test-sbt" % "2.1.27" % Test
+  "dev.zio"   %% "zio-test"     % "2.1.28" % Test,
+  "dev.zio"   %% "zio-test-sbt" % "2.1.28" % Test
 )
 
 // The telemetry module is compiled for Java 21, and its `log.*` macros run inside the compiler, so
