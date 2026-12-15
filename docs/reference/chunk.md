@@ -1695,10 +1695,11 @@ trait Chunk[+A] {
 }
 ```
 
-Chunks are equal if they contain the same elements in the same order. The comparison works correctly regardless of the internal representation (array-backed vs. tree-structured):
+Chunks are equal if they contain the same elements in the same order. The comparison works correctly regardless of the internal representation (array-backed vs. tree-structured). A chunk also equals any other `Seq`, mutable or immutable, with the same elements in the same order, in either direction:
 
 ```scala mdoc:reset
 import zio.blocks.chunk.Chunk
+import scala.collection.mutable.ArrayBuffer
 
 val chunk1 = Chunk(1, 2, 3)
 val chunk2 = Chunk(1, 2, 3)
@@ -1706,6 +1707,8 @@ val chunk3 = Chunk(1, 2, 4)
 
 chunk1 == chunk2
 chunk1 == chunk3
+chunk1 == ArrayBuffer(1, 2, 3)
+ArrayBuffer(1, 2, 3) == chunk1
 ```
 
 #### `Chunk#hashCode` — Hash Code Computation
