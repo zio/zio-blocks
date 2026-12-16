@@ -82,6 +82,7 @@ const sidebars = {
                  "reference/datastar/attributes",
                  "reference/datastar/events",
                  "reference/datastar/sse",
+                 "reference/datastar/components",
                ]
              },
               {

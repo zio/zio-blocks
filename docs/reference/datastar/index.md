@@ -89,6 +89,10 @@ The module divides along the direction data flows.
 
 `DatastarEvent` builds the four server-to-browser events: patch elements, patch signals, execute a script, and remove elements. `ElementPatchMode` chooses where content lands, and `EventType` names the protocol event. See [Server-Sent Events](./sse.md).
 
+### Components — reusable server-rendered UI
+
+`Component[P]` packages local signals, a `view`, and a runtime requirement into a reusable definition. `ComponentRef` addresses one mounted instance, `ComponentScope` binds its locals, and `DatastarEvent.patchComponent` / `removeComponent` update and remove it without touching sibling instances. `PageRuntime` selects core Datastar or the explicit Rocket opt-in, and `ExternalComponent` imports third-party custom elements with pinned assets. See [Components](./components.md).
+
 ## How They Work Together
 
 A Datastar interaction is a loop, and the module sits on both ends of it:
@@ -254,3 +258,4 @@ Within the module, the dependency direction is one-way: attributes and events bo
 ## Next Steps
 
 Start with [Signals](./signals.md), which every other page builds on, then [Attributes](./attributes.md) for the declarative surface and [Event Handlers](./events.md) for triggers. [Server-Sent Events](./sse.md) covers the server half. To build a counter and a live dashboard step by step, follow [Build a Live Counter and Dashboard with Datastar](../../guides/build-a-live-dashboard-with-datastar.md).
+For the reusable instance model and its page runtime, see [Components](./components.md).

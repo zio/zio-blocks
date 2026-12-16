@@ -106,6 +106,16 @@ trait DatastarAttributes {
     Dom.Attribute.BooleanAttribute("data-bind:" + toKebabCase(signal.name), true)
 
   /**
+   * Binds a component-local declaration for the current instance scope.
+   *
+   * Sugar for `dataBind(scope.bind(local))`; the `__ifmissing` registration and
+   * owner check still run in [[ComponentScope.bind]]. Needs the render scope in
+   * implicit scope, so a foreign component's local fails to compile.
+   */
+  def dataBind[A, O](local: LocalSignal[A, O])(implicit scope: ComponentScope[O]): Dom.Attribute =
+    dataBind(scope.bind(local))
+
+  /**
    * Returns the `data-text` key, which sets the element's text to the value of
    * the assigned expression.
    *
@@ -195,6 +205,14 @@ trait DatastarAttributes {
   def dataComputed(signal: Signal[?]): DatastarAttrKey = DatastarAttrKey("data-computed:" + toKebabCase(signal.name))
 
   /**
+   * Addresses a component-local declaration for the current instance scope.
+   *
+   * Sugar for `dataComputed(scope.bind(local))`; see [[dataBind]].
+   */
+  def dataComputed[A, O](local: LocalSignal[A, O])(implicit scope: ComponentScope[O]): DatastarAttrKey =
+    dataComputed(scope.bind(local))
+
+  /**
    * Returns the `data-effect` key, whose expression Datastar runs when the
    * element loads and again whenever a signal it reads changes.
    */
@@ -207,6 +225,14 @@ trait DatastarAttributes {
    */
   def dataIndicator(signal: Signal[?]): Dom.Attribute =
     Dom.Attribute.BooleanAttribute("data-indicator:" + toKebabCase(signal.name), true)
+
+  /**
+   * Addresses a component-local declaration for the current instance scope.
+   *
+   * Sugar for `dataIndicator(scope.bind(local))`; see [[dataBind]].
+   */
+  def dataIndicator[A, O](local: LocalSignal[A, O])(implicit scope: ComponentScope[O]): Dom.Attribute =
+    dataIndicator(scope.bind(local))
 
   /**
    * Returns `data-ref:<name>`, which stores the element in a signal of that

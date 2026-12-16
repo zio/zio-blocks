@@ -16,12 +16,21 @@
 
 package zio.http.datastar
 
+import scala.util.Try
 import zio.blocks.chunk.Chunk
-import zio.blocks.html._
+import zio.blocks.html.{dataAttr => _, _}
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.Schema
 import zio.test._
 
 object DatastarEventSpec extends ZIOSpecDefault {
+  object ScriptHost extends Component[String]("script-host") {
+    val note = Signal.local[String]("note", "")
+
+    def view(props: String)(implicit scope: ComponentScope[Owner]): Dom =
+      div(dataBind(scope.bind(note)))
+  }
+
   def spec = suite("DatastarEvent")(
     suite("PatchElements")(
       test("basic: just Dom with default mode (outer)") {
@@ -151,6 +160,19 @@ object DatastarEventSpec extends ZIOSpecDefault {
             "\n"
         )
       },
+      test("dotted names render as nested objects sharing prefixes") {
+        val name   = Signal[String]("user.profile.name")
+        val email  = Signal[String]("user.profile.email")
+        val count  = Signal[Int]("count")
+        val result =
+          DatastarEvent.patchSignals(name := "x", email := "y", count := 1).renderSSE
+        assertTrue(
+          result ==
+            "event: datastar-patch-signals\n" +
+            "data: signals {\"user\":{\"profile\":{\"name\":\"x\",\"email\":\"y\"}},\"count\":1}\n" +
+            "\n"
+        )
+      },
       test("with onlyIfMissing") {
         val count  = Signal[Int]("count")
         val result = DatastarEvent.patchSignals(count := 0).onlyIfMissing.renderSSE
@@ -231,6 +253,58 @@ object DatastarEventSpec extends ZIOSpecDefault {
             "data: elements <script data-effect=\"el.remove()\"><\\/sCrIpT><div><\\/DIV></script>\n" +
             "\n"
         )
+      },
+      test("neutralizes an embedded script close tag") {
+        val code   = js"alert('</script><script>alert(1)')"
+        val result = DatastarEvent.executeScript(code).renderSSE
+        assertTrue(
+          result ==
+            "event: datastar-patch-elements\n" +
+            "data: selector body\n" +
+            "data: mode append\n" +
+            "data: elements <script data-effect=\"el.remove()\">alert('<\\/script><script>alert(1)')</script>\n" +
+            "\n"
+        )
+      }
+    ),
+    suite("single-line field validation")(
+      test("selector with a newline is rejected") {
+        val result = Try(DatastarEvent.patchElements(Dom.Empty).selector(CssSelector.raw("a\nb")))
+        assertTrue(result.isFailure) &&
+        assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException]) &&
+        assertTrue(result.failed.get.getMessage.contains("SSE selector must not contain CR or LF"))
+      },
+      test("namespace with a newline is rejected") {
+        val result = Try(DatastarEvent.patchElements(Dom.Empty).namespace("a\nb"))
+        assertTrue(result.isFailure) &&
+        assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException]) &&
+        assertTrue(result.failed.get.getMessage.contains("SSE namespace must not contain CR or LF"))
+      },
+      test("namespace with a carriage return is rejected") {
+        val result = Try(DatastarEvent.patchElements(Dom.Empty).namespace("a\rb"))
+        assertTrue(result.isFailure) &&
+        assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException]) &&
+        assertTrue(result.failed.get.getMessage.contains("SSE namespace must not contain CR or LF"))
+      },
+      test("removeElements with a carriage return selector is rejected") {
+        val result = Try(DatastarEvent.removeElements(CssSelector.raw("a\rb")))
+        assertTrue(result.isFailure) &&
+        assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException])
+      },
+      test("removeComponent with a newline selector is rejected") {
+        val result = Try(DatastarEvent.removeComponent(ScriptHost.ref("s1"), CssSelector.raw("a\nb")))
+        assertTrue(result.isFailure) &&
+        assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException])
+      },
+      test("removeComponent namespace with a newline is rejected") {
+        val result = Try(
+          DatastarEvent
+            .removeComponent(ScriptHost.ref("s1"), CssSelector.id("s1"))
+            .copy(namespace = Maybe.present("a\nb"))
+        )
+        assertTrue(result.isFailure) &&
+        assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException]) &&
+        assertTrue(result.failed.get.getMessage.contains("SSE namespace must not contain CR or LF"))
       }
     ),
     suite("patchSignals special character escaping")(
