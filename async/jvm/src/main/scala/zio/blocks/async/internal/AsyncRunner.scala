@@ -214,6 +214,7 @@ private[async] object AsyncRunner {
 
     private def driveUntilWait(): Unit = {
       if (terminal.get().asInstanceOf[AnyRef] eq Cancelled) return
+      var published = false
       try {
         var continue = true
         while (continue) {
@@ -244,7 +245,7 @@ private[async] object AsyncRunner {
           }
           val nextAny = next.asInstanceOf[Any]
           if (nextAny.isInstanceOf[Failure]) {
-            publish(nextAny)
+            published = publish(nextAny)
             finishPoll(ownership, null)
             continue = false
           } else if (nextAny.isInstanceOf[Pollable[?]]) {
@@ -259,17 +260,20 @@ private[async] object AsyncRunner {
               continue = false
             }
           } else {
-            publish(nextAny)
+            published = publish(nextAny)
             finishPoll(ownership, null)
             continue = false
           }
         }
       } catch {
         case t: Throwable =>
-          publish(new Failure(Failure.unwindCause(t)))
+          published = publish(new Failure(Failure.unwindCause(t)))
           val ownership = polling.get()
           if (ownership != 0L) finishPoll(ownership, null)
       }
+      // Outside the catch-all above, so a fatal error from a waker reaches the
+      // driver instead of being swallowed.
+      if (published) wakeAll()
     }
 
     private def finishPoll(ownership: Long, replacement: Pollable[A]): Boolean = {
@@ -285,14 +289,14 @@ private[async] object AsyncRunner {
       cleanup ne null
     }
 
-    private def publish(value0: Any): Unit = {
+    // True if this publication won; the caller then runs `wakeAll`.
+    private def publish(value0: Any): Boolean = {
       val value = if (value0 == null) NullTerminal else value0
       // CAS fails if cancel already won. Clear active only after publication
       // wins, so a concurrent winning cancel can always see and signal a leaf.
-      if (terminal.compareAndSet(null, value)) {
-        active.set(null)
-        wakeAll()
-      }
+      val won = terminal.compareAndSet(null, value)
+      if (won) active.set(null)
+      won
     }
 
     def poll(onComplete: Runnable): Async[A] = {
@@ -411,7 +415,8 @@ private[async] object AsyncRunner {
     }
 
     /**
-     * A throwing waker must not starve the remaining waiters.
+     * A non-fatal error from a waker must not starve the remaining waiters. A
+     * fatal error propagates.
      */
     private def runWaker(w: Runnable): Unit =
       try w.run()

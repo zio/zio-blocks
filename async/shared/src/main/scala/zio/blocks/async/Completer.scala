@@ -111,9 +111,10 @@ final class Completer[A] extends Pollable[A] {
       if (state.compareAndSet(s, value)) {
         // Wake every registered waiter: one promise-backed Async may be
         // observed by several independent drivers (fan-out), each of which
-        // registered its own onComplete while pending. A throwing waker is a
-        // defect of that one driver — it must not starve the rest of the
-        // chain, nor surface inside the completing I/O callback.
+        // registered its own onComplete while pending. A non-fatal error from
+        // a waker is a defect of that one driver — it must not starve the rest
+        // of the chain, nor surface inside the completing I/O callback. A
+        // fatal error propagates to the caller.
         var w = s.asInstanceOf[WaitingMarker]
         while (w ne null) {
           try w.onComplete.run()
