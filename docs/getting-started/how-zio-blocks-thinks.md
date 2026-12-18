@@ -47,6 +47,8 @@ Many problems that other libraries report at run time are compile errors in ZIO 
 - **Resource lifetimes.** [Scope](./concepts/scope.md) tags every resource with the region that owns it, so returning an open file or connection from that region does not compile.
 - **Dependency graphs.** [Wire](./concepts/wire-and-context.md) reads your constructors and assembles the services your application needs; a dependency that it cannot build is a compile error that names the type.
 
+Compile errors also help coding agents: an agent that compiles its code reads the error and fixes the mistake before you see it. [Why ZIO Works Well With Coding Agents](https://zio.dev/overview/coding-agents) shows an example with ZIO, and **Onboard your agent to ZIO Blocks** on the home page (or the terminal icon in the top bar) copies a prompt that sets up your agent for ZIO Blocks.
+
 ## Fast Without Extra Work
 
 The blocks avoid work that slows down common Scala code. [Chunk](../reference/chunk.md) stores `Int`, `Long`, `Double` and the other primitives in primitive arrays instead of boxing each element, and Streams keeps primitive elements unboxed as they flow through a pipeline. You get this by using the default APIs; there is no separate fast mode to turn on.
