@@ -1,0 +1,332 @@
+/*
+ * Copyright 2024-2026 John A. De Goes and the ZIO Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package zio.http.schema
+
+import zio.blocks.chunk.Chunk
+import zio.blocks.docs.Doc
+import zio.blocks.maybe.Maybe
+import zio.blocks.mediatype.MediaType
+import zio.blocks.schema._
+import zio.blocks.schema.binding._
+import zio.blocks.schema.codec.{BinaryCodec, TextCodec, TextFormat}
+import zio.blocks.schema.derive.{Deriver, HasInstance}
+import zio.blocks.schema.json.JsonFormat
+import zio.blocks.typeid.TypeId
+import zio.http._
+import zio.test._
+
+import java.nio.{ByteBuffer, CharBuffer}
+
+object BodyCodecSpec extends ZIOSpecDefault {
+
+  final case class Person(name: String, age: Int)
+  object Person {
+    implicit val schema: Schema[Person] = Schema.derived[Person]
+  }
+
+  private val jsonMediaType: MediaType    = MediaType.parse("application/json").toOption.get
+  private val plainMediaType: MediaType   = MediaType.parse("text/plain").toOption.get
+  private val customMediaType: MediaType  = MediaType("text", "x-custom")
+  private val binaryMediaType: MediaType  = MediaType("application", "x-int")
+  private val intTextMediaType: MediaType = MediaType("text", "x-int")
+
+  private val intBinaryCodec: BinaryCodec[Int] = new BinaryCodec[Int] {
+    def decode(input: ByteBuffer): Either[SchemaError, Int] =
+      if (input.remaining() < 4) Left(SchemaError("binary int requires 4 bytes"))
+      else Right(input.getInt)
+
+    def encode(value: Int, output: ByteBuffer): Unit = {
+      output.putInt(value)
+      ()
+    }
+  }
+
+  private val stringTextCodec: TextCodec[String] = new TextCodec[String] {
+    def decode(input: CharBuffer): Either[SchemaError, String] = Right(input.toString)
+
+    def encode(value: String, output: CharBuffer): Unit = {
+      output.put(value)
+      ()
+    }
+  }
+
+  private object IntTextDeriver extends Deriver[TextCodec] {
+    override def derivePrimitive[A](
+      primitiveType: PrimitiveType[A],
+      typeId: TypeId[A],
+      binding: Binding.Primitive[A],
+      doc: Doc,
+      modifiers: Seq[Modifier.Reflect],
+      defaultValue: Option[A],
+      examples: Seq[A]
+    ): Lazy[TextCodec[A]] =
+      Lazy(new TextCodec[A] {
+        def encode(value: A, output: CharBuffer): Unit = {
+          output.append(value.toString)
+          ()
+        }
+
+        def decode(input: CharBuffer): Either[SchemaError, A] = {
+          val raw = input.toString
+          primitiveType match {
+            case _: PrimitiveType.Int =>
+              raw.toIntOption match {
+                case Some(value) => Right(value.asInstanceOf[A])
+                case None        => Left(SchemaError(s"Cannot parse '$raw' as Int"))
+              }
+            case _ => Left(SchemaError(s"Unsupported primitive type: $primitiveType"))
+          }
+        }
+      })
+
+    override def deriveRecord[F[_, _], A](
+      fields: IndexedSeq[Term[F, A, ?]],
+      typeId: TypeId[A],
+      binding: Binding.Record[A],
+      doc: Doc,
+      modifiers: Seq[Modifier.Reflect],
+      defaultValue: Option[A],
+      examples: Seq[A]
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[A]] = ???
+
+    override def deriveVariant[F[_, _], A](
+      cases: IndexedSeq[Term[F, A, ?]],
+      typeId: TypeId[A],
+      binding: Binding.Variant[A],
+      doc: Doc,
+      modifiers: Seq[Modifier.Reflect],
+      defaultValue: Option[A],
+      examples: Seq[A]
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[A]] = ???
+
+    override def deriveSequence[F[_, _], C[_], A](
+      element: Reflect[F, A],
+      typeId: TypeId[C[A]],
+      binding: Binding.Seq[C, A],
+      doc: Doc,
+      modifiers: Seq[Modifier.Reflect],
+      defaultValue: Option[C[A]],
+      examples: Seq[C[A]]
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[C[A]]] = ???
+
+    override def deriveMap[F[_, _], M[_, _], K, V](
+      key: Reflect[F, K],
+      value: Reflect[F, V],
+      typeId: TypeId[M[K, V]],
+      binding: Binding.Map[M, K, V],
+      doc: Doc,
+      modifiers: Seq[Modifier.Reflect],
+      defaultValue: Option[M[K, V]],
+      examples: Seq[M[K, V]]
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[M[K, V]]] = ???
+
+    override def deriveDynamic[F[_, _]](
+      binding: Binding.Dynamic,
+      doc: Doc,
+      modifiers: Seq[Modifier.Reflect],
+      defaultValue: Option[DynamicValue],
+      examples: Seq[DynamicValue]
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[DynamicValue]] = ???
+
+    override def deriveWrapper[F[_, _], A, B](
+      wrapped: Reflect[F, B],
+      typeId: TypeId[A],
+      binding: Binding.Wrapper[A, B],
+      doc: Doc,
+      modifiers: Seq[Modifier.Reflect],
+      defaultValue: Option[A],
+      examples: Seq[A]
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[A]] = ???
+  }
+
+  private object IntTextFormat extends TextFormat[TextCodec]("text/x-int", IntTextDeriver)
+
+  private def jsonBody(text: String): Body =
+    Body.fromArray(text.getBytes("UTF-8"), ContentType.`application/json`)
+
+  private def bytesBody(text: String, charset: Charset, contentType: ContentType): Body =
+    Body.fromArray(text.getBytes(charset.name), contentType)
+
+  def spec: Spec[TestEnvironment, Any] = suite("BodyCodec")(
+    test("round-trips JSON values through encode and decode") {
+      val codec   = BodyCodec.json[Person]
+      val value   = Person("Ada", 36)
+      val encoded = codec.encode(value)
+
+      assertTrue(
+        codec.mediaType == jsonMediaType,
+        encoded == jsonBody("""{"name":"Ada","age":36}"""),
+        codec.decode(encoded, Maybe.present(encoded.contentType)) == value
+      )
+    },
+    test("grows the JSON encode buffer for large values") {
+      val codec   = BodyCodec.json[Person]
+      val value   = Person("x" * 400, 7)
+      val encoded = codec.encode(value)
+
+      assertTrue(
+        encoded.length == Maybe.present((s"""{"name":"${"x" * 400}","age":7}""").getBytes("UTF-8").length.toLong),
+        codec.decode(encoded, Maybe.present(encoded.contentType)) == value
+      )
+    },
+    test("derives BodyCodec from Schema for Request.bodyAs") {
+      import zio.http.schema._
+      val body    = jsonBody("""{"name":"Ada","age":36}""")
+      val request = Request.post(URL.fromPath(Path.root), body)
+
+      assertTrue(request.bodyAs[Person] == Person("Ada", 36))
+    },
+    test("prefers an explicit BodyCodec over the schema-derived given") {
+      import zio.http.schema._
+      given customBodyCodec: BodyCodec[Person] = BodyCodec.make[Person](customMediaType)(
+        body => Person(s"override:${body.asString()}", 0),
+        person => Body.fromArray(person.name.getBytes("UTF-8"), ContentType(customMediaType))
+      )
+      val body    = bytesBody("Ada", Charset.UTF8, ContentType(customMediaType))
+      val request = Request.post(URL.fromPath(Path.root), body)
+
+      assertTrue(request.bodyAs[Person] == Person("override:Ada", 0))
+    },
+    test("accepts matching, parameterized, mixed-case, +json, and absent content types") {
+      val codec = BodyCodec.json[Person]
+      val value = Person("Ada", 36)
+      val body  = jsonBody("""{"name":"Ada","age":36}""")
+
+      val parameterized = ContentType(MediaType.parse("application/json; profile=test").toOption.get)
+      val mixedCase     = ContentType(MediaType("Application", "JSON"))
+      val problemJson   = ContentType(MediaType.parse("application/problem+json").toOption.get)
+
+      assertTrue(
+        codec.decode(body, Maybe.present(ContentType.`application/json`)) == value,
+        codec.decode(body, Maybe.present(parameterized)) == value,
+        codec.decode(body, Maybe.present(mixedCase)) == value,
+        codec.decode(body, Maybe.present(problemJson)) == value,
+        codec.decode(body, Maybe.absent) == value
+      )
+    },
+    test("reports UnsupportedMediaType with Maybe when content types do not match") {
+      val codec    = BodyCodec.json[Person]
+      val body     = jsonBody("""{"name":"Ada","age":36}""")
+      val textCt   = ContentType.`text/plain`
+      val result   = codec.decode(body, Maybe.present(textCt))
+      val expected = BodyDecodeError.UnsupportedMediaType(Maybe.present(textCt), Chunk(jsonMediaType))
+
+      assertTrue(result == expected)
+    },
+    test("reports malformed JSON as Malformed with a SchemaError cause") {
+      val codec  = BodyCodec.json[Person]
+      val result = codec.decode(jsonBody("""{"name":"""), Maybe.present(ContentType.`application/json`))
+
+      result match {
+        case BodyDecodeError.Malformed(message, cause) =>
+          assertTrue(
+            message == "unexpected end of input at: .name",
+            cause.exists(_.isInstanceOf[SchemaError])
+          )
+        case _ => assertTrue(false)
+      }
+    },
+    test("reports an empty body as Malformed") {
+      val codec  = BodyCodec.json[Person]
+      val result = codec.decode(Body.empty, Maybe.present(ContentType.`application/json`))
+
+      assertTrue(
+        result == BodyDecodeError.Malformed("Empty body: cannot decode application/json", Maybe.absent)
+      )
+    },
+    test("wraps a BinaryCodec and reports its malformed input") {
+      val codec   = BodyCodec.fromCodec(intBinaryCodec, binaryMediaType)
+      val encoded = codec.encode(42)
+      val short   = Body.fromArray(Array[Byte](1, 2), ContentType(binaryMediaType))
+
+      assertTrue(
+        codec.mediaType == binaryMediaType,
+        encoded == Body.fromArray(Array[Byte](0, 0, 0, 42), ContentType(binaryMediaType)),
+        codec.decode(encoded, Maybe.present(ContentType(binaryMediaType))) == 42,
+        codec.decode(short, Maybe.present(ContentType(binaryMediaType))) ==
+          BodyDecodeError.Malformed(
+            "binary int requires 4 bytes",
+            Maybe.present(SchemaError("binary int requires 4 bytes"))
+          )
+      )
+    },
+    test("wraps a TextCodec and honors content-type charsets with a configured fallback") {
+      val utf8Codec   = BodyCodec.fromCodec(stringTextCodec, plainMediaType)
+      val latin1Codec = BodyCodec.fromCodec(stringTextCodec, plainMediaType, Charset.ISO_8859_1)
+      val value       = "café"
+      val utf8Ct      = ContentType(plainMediaType, charset = Maybe.present(Charset.UTF8))
+      val latin1Ct    = ContentType(plainMediaType, charset = Maybe.present(Charset.ISO_8859_1))
+      val noCharsetCt = ContentType(plainMediaType)
+      val utf8Body    = bytesBody(value, Charset.UTF8, utf8Ct)
+      val latin1Body  = bytesBody(value, Charset.ISO_8859_1, latin1Ct)
+      val longValue   = "café" * 100
+      val longBody    = latin1Codec.encode(longValue)
+
+      assertTrue(
+        utf8Codec.encode(value) == utf8Body,
+        latin1Codec.encode(value) == latin1Body,
+        utf8Codec.decode(latin1Body, Maybe.present(latin1Ct)) == value,
+        latin1Codec.decode(latin1Body, Maybe.present(noCharsetCt)) == value,
+        latin1Codec.decode(latin1Body, Maybe.absent) == value,
+        latin1Codec.decode(longBody, Maybe.present(longBody.contentType)) == longValue
+      )
+    },
+    test("builds a custom codec with make and still validates its media type") {
+      val codec = BodyCodec.make[String](customMediaType)(
+        body => s"decoded:${body.asString()}",
+        value => Body.fromArray(s"encoded:$value".getBytes("UTF-8"), ContentType(customMediaType))
+      )
+      val matching = ContentType(customMediaType)
+      val mismatch = ContentType.`text/plain`
+      val body     = bytesBody("hello", Charset.UTF8, matching)
+
+      assertTrue(
+        codec.mediaType == customMediaType,
+        codec.decode(body, Maybe.present(matching)) == "decoded:hello",
+        codec.decode(body, Maybe.absent) == "decoded:hello",
+        codec.encode("hi") == bytesBody("encoded:hi", Charset.UTF8, matching),
+        codec.decode(body, Maybe.present(mismatch)) ==
+          BodyDecodeError.UnsupportedMediaType(Maybe.present(mismatch), Chunk(customMediaType))
+      )
+    },
+    test("derives from JsonFormat and parses its media type") {
+      val codec   = BodyCodec.fromFormat[Person, JsonFormat.type](JsonFormat)
+      val value   = Person("Ada", 36)
+      val encoded = codec.encode(value)
+
+      assertTrue(
+        codec.mediaType == MediaType.parse(JsonFormat.mimeType).toOption.get,
+        encoded == jsonBody("""{"name":"Ada","age":36}"""),
+        codec.decode(encoded, Maybe.present(encoded.contentType)) == value
+      )
+    },
+    test("derives from a TextFormat with its UTF-8 content type") {
+      val codec      = BodyCodec.fromFormat[Int, IntTextFormat.type](IntTextFormat)
+      val expectedCt = ContentType(intTextMediaType, charset = Maybe.present(Charset.UTF8))
+      val encoded    = codec.encode(42)
+      val latin1Ct   = ContentType(intTextMediaType, charset = Maybe.present(Charset.ISO_8859_1))
+      val latin1Body = bytesBody("42", Charset.ISO_8859_1, latin1Ct)
+
+      assertTrue(
+        codec.mediaType == intTextMediaType,
+        encoded == bytesBody("42", Charset.UTF8, expectedCt),
+        codec.decode(encoded, Maybe.present(expectedCt)) == 42,
+        codec.decode(latin1Body, Maybe.present(latin1Ct)) == 42
+      )
+    }
+  ) @@ TestAspect.timeout(zio.Duration.fromSeconds(60))
+}
