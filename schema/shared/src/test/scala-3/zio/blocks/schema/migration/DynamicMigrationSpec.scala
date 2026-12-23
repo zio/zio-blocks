@@ -35,10 +35,15 @@ object DynamicMigrationSpec extends ZIOSpecDefault {
     suite("executeMandate")(
       test("unwraps Some variant") {
         val input = DynamicValue.Record(
-          "status" -> DynamicValue.Variant("Some", DynamicValue.Primitive(PrimitiveValue.Int(42)))
+          "status" -> DynamicValue.Variant(
+            "Some",
+            DynamicValue.Record(
+              zio.blocks.chunk.Chunk.single("value" -> DynamicValue.Primitive(PrimitiveValue.Int(42)))
+            )
+          )
         )
         val migration = DynamicMigration.single(
-          MigrationAction.MandateField(root.field("status"), dynamicLiteral(0))
+          MigrationAction.MandateField(root.field("status"), dynamicLiteral(0), OptionalKind.Option)
         )
         assertTrue(
           migration(input) == Right(
@@ -48,10 +53,10 @@ object DynamicMigrationSpec extends ZIOSpecDefault {
       },
       test("replaces None variant with default") {
         val input = DynamicValue.Record(
-          "status" -> DynamicValue.Variant("None", DynamicValue.Record())
+          "status" -> DynamicValue.Variant("None", DynamicValue.Record(zio.blocks.chunk.Chunk.empty))
         )
         val migration = DynamicMigration.single(
-          MigrationAction.MandateField(root.field("status"), dynamicLiteral(99))
+          MigrationAction.MandateField(root.field("status"), dynamicLiteral(99), OptionalKind.Option)
         )
         val result = migration(input)
         assertTrue(
@@ -65,12 +70,61 @@ object DynamicMigrationSpec extends ZIOSpecDefault {
           "status" -> DynamicValue.Primitive(PrimitiveValue.Int(10))
         )
         val migration = DynamicMigration.single(
-          MigrationAction.MandateField(root.field("status"), dynamicLiteral(0))
+          MigrationAction.MandateField(root.field("status"), dynamicLiteral(0), OptionalKind.Option)
         )
         assertTrue(
           migration(input) == Right(
             DynamicValue.Record("status" -> DynamicValue.Primitive(PrimitiveValue.Int(10)))
           )
+        )
+      },
+      test("unwraps Present variant (Maybe)") {
+        val input = DynamicValue.Record(
+          "status" -> DynamicValue.Variant(
+            "Present",
+            DynamicValue.Record(
+              zio.blocks.chunk.Chunk.single("value" -> DynamicValue.Primitive(PrimitiveValue.Int(42)))
+            )
+          )
+        )
+        val migration = DynamicMigration.single(
+          MigrationAction.MandateField(root.field("status"), dynamicLiteral(0), OptionalKind.Maybe)
+        )
+        assertTrue(
+          migration(input) == Right(
+            DynamicValue.Record("status" -> DynamicValue.Primitive(PrimitiveValue.Int(42)))
+          )
+        )
+      },
+      test("replaces Absent variant with default (Maybe)") {
+        val input = DynamicValue.Record(
+          "status" -> DynamicValue.Variant("Absent", DynamicValue.Record(zio.blocks.chunk.Chunk.empty))
+        )
+        val migration = DynamicMigration.single(
+          MigrationAction.MandateField(root.field("status"), dynamicLiteral(99), OptionalKind.Maybe)
+        )
+        assertTrue(
+          migration(input) == Right(
+            DynamicValue.Record("status" -> DynamicValue.Primitive(PrimitiveValue.Int(99)))
+          )
+        )
+      },
+      test("fails when present variant payload is missing value record") {
+        val someInput = DynamicValue.Record(
+          "status" -> DynamicValue.Variant("Some", DynamicValue.Record(zio.blocks.chunk.Chunk.empty))
+        )
+        val presentInput = DynamicValue.Record(
+          "status" -> DynamicValue.Variant("Present", DynamicValue.Record(zio.blocks.chunk.Chunk.empty))
+        )
+        val optionMigration = DynamicMigration.single(
+          MigrationAction.MandateField(root.field("status"), dynamicLiteral(0), OptionalKind.Option)
+        )
+        val maybeMigration = DynamicMigration.single(
+          MigrationAction.MandateField(root.field("status"), dynamicLiteral(0), OptionalKind.Maybe)
+        )
+        assertTrue(
+          optionMigration(someInput).isLeft,
+          maybeMigration(presentInput).isLeft
         )
       }
     ),
@@ -80,12 +134,57 @@ object DynamicMigrationSpec extends ZIOSpecDefault {
           "age" -> DynamicValue.Primitive(PrimitiveValue.Int(25))
         )
         val migration = DynamicMigration.single(
+          MigrationAction.OptionalizeField(root.field("age"), OptionalKind.Option)
+        )
+        assertTrue(
+          migration(input) == Right(
+            DynamicValue.Record(
+              "age" -> DynamicValue.Variant(
+                "Some",
+                DynamicValue.Record(
+                  zio.blocks.chunk.Chunk.single("value" -> DynamicValue.Primitive(PrimitiveValue.Int(25)))
+                )
+              )
+            )
+          )
+        )
+      },
+      test("wraps value in Present variant (Maybe)") {
+        val input = DynamicValue.Record(
+          "age" -> DynamicValue.Primitive(PrimitiveValue.Int(25))
+        )
+        val migration = DynamicMigration.single(
+          MigrationAction.OptionalizeField(root.field("age"), OptionalKind.Maybe)
+        )
+        assertTrue(
+          migration(input) == Right(
+            DynamicValue.Record(
+              "age" -> DynamicValue.Variant(
+                "Present",
+                DynamicValue.Record(
+                  zio.blocks.chunk.Chunk.single("value" -> DynamicValue.Primitive(PrimitiveValue.Int(25)))
+                )
+              )
+            )
+          )
+        )
+      },
+      test("defaults optionalKind to Maybe") {
+        val input = DynamicValue.Record(
+          "age" -> DynamicValue.Primitive(PrimitiveValue.Int(25))
+        )
+        val migration = DynamicMigration.single(
           MigrationAction.OptionalizeField(root.field("age"))
         )
         assertTrue(
           migration(input) == Right(
             DynamicValue.Record(
-              "age" -> DynamicValue.Variant("Some", DynamicValue.Primitive(PrimitiveValue.Int(25)))
+              "age" -> DynamicValue.Variant(
+                "Present",
+                DynamicValue.Record(
+                  zio.blocks.chunk.Chunk.single("value" -> DynamicValue.Primitive(PrimitiveValue.Int(25)))
+                )
+              )
             )
           )
         )
@@ -176,9 +275,51 @@ object DynamicMigrationSpec extends ZIOSpecDefault {
             )
           )
         )
-        val result  = migration(input)
-        val variant = result.toOption.get.asInstanceOf[DynamicValue.Variant]
-        assertTrue(result.isRight && variant.caseNameValue == "User")
+        val result = migration(input)
+        assertTrue(
+          result == Right(
+            DynamicValue.Variant(
+              "User",
+              DynamicValue.Record(
+                "name" -> DynamicValue.Primitive(PrimitiveValue.String("Bob")),
+                "age"  -> DynamicValue.Primitive(PrimitiveValue.Int(0))
+              )
+            )
+          )
+        )
+      },
+      test("applies actions through nested case path") {
+        val input = DynamicValue.Variant(
+          "Outer",
+          DynamicValue.Record(
+            "status" -> DynamicValue.Variant(
+              "InnerV1",
+              DynamicValue.Record("old" -> DynamicValue.Primitive(PrimitiveValue.String("x")))
+            )
+          )
+        )
+        val migration = DynamicMigration.single(
+          MigrationAction.TransformCase(
+            root.caseOf("Outer").field("status"),
+            "InnerV1",
+            zio.blocks.chunk.Chunk(
+              MigrationAction.RenameField(root.field("old"), "new")
+            )
+          )
+        )
+        assertTrue(
+          migration(input) == Right(
+            DynamicValue.Variant(
+              "Outer",
+              DynamicValue.Record(
+                "status" -> DynamicValue.Variant(
+                  "InnerV1",
+                  DynamicValue.Record("new" -> DynamicValue.Primitive(PrimitiveValue.String("x")))
+                )
+              )
+            )
+          )
+        )
       },
       test("fails on non-Variant value") {
         val migration = DynamicMigration.single(

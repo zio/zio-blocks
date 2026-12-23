@@ -406,7 +406,8 @@ object Binding extends BindingCompanionVersionSpecific {
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = 0L
 
-        def construct(in: Registers, offset: RegisterOffset): AnyRef = null
+        def construct(in: Registers, offset: RegisterOffset): AnyRef =
+          Maybe.absent[Any].asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = 0L
@@ -423,12 +424,14 @@ object Binding extends BindingCompanionVersionSpecific {
       constructor = new Constructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(objects = 1)
 
-        def construct(in: Registers, offset: RegisterOffset): AnyRef = in.getObject(offset)
+        def construct(in: Registers, offset: RegisterOffset): AnyRef =
+          Maybe.unsafeWrap[AnyRef](in.getObject(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(objects = 1)
 
-        def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit = out.setObject(offset, in)
+        def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
+          out.setObject(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[AnyRef])
       }
     )
 
@@ -442,13 +445,16 @@ object Binding extends BindingCompanionVersionSpecific {
         def usedRegisters: RegisterOffset = RegisterOffset(doubles = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Double.valueOf(in.getDouble(offset))
+          Maybe.unsafeWrap[Double](in.getDouble(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(doubles = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setDouble(offset, in.asInstanceOf[java.lang.Double].doubleValue())
+          out.setDouble(
+            offset,
+            Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Double].doubleValue()
+          )
       }
     )
 
@@ -461,13 +467,13 @@ object Binding extends BindingCompanionVersionSpecific {
         def usedRegisters: RegisterOffset = RegisterOffset(longs = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Long.valueOf(in.getLong(offset))
+          Maybe.unsafeWrap[Long](in.getLong(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(longs = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setLong(offset, in.asInstanceOf[java.lang.Long].longValue())
+          out.setLong(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Long].longValue())
       }
     )
 
@@ -481,13 +487,13 @@ object Binding extends BindingCompanionVersionSpecific {
         def usedRegisters: RegisterOffset = RegisterOffset(floats = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Float.valueOf(in.getFloat(offset))
+          Maybe.unsafeWrap[Float](in.getFloat(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(floats = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setFloat(offset, in.asInstanceOf[java.lang.Float].floatValue())
+          out.setFloat(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Float].floatValue())
       }
     )
 
@@ -501,13 +507,13 @@ object Binding extends BindingCompanionVersionSpecific {
         def usedRegisters: RegisterOffset = RegisterOffset(ints = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Integer.valueOf(in.getInt(offset))
+          Maybe.unsafeWrap[Int](in.getInt(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(ints = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setInt(offset, in.asInstanceOf[java.lang.Integer].intValue())
+          out.setInt(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Integer].intValue())
       }
     )
 
@@ -521,13 +527,16 @@ object Binding extends BindingCompanionVersionSpecific {
         def usedRegisters: RegisterOffset = RegisterOffset(chars = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Character.valueOf(in.getChar(offset))
+          Maybe.unsafeWrap[Char](in.getChar(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(chars = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setChar(offset, in.asInstanceOf[java.lang.Character].charValue())
+          out.setChar(
+            offset,
+            Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Character].charValue()
+          )
       }
     )
 
@@ -541,13 +550,13 @@ object Binding extends BindingCompanionVersionSpecific {
         def usedRegisters: RegisterOffset = RegisterOffset(shorts = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Short.valueOf(in.getShort(offset))
+          Maybe.unsafeWrap[Short](in.getShort(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(shorts = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setShort(offset, in.asInstanceOf[java.lang.Short].shortValue())
+          out.setShort(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Short].shortValue())
       }
     )
 
@@ -561,13 +570,16 @@ object Binding extends BindingCompanionVersionSpecific {
         def usedRegisters: RegisterOffset = RegisterOffset(booleans = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Boolean.valueOf(in.getBoolean(offset))
+          Maybe.unsafeWrap[Boolean](in.getBoolean(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(booleans = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setBoolean(offset, in.asInstanceOf[java.lang.Boolean].booleanValue())
+          out.setBoolean(
+            offset,
+            Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Boolean].booleanValue()
+          )
       }
     )
 
@@ -580,13 +592,13 @@ object Binding extends BindingCompanionVersionSpecific {
         def usedRegisters: RegisterOffset = RegisterOffset(bytes = 1)
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          java.lang.Byte.valueOf(in.getByte(offset))
+          Maybe.unsafeWrap[Byte](in.getByte(offset)).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = RegisterOffset(bytes = 1)
 
         def deconstruct(out: Registers, offset: RegisterOffset, in: AnyRef): Unit =
-          out.setByte(offset, in.asInstanceOf[java.lang.Byte].byteValue())
+          out.setByte(offset, Maybe.unsafeGet(in.asInstanceOf[Maybe[Any]]).asInstanceOf[java.lang.Byte].byteValue())
       }
     )
 
@@ -599,7 +611,7 @@ object Binding extends BindingCompanionVersionSpecific {
         def usedRegisters: RegisterOffset = 0L
 
         def construct(in: Registers, offset: RegisterOffset): AnyRef =
-          ().asInstanceOf[AnyRef]
+          Maybe.unsafeWrap[Unit](()).asInstanceOf[AnyRef]
       },
       deconstructor = new Deconstructor[AnyRef] {
         def usedRegisters: RegisterOffset = 0L

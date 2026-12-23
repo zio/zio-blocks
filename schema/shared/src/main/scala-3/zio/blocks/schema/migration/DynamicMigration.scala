@@ -17,6 +17,7 @@
 package zio.blocks.schema.migration
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.{DynamicValue, DynamicSchemaExpr, SchemaError}
 import scala.util.control.NonFatal
 
@@ -163,13 +164,13 @@ private[migration] object ActionExecutor {
       case TransformField(at, transform) =>
         executeTransformField(at, transform, value)
 
-      case MandateField(at, default) =>
+      case MandateField(at, default, optionalKind) =>
         evalExpr(default, value, at).flatMap { defaultValue =>
-          executeMandate(at, defaultValue, value)
+          executeMandate(at, defaultValue, optionalKind, value)
         }
 
-      case OptionalizeField(at) =>
-        executeOptionalize(at, value)
+      case OptionalizeField(at, optionalKind) =>
+        executeOptionalize(at, optionalKind, value)
 
       case ChangeFieldType(at, converter) =>
         executeChangeFieldType(at, converter, value)
@@ -380,26 +381,56 @@ private[migration] object ActionExecutor {
   private def executeMandate(
     at: zio.blocks.schema.DynamicOptic,
     default: DynamicValue,
+    optionalKind: OptionalKind,
     value: DynamicValue
   ): Either[SchemaError, DynamicValue] =
     modifyAt(at, value) {
-      // Option is represented as a Variant with cases "None" and "Some"
-      case DynamicValue.Variant("None", _) =>
+      case DynamicValue.Variant(caseName, _) if caseName == optionalKind.absentCaseName =>
         Right(default)
-      case DynamicValue.Variant("Some", inner) =>
-        Right(inner)
+      case DynamicValue.Variant(caseName, payload) if caseName == optionalKind.presentCaseName =>
+        unwrapOptionalValue(payload).fold[Either[SchemaError, DynamicValue]](
+          Left(
+            SchemaError.transformFailed(
+              at,
+              s"Expected '${optionalKind.presentCaseName}' to hold a record with a 'value' field"
+            )
+          )
+        )(Right(_))
       case other =>
-        // If it's not an Option variant, assume it's already the value
+        // If it's not an optional variant, assume it's already the value
         Right(other)
     }
 
   private def executeOptionalize(
     at: zio.blocks.schema.DynamicOptic,
+    optionalKind: OptionalKind,
     value: DynamicValue
   ): Either[SchemaError, DynamicValue] =
     modifyAt(at, value) { v =>
-      // Wrap the value in Some
-      Right(DynamicValue.Variant("Some", v))
+      Right(
+        DynamicValue.Variant(
+          optionalKind.presentCaseName,
+          DynamicValue.Record(Chunk.single("value" -> v))
+        )
+      )
+    }
+
+  /**
+   * Extracts the `value` field from the record payload carried by a present
+   * optional variant (`Some` for `Option`, `Present` for `Maybe`).
+   */
+  private def unwrapOptionalValue(payload: DynamicValue): Maybe[DynamicValue] =
+    payload match {
+      case DynamicValue.Record(fields) =>
+        var idx                         = 0
+        var result: Maybe[DynamicValue] = Maybe.absent
+        while (idx < fields.length && result.isAbsent) {
+          val entry = fields(idx)
+          if (entry._1 == "value") result = Maybe.present(entry._2)
+          idx += 1
+        }
+        result
+      case _ => Maybe.absent
     }
 
   // ==================== Enum Action Execution ====================
@@ -433,10 +464,14 @@ private[migration] object ActionExecutor {
   ): Either[SchemaError, DynamicValue] = {
     val sourceCaseName = at.nodes.lastOption.collect { case zio.blocks.schema.DynamicOptic.Node.Case(name) => name }
       .getOrElse(targetCaseName)
-    val parentPath = zio.blocks.schema.DynamicOptic(at.nodes.dropRight(1).filter {
-      case _: zio.blocks.schema.DynamicOptic.Node.Case => false
-      case _                                           => true
-    })
+    // Drop only a trailing Case node (the transformed case itself, e.g. builder-emitted
+    // root.caseOf(name)). Intermediate Case nodes are kept so modifyAtPath can navigate
+    // through nested variants to the target case value.
+    val parentNodes = at.nodes.lastOption match {
+      case Some(_: zio.blocks.schema.DynamicOptic.Node.Case) => at.nodes.dropRight(1)
+      case _                                                 => at.nodes
+    }
+    val parentPath = zio.blocks.schema.DynamicOptic(parentNodes)
 
     modifyAt(parentPath, value) {
       case DynamicValue.Variant(name, inner) if name == sourceCaseName =>
