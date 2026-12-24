@@ -1060,7 +1060,7 @@ sealed abstract class Chunk[+A]
         idx += 1
       }
       true
-    case that: Seq[_] =>
+    case that: collection.Seq[_] =>
       val len       = this.length
       val knownSize = that.knownSize
       if (knownSize >= 0) {
@@ -3158,8 +3158,8 @@ object Chunk extends ChunkFactory with ChunkPlatformSpecific {
     override def apply(n: Int): Nothing = throw new ArrayIndexOutOfBoundsException(s"Empty chunk access to $n")
 
     override def equals(that: Any): Boolean = that match {
-      case seq: Seq[_] => seq.isEmpty
-      case _           => false
+      case seq: collection.Seq[_] => seq.isEmpty
+      case _                      => false
     }
 
     override def foreach[B](f: Nothing => B): Unit = {
