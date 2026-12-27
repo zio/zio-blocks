@@ -17,6 +17,7 @@
 package zio.http.schema
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.Schema
 import zio.http.Request
 
@@ -110,4 +111,12 @@ final class RequestSchemaOps(private val request: Request) extends AnyVal {
    */
   def headerOrElse[T](name: String, default: => T)(implicit schema: Schema[T]): T =
     new HeadersSchemaOps(request.headers).headerOrElse[T](name, default)
+
+  /**
+   * Decodes this request's body as a `T` with the [[BodyCodec]] in scope. The
+   * request's [[zio.http.Request#contentType]] is checked against the codec's
+   * media type when present, and an absent content type is accepted.
+   */
+  def bodyAs[A](using codec: BodyCodec[A]): A | BodyDecodeError =
+    codec.decode(request.body, Maybe.present(request.contentType))
 }
