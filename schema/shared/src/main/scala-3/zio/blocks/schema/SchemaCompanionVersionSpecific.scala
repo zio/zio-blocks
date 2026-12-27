@@ -794,17 +794,15 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
                   element = elementReflect,
                   typeId = seqTypeId,
                   seqBinding = new Binding.Seq(
-                    constructor = new SeqConstructor[Array] {
-                      type Builder[A] = SeqConstructor.ArrayBuilder[A]
-
-                      def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
+                    constructor = new SeqConstructor.PrimitiveArraySeqConstructor[Array] {
+                      override def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
                         new SeqConstructor.ArrayBuilder(
                           new Array[et](Math.max(sizeHint, 1)).asInstanceOf[Array[A]],
                           0,
                           ct
                         )
 
-                      def add[A](builder: Builder[A], a: A): Unit = {
+                      override def add[A](builder: Builder[A], a: A): Unit = {
                         var buf = builder.buffer
                         val idx = builder.size
                         if (buf.length == idx) {
@@ -855,17 +853,15 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
                   element = elementReflect,
                   typeId = seqTypeId,
                   seqBinding = new Binding.Seq(
-                    constructor = new SeqConstructor[IArray] {
-                      type Builder[A] = SeqConstructor.ArrayBuilder[A]
-
-                      def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
+                    constructor = new SeqConstructor.PrimitiveArraySeqConstructor[IArray] {
+                      override def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
                         new SeqConstructor.ArrayBuilder(
                           new Array[et](Math.max(sizeHint, 1)).asInstanceOf[Array[A]],
                           0,
                           ct
                         )
 
-                      def add[A](builder: Builder[A], a: A): Unit = {
+                      override def add[A](builder: Builder[A], a: A): Unit = {
                         var buf = builder.buffer
                         val idx = builder.size
                         if (buf.length == idx) {
@@ -917,17 +913,15 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
                   element = elementReflect,
                   typeId = seqTypeId,
                   seqBinding = new Binding.Seq(
-                    constructor = new SeqConstructor[ArraySeq] {
-                      type Builder[A] = SeqConstructor.ArrayBuilder[A]
-
-                      def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
+                    constructor = new SeqConstructor.PrimitiveArraySeqConstructor[ArraySeq] {
+                      override def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
                         new SeqConstructor.ArrayBuilder(
                           new Array[et](Math.max(sizeHint, 1)).asInstanceOf[Array[A]],
                           0,
                           ct
                         )
 
-                      def add[A](builder: Builder[A], a: A): Unit = {
+                      override def add[A](builder: Builder[A], a: A): Unit = {
                         var buf = builder.buffer
                         val idx = builder.size
                         if (buf.length == idx) {
