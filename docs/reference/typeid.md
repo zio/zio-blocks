@@ -215,7 +215,7 @@ ageId.aliasedTo
 
 For normal use, you don't need `TypeId.opaque` directly. When you define an opaque type in your code, the `TypeId.of` macro automatically derives the correct TypeId with its representation. The `opaque` smart constructor is for **advanced use cases**: unit testing with synthetic opaque type metadata, code generators that create opaque types dynamically, or frameworks that need to construct type metadata for dynamically-discovered opaque types. Unless you're building one of these, `TypeId.of` is the right tool.
 
-A ZIO Prelude newtype (and, on Scala 3, a neotype newtype) gets the same treatment: it erases to the type it wraps, so `TypeId.of` gives it an opaque TypeId named after its companion, with the wrapped type as its representation. A record field of that type is then laid out like the wrapped type, whether its schema is derived or written with `Schema#transform`:
+A ZIO Prelude newtype over a primitive or `String` gets the same treatment: it erases to the type it wraps, so `TypeId.of` gives it an opaque TypeId named after its companion, with the wrapped type as its representation. A record field of that type is then laid out like the wrapped type, whether its schema is derived or written with `Schema#transform`:
 
 ```scala mdoc
 import zio.prelude.Newtype
