@@ -89,11 +89,11 @@ object ZIOPreludeSupportSpec extends SchemaBaseSpec {
       assert(schema.fromDynamicValue(schema.toDynamicValue(value)))(isRight(equalTo(value)))
     },
     test("record fields of newtypes with a transformed schema and no given TypeId use the macro's register layout") {
-      val schema  = Schema.derived[Scored]
-      val record  = schema.reflect.asRecord.get
-      val layout  = Reflect.Record.usedRegisters(Reflect.Record.registers(record.fields.map(_.value).toArray))
-      val codec   = schema.derive(JsonFormat)
-      val value   = Scored(Score(7), Weight(2.5), Rank(3L), "x")
+      val schema = Schema.derived[Scored]
+      val record = schema.reflect.asRecord.get
+      val layout = Reflect.Record.usedRegisters(Reflect.Record.registers(record.fields.map(_.value).toArray))
+      val codec  = schema.derive(JsonFormat)
+      val value  = Scored(Score(7), Weight(2.5), Rank(3L), "x")
       assert(layout)(equalTo(record.binding.asInstanceOf[Binding.Record[Scored]].constructor.usedRegisters)) &&
       assert(codec.decode(codec.encode(value)))(isRight(equalTo(value)))
     },

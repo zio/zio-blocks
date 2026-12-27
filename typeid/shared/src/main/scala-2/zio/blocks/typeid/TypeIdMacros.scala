@@ -516,7 +516,8 @@ object TypeIdMacros {
     import c.universe._
 
     tpe match {
-      case TypeRef(pre @ SingleType(_, termSym), sym, Nil) if termSym.isModule && sym.name.decodedName.toString == "Type" =>
+      case TypeRef(pre @ SingleType(_, termSym), sym, Nil)
+          if termSym.isModule && sym.name.decodedName.toString == "Type" =>
         pre.baseClasses
           .find(base => zioPreludeNewtypeBases.contains(base.fullName))
           .flatMap(base => pre.baseType(base).typeArgs.headOption)
