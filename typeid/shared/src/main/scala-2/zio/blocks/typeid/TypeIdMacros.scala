@@ -510,8 +510,22 @@ object TypeIdMacros {
     "zio.prelude.NewtypeVersionSpecific"
   )
 
-  // A zio-prelude newtype (`Companion.Type`) is erased to the type it wraps, so its TypeId is opaque, named after the
-  // companion, with the wrapped type as its representation: what a register layout needs to keep it unboxed.
+  // A zio-prelude newtype (`Companion.Type`) over a primitive (or String) is erased to it, so its TypeId is opaque,
+  // named after the companion, with the wrapped type as its representation: what a register layout needs to keep it
+  // unboxed, as the schema macro does. A newtype over anything else keeps its plain TypeId: the macro boxes it.
+  private val zioPreludeNewtypePrimitives = Set(
+    "scala.Int",
+    "scala.Long",
+    "scala.Double",
+    "scala.Float",
+    "scala.Boolean",
+    "scala.Byte",
+    "scala.Short",
+    "scala.Char",
+    "scala.Unit",
+    "java.lang.String"
+  )
+
   private def zioPreludeNewtypeTypeId(c: blackbox.Context)(tpe: c.Type, typeArg: c.Type): Option[c.Tree] = {
     import c.universe._
 
@@ -521,6 +535,7 @@ object TypeIdMacros {
         pre.baseClasses
           .find(base => zioPreludeNewtypeBases.contains(base.fullName))
           .flatMap(base => pre.baseType(base).typeArgs.headOption)
+          .filter(wrapped => zioPreludeNewtypePrimitives.contains(wrapped.dealias.typeSymbol.fullName))
           .map { wrapped =>
             val name      = termSym.name.decodedName.toString.stripSuffix("$")
             val ownerExpr = buildOwner(c)(termSym.owner)

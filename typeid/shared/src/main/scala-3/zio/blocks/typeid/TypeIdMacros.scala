@@ -1573,9 +1573,22 @@ object TypeIdMacros {
     "neotype.Subtype"
   )
 
-  // A zio-prelude or neotype newtype (`Companion.Type`) is erased to the type it wraps: that type, the type argument of
-  // the companion's newtype base class. Its TypeId is opaque with that representation, so a register layout keeps it
-  // unboxed.
+  // A zio-prelude or neotype newtype (`Companion.Type`) over a primitive (or String) is erased to it: the type argument
+  // of the companion's newtype base class. Its TypeId is opaque with that representation, so a register layout keeps
+  // it unboxed, as the schema macro does. A newtype over anything else keeps its plain TypeId: the macro boxes it.
+  private val newtypePrimitives = Set(
+    "scala.Int",
+    "scala.Long",
+    "scala.Double",
+    "scala.Float",
+    "scala.Boolean",
+    "scala.Byte",
+    "scala.Short",
+    "scala.Char",
+    "scala.Unit",
+    "java.lang.String"
+  )
+
   private def newtypeRepresentation(using Quotes)(tr: quotes.reflect.TypeRef): Option[quotes.reflect.TypeRepr] = {
     import quotes.reflect.*
 
@@ -1588,6 +1601,7 @@ object TypeIdMacros {
             .find(base => newtypeBases.contains(base.fullName))
             .flatMap(base => companion.baseType(base).typeArgs.headOption)
             .map(_.dealias)
+            .filter(wrapped => newtypePrimitives.contains(wrapped.typeSymbol.fullName))
         case _ => None
       }
   }
