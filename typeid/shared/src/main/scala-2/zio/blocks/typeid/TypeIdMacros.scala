@@ -512,7 +512,8 @@ object TypeIdMacros {
 
   // A zio-prelude newtype (`Companion.Type`) over a primitive (or String) is erased to it, so its TypeId is opaque,
   // named after the companion, with the wrapped type as its representation: what a register layout needs to keep it
-  // unboxed, as the schema macro does. A newtype over anything else keeps its plain TypeId: the macro boxes it.
+  // unboxed, as the schema macro does. A newtype over anything else gets a plain abstract-type TypeId, also named after
+  // its companion (as on Scala 3): the macro boxes it.
   private val zioPreludeNewtypePrimitives = Set(
     "scala.Int",
     "scala.Long",
@@ -535,12 +536,14 @@ object TypeIdMacros {
         pre.baseClasses
           .find(base => zioPreludeNewtypeBases.contains(base.fullName))
           .flatMap(base => pre.baseType(base).typeArgs.headOption)
-          .filter(wrapped => zioPreludeNewtypePrimitives.contains(wrapped.dealias.typeSymbol.fullName))
           .map { wrapped =>
             val name      = termSym.name.decodedName.toString.stripSuffix("$")
             val ownerExpr = buildOwner(c)(termSym.owner)
-            val reprExpr  = buildTypeReprFromType(c)(wrapped.dealias)
-            q"_root_.zio.blocks.typeid.TypeId.opaque[$typeArg]($name, $ownerExpr, representation = $reprExpr)"
+            if (zioPreludeNewtypePrimitives.contains(wrapped.dealias.typeSymbol.fullName)) {
+              val reprExpr = buildTypeReprFromType(c)(wrapped.dealias)
+              q"_root_.zio.blocks.typeid.TypeId.opaque[$typeArg]($name, $ownerExpr, representation = $reprExpr)"
+            } else
+              q"_root_.zio.blocks.typeid.TypeId.nominal[$typeArg]($name, $ownerExpr, _root_.zio.blocks.typeid.TypeDefKind.AbstractType)"
           }
       case _ => None
     }

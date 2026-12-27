@@ -200,38 +200,11 @@ private object SchemaCompanionVersionSpecific {
     def buildTypeIdForZioPreludeNewtype(tpe: Type): Tree = {
       val effectiveTpe = tpe.dealias
       effectiveTpe match {
-        case TypeRef(compTpe, _, Nil) =>
-          val companionSym = compTpe.typeSymbol
-          val newtypeName  = companionSym.name.decodedName.toString.stripSuffix("$")
-          val ownerTree    = buildOwner(companionSym.owner)
-          q"_root_.zio.blocks.typeid.TypeId.nominal[$tpe]($newtypeName, $ownerTree)"
-        case _ =>
+        // The same TypeId as TypeId.of, so a derived newtype schema and one written with Schema#transform agree.
+        case TypeRef(_, _, Nil) => q"_root_.zio.blocks.typeid.TypeId.of[$tpe]"
+        case _                  =>
           fail(s"Cannot build TypeId for zio-prelude newtype '$tpe'. Expected TypeRef(compTpe, \"Type\", Nil).")
       }
-    }
-
-    def buildOwner(sym: Symbol): Tree = {
-      def loop(s: Symbol, acc: List[Tree]): List[Tree] =
-        if (s == NoSymbol || s.isPackageClass && s.fullName == "<root>" || s.fullName == "<empty>") {
-          acc
-        } else if (s.isPackage || s.isPackageClass) {
-          val pkgName = s.name.decodedName.toString
-          if (pkgName != "<root>" && pkgName != "<empty>") {
-            loop(s.owner, q"_root_.zio.blocks.typeid.Owner.Package($pkgName)" :: acc)
-          } else {
-            acc
-          }
-        } else if (s.isModule || s.isModuleClass) {
-          val termName = s.name.decodedName.toString.stripSuffix("$")
-          loop(s.owner, q"_root_.zio.blocks.typeid.Owner.Term($termName)" :: acc)
-        } else if (s.isClass || s.isType) {
-          loop(s.owner, q"_root_.zio.blocks.typeid.Owner.Type(${s.name.decodedName.toString})" :: acc)
-        } else {
-          loop(s.owner, acc)
-        }
-
-      val segments = loop(sym, Nil)
-      q"_root_.zio.blocks.typeid.Owner(_root_.scala.List(..$segments))"
     }
 
     def dealiasOnDemand(tpe: Type): Type =

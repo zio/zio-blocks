@@ -154,6 +154,13 @@ object ZIOPreludeSupportSpec extends SchemaBaseSpec {
         equalTo(TypeId.opaque[Score.Type]("Score", zioPreludeOwner, representation = TypeRepr.Ref(TypeId.int)))
       )
     },
+    test("a derived newtype schema has the TypeId that TypeId.of gives") {
+      assert(Schema.derived[NInt.Type].reflect.typeId)(equalTo(TypeId.of[NInt.Type])) &&
+      assert(Schema.derived[NString.Type].reflect.typeId)(equalTo(TypeId.of[NString.Type])) &&
+      assert(Schema.derived[BoxedNewtype.Type].reflect.typeId)(equalTo(TypeId.of[BoxedNewtype.Type])) &&
+      assert(TypeId.of[BoxedNewtype.Type].name)(equalTo("BoxedNewtype")) &&
+      assert(TypeId.of[BoxedNewtype.Type].isOpaque)(isFalse)
+    },
     test("implicit Either schemas preserve primitive layouts for newtypes") {
       implicit val intSchema: Schema[NInt.Type]   = Schema.derived[NInt.Type]
       implicit val longSchema: Schema[NLong.Type] = Schema.derived[NLong.Type]
@@ -294,4 +301,8 @@ object ZIOPreludeSupportSpec extends SchemaBaseSpec {
   }
 
   case class Scored(score: Score.Type, weight: Weight.Type, rank: Rank, label: String)
+
+  case class Box(value: Int)
+
+  object BoxedNewtype extends Newtype[Box]
 }
