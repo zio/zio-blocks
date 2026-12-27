@@ -17,6 +17,7 @@
 package zio.blocks.schema
 
 import zio.blocks.schema.binding.Binding
+import zio.blocks.schema.json.JsonFormat
 import zio.blocks.typeid.{Owner, TypeId, TypeRepr}
 import zio.prelude.{Newtype, Subtype}
 import zio.test._
@@ -86,6 +87,20 @@ object ZIOPreludeSupportSpec extends SchemaBaseSpec {
       )
       val schema = Schema.derived[NRecord]
       assert(schema.fromDynamicValue(schema.toDynamicValue(value)))(isRight(equalTo(value)))
+    },
+    test("record fields of newtypes with a transformed schema and no given TypeId use the macro's register layout") {
+      val schema  = Schema.derived[Scored]
+      val record  = schema.reflect.asRecord.get
+      val layout  = Reflect.Record.usedRegisters(Reflect.Record.registers(record.fields.map(_.value).toArray))
+      val codec   = schema.derive(JsonFormat)
+      val value   = Scored(Score(7), Weight(2.5), Rank(3L), "x")
+      assert(layout)(equalTo(record.binding.asInstanceOf[Binding.Record[Scored]].constructor.usedRegisters)) &&
+      assert(codec.decode(codec.encode(value)))(isRight(equalTo(value)))
+    },
+    test("TypeId.of a newtype is opaque, named after its companion, with the wrapped type as its representation") {
+      assert(TypeId.of[Score.Type])(
+        equalTo(TypeId.opaque[Score.Type]("Score", zioPreludeOwner, representation = TypeRepr.Ref(TypeId.int)))
+      )
     },
     test("implicit Either schemas preserve primitive layouts for newtypes") {
       implicit val intSchema: Schema[NInt.Type]   = Schema.derived[NInt.Type]
@@ -181,4 +196,20 @@ object ZIOPreludeSupportSpec extends SchemaBaseSpec {
     u: NUnit.Type,
     s: NString.Type
   )
+
+  object Score extends Newtype[Int] {
+    implicit val schema: Schema[Score.Type] = Schema[Int].transform[Score.Type](Score.wrap(_), Score.unwrap(_))
+  }
+
+  object Weight extends Subtype[Double] {
+    implicit val schema: Schema[Weight.Type] = Schema[Double].transform[Weight.Type](Weight.wrap(_), Weight.unwrap(_))
+  }
+
+  type Rank = Rank.Type
+
+  object Rank extends Newtype[Long] {
+    implicit val schema: Schema[Rank] = Schema[Long].transform[Rank](Rank.wrap(_), Rank.unwrap(_))
+  }
+
+  case class Scored(score: Score.Type, weight: Weight.Type, rank: Rank, label: String)
 }

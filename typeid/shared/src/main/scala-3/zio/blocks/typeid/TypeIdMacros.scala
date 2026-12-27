@@ -1102,7 +1102,24 @@ object TypeIdMacros {
     val defKindExpr     =
       if (isEnumValue) buildEnumCaseDefKindFromTermSymbol(termSymbol)
       else buildDefKind(typeSymbol)
-    if (flags.is(Flags.Opaque)) {
+    val newtypeWrapped = tpe match {
+      case tr: TypeRef if !isEnumValue => newtypeRepresentation(tr)
+      case _                           => None
+    }
+    if (newtypeWrapped.isDefined) {
+      val reprExpr = buildTypeReprFromTypeRepr(newtypeWrapped.get, Set.empty[String])
+      '{
+        TypeId.opaque[A](
+          ${ Expr(name) },
+          ${ ownerExpr },
+          ${ typeParamsExpr },
+          ${ reprExpr },
+          Nil,
+          zio.blocks.typeid.TypeBounds.Unbounded,
+          $annotationsExpr
+        )
+      }
+    } else if (flags.is(Flags.Opaque)) {
       val reprExpr     = extractOpaqueRepresentationExpr(tpe)
       val publicBounds = defKindExpr match {
         case '{ TypeDefKind.OpaqueType($bounds) } => bounds
@@ -1359,7 +1376,11 @@ object TypeIdMacros {
             case Some((qualifierName, qualifierOwner)) => (qualifierName, buildOwner(qualifierOwner))
             case None                                  => (name, buildOwner(sym.owner))
           }
-          if (sym.isAliasType) {
+          val newtypeWrapped = newtypeRepresentation(tref)
+          if (newtypeWrapped.isDefined) {
+            val reprExpr = buildTypeReprFromTypeRepr(newtypeWrapped.get, Set.empty[String])
+            '{ TypeId.opaque[Nothing](${ Expr(resolvedName) }, $resolvedOwnerExpr, Nil, $reprExpr) }
+          } else if (sym.isAliasType) {
             val aliasedType = tref.translucentSuperType.dealias
             val aliasedExpr = buildTypeReprFromTypeRepr(aliasedType, Set(sym.fullName))
             '{ TypeId.alias[Nothing](${ Expr(resolvedName) }, $resolvedOwnerExpr, Nil, $aliasedExpr, Nil, Nil) }
@@ -1551,6 +1572,25 @@ object TypeIdMacros {
     "neotype.Newtype",
     "neotype.Subtype"
   )
+
+  // A zio-prelude or neotype newtype (`Companion.Type`) is erased to the type it wraps: that type, the type argument of
+  // the companion's newtype base class. Its TypeId is opaque with that representation, so a register layout keeps it
+  // unboxed.
+  private def newtypeRepresentation(using Quotes)(tr: quotes.reflect.TypeRef): Option[quotes.reflect.TypeRepr] = {
+    import quotes.reflect.*
+
+    if (tr.typeSymbol.isAliasType || tr.typeSymbol.flags.is(Flags.Opaque)) None
+    else
+      tr.qualifier match {
+        case termRef: TermRef if resolveNewtypeQualifier(tr).isDefined =>
+          val companion = termRef.widen
+          companion.baseClasses
+            .find(base => newtypeBases.contains(base.fullName))
+            .flatMap(base => companion.baseType(base).typeArgs.headOption)
+            .map(_.dealias)
+        case _ => None
+      }
+  }
 
   private def isNewtypeBase(using Quotes)(sym: quotes.reflect.Symbol): Boolean =
     !sym.isNoSymbol && newtypeBases.contains(sym.fullName)

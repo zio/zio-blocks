@@ -111,6 +111,11 @@ object TypeIdMacros {
 
     val tpe = weakTypeOf[A]
 
+    zioPreludeNewtypeTypeId(c)(tpe, tpe) match {
+      case Some(typeId) => return c.Expr[TypeId[A]](typeId)
+      case None         =>
+    }
+
     tpe match {
       case TypeRef(_, sym, args) =>
         if (sym.isType && sym.asType.isAliasType) {
@@ -433,7 +438,10 @@ object TypeIdMacros {
         q"_root_.zio.blocks.typeid.TypeRepr.Applied($tyconRepr, _root_.scala.List(..$argsRepr))"
       case TypeRef(_, sym, _) =>
         // Simple type reference
-        buildTypeReprFromSymbol(c)(sym)
+        zioPreludeNewtypeTypeId(c)(tpe, typeOf[Nothing]) match {
+          case Some(typeId) => q"_root_.zio.blocks.typeid.TypeRepr.Ref($typeId)"
+          case None         => buildTypeReprFromSymbol(c)(sym)
+        }
       case _ =>
         // Fallback for other types
         q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.nominal[_root_.scala.Nothing](${tpe.typeSymbol.name.toString}, _root_.zio.blocks.typeid.Owner.Root, _root_.zio.blocks.typeid.TypeDefKind.Unknown))"
@@ -501,6 +509,26 @@ object TypeIdMacros {
     "zio.prelude.Subtype",
     "zio.prelude.NewtypeVersionSpecific"
   )
+
+  // A zio-prelude newtype (`Companion.Type`) is erased to the type it wraps, so its TypeId is opaque, named after the
+  // companion, with the wrapped type as its representation: what a register layout needs to keep it unboxed.
+  private def zioPreludeNewtypeTypeId(c: blackbox.Context)(tpe: c.Type, typeArg: c.Type): Option[c.Tree] = {
+    import c.universe._
+
+    tpe match {
+      case TypeRef(pre @ SingleType(_, termSym), sym, Nil) if termSym.isModule && sym.name.decodedName.toString == "Type" =>
+        pre.baseClasses
+          .find(base => zioPreludeNewtypeBases.contains(base.fullName))
+          .flatMap(base => pre.baseType(base).typeArgs.headOption)
+          .map { wrapped =>
+            val name      = termSym.name.decodedName.toString.stripSuffix("$")
+            val ownerExpr = buildOwner(c)(termSym.owner)
+            val reprExpr  = buildTypeReprFromType(c)(wrapped.dealias)
+            q"_root_.zio.blocks.typeid.TypeId.opaque[$typeArg]($name, $ownerExpr, representation = $reprExpr)"
+          }
+      case _ => None
+    }
+  }
 
   private def isZioPreludeNewtypeBase(c: blackbox.Context)(sym: c.Symbol): Boolean =
     sym != c.universe.NoSymbol && zioPreludeNewtypeBases.contains(sym.fullName)
