@@ -71,7 +71,7 @@ trait ByteSource {
    * be between the current [[position]] and [[limit]], so consumption is
    * monotonic: the position never moves backwards.
    *
-   * @throws IndexOutOfBoundsException
+   * @throws java.lang.IndexOutOfBoundsException
    *   if `absolutePosition` is outside `[position, limit]`.
    */
   def consume(absolutePosition: Int): Unit
@@ -103,9 +103,9 @@ trait ByteSource {
    * @return
    *   the number of bytes copied (`1` to `length`), `-1` when the source is
    *   exhausted, or `0` when `length` is `0`.
-   * @throws NullPointerException
+   * @throws java.lang.NullPointerException
    *   if `bytes` is `null`.
-   * @throws IndexOutOfBoundsException
+   * @throws java.lang.IndexOutOfBoundsException
    *   if `offset` or `length` is negative, or `offset + length` exceeds
    *   `bytes.length` (even when `length` is `0`).
    */
@@ -201,7 +201,7 @@ object ByteSource {
    * Returns a source over the range `[from, to)` of `array` without copying it.
    * The array is borrowed and must not be modified while the source is in use.
    *
-   * @throws IllegalArgumentException
+   * @throws java.lang.IllegalArgumentException
    *   if `array` is `null`, `from` is negative, `to` exceeds `array.length`, or
    *   `from` exceeds `to`.
    */
@@ -250,7 +250,7 @@ object ByteSource {
    * reads occur only when the first region is pulled and when the current
    * buffer is exhausted and the source advances.
    *
-   * @throws IllegalArgumentException
+   * @throws java.lang.IllegalArgumentException
    *   if `input` is `null` or `bufferSize` is not positive.
    */
   def fromInputStream(input: InputStream, bufferSize: Int = 8192): ByteSource = {

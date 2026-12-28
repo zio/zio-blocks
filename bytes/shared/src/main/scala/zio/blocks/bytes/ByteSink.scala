@@ -25,7 +25,7 @@ import zio.blocks.chunk.Chunk
  * A mutable output sink that exposes a contiguous writable region `[position,
  * limit)` of its current backing `array`. An encoder may write directly into
  * that region and then call [[commit]] with the new absolute position, or it
- * may call [[write]], [[write]] for a `Chunk`, [[writeByte]] or [[writeUtf8]]
+ * may call `write`, `write` for a `Chunk`, [[writeByte]] or `writeUtf8`
  * and let the sink copy and commit for it.
  *
  * ==Region contract==
@@ -42,7 +42,7 @@ import zio.blocks.chunk.Chunk
  *
  * ==Writes and errors==
  *
- * The bulk [[write]] methods validate their range first and throw
+ * The bulk `write` methods validate their range first and throw
  * `IndexOutOfBoundsException` for a negative offset or length or a range past
  * the source array. They then write bytes in order and commit the new position;
  * they never move the position backwards or restart the buffer. A sink that
@@ -54,7 +54,7 @@ import zio.blocks.chunk.Chunk
  *
  * ==UTF-8==
  *
- * [[writeUtf8]] encodes directly into the sink without an intermediate byte
+ * `writeUtf8` encodes directly into the sink without an intermediate byte
  * array on valid input. Its bytes match
  * `String#getBytes(StandardCharsets.UTF_8)` on the JVM for every input,
  * including malformed UTF-16: an unpaired high or low surrogate, or a high
@@ -91,7 +91,7 @@ trait ByteSink {
    * Advances the current write position to `absolutePosition`, an absolute
    * index in the current [[array]].
    *
-   * @throws IndexOutOfBoundsException
+   * @throws java.lang.IndexOutOfBoundsException
    *   if `absolutePosition` is less than the current [[position]] or greater
    *   than [[limit]]; the position is left unchanged
    */
@@ -104,7 +104,7 @@ trait ByteSink {
    * The call may grow the backing array or rotate to a new array and region;
    * callers must re-read [[array]], [[position]] and [[limit]] afterwards.
    *
-   * @throws IllegalArgumentException
+   * @throws java.lang.IllegalArgumentException
    *   if `minimum` is negative
    * @throws java.nio.BufferOverflowException
    *   if the sink has a fixed capacity that cannot hold `minimum` more bytes
@@ -121,7 +121,7 @@ trait ByteSink {
    * bytes do not all fit. The chunked and flushing sinks override this to split
    * a large write across consecutive regions without restarting it.
    *
-   * @throws IndexOutOfBoundsException
+   * @throws java.lang.IndexOutOfBoundsException
    *   if `offset` or `length` is negative, or the range is out of bounds for
    *   `bytes`
    */
@@ -138,7 +138,7 @@ trait ByteSink {
 
   /**
    * Copies all bytes of `chunk` in order and commits the new position. This is
-   * equivalent to a bulk [[write]] of `chunk.length` bytes.
+   * equivalent to a bulk `write` of `chunk.length` bytes.
    */
   def write(chunk: Chunk[Byte]): Unit = {
     val len = chunk.length
@@ -191,9 +191,9 @@ trait ByteSink {
    * chunked and flushing sinks override this to encode across successive
    * regions.
    *
-   * @throws NullPointerException
+   * @throws java.lang.NullPointerException
    *   if `value` is null
-   * @throws IndexOutOfBoundsException
+   * @throws java.lang.IndexOutOfBoundsException
    *   if `from < 0`, `to < from`, or `to > value.length`; the sink is left
    *   unchanged
    */
