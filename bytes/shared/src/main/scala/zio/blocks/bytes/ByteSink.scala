@@ -25,8 +25,8 @@ import zio.blocks.chunk.Chunk
  * A mutable output sink that exposes a contiguous writable region `[position,
  * limit)` of its current backing `array`. An encoder may write directly into
  * that region and then call [[commit]] with the new absolute position, or it
- * may call `write`, `write` for a `Chunk`, [[writeByte]] or `writeUtf8`
- * and let the sink copy and commit for it.
+ * may call `write`, `write` for a `Chunk`, [[writeByte]] or `writeUtf8` and let
+ * the sink copy and commit for it.
  *
  * ==Region contract==
  *
@@ -54,15 +54,14 @@ import zio.blocks.chunk.Chunk
  *
  * ==UTF-8==
  *
- * `writeUtf8` encodes directly into the sink without an intermediate byte
- * array on valid input. Its bytes match
- * `String#getBytes(StandardCharsets.UTF_8)` on the JVM for every input,
- * including malformed UTF-16: an unpaired high or low surrogate, or a high
- * surrogate not followed by a low surrogate, is encoded as a single `?`
- * (`0x3f`) byte, while a valid surrogate pair is encoded as one four-byte
- * sequence. `writeUtf8(value, from, to)` encodes the substring `[from, to)`
- * with the same rules, using single-region writes by default and streaming
- * across regions on the chunked and flushing sinks.
+ * `writeUtf8` encodes directly into the sink without an intermediate byte array
+ * on valid input. Its bytes match `String#getBytes(StandardCharsets.UTF_8)` on
+ * the JVM for every input, including malformed UTF-16: an unpaired high or low
+ * surrogate, or a high surrogate not followed by a low surrogate, is encoded as
+ * a single `?` (`0x3f`) byte, while a valid surrogate pair is encoded as one
+ * four-byte sequence. `writeUtf8(value, from, to)` encodes the substring
+ * `[from, to)` with the same rules, using single-region writes by default and
+ * streaming across regions on the chunked and flushing sinks.
  *
  * ==Flush and stream view==
  *
