@@ -382,7 +382,7 @@ val codec = Status.schema.derive(ThriftFormat)
 
 ## ThriftFormat
 
-Integration point with the ZIO Blocks Schema format system. Provides `BinaryFormat[ThriftCodec]` to enable `Schema[A].derive(ThriftFormat)` for any supported type.
+Integration point with the ZIO Blocks Schema format system. Provides `Format[ThriftCodec]` to enable `Schema[A].derive(ThriftFormat)` for any supported type.
 
 ### Using ThriftFormat
 
@@ -401,7 +401,7 @@ object Sensor {
 val codec = Sensor.schema.derive(ThriftFormat)
 ```
 
-`ThriftFormat` is a singleton object extending `BinaryFormat[ThriftCodec]` with the MIME type `"application/thrift"` and the `ThriftCodecDeriver` as its derivation strategy.
+`ThriftFormat` is a singleton object extending `Format[ThriftCodec]` with the MIME type `"application/thrift"` and the `ThriftCodecDeriver` as its derivation strategy.
 
 ---
 

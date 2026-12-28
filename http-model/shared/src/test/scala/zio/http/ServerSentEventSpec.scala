@@ -16,8 +16,11 @@
 
 package zio.http
 
+import zio.blocks.bytes.ByteSink
 import zio.blocks.chunk.Chunk
 import zio.test._
+import java.nio.charset.StandardCharsets.UTF_8
+import java.util.Arrays
 
 object ServerSentEventSpec extends ZIOSpecDefault {
   private final case class Payload(value: String)
@@ -123,6 +126,54 @@ object ServerSentEventSpec extends ZIOSpecDefault {
     },
     test("SseDataEncoder.apply returns implicit encoder") {
       assertTrue(SseDataEncoder[Payload].lines(Payload("x")) == Chunk.single("payload:x"))
+    },
+    test("renderTo writes the same UTF-8 bytes as render for options, CRLF, Unicode and empty data") {
+      val events: List[ServerSentEvent[String]] = List(
+        ServerSentEvent("hello"),
+        ServerSentEvent("hello", "test"),
+        ServerSentEvent("hello", "test").id("1"),
+        ServerSentEvent("hello", "test").retry(5000),
+        ServerSentEvent("data", "evt").id("42").retry(3000),
+        ServerSentEvent("zero").retry(0),
+        ServerSentEvent("line1\r\nline2\rline3\nline4", "test"),
+        ServerSentEvent("café 世界 😀\n第二行", "événement").id("id-😀").retry(5000000000L),
+        ServerSentEvent(""),
+        ServerSentEvent.fromOptions("data", event = Some("evt"), id = Some("42"), retry = Some(3000))
+      )
+      val mismatches = events.filter { event =>
+        val sink = ByteSink.growing(1)
+        event.renderTo(sink)
+        !Arrays.equals(sink.toArray, event.render.getBytes(UTF_8))
+      }
+      assertTrue(mismatches.isEmpty)
+    },
+    test("renderTo writes through segmented sinks and appends at the current position") {
+      val event    = ServerSentEvent("café 世界\nline2", "evt").id("42").retry(3000)
+      val expected = event.render.getBytes(UTF_8)
+      val chunked  = ByteSink.chunked(3)
+      event.renderTo(chunked)
+      val chunkedBytes = chunked.result().toArray[Byte]
+      val growing      = ByteSink.growing(2)
+      growing.write(Array[Byte](1, 2), 0, 2)
+      event.renderTo(growing)
+      val prefixed         = growing.toArray
+      val expectedPrefixed = Array[Byte](1, 2) ++ expected
+      assertTrue(
+        Arrays.equals(chunkedBytes, expected),
+        Arrays.equals(prefixed, expectedPrefixed)
+      )
+    },
+    test("renderTo matches render bytes for chunk and custom payloads") {
+      val chunkEvent  = ServerSentEvent(Chunk("line1\nline2", "line3\r\nline4"), "test")
+      val customEvent = ServerSentEvent(Payload("x"), "test")
+      val chunkSink   = ByteSink.growing(1)
+      val customSink  = ByteSink.growing(1)
+      chunkEvent.renderTo(chunkSink)
+      customEvent.renderTo(customSink)
+      assertTrue(
+        Arrays.equals(chunkSink.toArray, chunkEvent.render.getBytes(UTF_8)),
+        Arrays.equals(customSink.toArray, customEvent.render.getBytes(UTF_8))
+      )
     },
     test("copy is not available on the public API") {
       typeCheck("""

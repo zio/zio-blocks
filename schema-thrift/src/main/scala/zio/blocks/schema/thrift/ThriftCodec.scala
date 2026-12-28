@@ -21,7 +21,7 @@ import org.apache.thrift.transport.TMemoryTransport
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{DynamicOptic, SchemaError}
 import zio.blocks.schema.SchemaError.ExpectationMismatch
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.json.Json
 import java.nio.ByteBuffer
 import java.time._
@@ -70,7 +70,7 @@ import java.math.{BigInteger, MathContext, RoundingMode}
  * @tparam A
  *   The type of values this codec encodes and decodes.
  */
-abstract class ThriftCodec[A] extends BinaryCodec[A] {
+abstract class ThriftCodec[A] extends Codec[A] {
 
   /**
    * Reads one value from `protocol`, and throws when the input is malformed;
@@ -149,22 +149,18 @@ abstract class ThriftCodec[A] extends BinaryCodec[A] {
    * Decodes one value from a copy of the bytes between the buffer's position
    * and limit. The position of a buffer with an accessible backing array
    * (`hasArray`) does not move; the position of any other buffer, such as a
-   * direct or read-only one, moves to its limit. A known bug: for a heap buffer
-   * whose content does not start at index 0 of its backing array, such as one
-   * made by `slice()`, it copies from the wrong offset. Bytes after the first
-   * value are ignored, a known bug shared with the byte-array `decode`.
+   * direct or read-only one, moves to its limit. Bytes after the first value
+   * are ignored, a known bug shared with the byte-array `decode`.
    */
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = {
-    var pos             = input.position
-    val len             = input.limit - pos
-    var bs: Array[Byte] = null
-    if (input.hasArray) bs = input.array()
+  def decode(input: ByteBuffer): Either[SchemaError, A] = {
+    val pos = input.position()
+    val len = input.limit - pos
+    if (input.hasArray) decode(input.array(), input.arrayOffset() + pos, input.arrayOffset() + pos + len)
     else {
-      pos = 0
-      bs = new Array[Byte](len)
+      val bs = new Array[Byte](len)
       input.get(bs)
+      decode(bs)
     }
-    decode(java.util.Arrays.copyOfRange(bs, pos, pos + len))
   }
 
   /**
@@ -173,7 +169,7 @@ abstract class ThriftCodec[A] extends BinaryCodec[A] {
    * `java.nio.BufferOverflowException` when the buffer has too little room, and
    * then writes nothing.
    */
-  override def encode(value: A, output: ByteBuffer): Unit = output.put(encode(value))
+  def encode(value: A, output: ByteBuffer): Unit = output.put(encode(value))
 
   /**
    * Decodes one value from `input`. Returns `Left` when the bytes run out or
@@ -198,6 +194,17 @@ abstract class ThriftCodec[A] extends BinaryCodec[A] {
    * }}}
    */
   def decode(input: Array[Byte]): Either[SchemaError, A] =
+    decodeInput(input)
+
+  /**
+   * Decodes one value from the bytes of `input` between `from` (inclusive) and
+   * `to` (exclusive), ignoring bytes outside the range.
+   */
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+    if (from == 0 && to == input.length) decodeInput(input)
+    else decodeInput(java.util.Arrays.copyOfRange(input, from, to))
+
+  private def decodeInput(input: Array[Byte]): Either[SchemaError, A] =
     try {
       val transport = new TMemoryTransport(input)
       val protocol  = new TBinaryProtocol(transport)

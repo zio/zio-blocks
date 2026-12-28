@@ -170,12 +170,30 @@ Validation applies to the metadata only. The **payload** is never validated, bec
 
 ## Rendering
 
-`ServerSentEvent#render` needs an `SseDataEncoder` for the payload type and produces the complete wire representation, terminating blank line included:
+`ServerSentEvent#render` needs an `SseDataEncoder` for the payload type and produces the complete wire representation, terminating blank line included. `ServerSentEvent#renderTo` writes the same UTF-8 bytes directly into a `zio.blocks.bytes.ByteSink` without first building a `String`:
 
 ```scala
 final class ServerSentEvent[+A] {
   def render(implicit encoder: SseDataEncoder[A]): String
+  def renderTo(sink: ByteSink)(implicit encoder: SseDataEncoder[A]): Unit
 }
+```
+
+`renderTo` appends at the sink's current position and works with any `ByteSink`; see [Bytes](../bytes.md).
+
+```scala mdoc:silent:reset
+import java.nio.charset.StandardCharsets
+import zio.blocks.bytes.ByteSink
+import zio.http.ServerSentEvent
+
+val sink = ByteSink.growing(64)
+ServerSentEvent("hello", "greeting").renderTo(sink)
+```
+
+The bytes in the sink are the event's wire format:
+
+```scala mdoc
+new String(sink.toArray, StandardCharsets.UTF_8)
 ```
 
 Fields are emitted in a fixed order — `event:`, then `id:`, then `retry:`, then the `data:` lines — with absent fields omitted entirely. A payload that produces no lines still emits one empty `data:` line, so an event is never rendered without a data field:

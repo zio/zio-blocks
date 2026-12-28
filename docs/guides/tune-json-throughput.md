@@ -315,7 +315,7 @@ Calling `CatalogCodecs.snakeCaseCatalog` returns the same codec every time; only
 
 ## Tune ReaderConfig and WriterConfig
 
-Every `JsonCodec#decode` overload has a twin that takes a `ReaderConfig`, and every `JsonCodec#encode` overload has a twin that takes a `WriterConfig`. These two classes control the reader's and writer's buffers and a few output options. They are separate from `JsonCodecDeriver`, which decides the shape of the JSON (field names, discriminators, empty collections) when a codec is derived.
+`JsonCodec#decode` has a `ReaderConfig` variant for each of its overloads, and `JsonCodec#encode` has a `WriterConfig` variant for each of its overloads; the `Encoder#encodeTo` and `Decoder#decodeFrom` helpers always use the default `WriterConfig` and `ReaderConfig`. These two classes control the reader's and writer's buffers and a few output options. They are separate from `JsonCodecDeriver`, which decides the shape of the JSON (field names, discriminators, empty collections) when a codec is derived.
 
 Both classes are immutable. The defaults are the companion objects themselves, so `ReaderConfig` and `WriterConfig` can be passed wherever a config is expected, and each `with...` method returns a new config. Build tuned configs once, in `val`s, next to the codecs that use them. These are all the settings and their defaults:
 

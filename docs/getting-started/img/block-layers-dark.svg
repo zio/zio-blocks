@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="704" height="480" viewBox="0 0 704 480" role="img" aria-labelledby="title desc">
 <title id="title">The zio-blocks layers</title>
-<desc id="desc">Three rows of boxes. The top box, Application Blocks, lists sql, config, endpoint, html and telemetry. Arrows lead down to three hub boxes side by side: schema, streams and scope. A short arrow runs from streams to scope. Arrows lead down from the hubs to the bottom box, Foundation Blocks, which lists chunk, maybe, typeid, markdown, context, combinators, async and ringbuffer. Three footnotes sit below.</desc>
+<desc id="desc">Three rows of boxes. The top box, Application Blocks, lists sql, config, endpoint, html and telemetry. Arrows lead down to three hub boxes side by side: schema, streams and scope. A short arrow runs from streams to scope. Arrows lead down from the hubs to the bottom box, Foundation Blocks, which lists bytes, chunk, maybe, typeid, markdown, context, combinators, async and ringbuffer. Three footnotes sit below.</desc>
 <g font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#a9b1ce">
 <rect x="40.5" y="24.5" width="623" height="64" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
 <text x="352" y="48" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Application Blocks</text>
@@ -30,8 +30,8 @@
 <path d="M564 298 L559 288 L569 288 Z" fill="#9aa3c0"/>
 <rect x="40.5" y="300.5" width="623" height="84" fill="#1a2140" stroke="#4b5fc4" stroke-width="1"/>
 <text x="352" y="328" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f5fc">Foundation Blocks</text>
-<text x="352" y="352" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#f3f5fc">chunk · maybe · typeid · markdown · context</text>
-<text x="352" y="372" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#f3f5fc">combinators · async · ringbuffer</text>
+<text x="352" y="352" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#f3f5fc">bytes · chunk · maybe · typeid · markdown</text>
+<text x="352" y="372" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#f3f5fc">context · combinators · async · ringbuffer</text>
 <text x="40" y="416">telemetry uses only context and chunk, so it does not use the hubs.</text>
 <text x="40" y="436">endpoint reaches streams through http-model.</text>
 <text x="40" y="456">sql uses all three hubs; config uses schema and scope; html uses schema.</text>

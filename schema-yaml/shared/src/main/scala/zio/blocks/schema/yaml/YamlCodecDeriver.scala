@@ -20,7 +20,7 @@ import zio.blocks.chunk.{Chunk, ChunkBuilder}
 import zio.blocks.docs.Doc
 import zio.blocks.schema._
 import zio.blocks.schema.binding._
-import zio.blocks.schema.codec.BinaryFormat
+import zio.blocks.schema.codec.Format
 import zio.blocks.schema.derive.{BindingInstance, Deriver}
 import zio.blocks.schema.json.JsonCodec
 import zio.blocks.typeid.TypeId
@@ -29,7 +29,7 @@ import scala.reflect.ClassTag
 import scala.util.control.NonFatal
 
 /**
- * The YAML [[zio.blocks.schema.codec.BinaryFormat]], with MIME type
+ * The YAML [[zio.blocks.schema.codec.Format]], with MIME type
  * `application/yaml`. Pass it to `Schema#derive` to get a [[YamlCodec]] built
  * by [[YamlCodecDeriver]].
  *
@@ -54,7 +54,7 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/yaml/ YAML]]
  */
-object YamlFormat extends BinaryFormat("application/yaml", YamlCodecDeriver)
+object YamlFormat extends Format[YamlCodec]("application/yaml", YamlCodecDeriver)
 
 /**
  * The default [[YamlCodecDeriver]], which [[YamlFormat]] uses. Applies

@@ -19,9 +19,10 @@ package zio.blocks.schema.yaml
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.SchemaError.ExpectationMismatch
 import zio.blocks.schema.{DynamicOptic, SchemaError}
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.json.{Json, JsonCodec}
 import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 import java.time._
 import java.util.{Currency, UUID}
 import scala.util.control.NonFatal
@@ -61,7 +62,7 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/yaml/ YAML]]
  */
-abstract class YamlCodec[A] extends BinaryCodec[A] {
+abstract class YamlCodec[A] extends Codec[A] {
 
   /**
    * Decodes a value from a [[Yaml]] tree. Throws a [[YamlCodecError]] when the
@@ -163,7 +164,7 @@ abstract class YamlCodec[A] extends BinaryCodec[A] {
    * Decodes a value from the remaining bytes of `input`, read as UTF-8 YAML
    * text; consumes all of them.
    */
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = {
+  def decode(input: ByteBuffer): Either[SchemaError, A] = {
     val bytes = new Array[Byte](input.remaining())
     input.get(bytes)
     decode(bytes)
@@ -175,7 +176,7 @@ abstract class YamlCodec[A] extends BinaryCodec[A] {
    * @throws java.nio.BufferOverflowException
    *   when the text does not fit in the remaining space of `output`
    */
-  override def encode(value: A, output: ByteBuffer): Unit = output.put(encode(value))
+  def encode(value: A, output: ByteBuffer): Unit = output.put(encode(value))
 
   /**
    * Decodes a value from UTF-8 YAML bytes, as `decode` on a `String` does.
@@ -195,6 +196,16 @@ abstract class YamlCodec[A] extends BinaryCodec[A] {
    */
   def decode(input: Array[Byte]): Either[SchemaError, A] =
     try new Right(decodeValue(YamlReader.readFromBytes(input)))
+    catch {
+      case error if NonFatal(error) => new Left(toError(error))
+    }
+
+  /**
+   * Decodes a value from the UTF-8 YAML bytes of `input` between `from`
+   * (inclusive) and `to` (exclusive).
+   */
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+    try new Right(decodeValue(YamlReader.read(new String(input, from, to - from, UTF_8))))
     catch {
       case error if NonFatal(error) => new Left(toError(error))
     }

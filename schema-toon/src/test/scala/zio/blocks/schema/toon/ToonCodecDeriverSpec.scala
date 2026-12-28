@@ -16,11 +16,13 @@
 
 package zio.blocks.schema.toon
 
+import zio.blocks.bytes.ByteSource
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.toon.ToonTestUtils._
 import zio.blocks.schema.NameMapper._
 import zio.blocks.schema._
 import zio.test._
+import java.nio.charset.StandardCharsets.UTF_8
 import java.time._
 import java.util.{Currency, UUID}
 
@@ -1172,6 +1174,21 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
           "value: 0.5",
           record("value" -> DynamicValue.Primitive(PrimitiveValue.BigDecimal(BigDecimal("0.5")))),
           ReaderConfig.withExpandPaths(PathExpansion.Safe)
+        )
+      }
+    ),
+    suite("byte ranges")(
+      test("decode and decodeFrom honor a nonzero offset and trimmed suffix") {
+        val codec   = ToonCodec.stringCodec
+        val payload = codec.encode("hello")
+        val prefix  = "pre".getBytes(UTF_8)
+        val suffix  = "post".getBytes(UTF_8)
+        val input   = prefix ++ payload ++ suffix
+        val from    = prefix.length
+        val to      = from + payload.length
+        assertTrue(
+          codec.decode(input, from, to) == Right("hello"),
+          codec.decodeFrom(ByteSource(input, from, to)) == Right("hello")
         )
       }
     )

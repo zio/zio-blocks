@@ -23,13 +23,14 @@ import java.time._
 import java.util.UUID
 import zio.blocks.schema.binding.{Registers, RegisterOffset}
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
+import zio.blocks.bytes.ByteSink
 import zio.blocks.schema.json.JsonWriter._
 import scala.annotation.tailrec
 import java.nio.charset.StandardCharsets.UTF_8
 
 /**
- * Writes JSON output, to a byte array, a `String`, a `java.io.OutputStream` or
- * a `java.nio.ByteBuffer`. A [[JsonCodec]] gets a writer in
+ * Writes JSON output, to a byte array, a `String`, a `java.io.OutputStream`, a
+ * `java.nio.ByteBuffer` or a [[ByteSink]]. A [[JsonCodec]] gets a writer in
  * `JsonCodec#encodeValue` and calls its methods to write the value: `writeVal`
  * for a JSON value, `writeKey` for an object key, `writeValAsString` for a
  * number or boolean written as a JSON string, [[writeNull]], and
@@ -95,7 +96,8 @@ final class JsonWriter private[json] (
   private[this] var comma: Boolean = false,
   private[this] var disableBufGrowing: Boolean = false,
   private[this] var bbuf: ByteBuffer = null,
-  private[this] var out: OutputStream = null
+  private[this] var out: OutputStream = null,
+  private[this] var sink: ByteSink = null
 ) {
 
   /** Writes `x` as an object key, `"true"` or `"false"`. */
@@ -1115,6 +1117,48 @@ final class JsonWriter private[json] (
       stack.clearObjects(maxTop)
       top = -1
     }
+
+  /**
+   * Encodes a value of type `A` directly into a `ByteSink`.
+   *
+   * The writer borrows the sink's current array region, writing at its
+   * `position` up to its `limit` and asking the sink to grow only when the next
+   * write does not fit. On success the encoded end position is committed. If
+   * encoding fails, positions already committed to the sink stay committed and
+   * the sink position is never moved back, so the sink may hold a partial JSON
+   * value; the writer itself is reset and ready for another call.
+   *
+   * @param codec
+   *   JSON value codec for type `A`
+   * @param x
+   *   the value to encode
+   * @param sink
+   *   the sink that receives the encoded JSON
+   * @param config
+   *   the writer configuration
+   */
+  private[json] def write[A](codec: JsonCodec[A], x: A, sink: ByteSink, config: WriterConfig): Unit = {
+    val currBuf = this.buf
+    try {
+      top = 0
+      maxTop = 0
+      indention = 0
+      comma = false
+      disableBufGrowing = false
+      this.config = config
+      this.sink = sink
+      this.buf = sink.array
+      count = sink.position
+      limit = sink.limit
+      codec.encodeValue(x, this)
+      sink.commit(count)
+    } finally {
+      this.sink = null
+      setBuf(currBuf)
+      stack.clearObjects(maxTop)
+      top = -1
+    }
+  }
 
   /**
    * Encodes a value of type `A` into a byte buffer.
@@ -2882,7 +2926,13 @@ final class JsonWriter private[json] (
 
   @noinline
   private[this] def flushAndGrowBuf(required: Int, pos: Int): Int =
-    if (bbuf ne null) {
+    if (sink ne null) {
+      sink.commit(pos)
+      sink.ensureWritable(required)
+      buf = sink.array
+      limit = sink.limit
+      sink.position
+    } else if (bbuf ne null) {
       bbuf.put(buf, 0, pos)
       if (required > limit) growBuf(required)
       0

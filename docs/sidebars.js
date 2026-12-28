@@ -471,6 +471,7 @@ const sidebars = {
             label: "Types & Abstractions",
             link: { type: "doc", id: "reference/data-types/index" },
             items: [
+              "reference/bytes",
               "reference/chunk",
               "reference/maybe",
               "reference/combinators",

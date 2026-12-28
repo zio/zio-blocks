@@ -538,7 +538,7 @@ val fieldDeriver = ToonCodecDeriver.withDiscriminatorKind(DiscriminatorKind.Fiel
 
 ## ToonFormat
 
-Integration point with ZIO Schema's format system. Provides `BinaryFormat[ToonCodec]` to enable `Schema[A].derive(ToonFormat)` for any supported type.
+Integration point with ZIO Schema's format system. Provides `Format[ToonCodec]` to enable `Schema[A].derive(ToonFormat)` for any supported type.
 
 ### Using ToonFormat
 
@@ -557,7 +557,7 @@ object Sensor {
 val codec = Sensor.schema.derive(ToonFormat)
 ```
 
-`ToonFormat` is a singleton object extending `BinaryFormat[ToonCodec]` with the MIME type `"text/toon"` and the `ToonCodecDeriver` as its derivation strategy.
+`ToonFormat` is a singleton object extending `Format[ToonCodec]` with the MIME type `"text/toon"` and the `ToonCodecDeriver` as its derivation strategy.
 
 ---
 
@@ -1007,7 +1007,7 @@ The TOON codec module integrates seamlessly with ZIO Schema and other ZIO Blocks
 **With ZIO Schema:**
 - The module uses `Schema[A]` to derive codecs automatically
 - Supports all schema types: primitives, records, variants, sequences, maps, options
-- Integrates through the standard `BinaryFormat` mechanism
+- Integrates through the standard `Format` mechanism
 
 **Internal Type Relationships:**
 - `ToonCodecDeriver` drives all codec derivation, through `Schema#derive(ToonCodecDeriver)` or `Schema#derive(ToonFormat)`

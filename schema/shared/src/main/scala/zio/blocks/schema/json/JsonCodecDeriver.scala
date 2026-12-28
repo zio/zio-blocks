@@ -27,7 +27,7 @@ import zio.blocks.schema._
 import zio.blocks.schema.binding.{Constructor, Discriminator}
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
 import zio.blocks.schema.binding.SeqDeconstructor.SpecializedIndexed
-import zio.blocks.schema.codec.BinaryFormat
+import zio.blocks.schema.codec.Format
 import zio.blocks.schema.derive.{BindingInstance, Deriver, InstanceOverride}
 import zio.blocks.typeid.TypeId
 import scala.annotation.{switch, tailrec}
@@ -36,10 +36,10 @@ import scala.reflect.ClassTag
 import scala.util.control.NonFatal
 
 /**
- * The JSON [[zio.blocks.schema.codec.BinaryFormat]]: MIME type
- * `application/json`, with codecs derived by the default [[JsonCodecDeriver]].
+ * The JSON [[zio.blocks.schema.codec.Format]]: MIME type `application/json`,
+ * with codecs derived by the default [[JsonCodecDeriver]].
  */
-object JsonFormat extends BinaryFormat("application/json", JsonCodecDeriver)
+object JsonFormat extends Format[JsonCodec]("application/json", JsonCodecDeriver)
 
 /**
  * The default deriver, which `Schema#jsonCodec` uses, and the starting point

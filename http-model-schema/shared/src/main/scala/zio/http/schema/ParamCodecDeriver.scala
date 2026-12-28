@@ -21,7 +21,6 @@ import zio.blocks.docs.Doc
 import zio.blocks.maybe.Maybe
 import zio.blocks.schema.binding.{Binding, HasBinding, Register, SeqConstructor}
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
-import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.derive.{BindingInstance, Deriver}
 import zio.blocks.schema.{DynamicOptic, Lazy, Modifier, PrimitiveType, Reflect, SchemaError, Term}
 import zio.blocks.typeid.TypeId
@@ -209,6 +208,11 @@ private[schema] object ParamCodecDeriver {
   }
 }
 
+private[schema] trait ParamCodec[In, Out, A] {
+  def encode(value: A, output: Out): Unit
+  def decode(input: In): Either[SchemaError, A]
+}
+
 private[schema] trait DecodeErrorFactory {
   def malformed(name: String, raw: String, cause: String): String
 }
@@ -346,7 +350,7 @@ private[schema] final case class WrappedValue[A, B](wrap: B => A, unwrap: A => B
  * the field name in its path. See [[SchemaError.atField]] for how paths
  * compose.
  */
-private[schema] abstract class ParamCodecDeriver[In, Out, TC[A] <: Codec[In, Out, A]](
+private[schema] abstract class ParamCodecDeriver[In, Out, TC[A] <: ParamCodec[In, Out, A]](
   codecName: String,
   malformedMessage: (String, String, String) => String
 ) extends Deriver[TC] {

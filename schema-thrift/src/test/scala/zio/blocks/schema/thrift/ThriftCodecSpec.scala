@@ -128,16 +128,8 @@ object ThriftCodecSpec extends SchemaBaseSpec {
 
   // Helper for round-trip testing
   def roundTrip[A](value: A)(implicit schema: Schema[A]): TestResult = {
-    val heapByteBuffer = ByteBuffer.allocate(8192)
-    schema.encode(ThriftFormat)(heapByteBuffer)(value)
-    heapByteBuffer.flip()
-    val directByteBuffer = ByteBuffer.allocateDirect(8192)
-    schema.encode(ThriftFormat)(directByteBuffer)(value)
-    directByteBuffer.flip()
-    assertTrue(
-      schema.decode(ThriftFormat)(heapByteBuffer) == Right(value),
-      schema.decode(ThriftFormat)(directByteBuffer) == Right(value)
-    )
+    val bytes = schema.encode(ThriftFormat)(value)
+    assertTrue(schema.decode(ThriftFormat)(bytes) == Right(value))
   }
 
   def spec = suite("ThriftCodecSpec")(
@@ -382,8 +374,7 @@ object ThriftCodecSpec extends SchemaBaseSpec {
 
         // Now decode using our codec
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[Person].decode(ThriftFormat)(buffer)
+        val result = Schema[Person].decode(ThriftFormat)(bytes)
 
         // THIS MUST PASS - fields were written in order 3, 1, 2 but should decode correctly
         assertTrue(result == Right(Person("Alice", 30, "NYC")))
@@ -423,11 +414,10 @@ object ThriftCodecSpec extends SchemaBaseSpec {
         protocol.writeFieldStop()
         protocol.writeStructEnd()
 
-        val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
+        val bytes = transport.getArray().take(transport.length())
 
         // Decode as V1 schema - should skip the unknown 'email' field
-        val result = Schema[PersonV1].decode(ThriftFormat)(buffer)
+        val result = Schema[PersonV1].decode(ThriftFormat)(bytes)
 
         // THIS MUST PASS - unknown fields should be skipped
         assertTrue(result == Right(PersonV1("Bob", 25)))
@@ -475,10 +465,9 @@ object ThriftCodecSpec extends SchemaBaseSpec {
         protocol.writeFieldStop()
         protocol.writeStructEnd()
 
-        val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
+        val bytes = transport.getArray().take(transport.length())
 
-        val result = Schema[SimpleRecord].decode(ThriftFormat)(buffer)
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(bytes)
 
         // Should successfully decode, skipping unknown list and struct
         assertTrue(result == Right(SimpleRecord(42)))
@@ -525,10 +514,9 @@ object ThriftCodecSpec extends SchemaBaseSpec {
         protocol.writeFieldStop()
         protocol.writeStructEnd()
 
-        val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
+        val bytes = transport.getArray().take(transport.length())
 
-        val result = Schema[SparseRecord].decode(ThriftFormat)(buffer)
+        val result = Schema[SparseRecord].decode(ThriftFormat)(bytes)
 
         assertTrue(result == Right(SparseRecord("hello", 999)))
       }
@@ -596,8 +584,7 @@ object ThriftCodecSpec extends SchemaBaseSpec {
         protocol.writeStructEnd()
 
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[Simple].decode(ThriftFormat)(buffer)
+        val result = Schema[Simple].decode(ThriftFormat)(bytes)
 
         assertTrue(result == Right(Simple(42)))
       },
@@ -631,8 +618,7 @@ object ThriftCodecSpec extends SchemaBaseSpec {
         protocol.writeStructEnd()
 
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[Container].decode(ThriftFormat)(buffer)
+        val result = Schema[Container].decode(ThriftFormat)(bytes)
 
         assertTrue(result == Right(Container(5)))
       },
@@ -667,8 +653,7 @@ object ThriftCodecSpec extends SchemaBaseSpec {
         protocol.writeStructEnd()
 
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[Doc].decode(ThriftFormat)(buffer)
+        val result = Schema[Doc].decode(ThriftFormat)(bytes)
 
         assertTrue(result == Right(Doc("README")))
       },
@@ -687,11 +672,9 @@ object ThriftCodecSpec extends SchemaBaseSpec {
         }
 
         val floats = Floats(0.0, Double.PositiveInfinity, Double.NegativeInfinity, Double.NaN)
-        val buffer = ByteBuffer.allocate(1024)
-        Schema[Floats].encode(ThriftFormat)(buffer)(floats)
-        buffer.flip()
+        val bytes  = Schema[Floats].encode(ThriftFormat)(floats)
 
-        val result = Schema[Floats].decode(ThriftFormat)(buffer)
+        val result = Schema[Floats].decode(ThriftFormat)(bytes)
         result match {
           case Right(decoded) =>
             assertTrue(
@@ -740,12 +723,10 @@ object ThriftCodecSpec extends SchemaBaseSpec {
           implicit val schema: Schema[Large] = Schema.derived
         }
 
-        val large  = Large((1 to 1000).toList)
-        val buffer = ByteBuffer.allocate(10000)
-        Schema[Large].encode(ThriftFormat)(buffer)(large)
-        buffer.flip()
+        val large = Large((1 to 1000).toList)
+        val bytes = Schema[Large].encode(ThriftFormat)(large)
 
-        val result = Schema[Large].decode(ThriftFormat)(buffer)
+        val result = Schema[Large].decode(ThriftFormat)(bytes)
         assertTrue(result == Right(large))
       },
       test("sealed trait with case objects") {
@@ -760,20 +741,34 @@ object ThriftCodecSpec extends SchemaBaseSpec {
 
         val statuses = List[Status](Pending, Active, Closed)
         val allPass  = statuses.forall { status =>
-          val buffer = ByteBuffer.allocate(1024)
-          Schema[Status].encode(ThriftFormat)(buffer)(status)
-          buffer.flip()
-          Schema[Status].decode(ThriftFormat)(buffer) == Right(status)
+          val bytes = Schema[Status].encode(ThriftFormat)(status)
+          Schema[Status].decode(ThriftFormat)(bytes) == Right(status)
         }
         assertTrue(allPass)
       },
       test("dynamic value encoding") {
+        val codec = Schema[DynamicValue].derive(ThriftFormat)
         check(DynamicValueGen.genDynamicValue) { value =>
-          val buffer = ByteBuffer.allocate(10000)
-          Schema[DynamicValue].encode(ThriftFormat)(buffer)(value)
-          buffer.flip()
-          assertTrue(buffer.limit() >= buffer.position())
+          val bytes  = codec.encode(value)
+          val buffer = ByteBuffer.allocate(bytes.length)
+          codec.encode(value, buffer)
+          assertTrue(buffer.array().sameElements(bytes))
         }
+      },
+      test("ByteBuffer heap and direct round trips") {
+        val value = Record("zio", 42)
+        val codec = Schema[Record].derive(ThriftFormat)
+        val bytes = codec.encode(value)
+        val heap  = ByteBuffer.allocate(bytes.length)
+        codec.encode(value, heap)
+        heap.flip()
+        val direct = ByteBuffer.allocateDirect(bytes.length)
+        codec.encode(value, direct)
+        direct.flip()
+        assertTrue(
+          codec.decode(heap) == Right(value),
+          codec.decode(direct) == Right(value)
+        )
       }
     )
   )

@@ -18,10 +18,11 @@ package zio.blocks.schema.avro
 
 import org.apache.avro.io.{BinaryDecoder, BinaryEncoder, DecoderFactory, DirectBinaryEncoder}
 import org.apache.avro.{Schema => AvroSchema}
+import zio.blocks.bytes.{ByteSink, ByteSource}
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.SchemaError.ExpectationMismatch
 import zio.blocks.schema.{DynamicOptic, SchemaError}
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import java.io.OutputStream
 import java.math.{BigInteger, MathContext}
 import java.nio.ByteBuffer
@@ -64,7 +65,7 @@ import scala.util.control.NonFatal
  * @tparam A
  *   The type of values this codec encodes and decodes.
  */
-abstract class AvroCodec[A] extends BinaryCodec[A] {
+abstract class AvroCodec[A] extends Codec[A] {
 
   /**
    * The Avro schema that this codec writes and reads. Its `toString` gives the
@@ -148,26 +149,23 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
    * Decodes one value from the bytes between the buffer's position and limit. A
    * buffer with an accessible backing array (`hasArray`) is read in place and
    * its position does not move; any other buffer, such as a direct or read-only
-   * one, is copied first, which moves its position to its limit. A known bug:
-   * for a heap buffer whose content does not start at index 0 of its backing
-   * array, such as one made by `slice()`, it reads from the wrong offset. Bytes
-   * after the first value are ignored, a known bug shared with the byte-array
+   * one, is copied first, which moves its position to its limit. Bytes after
+   * the first value are ignored, a known bug shared with the byte-array
    * `decode`.
    */
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = {
+  def decode(input: ByteBuffer): Either[SchemaError, A] = {
     var pos             = input.position
     val len             = input.limit - pos
     var bs: Array[Byte] = null
-    if (input.hasArray) bs = input.array()
-    else {
+    if (input.hasArray) {
+      bs = input.array()
+      pos += input.arrayOffset()
+    } else {
       pos = 0
       bs = new Array[Byte](len)
       input.get(bs)
     }
-    try new Right(decodeValue(DecoderFactory.get().binaryDecoder(bs, pos, len, null)))
-    catch {
-      case error if NonFatal(error) => new Left(toError(error))
-    }
+    decode(bs, pos, pos + len)
   }
 
   /**
@@ -176,7 +174,7 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
    * room; the parts of the value written before the one that did not fit stay
    * in the buffer, so a string's length can be written without its bytes.
    */
-  override def encode(value: A, output: ByteBuffer): Unit = encode(
+  def encode(value: A, output: ByteBuffer): Unit = encode(
     value,
     new OutputStream {
       override def write(b: Int): Unit = output.put(b.toByte)
@@ -206,8 +204,14 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
    * // Left(Unexpected end of input at: .speed)
    * }}}
    */
-  def decode(input: Array[Byte]): Either[SchemaError, A] =
-    try new Right(decodeValue(DecoderFactory.get().binaryDecoder(input, 0, input.length, null)))
+  def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, 0, input.length)
+
+  /**
+   * Decodes one value from the bytes of `input` between `from` (inclusive) and
+   * `to` (exclusive), ignoring bytes outside the range.
+   */
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+    try new Right(decodeValue(DecoderFactory.get().binaryDecoder(input, from, to - from, null)))
     catch {
       case error if NonFatal(error) => new Left(toError(error))
     }
@@ -227,6 +231,31 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
     encode(value, output)
     output.toByteArray
   }
+
+  /**
+   * Writes the Avro encoding to `sink` without first allocating a result array.
+   * If encoding fails after bytes have been committed to the sink (because the
+   * sink grew, rotated, or flushed earlier bytes), those committed positions
+   * stay in the sink and the sink position is never moved back, so the sink may
+   * hold a partial Avro value. Callers that need all-or-nothing encoding must
+   * discard or restore the sink's contents themselves.
+   */
+  override def encodeTo(value: A, sink: ByteSink): Unit = {
+    val out = new SinkOutputStream(sink)
+    encodeValue(value, new DirectBinaryEncoder(out) {})
+    out.commit()
+  }
+
+  /**
+   * Decodes one value from the current region of `source`, or from the source's
+   * stream adapter when it spans multiple regions. A single-region source is
+   * decoded in place and its position is not advanced. A multi-region source is
+   * read through `source.asInputStream`, which advances the source as bytes are
+   * consumed; trailing bytes after the value do not affect decoding.
+   */
+  override def decodeFrom(source: ByteSource): Either[SchemaError, A] =
+    if (source.isLast) decode(source.unsafeArray, source.position, source.limit)
+    else decode(source.asInputStream)
 
   /**
    * Reads one value from `input` and leaves the stream after its last byte, so
@@ -929,6 +958,50 @@ object AvroCodec {
     name: String,
     fields: java.util.ArrayList[AvroSchema.Field]
   ): AvroSchema = AvroSchema.createRecord(name, null, namespace, false, fields)
+}
+
+/**
+ * An output stream adapter that writes directly into a
+ * [[zio.blocks.bytes.ByteSink]].
+ */
+private final class SinkOutputStream(sink: ByteSink) extends OutputStream {
+  private[this] var buf = sink.array
+  private[this] var pos = sink.position
+  private[this] var lim = sink.limit
+
+  private[this] def ensure(n: Int): Unit =
+    if (lim - pos < n) {
+      sink.commit(pos)
+      sink.ensureWritable(n)
+      buf = sink.array
+      pos = sink.position
+      lim = sink.limit
+    }
+
+  override def write(b: Int): Unit = {
+    ensure(1)
+    buf(pos) = b.toByte
+    pos += 1
+  }
+
+  override def write(bytes: Array[Byte], offset: Int, length: Int): Unit = {
+    if (bytes eq null) throw new NullPointerException("bytes")
+    if (offset < 0 || length < 0 || offset > bytes.length - length) {
+      throw new IndexOutOfBoundsException("invalid byte range")
+    }
+    var off = offset
+    var rem = length
+    while (rem > 0) {
+      ensure(1)
+      val n = Math.min(rem, lim - pos)
+      System.arraycopy(bytes, off, buf, pos, n)
+      off += n
+      pos += n
+      rem -= n
+    }
+  }
+
+  def commit(): Unit = sink.commit(pos)
 }
 
 /** A decode error with the path of the failing part; it has no stack trace. */

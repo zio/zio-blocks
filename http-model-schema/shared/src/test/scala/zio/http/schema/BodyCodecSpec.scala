@@ -22,14 +22,14 @@ import zio.blocks.maybe.Maybe
 import zio.blocks.mediatype.MediaType
 import zio.blocks.schema._
 import zio.blocks.schema.binding._
-import zio.blocks.schema.codec.{BinaryCodec, TextCodec, TextFormat}
+import zio.blocks.schema.codec.{Codec, Format}
 import zio.blocks.schema.derive.{Deriver, HasInstance}
 import zio.blocks.schema.json.JsonFormat
 import zio.blocks.typeid.TypeId
 import zio.http._
 import zio.test._
 
-import java.nio.{ByteBuffer, CharBuffer}
+import java.nio.charset.StandardCharsets.UTF_8
 
 object BodyCodecSpec extends ZIOSpecDefault {
 
@@ -44,27 +44,26 @@ object BodyCodecSpec extends ZIOSpecDefault {
   private val binaryMediaType: MediaType  = MediaType("application", "x-int")
   private val intTextMediaType: MediaType = MediaType("text", "x-int")
 
-  private val intBinaryCodec: BinaryCodec[Int] = new BinaryCodec[Int] {
-    def decode(input: ByteBuffer): Either[SchemaError, Int] =
-      if (input.remaining() < 4) Left(SchemaError("binary int requires 4 bytes"))
-      else Right(input.getInt)
+  private val intByteCodec: Codec[Int] = new Codec[Int] {
+    def decode(input: Array[Byte]): Either[SchemaError, Int] =
+      if (input.length < 4) Left(SchemaError("binary int requires 4 bytes"))
+      else {
+        val value =
+          ((input(0) & 0xff) << 24) | ((input(1) & 0xff) << 16) | ((input(2) & 0xff) << 8) | (input(3) & 0xff)
+        Right(value)
+      }
 
-    def encode(value: Int, output: ByteBuffer): Unit = {
-      output.putInt(value)
-      ()
-    }
+    def encode(value: Int): Array[Byte] =
+      Array[Byte]((value >>> 24).toByte, (value >>> 16).toByte, (value >>> 8).toByte, value.toByte)
   }
 
-  private val stringTextCodec: TextCodec[String] = new TextCodec[String] {
-    def decode(input: CharBuffer): Either[SchemaError, String] = Right(input.toString)
+  private val stringUtf8Codec: Codec[String] = new Codec[String] {
+    def decode(input: Array[Byte]): Either[SchemaError, String] = Right(new String(input, UTF_8))
 
-    def encode(value: String, output: CharBuffer): Unit = {
-      output.put(value)
-      ()
-    }
+    def encode(value: String): Array[Byte] = value.getBytes(UTF_8)
   }
 
-  private object IntTextDeriver extends Deriver[TextCodec] {
+  private object IntTextDeriver extends Deriver[Codec] {
     override def derivePrimitive[A](
       primitiveType: PrimitiveType[A],
       typeId: TypeId[A],
@@ -73,15 +72,12 @@ object BodyCodecSpec extends ZIOSpecDefault {
       modifiers: Seq[Modifier.Reflect],
       defaultValue: Option[A],
       examples: Seq[A]
-    ): Lazy[TextCodec[A]] =
-      Lazy(new TextCodec[A] {
-        def encode(value: A, output: CharBuffer): Unit = {
-          output.append(value.toString)
-          ()
-        }
+    ): Lazy[Codec[A]] =
+      Lazy(new Codec[A] {
+        def encode(value: A): Array[Byte] = value.toString.getBytes(UTF_8)
 
-        def decode(input: CharBuffer): Either[SchemaError, A] = {
-          val raw = input.toString
+        def decode(input: Array[Byte]): Either[SchemaError, A] = {
+          val raw = new String(input, UTF_8)
           primitiveType match {
             case _: PrimitiveType.Int =>
               raw.toIntOption match {
@@ -101,7 +97,7 @@ object BodyCodecSpec extends ZIOSpecDefault {
       modifiers: Seq[Modifier.Reflect],
       defaultValue: Option[A],
       examples: Seq[A]
-    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[A]] = ???
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[Codec[A]] = ???
 
     override def deriveVariant[F[_, _], A](
       cases: IndexedSeq[Term[F, A, ?]],
@@ -111,7 +107,7 @@ object BodyCodecSpec extends ZIOSpecDefault {
       modifiers: Seq[Modifier.Reflect],
       defaultValue: Option[A],
       examples: Seq[A]
-    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[A]] = ???
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[Codec[A]] = ???
 
     override def deriveSequence[F[_, _], C[_], A](
       element: Reflect[F, A],
@@ -121,7 +117,7 @@ object BodyCodecSpec extends ZIOSpecDefault {
       modifiers: Seq[Modifier.Reflect],
       defaultValue: Option[C[A]],
       examples: Seq[C[A]]
-    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[C[A]]] = ???
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[Codec[C[A]]] = ???
 
     override def deriveMap[F[_, _], M[_, _], K, V](
       key: Reflect[F, K],
@@ -132,7 +128,7 @@ object BodyCodecSpec extends ZIOSpecDefault {
       modifiers: Seq[Modifier.Reflect],
       defaultValue: Option[M[K, V]],
       examples: Seq[M[K, V]]
-    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[M[K, V]]] = ???
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[Codec[M[K, V]]] = ???
 
     override def deriveDynamic[F[_, _]](
       binding: Binding.Dynamic,
@@ -140,7 +136,7 @@ object BodyCodecSpec extends ZIOSpecDefault {
       modifiers: Seq[Modifier.Reflect],
       defaultValue: Option[DynamicValue],
       examples: Seq[DynamicValue]
-    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[DynamicValue]] = ???
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[Codec[DynamicValue]] = ???
 
     override def deriveWrapper[F[_, _], A, B](
       wrapped: Reflect[F, B],
@@ -150,10 +146,10 @@ object BodyCodecSpec extends ZIOSpecDefault {
       modifiers: Seq[Modifier.Reflect],
       defaultValue: Option[A],
       examples: Seq[A]
-    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[A]] = ???
+    )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[Codec[A]] = ???
   }
 
-  private object IntTextFormat extends TextFormat[TextCodec]("text/x-int", IntTextDeriver)
+  private object IntTextFormat extends Format[Codec]("text/x-int", IntTextDeriver)
 
   private def jsonBody(text: String): Body =
     Body.fromArray(text.getBytes("UTF-8"), ContentType.`application/json`)
@@ -248,8 +244,8 @@ object BodyCodecSpec extends ZIOSpecDefault {
         result == BodyDecodeError.Malformed("Empty body: cannot decode application/json", Maybe.absent)
       )
     },
-    test("wraps a BinaryCodec and reports its malformed input") {
-      val codec   = BodyCodec.fromCodec(intBinaryCodec, binaryMediaType)
+    test("wraps a byte codec and reports its malformed input") {
+      val codec   = BodyCodec.fromCodec(intByteCodec, binaryMediaType)
       val encoded = codec.encode(42)
       val short   = Body.fromArray(Array[Byte](1, 2), ContentType(binaryMediaType))
 
@@ -264,9 +260,9 @@ object BodyCodecSpec extends ZIOSpecDefault {
           )
       )
     },
-    test("wraps a TextCodec and honors content-type charsets with a configured fallback") {
-      val utf8Codec   = BodyCodec.fromCodec(stringTextCodec, plainMediaType)
-      val latin1Codec = BodyCodec.fromCodec(stringTextCodec, plainMediaType, Charset.ISO_8859_1)
+    test("wraps a text codec and honors content-type charsets with a configured fallback") {
+      val utf8Codec   = BodyCodec.fromCodec(stringUtf8Codec, plainMediaType)
+      val latin1Codec = BodyCodec.fromCodec(stringUtf8Codec, plainMediaType, Charset.ISO_8859_1)
       val value       = "café"
       val utf8Ct      = ContentType(plainMediaType, charset = Maybe.present(Charset.UTF8))
       val latin1Ct    = ContentType(plainMediaType, charset = Maybe.present(Charset.ISO_8859_1))
@@ -283,6 +279,32 @@ object BodyCodecSpec extends ZIOSpecDefault {
         latin1Codec.decode(latin1Body, Maybe.present(noCharsetCt)) == value,
         latin1Codec.decode(latin1Body, Maybe.absent) == value,
         latin1Codec.decode(longBody, Maybe.present(longBody.contentType)) == longValue
+      )
+    },
+    test("decodes a non-contiguous body larger than one source window") {
+      val codec  = BodyCodec.fromCodec(stringUtf8Codec, plainMediaType)
+      val value  = "x" * 9000
+      val bytes  = value.getBytes(UTF_8)
+      val first  = Chunk.fromArray(java.util.Arrays.copyOfRange(bytes, 0, 4500))
+      val second = Chunk.fromArray(java.util.Arrays.copyOfRange(bytes, 4500, bytes.length))
+      val body   = Body.fromChunk(first ++ second, ContentType(plainMediaType, charset = Maybe.present(Charset.UTF8)))
+
+      assertTrue(
+        codec.decode(body, Maybe.present(body.contentType)) == value
+      )
+    },
+    test("decodes a chunked JSON body spanning multiple source regions") {
+      val codec   = BodyCodec.json[Person]
+      val value   = Person("x" * 9000, 7)
+      val encoded = codec.encode(value)
+      val bytes   = encoded.toArray
+      val split   = 4500
+      val chunk   = Chunk.fromArray(java.util.Arrays.copyOfRange(bytes, 0, split)) ++
+        Chunk.fromArray(java.util.Arrays.copyOfRange(bytes, split, bytes.length))
+      val body = Body.fromChunk(chunk, encoded.contentType)
+
+      assertTrue(
+        codec.decode(body, Maybe.present(body.contentType)) == value
       )
     },
     test("builds a custom codec with make and still validates its media type") {
@@ -314,7 +336,7 @@ object BodyCodecSpec extends ZIOSpecDefault {
         codec.decode(encoded, Maybe.present(encoded.contentType)) == value
       )
     },
-    test("derives from a TextFormat with its UTF-8 content type") {
+    test("derives from a text format with its UTF-8 content type") {
       val codec      = BodyCodec.fromFormat[Int, IntTextFormat.type](IntTextFormat)
       val expectedCt = ContentType(intTextMediaType, charset = Maybe.present(Charset.UTF8))
       val encoded    = codec.encode(42)

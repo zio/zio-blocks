@@ -23,7 +23,7 @@ import zio.blocks.schema.derive._
 import zio.blocks.typeid.TypeId
 import zio.blocks.docs.Doc
 
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 import java.util.{Currency, UUID}
 import scala.util.control.NonFatal
 
@@ -37,8 +37,9 @@ import scala.util.control.NonFatal
  *     `Month` cell is read in any letter case; other cells go to the matching
  *     JDK or Scala parser, such as `Integer.parseInt` or `Instant.parse`, and a
  *     `Currency` is its code.
- *   - records, written as one row through [[CsvWriter]] with
- *     [[CsvConfig.default]]. A field that is itself a record (an `AnyVal` case
+ *   - records, encoded as one row of UTF-8 bytes using [[CsvConfig.default]].
+ *     The codec quotes cells itself; decoding parses the row with
+ *     [[CsvReader.readRow]]. A field that is itself a record (an `AnyVal` case
  *     class included) becomes one quoted cell holding that record's row, line
  *     break included (a known bug). Field modifiers such as `Modifier.rename`
  *     and `Modifier.transient` have no effect (a known bug).
@@ -51,9 +52,8 @@ import scala.util.control.NonFatal
  * fields.`), a map (`CSV does not support map fields.`) and a `DynamicValue`
  * (`CSV does not support dynamic values.`).
  *
- * A record codec encodes each cell into a per-thread buffer of 1024 characters,
- * then retries once with 8192; a longer cell makes `encode` throw
- * `java.nio.BufferOverflowException` (a known bug).
+ * Every cell is encoded as UTF-8 bytes with no fixed length limit; a cell is
+ * quoted only when it holds the delimiter, a quote character or a line break.
  *
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/csv/ CSV Codec Module]]
@@ -166,38 +166,28 @@ object CsvCodecDeriver extends Deriver[CsvCodec] {
         private[csv] val usedRegisters      = constructor.usedRegisters
         val headerNames: IndexedSeq[String] = headerResult
 
-        def encode(value: A, output: CharBuffer): Unit = {
+        def encode(value: A): Array[Byte] = {
           val regs = Registers(usedRegisters)
           deconstructor.deconstruct(regs, 0, value)
-          val fieldStrings = new Array[String](len)
-          val buf          = encodeBuffer.get
-          var idx          = 0
+          val out = new java.io.ByteArrayOutputStream(64)
+          var idx = 0
           while (idx < len) {
+            if (idx > 0) out.write(',')
             val fieldCodec  = fieldCodecs(idx)
             val fieldOffset = fieldOffsets(idx)
             val fieldValue  = readFieldFromRegisters(fieldTypeTags(idx), regs, fieldOffset)
-            buf.clear()
-            val usedBuf = try {
-              fieldCodec.encode(fieldValue, buf)
-              buf
-            } catch {
-              case _: java.nio.BufferOverflowException =>
-                val largeBuf = CharBuffer.allocate(buf.capacity() * 8)
-                fieldCodec.encode(fieldValue, largeBuf)
-                largeBuf
-            }
-            usedBuf.flip()
-            fieldStrings(idx) = usedBuf.toString
+            writeCsvCell(out, fieldCodec.encode(fieldValue))
             idx += 1
           }
-          val row =
-            CsvWriter.writeRow(scala.collection.immutable.ArraySeq.unsafeWrapArray(fieldStrings), CsvConfig.default)
-          output.put(row)
+          out.write('\r')
+          out.write('\n')
+          out.toByteArray
         }
 
-        def decode(input: CharBuffer): Either[SchemaError, A] = {
-          val str = input.toString
-          input.position(input.limit())
+        def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, 0, input.length)
+
+        protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] = {
+          val str = new String(input, from, to - from, UTF_8)
           CsvReader.readRow(str, 0, CsvConfig.default) match {
             case Left(err)                => new Left(SchemaError.expectationMismatch(Nil, err.getMessage))
             case Right((parsedFields, _)) =>
@@ -210,7 +200,7 @@ object CsvCodecDeriver extends Deriver[CsvCodec] {
                   val fieldCodec  = fieldCodecs(idx)
                   val fieldOffset = fieldOffsets(idx)
                   val fieldStr    = parsedFields(idx)
-                  fieldCodec.decode(CharBuffer.wrap(fieldStr)) match {
+                  fieldCodec.decode(fieldStr.getBytes(UTF_8)) match {
                     case Left(err)         => return new Left(err)
                     case Right(fieldValue) =>
                       writeFieldToRegisters(fieldTypeTags(idx), regs, fieldOffset, fieldValue)
@@ -286,10 +276,12 @@ object CsvCodecDeriver extends Deriver[CsvCodec] {
           private val wrappedCodec            = codec
           val headerNames: IndexedSeq[String] = wrappedCodec.headerNames
 
-          def encode(value: A, output: CharBuffer): Unit = wrappedCodec.encode(unwrap(value), output)
+          def encode(value: A): Array[Byte] = wrappedCodec.encode(unwrap(value))
 
-          def decode(input: CharBuffer): Either[SchemaError, A] =
-            wrappedCodec.decode(input) match {
+          def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, 0, input.length)
+
+          protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+            wrappedCodec.decode(input, from, to) match {
               case Right(b) => new Right(wrap(b))
               case left     => left.asInstanceOf[Either[SchemaError, A]]
             }
@@ -317,10 +309,39 @@ object CsvCodecDeriver extends Deriver[CsvCodec] {
         new java.util.HashMap
     }
 
-  private[csv] val encodeBuffer =
-    new ThreadLocal[CharBuffer] {
-      override def initialValue: CharBuffer = CharBuffer.allocate(1024)
+  private val CommaByte: Byte = ','.toByte
+  private val QuoteByte: Byte = '"'.toByte
+  private val CrByte: Byte    = '\r'.toByte
+  private val LfByte: Byte    = '\n'.toByte
+
+  private def writeCsvCell(out: java.io.ByteArrayOutputStream, cell: Array[Byte]): Unit = {
+    var needsQuoting = false
+    var hasQuote     = false
+    var i            = 0
+    while (i < cell.length) {
+      val b = cell(i)
+      if (b == CommaByte || b == CrByte || b == LfByte) needsQuoting = true
+      else if (b == QuoteByte) {
+        needsQuoting = true
+        hasQuote = true
+      }
+      i += 1
     }
+    if (!needsQuoting) out.write(cell, 0, cell.length)
+    else {
+      out.write('"')
+      if (hasQuote) {
+        i = 0
+        while (i < cell.length) {
+          val b = cell(i)
+          if (b == QuoteByte) out.write('"')
+          out.write(b)
+          i += 1
+        }
+      } else out.write(cell, 0, cell.length)
+      out.write('"')
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Primitive codecs
@@ -331,305 +352,225 @@ object CsvCodecDeriver extends Deriver[CsvCodec] {
 
   private val singleHeader: IndexedSeq[String] = IndexedSeq("value")
 
-  private val unitCodec: CsvCodec[Unit] = new CsvCodec[Unit] {
-    val headerNames: IndexedSeq[String]                      = singleHeader
-    def encode(value: Unit, output: CharBuffer): Unit        = ()
-    def decode(input: CharBuffer): Either[SchemaError, Unit] = new Right(())
+  private abstract class CsvStringCodec[A] extends CsvCodec[A] {
+    val headerNames: IndexedSeq[String] = singleHeader
+    protected def encodeString(value: A): String
+    protected def decodeString(str: String): Either[SchemaError, A]
+    def encode(value: A): Array[Byte]                                                                  = encodeString(value).getBytes(UTF_8)
+    def decode(input: Array[Byte]): Either[SchemaError, A]                                             = decode(input, 0, input.length)
+    protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+      decodeString(new String(input, from, to - from, UTF_8))
   }
 
-  private val booleanCodec: CsvCodec[Boolean] = new CsvCodec[Boolean] {
-    val headerNames: IndexedSeq[String]                         = singleHeader
-    def encode(value: Boolean, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, Boolean] = {
-      val str = readString(input)
+  private val unitCodec: CsvCodec[Unit] = new CsvStringCodec[Unit] {
+    protected def encodeString(value: Unit): String                    = ""
+    protected def decodeString(str: String): Either[SchemaError, Unit] = new Right(())
+  }
+
+  private val booleanCodec: CsvCodec[Boolean] = new CsvStringCodec[Boolean] {
+    protected def encodeString(value: Boolean): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, Boolean] =
       str.toLowerCase match {
         case "true"  => new Right(true)
         case "false" => new Right(false)
         case _       => new Left(SchemaError.expectationMismatch(Nil, s"Cannot parse '$str' as Boolean"))
       }
-    }
   }
 
-  private val byteCodec: CsvCodec[Byte] = new CsvCodec[Byte] {
-    val headerNames: IndexedSeq[String]                      = singleHeader
-    def encode(value: Byte, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, Byte] = {
-      val str = readString(input)
+  private val byteCodec: CsvCodec[Byte] = new CsvStringCodec[Byte] {
+    protected def encodeString(value: Byte): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, Byte] =
       try new Right(java.lang.Byte.parseByte(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Byte", e)) }
-    }
   }
 
-  private val shortCodec: CsvCodec[Short] = new CsvCodec[Short] {
-    val headerNames: IndexedSeq[String]                       = singleHeader
-    def encode(value: Short, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, Short] = {
-      val str = readString(input)
+  private val shortCodec: CsvCodec[Short] = new CsvStringCodec[Short] {
+    protected def encodeString(value: Short): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, Short] =
       try new Right(java.lang.Short.parseShort(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Short", e)) }
-    }
   }
 
-  private val intCodec: CsvCodec[scala.Int] = new CsvCodec[scala.Int] {
-    val headerNames: IndexedSeq[String]                           = singleHeader
-    def encode(value: scala.Int, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, scala.Int] = {
-      val str = readString(input)
+  private val intCodec: CsvCodec[scala.Int] = new CsvStringCodec[scala.Int] {
+    protected def encodeString(value: scala.Int): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, scala.Int] =
       try new Right(java.lang.Integer.parseInt(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Int", e)) }
-    }
   }
 
-  private val longCodec: CsvCodec[Long] = new CsvCodec[Long] {
-    val headerNames: IndexedSeq[String]                      = singleHeader
-    def encode(value: Long, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, Long] = {
-      val str = readString(input)
+  private val longCodec: CsvCodec[Long] = new CsvStringCodec[Long] {
+    protected def encodeString(value: Long): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, Long] =
       try new Right(java.lang.Long.parseLong(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Long", e)) }
-    }
   }
 
-  private val floatCodec: CsvCodec[Float] = new CsvCodec[Float] {
-    val headerNames: IndexedSeq[String]                       = singleHeader
-    def encode(value: Float, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, Float] = {
-      val str = readString(input)
+  private val floatCodec: CsvCodec[Float] = new CsvStringCodec[Float] {
+    protected def encodeString(value: Float): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, Float] =
       try new Right(java.lang.Float.parseFloat(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Float", e)) }
-    }
   }
 
-  private val doubleCodec: CsvCodec[Double] = new CsvCodec[Double] {
-    val headerNames: IndexedSeq[String]                        = singleHeader
-    def encode(value: Double, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, Double] = {
-      val str = readString(input)
+  private val doubleCodec: CsvCodec[Double] = new CsvStringCodec[Double] {
+    protected def encodeString(value: Double): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, Double] =
       try new Right(java.lang.Double.parseDouble(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Double", e)) }
-    }
   }
 
-  private val charCodec: CsvCodec[Char] = new CsvCodec[Char] {
-    val headerNames: IndexedSeq[String]                      = singleHeader
-    def encode(value: Char, output: CharBuffer): Unit        = output.put(value)
-    def decode(input: CharBuffer): Either[SchemaError, Char] = {
-      val str = readString(input)
+  private val charCodec: CsvCodec[Char] = new CsvStringCodec[Char] {
+    protected def encodeString(value: Char): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, Char] =
       if (str.length == 1) new Right(str.charAt(0))
       else new Left(SchemaError.expectationMismatch(Nil, s"Cannot parse '$str' as Char: expected single character"))
-    }
   }
 
-  private val stringCodec: CsvCodec[String] = new CsvCodec[String] {
-    val headerNames: IndexedSeq[String]                        = singleHeader
-    def encode(value: String, output: CharBuffer): Unit        = output.put(value)
-    def decode(input: CharBuffer): Either[SchemaError, String] = new Right(readString(input))
+  private val stringCodec: CsvCodec[String] = new CsvStringCodec[String] {
+    protected def encodeString(value: String): String                    = value
+    protected def decodeString(str: String): Either[SchemaError, String] = new Right(str)
   }
 
-  private val bigIntCodec: CsvCodec[BigInt] = new CsvCodec[BigInt] {
-    val headerNames: IndexedSeq[String]                        = singleHeader
-    def encode(value: BigInt, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, BigInt] = {
-      val str = readString(input)
+  private val bigIntCodec: CsvCodec[BigInt] = new CsvStringCodec[BigInt] {
+    protected def encodeString(value: BigInt): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, BigInt] =
       try new Right(BigInt(str))
       catch { case NonFatal(e) => new Left(typeError(str, "BigInt", e)) }
-    }
   }
 
-  private val bigDecimalCodec: CsvCodec[BigDecimal] = new CsvCodec[BigDecimal] {
-    val headerNames: IndexedSeq[String]                            = singleHeader
-    def encode(value: BigDecimal, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, BigDecimal] = {
-      val str = readString(input)
+  private val bigDecimalCodec: CsvCodec[BigDecimal] = new CsvStringCodec[BigDecimal] {
+    protected def encodeString(value: BigDecimal): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, BigDecimal] =
       try new Right(BigDecimal(str))
       catch { case NonFatal(e) => new Left(typeError(str, "BigDecimal", e)) }
-    }
   }
 
-  private val dayOfWeekCodec: CsvCodec[java.time.DayOfWeek] = new CsvCodec[java.time.DayOfWeek] {
-    val headerNames: IndexedSeq[String]                                     = singleHeader
-    def encode(value: java.time.DayOfWeek, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.DayOfWeek] = {
-      val str = readString(input)
+  private val dayOfWeekCodec: CsvCodec[java.time.DayOfWeek] = new CsvStringCodec[java.time.DayOfWeek] {
+    protected def encodeString(value: java.time.DayOfWeek): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.DayOfWeek] =
       try new Right(java.time.DayOfWeek.valueOf(str.toUpperCase))
       catch { case NonFatal(e) => new Left(typeError(str, "DayOfWeek", e)) }
-    }
   }
 
-  private val durationCodec: CsvCodec[java.time.Duration] = new CsvCodec[java.time.Duration] {
-    val headerNames: IndexedSeq[String]                                    = singleHeader
-    def encode(value: java.time.Duration, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.Duration] = {
-      val str = readString(input)
+  private val durationCodec: CsvCodec[java.time.Duration] = new CsvStringCodec[java.time.Duration] {
+    protected def encodeString(value: java.time.Duration): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.Duration] =
       try new Right(java.time.Duration.parse(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Duration", e)) }
-    }
   }
 
-  private val instantCodec: CsvCodec[java.time.Instant] = new CsvCodec[java.time.Instant] {
-    val headerNames: IndexedSeq[String]                                   = singleHeader
-    def encode(value: java.time.Instant, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.Instant] = {
-      val str = readString(input)
+  private val instantCodec: CsvCodec[java.time.Instant] = new CsvStringCodec[java.time.Instant] {
+    protected def encodeString(value: java.time.Instant): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.Instant] =
       try new Right(java.time.Instant.parse(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Instant", e)) }
-    }
   }
 
-  private val localDateCodec: CsvCodec[java.time.LocalDate] = new CsvCodec[java.time.LocalDate] {
-    val headerNames: IndexedSeq[String]                                     = singleHeader
-    def encode(value: java.time.LocalDate, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.LocalDate] = {
-      val str = readString(input)
+  private val localDateCodec: CsvCodec[java.time.LocalDate] = new CsvStringCodec[java.time.LocalDate] {
+    protected def encodeString(value: java.time.LocalDate): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.LocalDate] =
       try new Right(java.time.LocalDate.parse(str))
       catch { case NonFatal(e) => new Left(typeError(str, "LocalDate", e)) }
-    }
   }
 
-  private val localDateTimeCodec: CsvCodec[java.time.LocalDateTime] = new CsvCodec[java.time.LocalDateTime] {
-    val headerNames: IndexedSeq[String]                                         = singleHeader
-    def encode(value: java.time.LocalDateTime, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.LocalDateTime] = {
-      val str = readString(input)
+  private val localDateTimeCodec: CsvCodec[java.time.LocalDateTime] = new CsvStringCodec[java.time.LocalDateTime] {
+    protected def encodeString(value: java.time.LocalDateTime): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.LocalDateTime] =
       try new Right(java.time.LocalDateTime.parse(str))
       catch { case NonFatal(e) => new Left(typeError(str, "LocalDateTime", e)) }
-    }
   }
 
-  private val localTimeCodec: CsvCodec[java.time.LocalTime] = new CsvCodec[java.time.LocalTime] {
-    val headerNames: IndexedSeq[String]                                     = singleHeader
-    def encode(value: java.time.LocalTime, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.LocalTime] = {
-      val str = readString(input)
+  private val localTimeCodec: CsvCodec[java.time.LocalTime] = new CsvStringCodec[java.time.LocalTime] {
+    protected def encodeString(value: java.time.LocalTime): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.LocalTime] =
       try new Right(java.time.LocalTime.parse(str))
       catch { case NonFatal(e) => new Left(typeError(str, "LocalTime", e)) }
-    }
   }
 
-  private val monthCodec: CsvCodec[java.time.Month] = new CsvCodec[java.time.Month] {
-    val headerNames: IndexedSeq[String]                                 = singleHeader
-    def encode(value: java.time.Month, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.Month] = {
-      val str = readString(input)
+  private val monthCodec: CsvCodec[java.time.Month] = new CsvStringCodec[java.time.Month] {
+    protected def encodeString(value: java.time.Month): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.Month] =
       try new Right(java.time.Month.valueOf(str.toUpperCase))
       catch { case NonFatal(e) => new Left(typeError(str, "Month", e)) }
-    }
   }
 
-  private val monthDayCodec: CsvCodec[java.time.MonthDay] = new CsvCodec[java.time.MonthDay] {
-    val headerNames: IndexedSeq[String]                                    = singleHeader
-    def encode(value: java.time.MonthDay, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.MonthDay] = {
-      val str = readString(input)
+  private val monthDayCodec: CsvCodec[java.time.MonthDay] = new CsvStringCodec[java.time.MonthDay] {
+    protected def encodeString(value: java.time.MonthDay): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.MonthDay] =
       try new Right(java.time.MonthDay.parse(str))
       catch { case NonFatal(e) => new Left(typeError(str, "MonthDay", e)) }
-    }
   }
 
-  private val offsetDateTimeCodec: CsvCodec[java.time.OffsetDateTime] = new CsvCodec[java.time.OffsetDateTime] {
-    val headerNames: IndexedSeq[String]                                          = singleHeader
-    def encode(value: java.time.OffsetDateTime, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.OffsetDateTime] = {
-      val str = readString(input)
-      try new Right(java.time.OffsetDateTime.parse(str))
-      catch { case NonFatal(e) => new Left(typeError(str, "OffsetDateTime", e)) }
+  private val offsetDateTimeCodec: CsvCodec[java.time.OffsetDateTime] =
+    new CsvStringCodec[java.time.OffsetDateTime] {
+      protected def encodeString(value: java.time.OffsetDateTime): String                    = value.toString
+      protected def decodeString(str: String): Either[SchemaError, java.time.OffsetDateTime] =
+        try new Right(java.time.OffsetDateTime.parse(str))
+        catch { case NonFatal(e) => new Left(typeError(str, "OffsetDateTime", e)) }
     }
-  }
 
-  private val offsetTimeCodec: CsvCodec[java.time.OffsetTime] = new CsvCodec[java.time.OffsetTime] {
-    val headerNames: IndexedSeq[String]                                      = singleHeader
-    def encode(value: java.time.OffsetTime, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.OffsetTime] = {
-      val str = readString(input)
+  private val offsetTimeCodec: CsvCodec[java.time.OffsetTime] = new CsvStringCodec[java.time.OffsetTime] {
+    protected def encodeString(value: java.time.OffsetTime): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.OffsetTime] =
       try new Right(java.time.OffsetTime.parse(str))
       catch { case NonFatal(e) => new Left(typeError(str, "OffsetTime", e)) }
-    }
   }
 
-  private val periodCodec: CsvCodec[java.time.Period] = new CsvCodec[java.time.Period] {
-    val headerNames: IndexedSeq[String]                                  = singleHeader
-    def encode(value: java.time.Period, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.Period] = {
-      val str = readString(input)
+  private val periodCodec: CsvCodec[java.time.Period] = new CsvStringCodec[java.time.Period] {
+    protected def encodeString(value: java.time.Period): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.Period] =
       try new Right(java.time.Period.parse(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Period", e)) }
-    }
   }
 
-  private val yearCodec: CsvCodec[java.time.Year] = new CsvCodec[java.time.Year] {
-    val headerNames: IndexedSeq[String]                                = singleHeader
-    def encode(value: java.time.Year, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.Year] = {
-      val str = readString(input)
+  private val yearCodec: CsvCodec[java.time.Year] = new CsvStringCodec[java.time.Year] {
+    protected def encodeString(value: java.time.Year): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.Year] =
       try new Right(java.time.Year.parse(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Year", e)) }
-    }
   }
 
-  private val yearMonthCodec: CsvCodec[java.time.YearMonth] = new CsvCodec[java.time.YearMonth] {
-    val headerNames: IndexedSeq[String]                                     = singleHeader
-    def encode(value: java.time.YearMonth, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.YearMonth] = {
-      val str = readString(input)
+  private val yearMonthCodec: CsvCodec[java.time.YearMonth] = new CsvStringCodec[java.time.YearMonth] {
+    protected def encodeString(value: java.time.YearMonth): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.YearMonth] =
       try new Right(java.time.YearMonth.parse(str))
       catch { case NonFatal(e) => new Left(typeError(str, "YearMonth", e)) }
-    }
   }
 
-  private val zoneIdCodec: CsvCodec[java.time.ZoneId] = new CsvCodec[java.time.ZoneId] {
-    val headerNames: IndexedSeq[String]                                  = singleHeader
-    def encode(value: java.time.ZoneId, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.ZoneId] = {
-      val str = readString(input)
+  private val zoneIdCodec: CsvCodec[java.time.ZoneId] = new CsvStringCodec[java.time.ZoneId] {
+    protected def encodeString(value: java.time.ZoneId): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.ZoneId] =
       try new Right(java.time.ZoneId.of(str))
       catch { case NonFatal(e) => new Left(typeError(str, "ZoneId", e)) }
-    }
   }
 
-  private val zoneOffsetCodec: CsvCodec[java.time.ZoneOffset] = new CsvCodec[java.time.ZoneOffset] {
-    val headerNames: IndexedSeq[String]                                      = singleHeader
-    def encode(value: java.time.ZoneOffset, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.ZoneOffset] = {
-      val str = readString(input)
+  private val zoneOffsetCodec: CsvCodec[java.time.ZoneOffset] = new CsvStringCodec[java.time.ZoneOffset] {
+    protected def encodeString(value: java.time.ZoneOffset): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, java.time.ZoneOffset] =
       try new Right(java.time.ZoneOffset.of(str))
       catch { case NonFatal(e) => new Left(typeError(str, "ZoneOffset", e)) }
-    }
   }
 
-  private val zonedDateTimeCodec: CsvCodec[java.time.ZonedDateTime] = new CsvCodec[java.time.ZonedDateTime] {
-    val headerNames: IndexedSeq[String]                                         = singleHeader
-    def encode(value: java.time.ZonedDateTime, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, java.time.ZonedDateTime] = {
-      val str = readString(input)
-      try new Right(java.time.ZonedDateTime.parse(str))
-      catch { case NonFatal(e) => new Left(typeError(str, "ZonedDateTime", e)) }
+  private val zonedDateTimeCodec: CsvCodec[java.time.ZonedDateTime] =
+    new CsvStringCodec[java.time.ZonedDateTime] {
+      protected def encodeString(value: java.time.ZonedDateTime): String                    = value.toString
+      protected def decodeString(str: String): Either[SchemaError, java.time.ZonedDateTime] =
+        try new Right(java.time.ZonedDateTime.parse(str))
+        catch { case NonFatal(e) => new Left(typeError(str, "ZonedDateTime", e)) }
     }
-  }
 
-  private val currencyCodec: CsvCodec[Currency] = new CsvCodec[Currency] {
-    val headerNames: IndexedSeq[String]                          = singleHeader
-    def encode(value: Currency, output: CharBuffer): Unit        = output.put(value.getCurrencyCode)
-    def decode(input: CharBuffer): Either[SchemaError, Currency] = {
-      val str = readString(input)
+  private val currencyCodec: CsvCodec[Currency] = new CsvStringCodec[Currency] {
+    protected def encodeString(value: Currency): String                    = value.getCurrencyCode
+    protected def decodeString(str: String): Either[SchemaError, Currency] =
       try new Right(Currency.getInstance(str))
       catch { case NonFatal(e) => new Left(typeError(str, "Currency", e)) }
-    }
   }
 
-  private val uuidCodec: CsvCodec[UUID] = new CsvCodec[UUID] {
-    val headerNames: IndexedSeq[String]                      = singleHeader
-    def encode(value: UUID, output: CharBuffer): Unit        = output.put(value.toString)
-    def decode(input: CharBuffer): Either[SchemaError, UUID] = {
-      val str = readString(input)
+  private val uuidCodec: CsvCodec[UUID] = new CsvStringCodec[UUID] {
+    protected def encodeString(value: UUID): String                    = value.toString
+    protected def decodeString(str: String): Either[SchemaError, UUID] =
       try new Right(UUID.fromString(str))
       catch { case NonFatal(e) => new Left(typeError(str, "UUID", e)) }
-    }
-  }
-
-  private def readString(input: CharBuffer): String = {
-    val str = input.toString
-    input.position(input.limit())
-    str
   }
 
   private def readFieldFromRegisters(

@@ -16,7 +16,6 @@
 
 package zio.http.schema
 
-import zio.blocks.schema.codec.Codec
 import zio.http.{Headers, HeadersBuilder}
 
 /**
@@ -58,7 +57,7 @@ import zio.http.{Headers, HeadersBuilder}
  * @see
  *   [[https://zioblocks.com/reference/http-model/schema-codecs/ HeaderCodec and QueryCodec]]
  */
-abstract class HeaderCodec[A] extends Codec[Headers, HeadersBuilder, A] {
+abstract class HeaderCodec[A] extends ParamCodec[Headers, HeadersBuilder, A] {
 
   /**
    * Encodes `value` into a new [[zio.http.Headers]]. It fills a builder that

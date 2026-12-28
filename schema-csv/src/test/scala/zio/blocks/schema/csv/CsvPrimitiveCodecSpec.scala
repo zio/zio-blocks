@@ -21,7 +21,7 @@ import zio.blocks.schema.binding.Binding
 import zio.blocks.docs.Doc
 import zio.test._
 
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 
 object CsvPrimitiveCodecSpec extends SchemaBaseSpec {
 
@@ -39,14 +39,12 @@ object CsvPrimitiveCodecSpec extends SchemaBaseSpec {
       .force
 
   private def roundTrip[A](c: CsvCodec[A], value: A): Either[SchemaError, A] = {
-    val buf = CharBuffer.allocate(1024)
-    c.encode(value, buf)
-    buf.flip()
-    c.decode(buf)
+    val bytes = c.encode(value)
+    c.decode(bytes)
   }
 
   private def decodeStr[A](c: CsvCodec[A], str: String): Either[SchemaError, A] =
-    c.decode(CharBuffer.wrap(str))
+    c.decode(str.getBytes(UTF_8))
 
   def spec = suite("CsvPrimitiveCodecSpec")(
     suite("Unit")(

@@ -323,9 +323,7 @@ val result = codec.decode(input)
 
 Avro binary carries no field names and no type name, so `AvroCodec#decode` reads the bytes with the schema of the type that you asked for. It does not check that the bytes were written for that type. Bytes written for `Shipped(orderId: Long, carrier: String)` decode without error as `Priority(orderId: Long, priority: Int)` and return wrong values. Avro binary has no type information to check, so the codec cannot detect this, and zio-blocks adds no check of its own (a known limitation in 0.0.56). Keep the writer and the reader on the same schema version, and check a version field before you decode when the two sides can drift apart.
 
-A known bug in 0.0.56: `AvroCodec#decode(ByteBuffer)` on a sliced heap buffer (one with a non-zero array offset) reads the wrong bytes, because the codec ignores `ByteBuffer#arrayOffset`; pass an array or an unsliced buffer.
-
-A second known bug in 0.0.56: `AvroCodec#decode` decodes one value and returns `Right` without checking that the input is used up. A message with extra bytes at the end decodes as the first record, and the extra bytes are ignored. Until the bug is fixed, the codec cannot reject such input, so check the message length in your own code when a message must be exact.
+A known bug in 0.0.56: `AvroCodec#decode` decodes one value and returns `Right` without checking that the input is used up. A message with extra bytes at the end decodes as the first record, and the extra bytes are ignored. Until the bug is fixed, the codec cannot reject such input, so check the message length in your own code when a message must be exact.
 
 The how-to guide [Encode and Decode Records with Avro](../../../guides/encode-and-decode-records-with-avro.md) shows the full round trip with another Avro library.
 
@@ -482,7 +480,7 @@ val codec = Status.schema.derive(AvroFormat)
 
 ## AvroFormat
 
-Integration point with ZIO Blocks Schema's format system. Provides `BinaryFormat[AvroCodec]` to enable `Schema[A].derive(AvroFormat)` for any supported type.
+Integration point with ZIO Blocks Schema's format system. Provides `Format[AvroCodec]` to enable `Schema[A].derive(AvroFormat)` for any supported type.
 
 ### Using AvroFormat
 
@@ -501,7 +499,7 @@ object Sensor {
 val codec = Sensor.schema.derive(AvroFormat)
 ```
 
-`AvroFormat` is a singleton object extending `BinaryFormat[AvroCodec]` with the MIME type `"application/avro"` and the `AvroCodecDeriver` as its derivation strategy.
+`AvroFormat` is a singleton object extending `Format[AvroCodec]` with the MIME type `"application/avro"` and the `AvroCodecDeriver` as its derivation strategy.
 
 ---
 

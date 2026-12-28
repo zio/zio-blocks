@@ -17,7 +17,7 @@
 package zio.blocks.schema.msgpack
 
 import zio.blocks.chunk.Chunk
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.{DynamicOptic, SchemaError}
 import zio.blocks.schema.SchemaError.ExpectationMismatch
 import zio.blocks.schema.json.Json
@@ -60,7 +60,7 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/messagepack/ MessagePack]]
  */
-abstract class MessagePackCodec[A] extends BinaryCodec[A] {
+abstract class MessagePackCodec[A] extends Codec[A] {
 
   /**
    * Reads one value of type `A` from `in`, which is positioned at its first
@@ -113,7 +113,7 @@ abstract class MessagePackCodec[A] extends BinaryCodec[A] {
    * buffer.position()                          // 0
    * }}}
    */
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = {
+  def decode(input: ByteBuffer): Either[SchemaError, A] = {
     var reader = MessagePackCodec.readerPool.get
     if (reader.isInUse) reader = new MessagePackReader()
     try {
@@ -153,7 +153,7 @@ abstract class MessagePackCodec[A] extends BinaryCodec[A] {
    * MessagePackCodec.doubleCodec.decode(buffer) // Right(21.5)
    * }}}
    */
-  override def encode(value: A, output: ByteBuffer): Unit = {
+  def encode(value: A, output: ByteBuffer): Unit = {
     var writer = MessagePackCodec.writerPool.get
     if (writer.isInUse) writer = new MessagePackWriter()
     writer.reset()
@@ -172,11 +172,17 @@ abstract class MessagePackCodec[A] extends BinaryCodec[A] {
    * MessagePackCodec.intCodec.decode(MessagePackCodec.stringCodec.encode("1013")) // Left(zio.blocks.schema.SchemaError: Expected int value, got: 164 at: .)
    * }}}
    */
-  def decode(input: Array[Byte]): Either[SchemaError, A] = {
+  def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, 0, input.length)
+
+  /**
+   * Decodes one value from the bytes of `input` between `from` (inclusive) and
+   * `to` (exclusive), ignoring bytes outside the range.
+   */
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] = {
     var reader = MessagePackCodec.readerPool.get
     if (reader.isInUse) reader = new MessagePackReader()
     try {
-      reader.reset(input, 0, input.length)
+      reader.reset(input, from, to - from)
       new Right(decodeValue(reader))
     } catch {
       case error if NonFatal(error) => new Left(toError(error))

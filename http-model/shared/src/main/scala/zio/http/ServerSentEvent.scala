@@ -16,6 +16,7 @@
 
 package zio.http
 
+import zio.blocks.bytes.ByteSink
 import zio.blocks.chunk.{Chunk, ChunkBuilder}
 import zio.blocks.maybe.Maybe
 
@@ -127,11 +128,55 @@ final class ServerSentEvent[+A] private (
    */
   def render(implicit encoder: SseDataEncoder[A]): String = {
     val sb = new java.lang.StringBuilder(256)
-    renderTo(sb)
+    renderToBuilder(sb)
     sb.toString
   }
 
-  private def renderTo(sb: java.lang.StringBuilder)(implicit encoder: SseDataEncoder[A]): Unit = {
+  /**
+   * Writes the event in the SSE wire format directly to `sink` as UTF-8,
+   * producing the same bytes as `render.getBytes(StandardCharsets.UTF_8)`
+   * without building an intermediate string.
+   *
+   * {{{
+   * val sink = zio.blocks.bytes.ByteSink.growing(64)
+   * ServerSentEvent("hello", "greeting").renderTo(sink)
+   * new String(sink.toArray, java.nio.charset.StandardCharsets.UTF_8)
+   * // "event: greeting\ndata: hello\n\n"
+   * }}}
+   */
+  def renderTo(sink: ByteSink)(implicit encoder: SseDataEncoder[A]): Unit = {
+    eventType.fold(()) { eventValue =>
+      sink.writeUtf8("event: ")
+      sink.writeUtf8(eventValue)
+      sink.writeByte('\n'.toByte)
+    }
+    eventId.fold(()) { idValue =>
+      sink.writeUtf8("id: ")
+      sink.writeUtf8(idValue)
+      sink.writeByte('\n'.toByte)
+    }
+    retryMillis.fold(()) { millis =>
+      sink.writeUtf8("retry: ")
+      writeRetry(sink, millis)
+      sink.writeByte('\n'.toByte)
+    }
+
+    val lines = encoder.lines(data)
+    if (lines.isEmpty) {
+      sink.writeUtf8("data: ")
+      sink.writeByte('\n'.toByte)
+    } else {
+      val iterator = lines.iterator
+      while (iterator.hasNext) {
+        sink.writeUtf8("data: ")
+        sink.writeUtf8(iterator.next())
+        sink.writeByte('\n'.toByte)
+      }
+    }
+    sink.writeByte('\n'.toByte)
+  }
+
+  private def renderToBuilder(sb: java.lang.StringBuilder)(implicit encoder: SseDataEncoder[A]): Unit = {
     eventType.fold(())(eventValue => sb.append("event: ").append(eventValue).append('\n'))
     eventId.fold(())(idValue => sb.append("id: ").append(idValue).append('\n'))
     retryMillis.fold(())(millis => sb.append("retry: ").append(millis).append('\n'))
@@ -146,6 +191,19 @@ final class ServerSentEvent[+A] private (
     }
     sb.append('\n')
   }
+
+  private def writeRetry(sink: ByteSink, millis: Long): Unit =
+    if (millis == 0L) sink.writeByte('0'.toByte)
+    else {
+      var divisor = 1L
+      while (divisor <= millis / 10L) divisor *= 10L
+      var value = millis
+      while (divisor > 0L) {
+        sink.writeByte(('0' + ((value / divisor) % 10L)).toByte)
+        value %= divisor
+        divisor /= 10L
+      }
+    }
 
   /**
    * Two events are equal when their payloads are equal by `==` and their event,

@@ -16,7 +16,6 @@
 
 package zio.http.schema
 
-import zio.blocks.schema.codec.Codec
 import zio.http.{QueryParams, QueryParamsBuilder}
 
 /**
@@ -73,7 +72,7 @@ import zio.http.{QueryParams, QueryParamsBuilder}
  * @see
  *   [[https://zioblocks.com/reference/http-model/schema-codecs/ HeaderCodec and QueryCodec]]
  */
-abstract class QueryCodec[A] extends Codec[QueryParams, QueryParamsBuilder, A] {
+abstract class QueryCodec[A] extends ParamCodec[QueryParams, QueryParamsBuilder, A] {
 
   /**
    * Encodes `value` into a new [[zio.http.QueryParams]]. It fills a builder
