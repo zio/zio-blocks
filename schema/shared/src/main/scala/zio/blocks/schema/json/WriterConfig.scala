@@ -24,8 +24,11 @@ package zio.blocks.schema.json
  * `JsonCodec#encode`, `encodeToString` or `Json#print`. Between calls on the
  * same thread the writer reuses a grown buffer up to a retention cap of
  * `max(256 KiB, preferredBufSize)`; a buffer larger than that cap is reset to
- * `preferredBufSize`. Raise `preferredBufSize` when outputs are often larger
- * than 256 KiB, to avoid growing and shrinking the buffer on each call.
+ * `preferredBufSize`. The cap is compared with the grown buffer capacity, which
+ * increases in power-of-two steps, so a preferred size should cover the
+ * capacity needed for typical replies (not just their exact byte length). Raise
+ * `preferredBufSize` above 256 KiB when outputs are often larger than 256 KiB,
+ * to avoid growing and shrinking the buffer on each call.
  *
  * {{{
  * import zio.blocks.schema.json._
@@ -44,9 +47,11 @@ package zio.blocks.schema.json
  *   whether every non-ASCII character is written as a Unicode escape, for
  *   ASCII-only output. Default `false`.
  * @param preferredBufSize
- *   the starting size (in bytes) of the writer's buffer, used for every output
- *   except a heap `ByteBuffer`, and the size it is reset to when growth exceeds
- *   the retention cap of `max(256 KiB, preferredBufSize)`. Default 32768.
+ *   the preferred size (in bytes) of the reused writer buffer and the size it
+ *   is reset to when growth exceeds the retention cap of
+ *   `max(256 KiB, preferredBufSize)`. `OutputStream` and direct `ByteBuffer`
+ *   outputs ensure at least this size at the start; array and string outputs
+ *   grow the reused buffer on demand. Default 32768.
  */
 class WriterConfig private (
   val indentionStep: Int,
