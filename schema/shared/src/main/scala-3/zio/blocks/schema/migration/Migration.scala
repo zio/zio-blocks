@@ -29,12 +29,9 @@ import zio.blocks.schema.{Schema, SchemaError}
  * reversed and composed.
  *
  * Build one with [[Migration.newBuilder]], whose `build` checks at compile time
- * that every field of `B` is provided and every field of `A` is handled. On
- * Scala 2 the builder does not compile outside ZIO Blocks (a known bug in
- * 0.0.56); build a [[DynamicMigration]] and wrap it with
- * [[Migration.fromDynamic]] instead. On Scala 3 either schema can be a
- * structural one (JVM only), so an old version can be described without keeping
- * its case class.
+ * that every field of `B` is provided and every field of `A` is handled. Either
+ * schema can be a structural one (JVM only), so an old version can be described
+ * without keeping its case class.
  *
  * {{{
  * // scala-3-only
@@ -102,9 +99,10 @@ final case class Migration[A, B](
    * one, in reverse order (see [[MigrationAction#reverse]]). It is computed
    * from the actions alone, so it can fail at run time: a reversed
    * `TransformField`, `ChangeFieldType`, `OptionalizeField` or collection
-   * transform always fails, a reversed `MandateField` is an `OptionalizeField`,
-   * which fails to decode (a known bug in 0.0.56), and a dropped field comes
-   * back with its `defaultForReverse`, not its old value.
+   * transform always fails, a reversed `MandateField` is an `OptionalizeField`
+   * with the same `optionalKind` that wraps the value back into the optional,
+   * and a dropped field comes back with its `defaultForReverse`, not its old
+   * value.
    */
   def reverse: Migration[B, A] =
     new Migration(targetSchema, sourceSchema, dynamicMigration.reverse)

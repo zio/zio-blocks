@@ -36,8 +36,7 @@ sealed trait MigrationAction {
    * reverse to an [[MigrationAction.Irreversible]], which fails when it runs. A
    * reversed `DropField` adds the field back with its `defaultForReverse`, not
    * with the value it dropped, and a reversed `MandateField` is an
-   * `OptionalizeField`, which has the `Some`-shape bug described on
-   * [[MigrationAction.OptionalizeField]].
+   * `OptionalizeField` with the same `optionalKind`.
    */
   def reverse: MigrationAction
 }
@@ -145,37 +144,43 @@ object MigrationAction {
   }
 
   /**
-   * Turns an optional value into a required one: replaces a `None` at `at` with
-   * the value of `default`, evaluated against the whole value the action runs
-   * on, unwraps a `Some`, and leaves any other value as it is. A `Some` unwraps
-   * to the record that holds its `value` field rather than to the value itself,
-   * so a typed migration from `Option[A]` to `A` fails for every `Some` (a
-   * known bug in 0.0.56). Its reverse is an [[OptionalizeField]], which has the
-   * same problem the other way round.
+   * Turns an optional value into a required one: replaces a `None`/`Absent` at
+   * `at` with the value of `default`, evaluated against the whole value the
+   * action runs on, unwraps a `Some`/`Present`, and leaves any other value as
+   * it is. Supports both `Option` and `Maybe` according to `optionalKind` (the
+   * default for Blocks APIs is `Maybe`).
+   *
+   * Its reverse is an [[OptionalizeField]] with the same `optionalKind`.
    *
    * @param at
    *   the path of the optional value
    * @param default
-   *   the expression whose value replaces a `None`
+   *   the expression whose value replaces an absent optional
+   * @param optionalKind
+   *   the runtime optional representation of the source field
    */
   final case class MandateField(
     at: DynamicOptic,
-    default: DynamicSchemaExpr
+    default: DynamicSchemaExpr,
+    optionalKind: OptionalKind = OptionalKind.Maybe
   ) extends MigrationAction {
-    override def reverse: MigrationAction = OptionalizeField(at)
+    override def reverse: MigrationAction = OptionalizeField(at, optionalKind)
   }
 
   /**
    * Turns a required value into an optional one by wrapping the value at `at`
-   * in a `Some` case. The `Some` it builds lacks the `value` field that the
-   * schema of `Option` expects, so a typed migration to an `Option` field fails
-   * to decode the result (a known bug in 0.0.56). It has no inverse.
+   * in the present case of `optionalKind`: `Some` for `Option` (with the
+   * `value` record field the schema expects), or `Present` for `Maybe`. It has
+   * no inverse.
    *
    * @param at
    *   the path of the value
+   * @param optionalKind
+   *   the runtime optional representation of the target field
    */
   final case class OptionalizeField(
-    at: DynamicOptic
+    at: DynamicOptic,
+    optionalKind: OptionalKind = OptionalKind.Maybe
   ) extends MigrationAction {
     override def reverse: MigrationAction = Irreversible(at, "OptionalizeField")
   }

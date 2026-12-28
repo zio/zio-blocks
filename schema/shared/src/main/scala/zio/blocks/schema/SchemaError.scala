@@ -398,7 +398,7 @@ object SchemaError {
 
     /**
      * Making an optional field mandatory failed. No built-in migration action
-     * raises it: `MandateField` uses its default for `None`.
+     * raises it: `MandateField` uses its default for `None` or `Absent`.
      */
     case class MandateFailed(reason: String) extends MigrationErrorKind
   }
