@@ -60,7 +60,9 @@ import zio.blocks.chunk.Chunk
  * including malformed UTF-16: an unpaired high or low surrogate, or a high
  * surrogate not followed by a low surrogate, is encoded as a single `?`
  * (`0x3f`) byte, while a valid surrogate pair is encoded as one four-byte
- * sequence.
+ * sequence. `writeUtf8(value, from, to)` encodes the substring `[from, to)`
+ * with the same rules, using single-region writes by default and streaming
+ * across regions on the chunked and flushing sinks.
  *
  * ==Flush and stream view==
  *
@@ -172,13 +174,37 @@ trait ByteSink {
    * The chunked and flushing sinks override this to encode across successive
    * regions, so a long string does not force one oversized buffer.
    */
-  def writeUtf8(value: String): Unit = {
-    val total = Utf8.length(value)
+  def writeUtf8(value: String): Unit =
+    if (value eq null) throw new NullPointerException("value")
+    else writeUtf8(value, 0, value.length)
+
+  /**
+   * Encodes the substring `value.substring(from, to)` as UTF-8 directly into
+   * the sink and commits the encoded bytes. The bytes match
+   * `value.substring(from, to).getBytes(UTF_8)`, including malformed UTF-16
+   * surrogates at the slice boundaries; see the class documentation.
+   *
+   * The range `[from, to)` is validated before any byte is written. The default
+   * implementation computes the encoded length of the range, asks
+   * [[ensureWritable]] for all of it, encodes into that one region without
+   * allocating an intermediate substring or byte array, and commits. The
+   * chunked and flushing sinks override this to encode across successive
+   * regions.
+   *
+   * @throws NullPointerException
+   *   if `value` is null
+   * @throws IndexOutOfBoundsException
+   *   if `from < 0`, `to < from`, or `to > value.length`; the sink is left
+   *   unchanged
+   */
+  def writeUtf8(value: String, from: Int, to: Int): Unit = {
+    Utf8.checkRange(value, from, to)
+    val total = Utf8.length(value, from, to)
     if (total > 0) {
       ensureWritable(total)
       val arr = array
       val p   = position
-      Utf8.encode(value, arr, p)
+      Utf8.encode(value, from, to, arr, p)
       commit(p + total)
     }
   }
@@ -203,25 +229,25 @@ trait ByteSink {
   }
 
   /**
-   * Encodes `value` across whatever regions [[ensureWritable]] provides, using
-   * each region until the next character does not fit and then rotating. No
-   * intermediate byte array is allocated.
+   * Encodes the substring `[from, to)` of `value` across whatever regions
+   * [[ensureWritable]] provides, using each region until the next character
+   * does not fit and then rotating. No intermediate byte array is allocated.
    */
-  protected final def writeUtf8Streaming(value: String): Unit = {
-    val n = value.length
-    if (n > 0) {
+  protected final def writeUtf8Streaming(value: String, from: Int, to: Int): Unit = {
+    Utf8.checkRange(value, from, to)
+    if (from < to) {
       var arr = array
       var p   = position
       var lim = limit
-      var i   = 0
-      while (i < n) {
+      var i   = from
+      while (i < to) {
         val c    = value.charAt(i).toInt
         var cp   = 0
         val need =
           if (c < 0x80) 1
           else if (c < 0x800) 2
           else if (c >= 0xd800 && c <= 0xdbff) {
-            if (i + 1 < n) {
+            if (i + 1 < to) {
               val d = value.charAt(i + 1).toInt
               if (d >= 0xdc00 && d <= 0xdfff) {
                 cp = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00)
@@ -467,7 +493,7 @@ object ByteSink {
       }
     }
 
-    override def writeUtf8(value: String): Unit = writeUtf8Streaming(value)
+    override def writeUtf8(value: String, from: Int, to: Int): Unit = writeUtf8Streaming(value, from, to)
 
     /**
      * Returns all bytes accumulated since creation or the previous `result`
@@ -596,7 +622,7 @@ object ByteSink {
       }
     }
 
-    override def writeUtf8(value: String): Unit = writeUtf8Streaming(value)
+    override def writeUtf8(value: String, from: Int, to: Int): Unit = writeUtf8Streaming(value, from, to)
 
     private def drain(): Unit =
       if (pos > 0) {
@@ -673,11 +699,20 @@ object ByteSink {
 private[bytes] object Utf8 {
   val Replacement: Byte = 63.toByte
 
-  def length(value: String): Int = {
-    val n   = value.length
-    var i   = 0
+  def checkRange(value: String, from: Int, to: Int): Unit = {
+    if (value eq null) throw new NullPointerException("value")
+    val n = value.length
+    if (from < 0 || to < from || to > n) {
+      throw new IndexOutOfBoundsException(
+        "slice [" + from + ", " + to + ") out of bounds for string of length " + n
+      )
+    }
+  }
+
+  def length(value: String, from: Int, to: Int): Int = {
+    var i   = from
     var len = 0L
-    while (i < n) {
+    while (i < to) {
       val c = value.charAt(i).toInt
       if (c < 0x80) {
         len += 1
@@ -686,7 +721,7 @@ private[bytes] object Utf8 {
         len += 2
         i += 1
       } else if (c >= 0xd800 && c <= 0xdbff) {
-        if (i + 1 < n) {
+        if (i + 1 < to) {
           val d = value.charAt(i + 1).toInt
           if (d >= 0xdc00 && d <= 0xdfff) {
             len += 4
@@ -711,11 +746,10 @@ private[bytes] object Utf8 {
     len.toInt
   }
 
-  def encode(value: String, dest: Array[Byte], start: Int): Unit = {
-    val n = value.length
-    var i = 0
+  def encode(value: String, from: Int, to: Int, dest: Array[Byte], start: Int): Unit = {
+    var i = from
     var p = start
-    while (i < n) {
+    while (i < to) {
       val c = value.charAt(i).toInt
       if (c < 0x80) {
         dest(p) = c.toByte
@@ -727,7 +761,7 @@ private[bytes] object Utf8 {
         p += 2
         i += 1
       } else if (c >= 0xd800 && c <= 0xdbff) {
-        if (i + 1 < n) {
+        if (i + 1 < to) {
           val d = value.charAt(i + 1).toInt
           if (d >= 0xdc00 && d <= 0xdfff) {
             val cp = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00)

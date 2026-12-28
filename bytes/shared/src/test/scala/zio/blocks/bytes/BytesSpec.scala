@@ -146,6 +146,12 @@ object BytesSpec extends ZIOSpecDefault {
   private def throwsBufferOverflow(body: => Any): Boolean =
     Try(body).failed.toOption.exists(_.isInstanceOf[BufferOverflowException])
 
+  private def throwsIndexOutOfBounds(body: => Any): Boolean =
+    Try(body).failed.toOption.exists(_.isInstanceOf[IndexOutOfBoundsException])
+
+  private def throwsNullPointer(body: => Any): Boolean =
+    Try(body).failed.toOption.exists(_.isInstanceOf[NullPointerException])
+
   def spec = suite("BytesSpec")(
     suite("ByteSource")(
       test("reads a bounded array slice and rejects invalid bounds") {
@@ -577,6 +583,179 @@ object BytesSpec extends ZIOSpecDefault {
           !Arrays.equals(sink.toArray, value.getBytes(UTF_8))
         }
         assertTrue(mismatches.isEmpty)
+      },
+      test("writeUtf8 slice encodes ASCII and multibyte substrings on a growing sink") {
+        val text       = "prefix café 世界 😀 suffix"
+        val cafe       = text.indexOf("café")
+        val cjk        = text.indexOf("世界")
+        val emoji      = text.indexOf("😀")
+        val slices     = List((0, 6), (cafe, cafe + 4), (cjk, cjk + 2), (emoji, emoji + 2), (cafe, cjk + 2))
+        val mismatches = slices.filter { case (from, to) =>
+          val sink = ByteSink.growing(1)
+          sink.writeUtf8(text, from, to)
+          !Arrays.equals(sink.toArray, text.substring(from, to).getBytes(UTF_8))
+        }
+        assertTrue(mismatches.isEmpty)
+      },
+      test("writeUtf8 slices stream across chunked and flushing sinks") {
+        val text     = "αβγ😀世界xyz"
+        val from     = 1
+        val to       = 9
+        val expected = Array[Byte](7) ++ text.substring(from, to).getBytes(UTF_8)
+        val chunked  = ByteSink.chunked(2)
+        chunked.writeByte(7)
+        chunked.writeUtf8(text, from, to)
+        val chunkedBytes = chunked.result().toArray[Byte]
+        val out          = new TrackingOutputStream
+        val flushing     = ByteSink.flushingTo(out, 2)
+        flushing.writeByte(7)
+        flushing.writeUtf8(text, from, to)
+        val beforeFlush = out.snapshot
+        flushing.flush()
+        val flushed = out.snapshot
+        assertTrue(
+          Arrays.equals(chunkedBytes, expected),
+          beforeFlush.length < expected.length,
+          Arrays.equals(flushed, expected),
+          !out.closed
+        )
+      },
+      test("writeUtf8 slices reject invalid ranges and null values before writing") {
+        val text    = "abc"
+        val cases   = List((-1, 1), (2, 1), (0, 4), (4, 4), (4, 2))
+        val growing = ByteSink.growing(2)
+        growing.writeByte(9)
+        val growingRanges = cases.forall { case (from, to) =>
+          throwsIndexOutOfBounds(growing.writeUtf8(text, from, to)) && growing.position == 1
+        }
+        val growingNull =
+          throwsNullPointer(growing.writeUtf8(null: String, 0, 1)) &&
+            throwsNullPointer(growing.writeUtf8(null: String)) &&
+            growing.position == 1
+        val chunked = ByteSink.chunked(2)
+        chunked.writeByte(9)
+        val chunkedRanges = cases.forall { case (from, to) =>
+          throwsIndexOutOfBounds(chunked.writeUtf8(text, from, to)) && chunked.position == 1
+        }
+        val chunkedNull =
+          throwsNullPointer(chunked.writeUtf8(null: String, 0, 0)) &&
+            throwsNullPointer(chunked.writeUtf8(null: String)) &&
+            chunked.position == 1
+        val chunkedBytes = chunked.result().toArray[Byte]
+        val out          = new TrackingOutputStream
+        val flushing     = ByteSink.flushingTo(out, 2)
+        flushing.writeByte(9)
+        val flushingRanges = cases.forall { case (from, to) =>
+          throwsIndexOutOfBounds(flushing.writeUtf8(text, from, to)) && flushing.position == 1
+        }
+        val flushingNull =
+          throwsNullPointer(flushing.writeUtf8(null: String, 0, 0)) &&
+            throwsNullPointer(flushing.writeUtf8(null: String)) &&
+            flushing.position == 1
+        val flushingBeforeFlush = out.snapshot
+        flushing.flush()
+        val flushingBytes = out.snapshot
+        val buffer        = Array.fill[Byte](3)(7)
+        val fixed         = ByteSink.fixed(buffer)
+        val fixedRanges   = cases.forall { case (from, to) =>
+          throwsIndexOutOfBounds(fixed.writeUtf8(text, from, to)) && fixed.position == 0
+        }
+        val fixedNull =
+          throwsNullPointer(fixed.writeUtf8(null: String, 0, 0)) &&
+            throwsNullPointer(fixed.writeUtf8(null: String)) &&
+            fixed.position == 0
+        assertTrue(
+          growingRanges,
+          growingNull,
+          Arrays.equals(growing.toArray, Array[Byte](9)),
+          chunkedRanges,
+          chunkedNull,
+          Arrays.equals(chunkedBytes, Array[Byte](9)),
+          flushingRanges,
+          flushingNull,
+          flushingBeforeFlush.isEmpty,
+          Arrays.equals(flushingBytes, Array[Byte](9)),
+          fixedRanges,
+          fixedNull,
+          Arrays.equals(buffer, Array.fill[Byte](3)(7))
+        )
+      },
+      test("writeUtf8 slices handle malformed surrogates at slice boundaries") {
+        val pair      = "a\uD83D\uDE00b"
+        val malformed = "\uD83Dx\uDC00"
+        val cases     = List(
+          (pair, 0, 1),
+          (pair, 1, 3),
+          (pair, 1, 4),
+          (pair, 0, 2),
+          (pair, 2, 4),
+          (pair, 1, 2),
+          (pair, 2, 3),
+          (pair, 0, 4),
+          (malformed, 0, 2),
+          (malformed, 1, 3),
+          (malformed, 0, 3)
+        )
+        val growingMismatches = cases.filter { case (text, from, to) =>
+          val sink = ByteSink.growing(1)
+          sink.writeUtf8(text, from, to)
+          !Arrays.equals(sink.toArray, text.substring(from, to).getBytes(UTF_8))
+        }
+        val chunkedMismatches = cases.filter { case (text, from, to) =>
+          val sink = ByteSink.chunked(1)
+          sink.writeUtf8(text, from, to)
+          !Arrays.equals(sink.result().toArray[Byte], text.substring(from, to).getBytes(UTF_8))
+        }
+        val flushingMismatches = cases.filter { case (text, from, to) =>
+          val out  = new TrackingOutputStream
+          val sink = ByteSink.flushingTo(out, 1)
+          sink.writeUtf8(text, from, to)
+          sink.flush()
+          !Arrays.equals(out.snapshot, text.substring(from, to).getBytes(UTF_8))
+        }
+        assertTrue(growingMismatches.isEmpty, chunkedMismatches.isEmpty, flushingMismatches.isEmpty)
+      },
+      test("zero-length writeUtf8 slices are no-ops") {
+        val growing = ByteSink.growing(1)
+        growing.writeByte(1)
+        growing.writeUtf8("abc", 2, 2)
+        growing.writeUtf8("abc", 3, 3)
+        val chunked = ByteSink.chunked(2)
+        chunked.writeUtf8("abc", 1, 1)
+        chunked.writeUtf8("abc", 3, 3)
+        val chunkedEmpty = chunked.result().isEmpty && chunked.position == 0
+        val out          = new TrackingOutputStream
+        val flushing     = ByteSink.flushingTo(out, 2)
+        flushing.writeUtf8("abc", 0, 0)
+        flushing.writeUtf8("abc", 3, 3)
+        val flushingEmpty = out.snapshot.isEmpty && flushing.position == 0
+        val fixed         = ByteSink.fixed(new Array[Byte](0))
+        fixed.writeUtf8("abc", 1, 1)
+        fixed.writeUtf8("abc", 3, 3)
+        assertTrue(
+          growing.position == 1,
+          Arrays.equals(growing.toArray, Array[Byte](1)),
+          chunkedEmpty,
+          flushingEmpty,
+          fixed.position == 0
+        )
+      },
+      test("fixed sink rejects overflowing writeUtf8 slices without changing its region") {
+        val buffer            = Array.fill[Byte](4)(9)
+        val sink              = ByteSink.fixed(buffer, 0, 3)
+        val overflowAll       = throwsBufferOverflow(sink.writeUtf8("éé", 0, 2))
+        val unchangedAfterAll = sink.position == 0 && Arrays.equals(buffer, Array.fill[Byte](4)(9))
+        sink.writeByte(1)
+        val overflowAfterPartial = throwsBufferOverflow(sink.writeUtf8("😀", 0, 2))
+        val overflowMore         = throwsBufferOverflow(sink.writeUtf8("abcd", 1, 4))
+        assertTrue(
+          overflowAll,
+          unchangedAfterAll,
+          overflowAfterPartial,
+          overflowMore,
+          sink.position == 1,
+          Arrays.equals(buffer, Array[Byte](1, 9, 9, 9))
+        )
       },
       test("empty writes and stream adapters have no effect on the sink") {
         val sink = ByteSink.growing(1)
