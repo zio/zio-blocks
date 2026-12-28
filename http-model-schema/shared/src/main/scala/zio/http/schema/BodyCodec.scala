@@ -16,7 +16,7 @@
 
 package zio.http.schema
 
-import zio.blocks.bytes.{ByteSink, ByteSource}
+import zio.blocks.bytes.ByteSource
 import zio.blocks.chunk.Chunk
 import zio.blocks.maybe.Maybe
 import zio.blocks.mediatype.MediaType
@@ -80,6 +80,7 @@ trait BodyCodec[A] {
 object BodyCodec {
 
   private val InitialCapacity = 256
+  private val sinkPool        = new ByteSinkPool(InitialCapacity)
 
   /** Derives a JSON [[BodyCodec]] from the implicit `Schema[A]`. */
   def json[A](using Schema[A]): BodyCodec[A] =
@@ -154,25 +155,24 @@ object BodyCodec {
       def encode(value: A): Body = encodeFn(value)
     }
 
-  private def fromBytes[A](codec: Codec[A], mediaType: MediaType): BodyCodec[A] =
+  private def fromBytes[A](codec: Codec[A], mediaType: MediaType): BodyCodec[A] = {
+    val encodedContentType = ContentType(mediaType)
     makeCodec[A](mediaType) { (body, _) =>
       decodeBody(codec, body, mediaType, Maybe.absent)
     } { value =>
-      encodeBody(codec, value, ContentType(mediaType), Maybe.absent)
+      encodeBody(codec, value, encodedContentType, Maybe.absent)
     }
+  }
 
-  private def fromText[A](codec: Codec[A], mediaType: MediaType, defaultCharset: Charset): BodyCodec[A] =
+  private def fromText[A](codec: Codec[A], mediaType: MediaType, defaultCharset: Charset): BodyCodec[A] = {
+    val encodedContentType = ContentType(mediaType, charset = Maybe.present(defaultCharset))
     makeCodec[A](mediaType) { (body, contentType) =>
       val charset = contentType.flatMap(_.charset).getOrElse(defaultCharset)
       decodeBody(codec, body, mediaType, Maybe.present(charset))
     } { value =>
-      encodeBody(
-        codec,
-        value,
-        ContentType(mediaType, charset = Maybe.present(defaultCharset)),
-        Maybe.present(defaultCharset)
-      )
+      encodeBody(codec, value, encodedContentType, Maybe.present(defaultCharset))
     }
+  }
 
   private def decodeBody[A](
     codec: Codec[A],
@@ -197,11 +197,13 @@ object BodyCodec {
     contentType: ContentType,
     charset: Maybe[Charset]
   ): Body = {
-    val sink = ByteSink.growing(InitialCapacity)
-    codec.encodeTo(value, sink)
-    val bytes        = sink.toArray
-    val encodedBytes = charset.fold(bytes)(c => fromUtf8(bytes, c))
-    Body.fromArray(encodedBytes, contentType)
+    val sink = sinkPool.borrow()
+    try {
+      codec.encodeTo(value, sink)
+      val bytes        = sink.toArray
+      val encodedBytes = charset.fold(bytes)(c => fromUtf8(bytes, c))
+      Body.fromArray(encodedBytes, contentType)
+    } finally sinkPool.release(sink)
   }
 
   private def toUtf8(bytes: Array[Byte], charset: Charset): Array[Byte] =

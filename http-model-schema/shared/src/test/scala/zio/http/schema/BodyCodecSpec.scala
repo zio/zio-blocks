@@ -16,6 +16,7 @@
 
 package zio.http.schema
 
+import zio.blocks.bytes.ByteSink
 import zio.blocks.chunk.Chunk
 import zio.blocks.docs.Doc
 import zio.blocks.maybe.Maybe
@@ -348,6 +349,89 @@ object BodyCodecSpec extends ZIOSpecDefault {
         encoded == bytesBody("42", Charset.UTF8, expectedCt),
         codec.decode(encoded, Maybe.present(expectedCt)) == 42,
         codec.decode(latin1Body, Maybe.present(latin1Ct)) == 42
+      )
+    },
+    test("repeated encodes return independent bodies") {
+      val codec       = BodyCodec.json[Person]
+      val small       = codec.encode(Person("Ada", 36))
+      val smallBefore = small.toArray
+      val largeText   = s"""{"name":"${"x" * 400}","age":7}"""
+      val large       = codec.encode(Person("x" * 400, 7))
+      val smallAfter  = small.toArray
+      val smallBytes  = """{"name":"Ada","age":36}""".getBytes(UTF_8)
+
+      assertTrue(
+        smallBefore.sameElements(smallBytes),
+        smallAfter.sameElements(smallBytes),
+        small == jsonBody("""{"name":"Ada","age":36}"""),
+        large == jsonBody(largeText)
+      )
+    },
+    test("releases the pooled sink when an encode throws") {
+      val failingCodec = new Codec[Int] {
+        def decode(input: Array[Byte]): Either[SchemaError, Int] = Right(0)
+
+        def encode(value: Int): Array[Byte] = Array(value.toByte)
+
+        override def encodeTo(value: Int, sink: ByteSink): Unit = {
+          sink.writeByte(0x7f.toByte)
+          if (value < 0) throw new IllegalStateException("encode failed")
+          sink.writeByte(value.toByte)
+        }
+      }
+      val codec  = BodyCodec.fromCodec(failingCodec, binaryMediaType)
+      val failed =
+        try {
+          codec.encode(-1)
+          false
+        } catch {
+          case error: IllegalStateException => error.getMessage == "encode failed"
+        }
+      val encoded = codec.encode(42)
+
+      assertTrue(
+        failed,
+        encoded == Body.fromArray(Array[Byte](0x7f, 42), ContentType(binaryMediaType))
+      )
+    },
+    test("nested encode uses a fresh sink without corrupting the outer encode") {
+      val nestedCodec = BodyCodec.json[Person]
+      var innerBody   = Body.empty
+      val reentrant   = new Codec[Int] {
+        def decode(input: Array[Byte]): Either[SchemaError, Int] = Right(0)
+
+        def encode(value: Int): Array[Byte] = Array(value.toByte)
+
+        override def encodeTo(value: Int, sink: ByteSink): Unit = {
+          sink.writeByte(value.toByte)
+          innerBody = nestedCodec.encode(Person("Ada", 36))
+          val innerBytes = innerBody.toArray
+          sink.write(innerBytes, 0, innerBytes.length)
+          sink.writeByte(42)
+        }
+      }
+      val codec     = BodyCodec.fromCodec(reentrant, binaryMediaType)
+      val encoded   = codec.encode(7)
+      val innerJson = """{"name":"Ada","age":36}""".getBytes(UTF_8)
+      val expected  = Array[Byte](7) ++ innerJson ++ Array[Byte](42)
+
+      assertTrue(
+        innerBody == jsonBody("""{"name":"Ada","age":36}"""),
+        encoded.toArray.sameElements(expected)
+      )
+    },
+    test("drops an oversized pooled sink and encodes the next value exactly") {
+      val codec      = BodyCodec.json[Person]
+      val largeValue = Person("x" * 140000, 1)
+      val largeText  = s"""{"name":"${"x" * 140000}","age":1}"""
+      val large      = codec.encode(largeValue)
+      val small      = codec.encode(Person("Ada", 36))
+
+      assertTrue(
+        large == jsonBody(largeText),
+        codec.decode(large, Maybe.present(large.contentType)) == largeValue,
+        small == jsonBody("""{"name":"Ada","age":36}"""),
+        codec.decode(small, Maybe.present(small.contentType)) == Person("Ada", 36)
       )
     }
   ) @@ TestAspect.timeout(zio.Duration.fromSeconds(60))
