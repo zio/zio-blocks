@@ -161,16 +161,20 @@ final class ServerSentEvent[+A] private (
       sink.writeByte('\n'.toByte)
     }
 
-    val lines = encoder.lines(data)
-    if (lines.isEmpty) {
-      sink.writeUtf8("data: ")
-      sink.writeByte('\n'.toByte)
-    } else {
-      val iterator = lines.iterator
-      while (iterator.hasNext) {
+    if (encoder eq SseDataEncoder.string) writeStringData(sink, data.asInstanceOf[String])
+    else if (encoder eq SseDataEncoder.stringChunk) writeStringChunkData(sink, data.asInstanceOf[Chunk[String]])
+    else {
+      val lines = encoder.lines(data)
+      if (lines.isEmpty) {
         sink.writeUtf8("data: ")
-        sink.writeUtf8(iterator.next())
         sink.writeByte('\n'.toByte)
+      } else {
+        val iterator = lines.iterator
+        while (iterator.hasNext) {
+          sink.writeUtf8("data: ")
+          sink.writeUtf8(iterator.next())
+          sink.writeByte('\n'.toByte)
+        }
       }
     }
     sink.writeByte('\n'.toByte)
@@ -181,16 +185,84 @@ final class ServerSentEvent[+A] private (
     eventId.fold(())(idValue => sb.append("id: ").append(idValue).append('\n'))
     retryMillis.fold(())(millis => sb.append("retry: ").append(millis).append('\n'))
 
-    val lines = encoder.lines(data)
-    if (lines.isEmpty) sb.append("data: \n")
+    if (encoder eq SseDataEncoder.string) appendStringData(sb, data.asInstanceOf[String])
+    else if (encoder eq SseDataEncoder.stringChunk) appendStringChunkData(sb, data.asInstanceOf[Chunk[String]])
     else {
-      val iterator = lines.iterator
-      while (iterator.hasNext) {
-        sb.append("data: ").append(iterator.next()).append('\n')
+      val lines = encoder.lines(data)
+      if (lines.isEmpty) sb.append("data: \n")
+      else {
+        val iterator = lines.iterator
+        while (iterator.hasNext) {
+          sb.append("data: ").append(iterator.next()).append('\n')
+        }
       }
     }
     sb.append('\n')
   }
+
+  private def appendStringData(sb: java.lang.StringBuilder, value: String): Unit = {
+    var start  = 0
+    var index  = 0
+    val length = value.length
+    while (index < length) {
+      val c = value.charAt(index)
+      if (c == '\n' || c == '\r') {
+        appendDataLine(sb, value, start, index)
+        if (c == '\r' && index + 1 < length && value.charAt(index + 1) == '\n') {
+          index += 1
+        }
+        start = index + 1
+      }
+      index += 1
+    }
+    appendDataLine(sb, value, start, length)
+  }
+
+  private def appendDataLine(sb: java.lang.StringBuilder, value: String, start: Int, end: Int): Unit = {
+    sb.append("data: ")
+    sb.append(value, start, end)
+    sb.append('\n')
+  }
+
+  private def appendStringChunkData(sb: java.lang.StringBuilder, value: Chunk[String]): Unit =
+    if (value.isEmpty) sb.append("data: \n")
+    else {
+      val iterator = value.iterator
+      while (iterator.hasNext) appendStringData(sb, iterator.next())
+    }
+
+  private def writeStringData(sink: ByteSink, value: String): Unit = {
+    var start  = 0
+    var index  = 0
+    val length = value.length
+    while (index < length) {
+      val c = value.charAt(index)
+      if (c == '\n' || c == '\r') {
+        writeDataLine(sink, value, start, index)
+        if (c == '\r' && index + 1 < length && value.charAt(index + 1) == '\n') {
+          index += 1
+        }
+        start = index + 1
+      }
+      index += 1
+    }
+    writeDataLine(sink, value, start, length)
+  }
+
+  private def writeDataLine(sink: ByteSink, value: String, start: Int, end: Int): Unit = {
+    sink.write(ServerSentEvent.DataPrefix, 0, 6)
+    sink.writeUtf8(value, start, end)
+    sink.writeByte('\n'.toByte)
+  }
+
+  private def writeStringChunkData(sink: ByteSink, value: Chunk[String]): Unit =
+    if (value.isEmpty) {
+      sink.write(ServerSentEvent.DataPrefix, 0, 6)
+      sink.writeByte('\n'.toByte)
+    } else {
+      val iterator = value.iterator
+      while (iterator.hasNext) writeStringData(sink, iterator.next())
+    }
 
   private def writeRetry(sink: ByteSink, millis: Long): Unit =
     if (millis == 0L) sink.writeByte('0'.toByte)
@@ -242,6 +314,9 @@ final class ServerSentEvent[+A] private (
  *   [[https://zioblocks.com/reference/http-model/server-sent-event/#construction Construction]]
  */
 object ServerSentEvent {
+
+  private val DataPrefix: Array[Byte] =
+    Array[Byte]('d'.toByte, 'a'.toByte, 't'.toByte, 'a'.toByte, ':'.toByte, ' '.toByte)
 
   /**
    * Creates an event with the payload `data` and no `event`, `id` or `retry`

@@ -175,6 +175,91 @@ object ServerSentEventSpec extends ZIOSpecDefault {
         Arrays.equals(customSink.toArray, customEvent.render.getBytes(UTF_8))
       )
     },
+    test("built-in String and stringChunk render and renderTo agree on splitting edge cases") {
+      val stringCases: List[(String, String)] = List(
+        ("a\r\nb\rc\nd", "data: a\ndata: b\ndata: c\ndata: d\n\n"),
+        ("trailing\n", "data: trailing\ndata: \n\n"),
+        ("\n\na", "data: \ndata: \ndata: a\n\n"),
+        ("", "data: \n\n"),
+        ("café 世界 😀\n第二行\uD83D\uDE00", "data: café 世界 😀\ndata: 第二行😀\n\n"),
+        ("bad\uD800\n\uDC00end", "data: bad\uD800\ndata: \uDC00end\n\n"),
+        ("split\uD83D\n\uDE00pair", "data: split\uD83D\ndata: \uDE00pair\n\n"),
+        ("valid\uD83D\uDE00pair", "data: valid\uD83D\uDE00pair\n\n")
+      )
+      val chunkCases: List[(Chunk[String], String)] = List(
+        (Chunk("a\r", "\nb"), "data: a\ndata: \ndata: \ndata: b\n\n"),
+        (Chunk("line\n"), "data: line\ndata: \n\n"),
+        (Chunk("", "", "x"), "data: \ndata: \ndata: x\n\n"),
+        (Chunk.empty[String], "data: \n\n"),
+        (Chunk("café 😀", "世界\n第二行"), "data: café 😀\ndata: 世界\ndata: 第二行\n\n"),
+        (Chunk("bad\uD800", "\uDC00end"), "data: bad\uD800\ndata: \uDC00end\n\n"),
+        (Chunk("valid\uD83D", "\uDE00pair"), "data: valid\uD83D\ndata: \uDE00pair\n\n")
+      )
+      val stringMismatches = stringCases.filter { case (payload, expected) =>
+        val event         = ServerSentEvent(payload)
+        val sink          = ByteSink.growing(1)
+        val chunked       = ByteSink.chunked(2)
+        val expectedBytes = expected.getBytes(UTF_8)
+        event.renderTo(sink)
+        event.renderTo(chunked)
+        event.render != expected ||
+        !Arrays.equals(sink.toArray, expectedBytes) ||
+        !Arrays.equals(chunked.result().toArray[Byte], expectedBytes)
+      }
+      val chunkMismatches = chunkCases.filter { case (payload, expected) =>
+        val event         = ServerSentEvent(payload)
+        val sink          = ByteSink.growing(1)
+        val chunked       = ByteSink.chunked(2)
+        val expectedBytes = expected.getBytes(UTF_8)
+        event.renderTo(sink)
+        event.renderTo(chunked)
+        event.render != expected ||
+        !Arrays.equals(sink.toArray, expectedBytes) ||
+        !Arrays.equals(chunked.result().toArray[Byte], expectedBytes)
+      }
+      assertTrue(stringMismatches.isEmpty, chunkMismatches.isEmpty)
+    },
+    test("custom encoder fallback still invokes lines once per render and renderTo") {
+      var calls                                 = 0
+      implicit val encoder: SseDataEncoder[Int] = new SseDataEncoder[Int] {
+        def lines(value: Int): Chunk[String] = {
+          calls += 1
+          Chunk("first-" + value, "second")
+        }
+      }
+      val event       = ServerSentEvent(7, "evt").id("9").retry(25)
+      val rendered    = event.render
+      val afterRender = calls
+      val sink        = ByteSink.growing(1)
+      event.renderTo(sink)
+      val afterRenderTo = calls
+      val expected      = "event: evt\nid: 9\nretry: 25\ndata: first-7\ndata: second\n\n"
+      assertTrue(
+        afterRender == 1,
+        afterRenderTo == 2,
+        rendered == expected,
+        Arrays.equals(sink.toArray, expected.getBytes(UTF_8))
+      )
+    },
+    test("custom encoder fallback keeps one empty data line when it returns no lines") {
+      var calls                                 = 0
+      implicit val encoder: SseDataEncoder[Int] = new SseDataEncoder[Int] {
+        def lines(value: Int): Chunk[String] = {
+          calls += 1
+          Chunk.empty[String]
+        }
+      }
+      val event    = ServerSentEvent(1, "evt").id("2").retry(0)
+      val rendered = event.render
+      val sink     = ByteSink.growing(1)
+      event.renderTo(sink)
+      val expected = "event: evt\nid: 2\nretry: 0\ndata: \n\n"
+      assertTrue(
+        calls == 2,
+        rendered == expected,
+        Arrays.equals(sink.toArray, expected.getBytes(UTF_8))
+      )
+    },
     test("copy is not available on the public API") {
       typeCheck("""
         import zio.http.ServerSentEvent
