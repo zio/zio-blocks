@@ -16,6 +16,8 @@
 
 package zio.blocks.schema.avro
 
+import org.apache.avro.{Schema => AvroSchema}
+import org.apache.avro.io.{BinaryDecoder, BinaryEncoder, DirectBinaryEncoder}
 import zio.blocks.bytes.{ByteSink, ByteSource}
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema._
@@ -43,6 +45,12 @@ object AvroCodecByteBufferDecodingSpec extends SchemaBaseSpec {
   private val from: Int                 = prefix.length
   private val to: Int                   = from + encoded.length
   private val slicePadding: Array[Byte] = Array[Byte](0x19.toByte, 0x71.toByte, 0x3d.toByte)
+
+  private def referenceEncode[A](avroCodec: AvroCodec[A], value: A): Array[Byte] = {
+    val out = new java.io.ByteArrayOutputStream
+    avroCodec.encode(value, out)
+    out.toByteArray
+  }
 
   def spec: Spec[TestEnvironment, Any] = suite("AvroCodecByteBufferDecodingSpec")(
     suite("sliced heap ByteBuffer")(
@@ -154,6 +162,103 @@ object AvroCodecByteBufferDecodingSpec extends SchemaBaseSpec {
           codec.decode(readOnly) == Right(payload),
           codec.decode(readOnlySlice) == Right(payload),
           codec.decode(padded, from, to) == Right(payload)
+        )
+      }
+    ),
+    suite("encode buffer reuse")(
+      test("repeated encode returns equal independent arrays across sizes") {
+        val larger        = Payload(987654321, "l" * 4096)
+        val smaller       = Payload(-7, "s")
+        val first         = codec.encode(payload)
+        val second        = codec.encode(payload)
+        val originalFirst = first.clone()
+        first(0) = (first(0) ^ 0x01).toByte
+        val third      = codec.encode(payload)
+        val largeBytes = codec.encode(larger)
+        val smallBytes = codec.encode(smaller)
+        assertTrue(
+          !(first eq second),
+          Arrays.equals(originalFirst, encoded),
+          Arrays.equals(second, encoded),
+          Arrays.equals(third, encoded),
+          Arrays.equals(largeBytes, referenceEncode(codec, larger)),
+          Arrays.equals(smallBytes, referenceEncode(codec, smaller)),
+          codec.decode(largeBytes) == Right(larger),
+          codec.decode(smallBytes) == Right(smaller)
+        )
+      },
+      test("encode throws after partial write and resets the buffer for the next encode") {
+        val failingCodec = new AvroCodec[String] {
+          val avroSchema: AvroSchema = AvroCodec.stringCodec.avroSchema
+
+          def decodeValue(decoder: BinaryDecoder): String = decoder.readString()
+
+          def encodeValue(value: String, encoder: BinaryEncoder): Unit = {
+            encoder.writeString("stale-prefix-" + ("x" * 128) + value)
+            encoder.flush()
+            throw new IllegalStateException("encode failed")
+          }
+        }
+        var failureMessage: String = null
+        try {
+          failingCodec.encode("boom")
+          ()
+        } catch {
+          case e: IllegalStateException => failureMessage = e.getMessage
+        }
+        val next     = AvroCodec.stringCodec.encode("after-failure")
+        val expected = referenceEncode(AvroCodec.stringCodec, "after-failure")
+        assertTrue(
+          failureMessage == "encode failed",
+          Arrays.equals(next, expected),
+          AvroCodec.stringCodec.decode(next) == Right("after-failure")
+        )
+      },
+      test("reentrant encode uses a fresh stream and preserves both results") {
+        val nestedValue              = "nested-value"
+        var nestedBytes: Array[Byte] = null
+        val outerCodec               = new AvroCodec[String] {
+          val avroSchema: AvroSchema = AvroCodec.stringCodec.avroSchema
+
+          def decodeValue(decoder: BinaryDecoder): String = decoder.readString()
+
+          def encodeValue(value: String, encoder: BinaryEncoder): Unit = {
+            encoder.writeInt(value.length)
+            nestedBytes = AvroCodec.stringCodec.encode(nestedValue)
+            encoder.writeString(value)
+          }
+        }
+        val outerValue       = "outer-value"
+        val outerBytes       = outerCodec.encode(outerValue)
+        val firstNestedBytes = nestedBytes
+        val expectedNested   = referenceEncode(AvroCodec.stringCodec, nestedValue)
+        val expectedOut      = new java.io.ByteArrayOutputStream
+        val expectedEncoder  = new DirectBinaryEncoder(expectedOut) {}
+        expectedEncoder.writeInt(outerValue.length)
+        expectedEncoder.writeString(outerValue)
+        expectedEncoder.flush()
+        val expectedOuter    = expectedOut.toByteArray
+        val secondOuterBytes = outerCodec.encode(outerValue)
+        assertTrue(
+          Arrays.equals(firstNestedBytes, expectedNested),
+          Arrays.equals(nestedBytes, expectedNested),
+          AvroCodec.stringCodec.decode(firstNestedBytes) == Right(nestedValue),
+          Arrays.equals(outerBytes, expectedOuter),
+          Arrays.equals(secondOuterBytes, expectedOuter),
+          !(outerBytes eq firstNestedBytes)
+        )
+      },
+      test("encode drops oversized pooled buffers and keeps exact small encodings") {
+        val large      = "a" * (128 * 1024 + 64)
+        val largeBytes = AvroCodec.stringCodec.encode(large)
+        val small      = "small"
+        val smallBytes = AvroCodec.stringCodec.encode(small)
+        assertTrue(
+          largeBytes.length > 128 * 1024,
+          Arrays.equals(largeBytes, referenceEncode(AvroCodec.stringCodec, large)),
+          Arrays.equals(smallBytes, referenceEncode(AvroCodec.stringCodec, small)),
+          AvroCodec.stringCodec.decode(largeBytes) == Right(large),
+          AvroCodec.stringCodec.decode(smallBytes) == Right(small)
         )
       }
     )

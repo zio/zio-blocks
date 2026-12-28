@@ -227,9 +227,11 @@ abstract class AvroCodec[A] extends Codec[A] {
    * }}}
    */
   def encode(value: A): Array[Byte] = {
-    val output = new ByteArrayOutputStream
-    encode(value, output)
-    output.toByteArray
+    val output = OutputBufferPool.borrow()
+    try {
+      encode(value, output)
+      output.toByteArray
+    } finally OutputBufferPool.release(output)
   }
 
   /**
@@ -1031,5 +1033,56 @@ private class ByteArrayOutputStream extends java.io.OutputStream {
     count = newLen
   }
 
+  def reset(): Unit =
+    count = 0
+
+  def capacity: Int = buf.length
+
   def toByteArray: Array[Byte] = java.util.Arrays.copyOf(buf, count)
+}
+
+/**
+ * Per-thread pool of [[ByteArrayOutputStream]] instances for
+ * `AvroCodec#encode(value)`. A nested encode on the same thread gets a fresh
+ * unpooled stream so it cannot overwrite the outer encode's bytes. Buffers
+ * larger than 128 KiB are dropped on release so they are not pinned.
+ */
+private object OutputBufferPool {
+  private final val MaxRetainedCapacity = 128 * 1024
+
+  private final class Slot {
+    var stream: ByteArrayOutputStream = null
+    var depth: Int                    = 0
+  }
+
+  private val threadLocal = new ThreadLocal[Slot] {
+    override def initialValue(): Slot = new Slot
+  }
+
+  def borrow(): ByteArrayOutputStream = {
+    val slot = threadLocal.get()
+    if (slot.depth != 0) new ByteArrayOutputStream
+    else {
+      var stream = slot.stream
+      if (stream eq null) {
+        stream = new ByteArrayOutputStream
+        slot.stream = stream
+      }
+      stream.reset()
+      slot.depth = 1
+      stream
+    }
+  }
+
+  def release(stream: ByteArrayOutputStream): Unit = {
+    val slot = threadLocal.get()
+    if (slot.stream eq stream) {
+      slot.depth = 0
+      stream.reset()
+      if (stream.capacity > MaxRetainedCapacity) {
+        slot.stream = null
+        threadLocal.remove()
+      }
+    }
+  }
 }
