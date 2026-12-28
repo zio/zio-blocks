@@ -326,13 +326,13 @@ Both classes are immutable. The defaults are the companion objects themselves, s
 | `ReaderConfig#preferredCharBufSize`      | 4096 chars          | All input                                        | The size the buffer for string values starts at and shrinks back to        |
 | `ReaderConfig#maxCharBufSize`            | 4194304 chars       | All input                                        | Safety limit: the longest string value the reader accepts                  |
 | `ReaderConfig#checkForEndOfInput`        | `true`              | All input                                        | Rejects anything but whitespace after the value                            |
-| `WriterConfig#preferredBufSize`          | 32768 bytes         | All output except a heap `ByteBuffer`            | The size the writer's byte buffer starts at and shrinks back to            |
+| `WriterConfig#preferredBufSize`          | 32768 bytes         | All output except a heap `ByteBuffer`            | The writer's starting buffer size; grown buffers up to 256 KiB or this size are reused |
 | `WriterConfig#indentionStep`             | 0                   | All output                                       | Spaces per indentation level; 0 writes compact JSON                        |
 | `WriterConfig#escapeUnicode`             | `false`             | All output                                       | Writes every non-ASCII character as an escape sequence                     |
 
 ### Size the Writer Buffer for Large Outputs
 
-Each thread keeps one writer with a buffer of `WriterConfig#preferredBufSize` bytes. When a value needs more room, the writer doubles the buffer until the value fits, and when the call ends it replaces the grown buffer with a new one of the preferred size. A service that routinely writes replies larger than 32 KiB therefore allocates and copies several buffers on every call. Raising `WriterConfig#preferredBufSize` to the size of a typical reply lets the buffer stay large:
+Each thread keeps one writer with a buffer of `WriterConfig#preferredBufSize` bytes. When a value needs more room, the writer doubles the buffer until the value fits. Between calls on the same thread it keeps the grown buffer, reusing it up to a retention cap of `max(256 KiB, WriterConfig#preferredBufSize)`; when a call ends with a buffer larger than that cap, the writer resets it to a new one of the preferred size. A service that routinely writes replies larger than 256 KiB therefore still allocates and copies several buffers on every call unless it raises `WriterConfig#preferredBufSize`. Raising it for typical replies larger than 256 KiB raises the retention cap too and lets the buffer stay large:
 
 ```scala mdoc:silent
 val largeReplies: WriterConfig = WriterConfig.withPreferredBufSize(1024 * 1024)
@@ -344,7 +344,7 @@ The output is the same; only the buffer handling changes:
 println(Book.catalogCodec.encode(catalog, largeReplies).sameElements(catalogBytes))
 ```
 
-The trade-off is memory: every thread that encodes JSON keeps a buffer of that size for as long as it lives. Encoding into a heap `ByteBuffer` ignores this setting, because the writer uses the buffer's own array.
+The trade-off is memory: every thread that encodes JSON keeps a buffer of that size for as long as it lives, or a grown buffer up to the retention cap after encoding a larger value. Encoding into a heap `ByteBuffer` ignores this setting, because the writer uses the buffer's own array.
 
 ### Size the Reader Buffers for Streams and Long Strings
 
@@ -364,7 +364,7 @@ scala.util.Try(ReaderConfig.withPreferredBufSize(64 * 1024 * 1024)).failed.forea
 println(ReaderConfig.withMaxBufSize(64 * 1024 * 1024).withPreferredBufSize(64 * 1024 * 1024).preferredBufSize)
 ```
 
-Use one config per kind of call. The pooled reader and writer resize to the preferred sizes of whichever config the current call passes, so alternating two configs with different sizes on one thread reallocates the buffers on every switch.
+Use one config per kind of call. The reader resizes to the preferred sizes of whichever config the current call passes, and the writer grows to a larger preferred size or resets a buffer above its retention cap, so alternating two configs with different sizes on one thread can reallocate the buffers on every switch.
 
 ### Keep the Safety Limits
 
