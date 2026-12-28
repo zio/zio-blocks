@@ -57,6 +57,31 @@ object JsonCodecStorageSpec extends SchemaBaseSpec {
   private val partialFailurePrefix: Array[Byte] =
     "[\"0123456789abcdef\",".getBytes(UTF_8)
 
+  private val smallJson: String = new String(smallExpected, UTF_8)
+
+  private val hugeText: String          = "a" * 300000
+  private val hugeSample: Payload       = Payload(7L, hugeText, List(1, 2), flag = true)
+  private val hugeJson: String          = s"""{"id":7,"name":"$hugeText","values":[1,2],"flag":true}"""
+  private val hugeExpected: Array[Byte] = hugeJson.getBytes(UTF_8)
+
+  private val mediumText: String          = "b" * 80000
+  private val mediumSample: Payload       = Payload(8L, mediumText, List(3, 4), flag = false)
+  private val mediumJson: String          = s"""{"id":8,"name":"$mediumText","values":[3,4],"flag":false}"""
+  private val mediumExpected: Array[Byte] = mediumJson.getBytes(UTF_8)
+
+  private val largeFailureText: String = "a" * 270000
+
+  private val largeFailureCodec: JsonCodec[Unit] = new JsonCodec[Unit] {
+    def decodeValue(in: JsonReader): Unit = error("decoding is not supported")
+
+    def encodeValue(x: Unit, out: JsonWriter): Unit = {
+      out.writeArrayStart()
+      out.writeVal(largeFailureText)
+      out.writeVal(Double.NaN)
+      out.writeArrayEnd()
+    }
+  }
+
   private final class RotatingSink(regionSize: Int) extends ByteSink {
     private var buf       = new Array[Byte](regionSize)
     private var pos       = 0
@@ -233,6 +258,102 @@ object JsonCodecStorageSpec extends SchemaBaseSpec {
         val bytes               = codec.encode(sample)
         val actual: Array[Byte] = chunk.toArray[Byte]
         assertTrue(chunk.length == bytes.length, java.util.Arrays.equals(actual, bytes))
+      }
+    ),
+    suite("Writer buffer retention")(
+      test("encode reuses a buffer up to the cap and shrinks after output larger than 256 KiB") {
+        val arrayFirst   = codec.encode(hugeSample)
+        val arraySmall   = codec.encode(smallSample)
+        val arraySecond  = codec.encode(hugeSample)
+        val stringFirst  = codec.encodeToString(hugeSample)
+        val stringSmall  = codec.encodeToString(smallSample)
+        val stringSecond = codec.encodeToString(hugeSample)
+        assertTrue(
+          java.util.Arrays.equals(arrayFirst, hugeExpected),
+          codec.decode(arrayFirst) == Right(hugeSample),
+          java.util.Arrays.equals(arraySmall, smallExpected),
+          java.util.Arrays.equals(arraySecond, hugeExpected),
+          stringFirst == hugeJson,
+          stringSmall == smallJson,
+          stringSecond == hugeJson
+        )
+      },
+      test("encode reuses a buffer grown past the default preferred size and stays within the cap") {
+        val arrayFirst   = codec.encode(mediumSample)
+        val arraySmall   = codec.encode(smallSample)
+        val arraySecond  = codec.encode(mediumSample)
+        val stringFirst  = codec.encodeToString(mediumSample)
+        val stringSmall  = codec.encodeToString(smallSample)
+        val stringSecond = codec.encodeToString(mediumSample)
+        assertTrue(
+          java.util.Arrays.equals(arrayFirst, mediumExpected),
+          codec.decode(arrayFirst) == Right(mediumSample),
+          java.util.Arrays.equals(arraySmall, smallExpected),
+          java.util.Arrays.equals(arraySecond, mediumExpected),
+          stringFirst == mediumJson,
+          stringSmall == smallJson,
+          stringSecond == mediumJson
+        )
+      },
+      test("encode recovers exact output after failures at each output target") {
+        def fails(f: => Any): Boolean =
+          try {
+            val _ = f
+            false
+          } catch {
+            case _: JsonCodecError => true
+          }
+
+        val arrayFailed  = fails(largeFailureCodec.encode(()))
+        val stringFailed = fails(largeFailureCodec.encodeToString(()))
+        val streamFailed = fails(largeFailureCodec.encode((), new java.io.ByteArrayOutputStream()))
+        val directFailed = fails(largeFailureCodec.encode((), java.nio.ByteBuffer.allocateDirect(512 * 1024)))
+
+        val arrayBytes  = codec.encode(smallSample)
+        val stringValue = codec.encodeToString(smallSample)
+        val stream      = new java.io.ByteArrayOutputStream()
+        codec.encode(smallSample, stream)
+        val direct = java.nio.ByteBuffer.allocateDirect(smallExpected.length)
+        codec.encode(smallSample, direct)
+        val directBytes = new Array[Byte](direct.position())
+        direct.position(0).get(directBytes)
+
+        assertTrue(
+          arrayFailed,
+          stringFailed,
+          streamFailed,
+          directFailed,
+          java.util.Arrays.equals(arrayBytes, smallExpected),
+          stringValue == smallJson,
+          java.util.Arrays.equals(stream.toByteArray, smallExpected),
+          java.util.Arrays.equals(directBytes, smallExpected)
+        )
+      },
+      test("alternating WriterConfig preferred sizes produces exact output") {
+        val smallConfig = WriterConfig.withPreferredBufSize(1024)
+        val largeConfig = WriterConfig.withPreferredBufSize(512 * 1024)
+
+        val defaultFirst = codec.encode(mediumSample)
+        val smallArray   = codec.encode(smallSample, smallConfig)
+        val largeString  = codec.encodeToString(mediumSample, largeConfig)
+        val largeDirect  = java.nio.ByteBuffer.allocateDirect(smallExpected.length)
+        codec.encode(smallSample, largeDirect, largeConfig)
+        val largeDirectBytes = new Array[Byte](largeDirect.position())
+        largeDirect.position(0).get(largeDirectBytes)
+        val defaultString = codec.encodeToString(mediumSample)
+        val smallStream   = new java.io.ByteArrayOutputStream()
+        codec.encode(smallSample, smallStream, smallConfig)
+        val defaultAfterLarge = codec.encode(smallSample)
+
+        assertTrue(
+          java.util.Arrays.equals(defaultFirst, mediumExpected),
+          java.util.Arrays.equals(smallArray, smallExpected),
+          largeString == mediumJson,
+          java.util.Arrays.equals(largeDirectBytes, smallExpected),
+          defaultString == mediumJson,
+          java.util.Arrays.equals(smallStream.toByteArray, smallExpected),
+          java.util.Arrays.equals(defaultAfterLarge, smallExpected)
+        )
       }
     ),
     suite("Array range and ByteSource decoding")(

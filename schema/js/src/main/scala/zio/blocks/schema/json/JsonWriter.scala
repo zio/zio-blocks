@@ -1084,7 +1084,7 @@ final class JsonWriter private[json] (
       out.write(buf, 0, count)
     } finally {
       this.out = null // don't close output stream
-      if (limit > config.preferredBufSize) reallocateBufToPreferredSize()
+      if (limit > config.preferredBufSize && limit > MaxRetainedBufSize) reallocateBufToPreferredSize()
       stack.clearObjects(maxTop)
       top = -1
     }
@@ -1113,7 +1113,7 @@ final class JsonWriter private[json] (
       codec.encodeValue(x, this)
       java.util.Arrays.copyOf(buf, count)
     } finally {
-      if (limit > config.preferredBufSize) reallocateBufToPreferredSize()
+      if (limit > config.preferredBufSize && limit > MaxRetainedBufSize) reallocateBufToPreferredSize()
       stack.clearObjects(maxTop)
       top = -1
     }
@@ -1206,7 +1206,7 @@ final class JsonWriter private[json] (
         bbuf.put(buf, 0, count)
       } finally {
         this.bbuf = null
-        if (limit > config.preferredBufSize) reallocateBufToPreferredSize()
+        if (limit > config.preferredBufSize && limit > MaxRetainedBufSize) reallocateBufToPreferredSize()
         stack.clearObjects(maxTop)
         top = -1
       }
@@ -1237,7 +1237,7 @@ final class JsonWriter private[json] (
       codec.encodeValue(x, this)
       new String(buf, 0, count, UTF_8)
     } finally {
-      if (limit > config.preferredBufSize) reallocateBufToPreferredSize()
+      if (limit > config.preferredBufSize && limit > MaxRetainedBufSize) reallocateBufToPreferredSize()
       stack.clearObjects(maxTop)
       top = -1
     }
@@ -2966,6 +2966,7 @@ final class JsonWriter private[json] (
  * `Double` to `BigDecimal`.
  */
 object JsonWriter {
+  private final val MaxRetainedBufSize: Int   = 256 * 1024
   private final val escapedChars: Array[Byte] = Array(
     -1, -1, -1, -1, -1, -1, -1, -1, 98, 116, 110, -1, 102, 114, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
     -1, -1, -1, -1, 0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

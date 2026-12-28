@@ -21,9 +21,11 @@ package zio.blocks.schema.json
  * and the size of its reusable buffer. Start from the defaults in the
  * companion, `WriterConfig`, and change them with the `with` methods, which
  * throw `IllegalArgumentException` for a value out of range. Pass the result to
- * `JsonCodec#encode`, `encodeToString` or `Json#print`. Raise
- * `preferredBufSize` when the output is often over 32 KiB, to avoid growing and
- * shrinking the buffer on each call.
+ * `JsonCodec#encode`, `encodeToString` or `Json#print`. Between calls on the
+ * same thread the writer reuses a grown buffer up to a retention cap of
+ * `max(256 KiB, preferredBufSize)`; a buffer larger than that cap is reset to
+ * `preferredBufSize`. Raise `preferredBufSize` when outputs are often larger
+ * than 256 KiB, to avoid growing and shrinking the buffer on each call.
  *
  * {{{
  * import zio.blocks.schema.json._
@@ -43,7 +45,8 @@ package zio.blocks.schema.json
  *   ASCII-only output. Default `false`.
  * @param preferredBufSize
  *   the starting size (in bytes) of the writer's buffer, used for every output
- *   except a heap `ByteBuffer`. Default 32768.
+ *   except a heap `ByteBuffer`, and the size it is reset to when growth exceeds
+ *   the retention cap of `max(256 KiB, preferredBufSize)`. Default 32768.
  */
 class WriterConfig private (
   val indentionStep: Int,
