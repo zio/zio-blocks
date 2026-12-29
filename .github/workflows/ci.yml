@@ -49,30 +49,36 @@ jobs:
       uses: sbt/setup-sbt@v1.5.14
     - name: Cache Dependencies
       uses: coursier/cache-action@v9.0.1
+    - name: Compute changed files
+      run: bash .github/scripts/ci-changes.sh
+      env:
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     - name: Setup Node.js
       uses: actions/setup-node@v7
+      if: ${{ env.ZIB_RUN_DOCS == 'true' }}
       with:
         node-version: 24.12.0
     - name: Install yarn
+      if: ${{ env.ZIB_RUN_DOCS == 'true' }}
       run: npm install -g yarn
     - name: Install website dependencies
-      if: ${{ hashFiles('website/yarn.lock') != '' }}
+      if: ${{ (hashFiles('website/yarn.lock') != '') && (env.ZIB_RUN_DOCS == 'true') }}
       run: yarn install --cwd website
     - name: Generate documentation with mdoc
-      if: ${{ hashFiles('website/yarn.lock') != '' }}
+      if: ${{ (hashFiles('website/yarn.lock') != '') && (env.ZIB_RUN_DOCS == 'true') }}
       run: sbt docs/mdoc docs/generateApiDocs
     - name: Check website build process
-      if: ${{ hashFiles('website/yarn.lock') != '' }}
+      if: ${{ (hashFiles('website/yarn.lock') != '') && (env.ZIB_RUN_DOCS == 'true') }}
       run: yarn --cwd website build
       env:
         SITE_URL: ${{ vars.SITE_URL }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     - name: Check docs build on a fresh ZIO website
-      if: ${{ hashFiles('website/yarn.lock') != '' }}
+      if: ${{ (hashFiles('website/yarn.lock') != '') && (env.ZIB_RUN_DOCS == 'true') }}
       run: sbt docs/checkDocsOnFreshWebsite
     - name: Upload website build artifact
       uses: actions/upload-artifact@v7
-      if: ${{ (hashFiles('website/yarn.lock') != '') && (github.event_name == 'pull_request') }}
+      if: ${{ ((hashFiles('website/yarn.lock') != '') && (github.event_name == 'pull_request')) && (env.ZIB_RUN_DOCS == 'true') }}
       with:
         name: website-artifact
         path: ./website/build
@@ -89,6 +95,7 @@ jobs:
         path: pr-number.txt
         overwrite: true
     - name: Print All Generated Files
+      if: ${{ (hashFiles('website/yarn.lock') != '') && (env.ZIB_RUN_DOCS == 'true') }}
       run: find ./website/build -print
   landing:
     name: Landing
@@ -102,23 +109,34 @@ jobs:
       uses: actions/checkout@v7.0.1
       with:
         fetch-depth: '0'
+    - name: Compute changed files
+      run: bash .github/scripts/ci-changes.sh
+      env:
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     - name: Setup Node.js
       uses: actions/setup-node@v7
+      if: ${{ env.ZIB_RUN_LANDING == 'true' }}
       with:
         node-version: 24.12.0
     - name: Install yarn
+      if: ${{ env.ZIB_RUN_LANDING == 'true' }}
       run: npm install -g yarn
     - name: Install website dependencies
+      if: ${{ env.ZIB_RUN_LANDING == 'true' }}
       run: yarn install --cwd website --frozen-lockfile
     - name: Website unit tests
+      if: ${{ env.ZIB_RUN_LANDING == 'true' }}
       run: yarn --cwd website test
     - name: Build the landing page and check the static output
+      if: ${{ env.ZIB_RUN_LANDING == 'true' }}
       run: yarn --cwd website check:landing
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     - name: Check external links
+      if: ${{ env.ZIB_RUN_LANDING == 'true' }}
       run: yarn --cwd website check:links || echo "::warning::External link check failed (outside links may be down)"
     - name: Landing Lighthouse (95+)
+      if: ${{ env.ZIB_RUN_LANDING == 'true' }}
       run: cd website && npx --yes @lhci/cli@0.15.1 autorun
   lint:
     name: lint
@@ -189,6 +207,10 @@ jobs:
         apps: sbt
     - name: Cache scala dependencies
       uses: coursier/cache-action@v8
+    - name: Compute changed files
+      run: bash .github/scripts/ci-changes.sh
+      env:
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     - name: Run Scala 2 tests and compile Scala 2 docs
       if: ${{ startsWith(matrix.scala, '2.') }}
       run: sbt ++${{ matrix.scala }} test${{ matrix.platform }} doc${{ matrix.platform }}
@@ -197,25 +219,40 @@ jobs:
       run: sbt ++${{ matrix.scala }} test${{ matrix.platform }} doc${{ matrix.platform }}
     - name: Run Scala 3 tests with test coverage (JDK 25, skip docs due to scaladoc bug)
       if: ${{ (startsWith(matrix.scala, '3.')) && (matrix.java >= 25) }}
-      run: sbt ++${{ matrix.scala }} coverage test${{ matrix.platform }} coverageReport
+      run: sbt ++${{ matrix.scala }} coverage test${{ matrix.platform }}
+    - name: Export affected flags
+      run: |-
+        if [ -f target/ci-affected-flags.env ]; then
+          cat target/ci-affected-flags.env >> "$GITHUB_ENV"
+        else
+          echo "::warning::affected flags file missing; running all scoped steps"
+          {
+            echo "ZIB_RUN_CONFIG_COVERAGE=true"
+            echo "ZIB_RUN_JWT_COVERAGE=true"
+            echo "ZIB_RUN_BENCHMARKS=true"
+            echo "ZIB_RUN_SQL_DUMP=true"
+            echo "ZIB_RUN_SCALANEXT_JVM=true"
+            echo "ZIB_RUN_SCALANEXT_JS=true"
+          } >> "$GITHUB_ENV"
+        fi
     - name: Run Scala 3 config adapter coverage (JDK 25, scoped)
-      if: ${{ (matrix.scala == '3.9.x') && (matrix.java >= 25) }}
+      if: ${{ ((matrix.scala == '3.9.x') && (matrix.java >= 25)) && (env.ZIB_RUN_CONFIG_COVERAGE == 'true') }}
       run: sbt "++3.9.0; configCoverage"
     - name: Run JWT scoped coverage (JDK 25, Scala 3.9.x)
-      if: ${{ (matrix.scala == '3.9.x') && (matrix.java >= 25) }}
+      if: ${{ ((matrix.scala == '3.9.x') && (matrix.java >= 25)) && (env.ZIB_RUN_JWT_COVERAGE == 'true') }}
       run: sbt "++3.9.0; jwtCoverage"
     - name: Verify SQL dump macro emission (dumpDir)
-      if: ${{ (matrix.scala == '3.9.x') && (matrix.java == '17') }}
+      if: ${{ ((matrix.scala == '3.9.x') && (matrix.java == '17')) && (env.ZIB_RUN_SQL_DUMP == 'true') }}
       run: |-
         rm -rf target/sql-dumps
         sbt -Dzib.sql.dumpDir=target/sql-dumps "++3.9.0; sqlJVM/Test/clean; sqlJVM/Test/compile"
         test -d target/sql-dumps && ls -R target/sql-dumps
         sbt -Dzib.sql.dumpDir=target/sql-dumps "++3.9.0; sqlJVM/testOnly zio.blocks.sql.ExplainDumpGoldenSpec"
     - name: Run Scala Next tests
-      if: ${{ matrix.scala == '3.10.x' }}
+      if: ${{ (matrix.scala == '3.10.x') && (env.ZIB_RUN_SCALANEXT_JVM == 'true') }}
       run: sbt ++3.10.0 scalaNextTests${{ matrix.platform }}/test
     - name: Run benchmarks tests
-      if: ${{ matrix.scala == '3.9.x' }}
+      if: ${{ (matrix.scala == '3.9.x') && (env.ZIB_RUN_BENCHMARKS == 'true') }}
       run: sbt ++3.9.0 benchmarks/test
   testJS:
     name: testJS
@@ -245,6 +282,10 @@ jobs:
         apps: sbt
     - name: Cache scala dependencies
       uses: coursier/cache-action@v8
+    - name: Compute changed files
+      run: bash .github/scripts/ci-changes.sh
+      env:
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     - name: Run Scala JS tests and compile docs
       run: sbt ++${{ matrix.scala }} testJS docJS
   testExamples:
@@ -267,18 +308,43 @@ jobs:
         apps: sbt
     - name: Cache scala dependencies
       uses: coursier/cache-action@v8
-    - name: Publish local modules for example projects
+    - name: Compute changed files
+      run: bash .github/scripts/ci-changes.sh
+      env:
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    - name: Resolve version and affected examples
+      if: ${{ env.ZIB_RUN_EXAMPLES == 'true' }}
       run: |-
-        VERSION=$(sbt -batch -error "print schemaJVM/version" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z][0-9A-Za-z.+-]*)?' | tail -1)
+        VERSION=$(sbt -batch -error "print schemaJVM/version" "ciWriteAffectedExamples" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z][0-9A-Za-z.+-]*)?' | tail -1)
         case "$VERSION" in
           [0-9]*.[0-9]*.[0-9]*) ;;
           *) echo "::error::could not determine zio-blocks version (got '$VERSION')"; exit 1 ;;
         esac
         echo "ZIO_BLOCKS_VERSION=$VERSION" >> "$GITHUB_ENV"
-        sbt "++3.9.0; publishLocal"
+        EXAMPLES_FILE="${ZIO_BLOCKS_AFFECTED_EXAMPLES_FILE:-target/ci-affected-examples.txt}"
+        EXAMPLES=""
+        if [ -f "$EXAMPLES_FILE" ]; then
+          EXAMPLES=$(tr '\n' ' ' < "$EXAMPLES_FILE")
+        else
+          echo "::warning::affected examples file missing; running all examples"
+          for dir in *-examples; do
+            [ -f "$dir/build.sbt" ] || continue
+            EXAMPLES="$EXAMPLES $dir"
+          done
+        fi
+        if [ -n "$(echo "$EXAMPLES" | tr -d '[:space:]')" ]; then
+          echo "ZIO_BLOCKS_HAS_EXAMPLES=true" >> "$GITHUB_ENV"
+        else
+          echo "ZIO_BLOCKS_HAS_EXAMPLES=false" >> "$GITHUB_ENV"
+        fi
+        echo "ZIO_BLOCKS_EXAMPLES=$EXAMPLES" >> "$GITHUB_ENV"
+    - name: Publish local modules for example projects
+      if: ${{ (env.ZIB_RUN_EXAMPLES == 'true') && (env.ZIO_BLOCKS_HAS_EXAMPLES == 'true') }}
+      run: sbt "++3.9.0; publishLocal"
     - name: Compile and test example projects
+      if: ${{ (env.ZIB_RUN_EXAMPLES == 'true') && (env.ZIO_BLOCKS_HAS_EXAMPLES == 'true') }}
       run: |-
-        for dir in *-examples; do
+        for dir in $ZIO_BLOCKS_EXAMPLES; do
           [ -f "$dir/build.sbt" ] || continue
           (cd "$dir" && sbt -Dzio.blocks.version="$ZIO_BLOCKS_VERSION" test) || exit 1
         done
