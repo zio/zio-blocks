@@ -27,8 +27,11 @@ import scala.reflect.TypeTest
  * work. `combine` drops the `Left`/`Right` wrapper; `separate` decides the side
  * with a run-time type test for `R`. The given rejects overlapping types,
  * including when one side is a subtype of the other (`Shape` and `Circle`,
- * either way round). Types that differ only in erased type arguments
- * (`List[Int]` and `List[String]`) are not detected.
+ * either way round) and when both sides are applications of the same type
+ * constructor with different type arguments (`List[Int]` and `List[String]`).
+ * `Nothing` is exempt because it has no values, so a union with an uninhabited
+ * side cannot be misclassified; `Null` is not exempt because `null` is a
+ * runtime value that both sides can hold.
  *
  * {{{
  * val port: Int | String = Unions.combine(Left(8080): Either[Int, String]) // 8080
@@ -82,13 +85,21 @@ object Unions {
 
     /**
      * Derives the instance for `L` and `R`, using a `TypeTest` for `R`. It does
-     * not compile when `L` and `R` share a type or one is a subtype of the
-     * other (`Union types must contain unique types. Found overlapping types:
-     * ...`), or when `R` is a union (`The right type of a Unions.Unions must
-     * not be a union type. ...`).
+     * not compile when `L` and `R` share a type, one is a subtype of the other,
+     * or both are applications of the same type constructor with different type
+     * arguments (`Union types must contain unique types. Found overlapping
+     * types: ...`), or when `R` is a union (`The right type of a Unions.Unions
+     * must not be a union type. ...`). A side that is `Nothing` is allowed.
      */
     inline given unions[L, R](using tt: TypeTest[L | R, R]): WithOut[L, R, L | R] =
       ${ unionsMacro[L, R]('tt) }
+
+    /**
+     * Derives the instance for `L` and `Nothing`: no `Right` value exists, so
+     * `combine` always returns the left value and `separate` always returns
+     * `Left`, without needing a `TypeTest` for `Nothing`.
+     */
+    given unionsNothingRight[L]: WithOut[L, Nothing, L] = new UnionInstanceRightNothing[L]
 
     private def unionsMacro[L: Type, R: Type](
       tt: Expr[TypeTest[L | R, R]]
@@ -102,6 +113,8 @@ object Unions {
 
       val lTypes = flattenUnion(TypeRepr.of[L])
       val rTypes = flattenUnion(TypeRepr.of[R])
+
+      def isNothing(tpe: TypeRepr): Boolean = tpe =:= TypeRepr.of[Nothing]
 
       val overlap = lTypes.filter { lType =>
         rTypes.exists(rType => lType =:= rType)
@@ -118,12 +131,35 @@ object Unions {
       val subtypeOverlap = for {
         lType <- lTypes
         rType <- rTypes
-        if lType <:< rType || rType <:< lType
+        if !isNothing(lType) && !isNothing(rType) && (lType <:< rType || rType <:< lType)
       } yield (lType, rType)
 
       if (subtypeOverlap.nonEmpty) {
         val overlapNames = subtypeOverlap.map { case (lType, rType) =>
           s"${lType.typeSymbol.name}, ${rType.typeSymbol.name}"
+        }.distinct
+          .mkString("; ")
+        report.errorAndAbort(
+          s"Union types must contain unique types. Found overlapping types: $overlapNames. " +
+            "Use Either, a wrapper type, opaque type, or newtype to distinguish values of the same underlying type."
+        )
+      }
+
+      def sameAppliedConstructor(lType: TypeRepr, rType: TypeRepr): Boolean =
+        (lType.dealias, rType.dealias) match {
+          case (AppliedType(lc, _), AppliedType(rc, _)) => lc =:= rc
+          case _                                        => false
+        }
+
+      val erasedOverlap = for {
+        lType <- lTypes
+        rType <- rTypes
+        if !isNothing(lType) && !isNothing(rType) && sameAppliedConstructor(lType, rType)
+      } yield (lType, rType)
+
+      if (erasedOverlap.nonEmpty) {
+        val overlapNames = erasedOverlap.map { case (lType, rType) =>
+          s"${lType.show}, ${rType.show}"
         }.distinct
           .mkString("; ")
         report.errorAndAbort(
@@ -157,6 +193,17 @@ object Unions {
         case tt(r) => Right(r)
         case _     => Left(out.asInstanceOf[L])
       }
+    }
+
+    private[combinators] class UnionInstanceRightNothing[L] extends Unions[L, Nothing] {
+      type Out = L
+
+      def combine(either: Either[L, Nothing]): L = either match {
+        case Left(l)  => l
+        case Right(r) => r
+      }
+
+      def separate(out: L): Either[L, Nothing] = Left(out)
     }
   }
 

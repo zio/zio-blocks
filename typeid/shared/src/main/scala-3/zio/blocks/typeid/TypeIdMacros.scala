@@ -621,12 +621,12 @@ object TypeIdMacros {
     val enumClass = if (companion != Symbol.noSymbol) companion else parentSym
 
     def candidates(sym: Symbol): List[Symbol] =
-      sym.children.filter(s => s.flags.is(Flags.Case) || s.flags.is(Flags.Module) || s.isClassDef)
+      sym.children.filter(_.flags.is(Flags.Case))
 
     val fromEnum    = candidates(enumClass)
     val fromParent  = candidates(parentSym)
     val shortName   = caseSym.name.stripSuffix("$")
-    val inEnum      = fromEnum.exists(s => s.name.stripSuffix("$") == shortName)
+    val inEnum      = fromEnum.exists(_.name.stripSuffix("$") == shortName)
     val source      = if (inEnum) fromEnum else if (fromParent.nonEmpty) fromParent else fromEnum
     val directIndex = source.indexWhere(s => (s eq caseSym) || s.name == caseSym.name)
     val ordinal     =

@@ -29,6 +29,7 @@ import zio.blocks.typeid.TypeId
  * the load stays at or below 0.75. A second, insertion-ordered array serves
  * iteration and subtype lookups.
  */
+@SerialVersionUID(1L)
 private[context] final class ContextEntries private (
   // Parallel arrays: keys[i] / values[i] form a slot. null key = empty slot.
   private val keys: Array[TypeId.Erased],

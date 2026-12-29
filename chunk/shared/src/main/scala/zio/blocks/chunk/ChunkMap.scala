@@ -497,8 +497,7 @@ object ChunkMap extends MapFactory[ChunkMap] {
    *   - `knownSize`: Returns the current size of the map being built.
    *   - `result`: Finalizes the construction and produces an immutable
    *     `ChunkMap` instance.
-   *   - `sizeHint`: Meant to reserve room for a number of entries; see its own
-   *     comment for a known bug.
+   *   - `sizeHint`: Reserves room for a number of entries.
    *
    * @tparam K
    *   The type of keys in the map.

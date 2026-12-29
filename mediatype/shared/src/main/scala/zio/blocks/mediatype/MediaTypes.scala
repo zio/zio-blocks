@@ -17,7 +17,7 @@
 package zio.blocks.mediatype
 
 // AUTO-GENERATED - DO NOT EDIT
-// Generated from https://github.com/jshttp/mime-db
+// Generated from https://github.com/jshttp/mime-db (commit 6abfe5f81)
 // Run: sbt generateMediaTypes
 
 object MediaTypes {

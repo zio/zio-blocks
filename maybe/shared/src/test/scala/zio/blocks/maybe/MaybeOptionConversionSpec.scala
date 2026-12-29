@@ -17,12 +17,14 @@
 package zio.blocks.maybe
 
 import scala.language.implicitConversions
+
 import zio.test._
 
 object MaybeOptionConversionSpec extends ZIOSpecDefault {
+  import Maybe._
 
   def spec = suite("Maybe Option conversion")(
-    test("converts Option to Maybe without importing Maybe._") {
+    test("converts Option to Maybe through the imported conversion") {
       val timeout: Maybe[Int] = Some(30)
       val missing: Maybe[Int] = None
       assertTrue(

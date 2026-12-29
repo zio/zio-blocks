@@ -207,7 +207,7 @@ object Maybe {
    * Converts an `Option` to a `Maybe` implicitly, as `fromOption` does. On
    * Scala 3 it is a `given Conversion` in `Maybe` that applies without an
    * import, and the call site needs `scala.language.implicitConversions` to
-   * avoid a feature warning. On Scala 2 it is `optionToMaybe`, which the
+   * avoid a feature warning. On Scala 2 it is `Maybe.optionToMaybe`, which the
    * compiler finds only after `import Maybe._` (or
    * `import Maybe.optionToMaybe`); the call site needs no language import.
    */

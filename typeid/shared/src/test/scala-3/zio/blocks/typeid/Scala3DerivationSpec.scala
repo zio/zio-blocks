@@ -162,6 +162,30 @@ object Scala3DerivationSpec extends ZIOSpecDefault {
           ordinalAndObject(TypeId.of[Color.Green.type]) == ((1, true)),
           ordinalAndObject(TypeId.of[Color.Custom]) == ((2, false))
         )
+      },
+      test("enum case ordinal ignores nested helpers and companion members") {
+        enum Color {
+          case Red, Green
+          case Custom(rgb: Int)
+          class Helper
+          object HelperObject
+        }
+        object Color {
+          class CompanionHelper
+          object CompanionHelperObject
+          val extra: Int = 1
+        }
+
+        def ordinal(id: TypeId[?]): Int = id.defKind match {
+          case TypeDefKind.EnumCase(_, ordinal, _) => ordinal
+          case _                                   => -1
+        }
+
+        assertTrue(
+          ordinal(TypeId.of[Color.Red.type]) == 0,
+          ordinal(TypeId.of[Color.Green.type]) == 1,
+          ordinal(TypeId.of[Color.Custom]) == 2
+        )
       }
     ),
     suite("Union and Intersection Types")(

@@ -293,7 +293,7 @@ val result: Either[String, Int] = value.toRight("Value not found")
 
 `Maybe[A]` integrates with the broader Scala and ZIO ecosystem:
 
-- **Option interoperability**: Convert bidirectionally with `toOption` and `Maybe#fromOption`; on Scala 3 a `Conversion[Option[A], Maybe[A]]` is provided for implicit conversions; on Scala 2 the conversion is `Maybe.optionToMaybe`, which needs `import Maybe._`
+- **Option interoperability**: Convert bidirectionally with `toOption` and `Maybe#fromOption`; on Scala 3 a `Conversion[Option[A], Maybe[A]]` is provided for implicit conversions; on Scala 2 the conversion is `Maybe.optionToMaybe`, which requires `import Maybe._` (or `import Maybe.optionToMaybe`)
 - **Schema support**: Schema codecs use private unsafe methods (`unsafeIsAbsent`, `unsafeGet`, `unsafeWrap`) for efficient serialization and deserialization
 - **For-comprehensions**: Supports `withFilter` for guard clauses in for-expressions
 - **Collections**: Convert to `List`, `Seq`, or `Iterator` for bulk operations

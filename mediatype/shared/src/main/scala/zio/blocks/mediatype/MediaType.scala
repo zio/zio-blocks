@@ -46,8 +46,8 @@ final case class MediaType(
    * Returns `true` when this media type matches `other`. Either side may use
    * `*` for its main type or subtype, and the names compare ignoring case.
    * Every parameter of this media type must appear in `other` with the same
-   * value (ignoring case), unless `ignoreParameters` is `true`; `other` may
-   * have extra parameters, and parameter names compare exactly.
+   * value (both name and value compare ignoring case), unless
+   * `ignoreParameters` is `true`; `other` may have extra parameters.
    */
   def matches(other: MediaType, ignoreParameters: Boolean = false): Boolean = {
     val mainTypeMatches = mainType == "*" || other.mainType == "*" ||
@@ -56,7 +56,9 @@ final case class MediaType(
       subType.equalsIgnoreCase(other.subType)
     val parametersMatch = ignoreParameters ||
       parameters.forall { case (key, value) =>
-        other.parameters.get(key).exists(_.equalsIgnoreCase(value))
+        other.parameters.exists { case (otherKey, otherValue) =>
+          key.equalsIgnoreCase(otherKey) && otherValue.equalsIgnoreCase(value)
+        }
       }
 
     mainTypeMatches && subTypeMatches && parametersMatch
@@ -104,7 +106,7 @@ object MediaType {
     var i = 0
     while (i < s.length) {
       val c = s.charAt(i)
-      if (c < 0x20 || c == 0x7f) return true
+      if (c < 0x20 || c == 0x7f || (c >= 0x80 && c <= 0x9f) || c == '\u2028' || c == '\u2029') return true
       i += 1
     }
     false

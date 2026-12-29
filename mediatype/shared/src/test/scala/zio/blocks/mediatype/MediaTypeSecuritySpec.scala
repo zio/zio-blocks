@@ -30,7 +30,11 @@ object MediaTypeSecuritySpec extends MediaTypeBaseSpec {
           MediaType.parse("text/plain\r").isLeft,
           MediaType.parse("text/plain\u0000").isLeft,
           MediaType.parse("text/plain\u001f").isLeft,
-          MediaType.parse("text/plain\u007f").isLeft
+          MediaType.parse("text/plain\u007f").isLeft,
+          MediaType.parse("text/plain\u0085").isLeft,
+          MediaType.parse("text/plain\u009f").isLeft,
+          MediaType.parse("text/plain\u2028X-Injected: 1").isLeft,
+          MediaType.parse("text/plain\u2029X-Injected: 1").isLeft
         )
       },
       test("rejects control characters in parameter values and names") {
@@ -112,9 +116,9 @@ object MediaTypeSecuritySpec extends MediaTypeBaseSpec {
       }
     ),
     suite("parameter matching")(
-      test("matches parameter values ignoring case and allows extra parameters") {
+      test("matches parameter names and values ignoring case and allows extra parameters") {
         val expected = MediaType("text", "html", parameters = Map("charset" -> "UTF-8"))
-        val actual   = MediaType("text", "html", parameters = Map("charset" -> "utf-8", "boundary" -> "x"))
+        val actual   = MediaType("text", "html", parameters = Map("CHARSET" -> "utf-8", "boundary" -> "x"))
         assertTrue(expected.matches(actual), actual.matches(expected, ignoreParameters = true))
       }
     )

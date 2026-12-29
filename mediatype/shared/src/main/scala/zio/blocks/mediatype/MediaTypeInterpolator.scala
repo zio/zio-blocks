@@ -30,8 +30,10 @@ trait MediaTypeInterpolator {
     /**
      * Returns the media type written in the literal string, such as
      * `mediaType"text/plain; charset=utf-8"`. The string is checked at compile
-     * time: an empty string, a missing `/`, an empty main type or subtype, or
-     * an interpolated value makes the compilation fail.
+     * time with [[MediaType.parse]]: any invalid input, including an empty
+     * string, a missing `/`, an empty main type or subtype, control characters,
+     * invalid tokens, malformed parameters, or an interpolated value, makes the
+     * compilation fail.
      */
     inline def mediaType(inline args: Any*): MediaType =
       ${ MediaTypeInterpolatorMacros.apply('ctx, 'args) }

@@ -309,7 +309,7 @@ The matching rules are:
 
 1. **Wildcard matching** — `"*"` in either `mainType` or `subType` matches any value
 2. **Case-insensitive** — `"APPLICATION/JSON"` matches `"application/json"`
-3. **Parameter subset** — when `ignoreParameters = false` (the default), all parameters in `this` must exist in `other` with matching values (case-insensitive). Extra parameters in `other` are allowed.
+3. **Parameter subset** — when `ignoreParameters = false` (the default), all parameters in `this` must exist in `other` with matching names and values (both case-insensitive). Extra parameters in `other` are allowed.
 
 ```scala mdoc:compile-only
 import zio.blocks.mediatype._

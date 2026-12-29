@@ -558,6 +558,7 @@ object TypeId extends TypeIdInstances with TypeIdLowPriority {
   // Private implementation class with cached hashCode for performance.
   // TypeId.hashCode() calls structuralHash which does normalization + tuple
   // creation + hashing. Caching avoids recomputation on every HashMap/equality op.
+  @SerialVersionUID(1L)
   private final class Impl[A <: AnyKind](
     val name: String,
     val owner: Owner,

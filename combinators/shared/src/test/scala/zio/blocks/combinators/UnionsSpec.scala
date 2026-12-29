@@ -238,6 +238,40 @@ object UnionsSpec extends ZIOSpecDefault {
           errors.length == 1,
           errors.head.message == expected
         )
+      },
+      test("Unions rejects Null overlapping a reference type") {
+        val errors = scala.compiletime.testing.typeCheckErrors("""
+          import zio.blocks.combinators.Unions
+          summon[Unions.Unions.WithOut[Null, String, Null | String]]
+        """)
+        assertTrue(
+          errors.length == 1,
+          errors.head.message.contains("Found overlapping types: Null, String.")
+        )
+      },
+      test("Unions rejects types that differ only in erased type arguments") {
+        val errors = scala.compiletime.testing.typeCheckErrors("""
+          import zio.blocks.combinators.Unions
+          summon[Unions.Unions.WithOut[List[Int], List[String], List[Int] | List[String]]]
+        """)
+        assertTrue(
+          errors.length == 1,
+          errors.head.message.contains("Found overlapping types:"),
+          errors.head.message.contains("List[scala.Int]"),
+          errors.head.message.contains("List[scala.Predef.String]")
+        )
+      },
+      test("Unions allows Nothing on the left side") {
+        val u = summon[Unions.Unions[Nothing, String]]
+        assertTrue(
+          u.separate(u.combine(Right("hello"))) == Right("hello")
+        )
+      },
+      test("Unions allows Nothing on the right side") {
+        val u = summon[Unions.Unions[String, Nothing]]
+        assertTrue(
+          u.separate(u.combine(Left("hello"))) == Left("hello")
+        )
       }
     ),
     suite("Real-world API usage with type inference")(

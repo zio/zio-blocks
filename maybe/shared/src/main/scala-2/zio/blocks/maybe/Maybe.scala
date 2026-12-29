@@ -64,12 +64,6 @@ object MaybeValue {
   case object Absent extends MaybeValue[Nothing]
 
   /**
-   * Converts an `Option` to a `Maybe` implicitly, so `val m: Maybe[Int] =
-   * Some(1)` compiles without importing `Maybe._`.
-   */
-  implicit def optionToMaybe[A](opt: Option[A]): Maybe[A] = Maybe.fromOption(opt)
-
-  /**
    * On Scala 2, adds the `Maybe` operations to a `Maybe` value. Scala 3 defines
    * the same operations as extension methods.
    */
@@ -513,13 +507,9 @@ object MaybeValue {
 object Maybe {
 
   /**
-   * Wraps `a`, treating `null` as absent: `Maybe(null: String)` is absent.
-   *
-   * On Scala 3, an absent `Maybe` passed as `a` is absent too, and a value that
-   * is a `Present` wrapper (a present `Maybe` that holds `null` or an absent
-   * `Maybe`, or a `Present` you built) is stored without a new wrapper, so
-   * `get` removes one level too many (a known bug). On Scala 2 both are
-   * present. Use `Maybe.present` for such values.
+   * Wraps `a`, treating `null` as absent: `Maybe(null: String)` is absent. Any
+   * other value, including an absent `Maybe` or a `Present` wrapper, is
+   * present, and `get` returns `a` unchanged.
    *
    * {{{
    * Maybe("admin").isPresent       // true

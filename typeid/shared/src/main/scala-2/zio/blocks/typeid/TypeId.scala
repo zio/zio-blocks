@@ -562,6 +562,7 @@ trait TypeIdLowPriority {
  */
 object TypeId extends TypeIdInstances with TypeIdLowPriority {
 
+  @SerialVersionUID(1L)
   private[typeid] final class Impl[A](
     val name: String,
     val owner: Owner,

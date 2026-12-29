@@ -46,7 +46,9 @@ package zio.blocks.context
  * JVM the cache is a `ConcurrentHashMap`, so several threads can read one
  * context; on Scala.js it is a `mutable.HashMap`. A context can be serialized
  * with Java serialization on the JVM; the cache is rebuilt after
- * deserialization.
+ * deserialization. Every stored value, and every type key's `TypeId`, must be
+ * serializable; the serialized byte format is not guaranteed to stay compatible
+ * across releases.
  *
  * @tparam R
  *   the stored types, as an intersection such as `Config & Logger`; `Any` for
@@ -54,6 +56,7 @@ package zio.blocks.context
  * @see
  *   [[https://zioblocks.com/reference/context/ Context]]
  */
+@SerialVersionUID(1L)
 final class Context[+R] private (
   private val entries: ContextEntries,
   @transient @volatile private var cache: Cache

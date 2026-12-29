@@ -358,14 +358,13 @@ val either: Either[Int, Int] = Left(1)  // Distinguishable via Left/Right
 
 ### Type Erasure Caveat
 
-Union discrimination relies on runtime type tests, which are fragile for erased types:
+Union discrimination relies on runtime type tests, which cannot distinguish erased type arguments. `Unions` therefore rejects applications of the same type constructor with different type arguments at compile time instead of silently choosing the wrong side:
 
 ```scala mdoc:compile-only
 import scala.collection.immutable.List
 
-// Problematic: List[Int] and List[String] erase to List
-val problematicValue: List[Int] | List[String] = List(1, 2, 3)
-// Runtime cannot distinguish List[Int] from List[String]
+// Compile error: List[Int] and List[String] erase to List
+// val u = summon[Unions.Unions.WithOut[List[Int], List[String], List[Int] | List[String]]]
 
 // Safe: Use distinct concrete types
 val value: Int | String = 42  // Works reliably
