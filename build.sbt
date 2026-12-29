@@ -133,48 +133,6 @@ addCommandAlias(
 addCommandAlias("check", "; scalafmtSbtCheck; scalafmtCheckAll")
 addCommandAlias("mimaChecks", "all schemaJVM/mimaReportBinaryIssues")
 addCommandAlias(
-  "golemStreamsAsyncVersion",
-  // streams/async don't declare Scala3Golem (3.8.3) in their own crossScalaVersions.
-  // If they did, `sbt ci-release` (a `+publish` cross-build over the whole ~100-project
-  // aggregate) would hit a 3.8.3 pass where streams/async compile fresh at 3.8.3 while
-  // every module that doesn't support 3.8.3 (http-model, sql, ...) falls back to an
-  // older version in that same session, still pointed at the newer streams/async
-  // classes. Scala 3's compiled-code format (TASTy) is forwards-incompatible: an older
-  // compiler can't read code a newer one produced, so this crashes with "TASTy
-  // signature has wrong version" cascading into an internal compiler assertion. This
-  // alias turns 3.8.3 on for streams/async (both platforms) for just the current sbt
-  // session instead, so the async-stream-testing.yml workflow (the only thing that
-  // needs streams/async built at 3.8.3) can still test them there without ever
-  // exposing that version to the release process. One combined `set` (not one per
-  // project) to pay sbt's settings-reload cost once instead of four times; references
-  // the shared `Scala3Golem` constant so a future version bump only has to change one
-  // place — `set`'s own expression compiler doesn't see build.sbt's `import
-  // BuildHelper.*`, so the reference has to be fully qualified here.
-  // The full project-dependency closure (scope, chunk, combinators, ringbuffer,
-  // context, typeid) is included, not just streams/async: under `++3.8.3` any
-  // project not listing 3.8.3 is excluded from the switch and falls back to its
-  // default (3.9.0), whose TASTy the 3.8.3 compiler cannot read. This only
-  // became load-bearing once 3.3.7 left the cross lists (3.8.3 could read 3.3
-  // TASTy, so the old fallback was harmless).
-  "; set Seq(" +
-    "LocalProject(\"streamsJVM\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"streamsJS\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"asyncJVM\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"asyncJS\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"scopeJVM\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"scopeJS\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"chunkJVM\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"chunkJS\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"combinatorsJVM\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"combinatorsJS\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"ringbufferJVM\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"ringbufferJS\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"contextJVM\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"contextJS\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"typeidJVM\") / crossScalaVersions += BuildHelper.Scala3Golem, " +
-    "LocalProject(\"typeidJS\") / crossScalaVersions += BuildHelper.Scala3Golem)"
-)
-addCommandAlias(
   "asyncTestPr",
   "++3.9.0; streamsJVM/test; streamsJS/test; ++3.10.0; streamsJVM/test"
 )
@@ -1020,7 +978,7 @@ lazy val `config-yaml` = crossProject(JSPlatform, JVMPlatform)
     // instrumentation; `configCoverage` re-enables via `set` and enforces
     // nonzero thresholds with forked clean tests.
     coverageEnabled := false,
-    // Measured 2026-08-31 Scala 3.8.3 JVM via `project config-yamlJVM; coverage; test; coverageReport`:
+    // Measured 2026-08-31 Scala 3 JVM via `project config-yamlJVM; coverage; test; coverageReport`:
     // Statement 72.22%, Branch 66.67% (clean 72.22% with fork). Set just below with modest margin.
     coverageMinimumStmtTotal   := 71,
     coverageMinimumBranchTotal := 65
@@ -1046,7 +1004,7 @@ lazy val `config-json` = crossProject(JSPlatform, JVMPlatform)
     ),
     // Skipped in global `coverage` aggregate; `configCoverage` re-enables.
     coverageEnabled := false,
-    // Measured 2026-08-31 Scala 3.8.3 JVM via `project config-jsonJVM; coverage; test; coverageReport`:
+    // Measured 2026-08-31 Scala 3 JVM via `project config-jsonJVM; coverage; test; coverageReport`:
     // Statement 92.59%, Branch 86.67% (clean 92.59% with fork). Set just below with modest margin.
     coverageMinimumStmtTotal   := 91,
     coverageMinimumBranchTotal := 85
@@ -1072,7 +1030,7 @@ lazy val `config-hocon` = crossProject(JSPlatform, JVMPlatform)
     ),
     // Skipped in global `coverage` aggregate; `configCoverage` re-enables.
     coverageEnabled := false,
-    // Measured 2026-08-31 Scala 3.8.3 JVM via `project config-hoconJVM; coverage; test; coverageReport`:
+    // Measured 2026-08-31 Scala 3 JVM via `project config-hoconJVM; coverage; test; coverageReport`:
     // Statement 76.30-77.58%, Branch 67.54-67.84% (clean 76.30/67.54 with fork). Set just below with modest margin.
     coverageMinimumStmtTotal   := 76,
     coverageMinimumBranchTotal := 66
@@ -2130,30 +2088,19 @@ lazy val async = crossProject(JSPlatform, JVMPlatform)
   .jsSettings(
     jsSettings,
     // Target ES2017 so Scala.js can emit native async/await (`js.async`/
-    // `js.await`), used by the Scala 3.8+ direct-style implementation.
+    // `js.await`), used by the native direct-style implementation.
     scalaJSLinkerConfig ~= { _.withESFeatures(_.withESVersion(org.scalajs.linker.interface.ESVersion.ES2017)) },
-    // Direct-style implementation selection on JS:
-    //   - Scala 3.8+ → native `js.async`/`js.await` for direct-position
-    //     awaits (faster than DCA on JS), with the shared DCA transform as
-    //     fallback for awaits under lambdas / by-name args / nested methods
-    //     (which `js.await` cannot cross). Needs `scala-3-dca` (the transform
-    //     + CpsMonad) but NOT `scala-3-dca-direct` (it ships its own
-    //     AsyncDirect).
-    //   - Scala 3.x < 3.8 → DCA only (older Scala 3 lacks `js.async`).
-    //
-    // Intentionally validated on the repo default Scala 3.8.3 rather than
-    // bumping BuildHelper.Scala3 to 3.8.4-RC1. 3.8.4 fixes the narrow
-    // `js.await(js.Promise[Unit])` compile bug, but that single case is
-    // explicitly accepted/deferred; a repo-wide RC bump would force ~40
-    // unrelated subprojects onto an RC compiler with much larger blast radius.
-    // Caveat: a direct `Async[Unit].await` expanding to `js.await(Promise[Unit])`
-    // can fail to compile on 3.8.3; revisit when 3.8.4 is stable.
+    // Native direct-style implementation: `js.async`/`js.await` for
+    // direct-position awaits (faster than DCA on JS), with the shared DCA
+    // transform as fallback for awaits under lambdas / by-name args / nested
+    // methods (which `js.await` cannot cross). Needs `scala-3-dca` (the
+    // transform + CpsMonad) but NOT `scala-3-dca-direct` (it ships its own
+    // AsyncDirect).
     Compile / unmanagedSourceDirectories ++= {
       val sharedMain = baseDirectory.value.getParentFile / "shared" / "src" / "main"
       CrossVersion.partialVersion(scalaVersion.value) match {
-        case Some((3, n)) if n >= 8 => Seq(sharedMain / "scala-3-dca")
-        case Some((3, _))           => Seq(sharedMain / "scala-3-dca", sharedMain / "scala-3-dca-direct")
-        case _                      => Seq.empty
+        case Some((3, _)) => Seq(sharedMain / "scala-3-dca")
+        case _            => Seq.empty
       }
     }
   )
@@ -2163,12 +2110,11 @@ lazy val async = crossProject(JSPlatform, JVMPlatform)
       "dev.zio" %%% "zio-test"     % "2.1.28" % Test,
       "dev.zio" %%% "zio-test-sbt" % "2.1.28" % Test
     ),
-    // dotty-cps-async powers the direct-style `Async.async { ... .await ... }`
-    // rewrite on every Scala 3 cell except JS 3.8+ (which uses native
-    // `js.async`/`js.await`). Scala 2 uses a hand-written `scala-reflect` macro
-    // (`internal.AsyncMacros`) and must not pull DCA onto its classpath. The
-    // `_3` artifact (built against 3.3.7) is consumed on 3.8.x via LTS forward
-    // compatibility.
+    // dotty-cps-async powers the `Async.async { ... .await ... }` rewrite on
+    // every Scala 3 cell, including the fallback path for shapes the Scala.js
+    // native `js.async`/`js.await` primitives cannot express. Scala 2 uses a
+    // hand-written `scala-reflect` macro (`internal.AsyncMacros`) and must not
+    // pull DCA onto its classpath.
     libraryDependencies ++= {
       CrossVersion.partialVersion(scalaVersion.value) match {
         case Some((3, _)) => Seq("io.github.dotty-cps-async" %%% "dotty-cps-async" % "1.4.2")
@@ -2176,14 +2122,13 @@ lazy val async = crossProject(JSPlatform, JVMPlatform)
       }
     },
     // JVM scoverage floor (JS coverage is disabled repo-wide in jsSettings).
-    // Measured JVM coverage: Scala 3.8.3 = 93.35% stmt / 91.61% branch,
-    // Scala 2.13.18 = 95.84% / 93.55%. The Scala 3 cell is the floor because it
-    // additionally compiles the dotty-cps-async bridge (`internal/AsyncDirect`,
-    // `AsyncCpsMonad`, `AsyncRuntimeAwait`), whose macro markers / error
-    // messages run at compile time (not runtime-instrumentable) and whose HOF
-    // blocking fallback only fires when DCA has no AsyncShift. The remaining
-    // residual is dead-via-guard defensive branches and Completer CAS-retry
-    // races — see async/COVERAGE_DOCS_AUDIT.md for the per-line classification.
+    // The floor is set from the Scala 3 lane, which additionally compiles the
+    // dotty-cps-async bridge (`internal/AsyncDirect`, `AsyncCpsMonad`,
+    // `AsyncRuntimeAwait`), whose macro markers / error messages run at compile
+    // time (not runtime-instrumentable) and whose HOF blocking fallback only
+    // fires when DCA has no AsyncShift. The remaining residual is dead-via-guard
+    // defensive branches and Completer CAS-retry races — see
+    // async/COVERAGE_DOCS_AUDIT.md for the per-line classification.
     coverageMinimumStmtTotal   := 92,
     coverageMinimumBranchTotal := 89
   )
@@ -2216,10 +2161,8 @@ lazy val `async-benchmarks` = project
 // JS-native benchmark gate. JMH is JVM-only, so this is a Scala.js main that
 // runs hand-rolled throughput + Node heap-delta allocation measurements (see
 // `AsyncJsBench`). It depends on `async.js`, so selecting the Scala version
-// chooses the cell under test: `golemStreamsAsyncVersion; ++3.8.3; async-benchmarks-js/run`
-// exercises the native `js.async`/`js.await` backend (the alias is required so
-// `async.js` itself actually rebuilds at 3.8.3 instead of falling back — see
-// `golemStreamsAsyncVersion`'s own doc comment). The `jsEnv` passes Node `--expose-gc`
+// chooses the cell under test (`++3.9.0; async-benchmarks-js/run`). The
+// `jsEnv` passes Node `--expose-gc`
 // so the harness can force a GC between heap reads. No Kyo / Cats Effect deps:
 // JMH-grade cross-runtime throughput comparison is JVM-only (see
 // `async-benchmarks`); this gate is about the JS hot-path allocation profile.
@@ -2238,7 +2181,7 @@ lazy val `async-benchmarks-js` = project
     // Benchmark in production mode (Closure full optimization) so the measured
     // allocation/throughput reflects what ships, not the dev `fastLinkJS` output.
     scalaJSStage := FullOptStage,
-    // ES2017 so the native `js.async`/`js.await` in `async.js` (Scala 3.8+) links.
+    // ES2017 so the native `js.async`/`js.await` in `async.js` links.
     scalaJSLinkerConfig ~= {
       _.withESFeatures(_.withESVersion(org.scalajs.linker.interface.ESVersion.ES2017))
     },
@@ -2294,7 +2237,7 @@ lazy val jwt = crossProject(JSPlatform, JVMPlatform)
       "dev.zio" %%% "zio-test"     % "2.1.28" % Test,
       "dev.zio" %%% "zio-test-sbt" % "2.1.28" % Test
     ),
-    // Measured via `sbt "++3.8.3 jwtCoverage"` (clean): 74.39% stmt / 71.72% branch.
+    // Measured via `sbt jwtCoverage` (clean): 74.39% stmt / 71.72% branch.
     coverageMinimumStmtTotal   := 72,
     coverageMinimumBranchTotal := 70
   )

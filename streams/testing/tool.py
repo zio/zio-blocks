@@ -63,7 +63,7 @@ def validate_replay(value):
     if not isinstance(value.get("schedule"), list): errors.append("schedule must be an array")
     return errors
 
-REQUIRED_CELLS = {"jvm-3.9.0", "jvm-3.10.0", "jvm-3.8.3", "js-3.9.0", "js-3.10.0"}
+REQUIRED_CELLS = {"jvm-3.9.0", "jvm-3.10.0", "js-3.9.0", "js-3.10.0"}
 def validate_campaigns(value):
     errors=[]
     floors={
@@ -393,7 +393,7 @@ def run_mutations(corpus, command, out):
         with tempfile.TemporaryDirectory(prefix="async-mutant-") as td:
             work=Path(td)/"worktree"
             # Keep target/ so each mutant rebuilds incrementally instead of
-            # cold: without it every mutant recompiles the 3.8.3 closure from
+            # cold: without it every mutant recompiles the streams closure from
             # scratch (~7 copies of the full build per run), which does not fit
             # a 16 GB runner and SIGTERMs the job. Absolute-path staleness in
             # the copied zinc analysis can only ever degrade to the old cold

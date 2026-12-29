@@ -21,10 +21,10 @@ import zio.blocks.async.*
 import scala.quoted.*
 
 /**
- * Scala.js 3.8+ direct-style implementation of
- * `Async.async { ... .await ... }`, backed by the JavaScript-native `js.async`
- * / `js.await` primitives (Scala.js 1.19+, ES2017 target) where possible, with
- * the dotty-cps-async transform ([[AsyncDcaTransform]]) as fallback.
+ * Scala.js direct-style implementation of `Async.async { ... .await ... }`,
+ * backed by the JavaScript-native `js.async` / `js.await` primitives (Scala.js
+ * 1.19+, ES2017 target) where possible, with the dotty-cps-async transform
+ * ([[AsyncDcaTransform]]) as fallback.
  *
  * `js.async`/`js.await` compile to real JavaScript `async`/`await`, the fastest
  * suspension mechanism on the platform — but they are lexically restricted: a
@@ -36,8 +36,8 @@ import scala.quoted.*
  *   - every `.await` in direct position → native `js.async`/`js.await`;
  *   - any `.await` under a lambda / by-name argument / nested method or class,
  *     in the body of a `try` that has `catch` cases, or anywhere in a `try`
- *     that has a `finally` → the shared DCA transform, identical to the Scala 3
- *     (< 3.8) JS cell.
+ *     that has a `finally` → the shared DCA transform, identical to the JVM DCA
+ *     path.
  *
  * The native arm preserves the library's semantics exactly:
  *
@@ -50,8 +50,7 @@ import scala.quoted.*
  *   - '''Value integrity''': everything crossing the promise transport is boxed
  *     ([[AsyncJsRuntime.Box]]) because JS promise resolution adopts thenables —
  *     a `js.Promise`-as-value success would otherwise be replaced by its
- *     settled value. (Boxing also sidesteps the Scala 3.8.3
- *     `js.await(js.Promise[Unit])` compiler limitation.)
+ *     settled value.
  *   - '''Composability''': `.await` calls are rewritten here, in the enclosing
  *     `Async.async` expansion — never left to self-expand — so a nested,
  *     already-expanded `Async.async` block contains no `.await` tokens and is

@@ -117,11 +117,10 @@ private[async] trait AsyncCompanionVersionSpecific {
    *
    * Like every `Async`, the block runs at once up to its first `await` on a
    * pending value; awaits on ready values do not stop it. What happens after a
-   * pending `await` depends on the platform. On the JVM, on Scala 2, and on
-   * Scala.js before Scala 3.8, the rest of the block runs only when a driver
-   * (`block`, `start`, `toFuture`, ...) settles the result. On Scala.js with
-   * Scala 3.8 or later, awaits in direct position compile to a JavaScript async
-   * function, so the rest runs by itself once the awaited value completes
+   * pending `await` depends on the platform. On the JVM, the rest of the block
+   * runs only when a driver (`block`, `start`, `toFuture`, ...) settles the
+   * result. On Scala.js, awaits in direct position compile to a JavaScript
+   * async function, so the rest runs by itself once the awaited value completes
    * (awaits inside closures use the compile-time rewrite); linking it needs
    * ES2017 output. The value delivered is the same everywhere.
    *

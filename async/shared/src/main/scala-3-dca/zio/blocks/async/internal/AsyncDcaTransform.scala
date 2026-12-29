@@ -40,9 +40,9 @@ import scala.quoted.*
  * `cps.*`.
  *
  * Packaged separately from the per-backend [[AsyncDirect]] entry points so the
- * Scala 3.8+ JS backend can fall back to this transform for await shapes the
- * native `js.async`/`js.await` primitives cannot express (awaits under a
- * lambda, by-name argument, or nested method).
+ * Scala.js native backend can fall back to this transform for await shapes the
+ * `js.async`/`js.await` primitives cannot express (awaits under a lambda,
+ * by-name argument, or nested method).
  */
 private[async] object AsyncDcaTransform {
 
