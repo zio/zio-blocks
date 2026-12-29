@@ -22,14 +22,12 @@ import scala.scalajs.js
 import zio.blocks.async.*
 
 /**
- * Runtime support for the Scala 3.8+ JS native direct-style backend
+ * Runtime support for the Scala.js native direct-style backend
  * ([[AsyncDirect]]). Every value crossing the `js.Promise` transport travels
  * inside a [[AsyncJsRuntime.Box]]: JS promise resolution '''adopts''' thenable
  * values (resolving a promise with another promise awaits the inner one), so a
  * `js.Promise`-as-value success would otherwise be silently replaced by its
- * settled value. Boxing also keeps the promises' element type non-`Unit`,
- * sidestepping the Scala 3.8.3 `js.await(js.Promise[Unit])` compiler
- * limitation.
+ * settled value. Boxing also keeps the promises' element type non-`Unit`.
  *
  * The members are referenced from macro-generated code spliced into user
  * compilation units, hence the public visibility despite the internal package.

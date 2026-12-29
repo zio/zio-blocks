@@ -11,10 +11,10 @@ scalacOptions ++= (if (scalaVersion.value.startsWith("3."))
                    else
                      Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
 
-// Scala 3.8+ artifacts are published with `@experimental` APIs, which consumers must opt into.
+// Published Scala 3 artifacts may carry `@experimental` APIs, which consumers must opt into.
 scalacOptions ++= {
   CrossVersion.partialVersion(scalaVersion.value) match {
-    case Some((3, minor)) if minor >= 8 => Seq("-experimental")
+    case Some((3, minor)) if minor >= 9 => Seq("-experimental")
     case _                              => Seq.empty
   }
 }

@@ -709,7 +709,7 @@ object SchemaSpec extends SchemaBaseSpec {
                 ) || // Scala 3.7
                 containsString(
                   "Exception occurred while executing macro expansion.\njava.lang.StackOverflowError"
-                ) // Scala 3.8, see https://github.com/scala/scala3/issues/24598
+                ) // newer Scala 3, see https://github.com/scala/scala3/issues/24598
             )
           )
         )
