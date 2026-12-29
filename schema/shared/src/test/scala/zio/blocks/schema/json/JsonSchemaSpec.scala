@@ -131,6 +131,24 @@ object JsonSchemaSpec extends SchemaBaseSpec {
           !schema.conforms(Json.String("Hello")),
           !schema.conforms(Json.String("hello123"))
         )
+      },
+      test("unanchored pattern matches a substring and rejects a string without a match") {
+        val schema = JsonSchema.string(pattern = Some(RegexPattern.unsafe("[0-9]{3}")))
+        assertTrue(
+          schema.conforms(Json.String("ISBN-123")),
+          schema.conforms(Json.String("123")),
+          !schema.conforms(Json.String("Zionomicon"))
+        )
+      },
+      test("pattern anchored at one end still restricts that end") {
+        val prefix = JsonSchema.string(pattern = Some(RegexPattern.unsafe("^[0-9]{3}")))
+        val suffix = JsonSchema.string(pattern = Some(RegexPattern.unsafe("[0-9]{3}$")))
+        assertTrue(
+          prefix.conforms(Json.String("123-abc")),
+          !prefix.conforms(Json.String("abc-123")),
+          suffix.conforms(Json.String("abc-123")),
+          !suffix.conforms(Json.String("123-abc"))
+        )
       }
     ),
     suite("Array constraints")(
@@ -312,6 +330,29 @@ object JsonSchemaSpec extends SchemaBaseSpec {
           case obj: JsonSchema.Object => obj.anyOf.isDefined
           case _                      => false
         })
+      },
+      test("withNullable on typed enum accepts null and enum values") {
+        val schema = JsonSchema.Object(
+          `type` = Some(SchemaType.Single(JsonSchemaType.String)),
+          `enum` = Some(NonEmptyChunk(Json.String("ebook"), Json.String("paperback")))
+        )
+        val nullable = schema.withNullable
+        assertTrue(
+          nullable.conforms(Json.Null),
+          nullable.conforms(Json.String("ebook")),
+          !nullable.conforms(Json.String("hardcover")),
+          !nullable.conforms(Json.Number(1))
+        )
+      },
+      test("withNullable on typed const accepts null and the const value") {
+        val schema =
+          JsonSchema.Object(`type` = Some(SchemaType.Single(JsonSchemaType.Integer)), const = Some(Json.Number(2)))
+        val nullable = schema.withNullable
+        assertTrue(
+          nullable.conforms(Json.Null),
+          nullable.conforms(Json.Number(2)),
+          !nullable.conforms(Json.Number(3))
+        )
       }
     ),
     suite("FormatValidator via schema validation")(
@@ -958,6 +999,45 @@ object JsonSchemaSpec extends SchemaBaseSpec {
           schema.conforms(Json.Object("foo" -> Json.String("bar"))),
           !schema.conforms(Json.Object("foo" -> Json.String("bar"), "extra" -> Json.Number(1)))
         )
+      },
+      test("$ref inside contains resolves against the root $defs") {
+        val schema = JsonSchema
+          .parse(
+            """{"$defs":{"isbn":{"type":"string","pattern":"^[0-9-]+$"}},"type":"array","contains":{"$ref":"#/$defs/isbn"}}"""
+          )
+          .fold(e => throw e, identity)
+        assertTrue(
+          schema.conforms(Json.parseUnsafe("""["978-0-9"]""")),
+          !schema.conforms(Json.parseUnsafe("""["not-an-isbn"]""")),
+          !schema.conforms(Json.parseUnsafe("""[]"""))
+        )
+      },
+      test("$ref inside propertyNames resolves against the root $defs") {
+        val schema = JsonSchema
+          .parse(
+            """{"$defs":{"isbn":{"type":"string","pattern":"^[0-9-]+$"}},"type":"object","propertyNames":{"$ref":"#/$defs/isbn"}}"""
+          )
+          .fold(e => throw e, identity)
+        assertTrue(
+          schema.conforms(Json.parseUnsafe("""{"978-0-9":"Zionomicon"}""")),
+          !schema.conforms(Json.parseUnsafe("""{"bad key":"Zionomicon"}"""))
+        )
+      },
+      test("$ref inside not resolves against the root $defs and rejects matching values") {
+        val schema = JsonSchema
+          .parse("""{"$defs":{"isbn":{"type":"string","pattern":"^[0-9-]+$"}},"not":{"$ref":"#/$defs/isbn"}}""")
+          .fold(e => throw e, identity)
+        assertTrue(
+          !schema.conforms(Json.String("978-0-9")),
+          schema.conforms(Json.String("not-an-isbn")),
+          schema.conforms(Json.Number(1))
+        )
+      },
+      test("a cyclic $ref fails with a SchemaError instead of overflowing the stack") {
+        val schema = JsonSchema
+          .parse("""{"$defs":{"loop":{"$ref":"#/$defs/loop"}},"$ref":"#/$defs/loop"}""")
+          .fold(e => throw e, identity)
+        assertTrue(schema.check(Json.String("x")).isDefined)
       }
     ),
     suite("unevaluatedItems")(

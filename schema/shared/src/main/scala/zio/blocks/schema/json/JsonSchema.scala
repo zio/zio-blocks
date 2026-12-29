@@ -569,10 +569,10 @@ sealed trait JsonSchema extends Product with Serializable {
    *   - `\$ref`, of the form `#/\$defs/name` only; any other reference fails
    *     with `Unsupported \$ref format`.
    *
-   * Two known bugs: `pattern` is enforced only when it starts with `^` and ends
-   * with `$`, and a `\$ref` inside `contains`, `propertyNames` or `not` does
-   * not resolve. `\$dynamicRef` is ignored, and annotations such as `title`,
-   * `default` and the `content` keywords are not checked.
+   * `\$dynamicRef` is ignored, and annotations such as `title`, `default` and
+   * the `content` keywords are not checked. Recursive schemas can exhaust the
+   * stack; a cyclic `\$ref` (or any schema that recurses too deeply) fails with
+   * a `SchemaError` instead of a stack overflow.
    *
    * {{{
    * import zio.blocks.schema.json._
@@ -667,26 +667,30 @@ sealed trait JsonSchema extends Product with Serializable {
   /**
    * Returns a schema whose `type` also allows `null`: `"null"` is added to
    * `type` when this schema has one, or else the schema becomes an `anyOf` with
-   * a null schema. `False` becomes the null schema, and `True` stays. Other
-   * keywords still apply, so a schema with a `type` and an `enum` or `const`
-   * that leaves out `null` still rejects it (a known bug).
+   * a null schema. A schema with an `enum` or `const` is wrapped in that
+   * `anyOf`, because leaving out `null` in those keywords would still reject
+   * it. `False` becomes the null schema, and `True` stays.
    */
   def withNullable: JsonSchema = this match {
     case s: JsonSchema.Object =>
-      s.`type` match {
-        case Some(st) =>
-          st match {
-            case st: SchemaType.Single =>
-              val t = st.value
-              if (t eq JsonSchemaType.Null) s
-              else s.copy(`type` = new Some(new SchemaType.Union(NonEmptyChunk(JsonSchemaType.Null, t))))
-            case ut: SchemaType.Union =>
-              val ts = ut.values
-              if (ts.contains(JsonSchemaType.Null)) s
-              else s.copy(`type` = new Some(new SchemaType.Union(JsonSchemaType.Null +: ts)))
-          }
-        case _ =>
-          new JsonSchema.Object(anyOf = new Some(NonEmptyChunk(JsonSchema.ofType(JsonSchemaType.Null), s)))
+      if (s.`enum`.isDefined || s.const.isDefined) {
+        new JsonSchema.Object(anyOf = new Some(NonEmptyChunk(JsonSchema.ofType(JsonSchemaType.Null), s)))
+      } else {
+        s.`type` match {
+          case Some(st) =>
+            st match {
+              case st: SchemaType.Single =>
+                val t = st.value
+                if (t eq JsonSchemaType.Null) s
+                else s.copy(`type` = new Some(new SchemaType.Union(NonEmptyChunk(JsonSchemaType.Null, t))))
+              case ut: SchemaType.Union =>
+                val ts = ut.values
+                if (ts.contains(JsonSchemaType.Null)) s
+                else s.copy(`type` = new Some(new SchemaType.Union(JsonSchemaType.Null +: ts)))
+            }
+          case _ =>
+            new JsonSchema.Object(anyOf = new Some(NonEmptyChunk(JsonSchema.ofType(JsonSchemaType.Null), s)))
+        }
       }
     case _: JsonSchema.False.type => JsonSchema.ofType(JsonSchemaType.Null)
     case _                        => this
@@ -1193,7 +1197,11 @@ object JsonSchema {
     override def check(json: Json): Option[SchemaError] = check(json, ValidationOptions.default)
 
     override def check(json: Json, options: ValidationOptions): Option[SchemaError] =
-      checkWithEvaluation(toJson, json, options, Nil).toSchemaError
+      try checkWithEvaluation(toJson, json, options, Nil).toSchemaError
+      catch {
+        case err if Platform.isStackOverflowError(err) =>
+          new Some(SchemaError("JSON Schema validation exceeded the recursion limit"))
+      }
 
     private[this] def toJsonObject[K, V](m: ChunkMap[K, V], f: K => String, g: V => Json): Json.Object = {
       val keys   = m.keysChunk
@@ -1296,10 +1304,10 @@ object JsonSchema {
             case _ =>
           }
           pattern match {
-            case Some(p) if p.value.startsWith("^") && p.value.endsWith("$") => // anchored only are accepted
+            case Some(p) =>
               p.compiled match {
                 case Right(regex) =>
-                  if (!regex.matcher(str).matches()) {
+                  if (!regex.matcher(str).find()) {
                     result = result.addError(trace, s"String does not match pattern '${p.value}'")
                   }
                 case _ => // Invalid pattern - skip validation
@@ -1404,8 +1412,11 @@ object JsonSchema {
           // Validate contains (does not mark items as evaluated per spec)
           contains match {
             case Some(containsSchema) =>
-              val matchCount = a.value.count(item => containsSchema.check(item, options).isEmpty)
-              val minC       = minContains match {
+              val matchCount =
+                a.value.count(item =>
+                  collectFromSchema(rootSchemaJson, containsSchema, item, options, trace).errors.isEmpty
+                )
+              val minC = minContains match {
                 case Some(mc) => mc.value
                 case _        => 1
               }
@@ -1449,14 +1460,20 @@ object JsonSchema {
           // Property names validation
           propertyNames match {
             case Some(nameSchema) =>
-              fieldKeys.forEach((key: String) =>
-                nameSchema.check(new Json.String(key), options) match {
+              fieldKeys.forEach { (key: String) =>
+                collectFromSchema(
+                  rootSchemaJson,
+                  nameSchema,
+                  new Json.String(key),
+                  options,
+                  trace
+                ).toSchemaError match {
                   case Some(e) =>
                     result =
                       result.addError(trace, s"Property name '$key' does not match propertyNames schema: ${e.message}")
                   case _ =>
                 }
-              )
+              }
             case _ =>
           }
           val localEvaluatedProps = new java.util.HashSet[String] // Track which properties are evaluated locally
@@ -1573,7 +1590,7 @@ object JsonSchema {
         case _ =>
       }
       not match {
-        case Some(notSchema) if notSchema.check(json, options).isEmpty =>
+        case Some(notSchema) if collectFromSchema(rootSchemaJson, notSchema, json, options, trace).errors.isEmpty =>
           result = result.addError(trace, "Value should not match the 'not' schema")
         // 'not' does not contribute to evaluation per spec
         case _ =>
