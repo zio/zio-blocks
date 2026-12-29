@@ -196,22 +196,98 @@ def whenJdkAtLeast(minVersion: Int, command: String): String = {
   val currentVersion = System.getProperty("java.specification.version", "17").toInt
   if (currentVersion >= minVersion) s"; $command" else ""
 }
+
+def scalaCommandForVersion(version: String, scala2Command: String, scala3Command: String): String =
+  CrossVersion.partialVersion(version) match {
+    case Some((2, _)) => scala2Command
+    case _            => scala3Command
+  }
+
+def selectedProjectCommands(
+  extracted: sbt.Extracted,
+  version: String,
+  commandString: String,
+  selection: AffectedProjects.Selection
+): Seq[(String, String)] =
+  commandString
+    .split(';')
+    .iterator
+    .map(_.trim)
+    .filter(_.nonEmpty)
+    .flatMap { command =>
+      val projectId = command.takeWhile(_ != '/')
+      val supported = extracted.get(LocalProject(projectId) / crossScalaVersions).contains(version)
+      if (supported && selection.isAffected(projectId)) Some((projectId, command))
+      else None
+    }
+    .toSeq
+
 def commandForScalaVersion(name: String, scala2Command: String, scala3Command: String): Command =
   Command.command(name) { state =>
     val extracted = Project.extract(state)
     val version   = extracted.get(LocalProject("schemaJVM") / scalaVersion)
-    val selected  = CrossVersion.partialVersion(version) match {
-      case Some((2, _)) => scala2Command
-      case _            => scala3Command
+    val selected  = scalaCommandForVersion(version, scala2Command, scala3Command)
+    val selection = CiAffected.selection(extracted)
+    CiAffected.writeFlags(selection)
+    state.log.info(CiAffected.summary(selection))
+
+    val commands     = selectedProjectCommands(extracted, version, selected, selection)
+    val testCommands = commands.filter { case (_, command) =>
+      command.endsWith("/test") || command.endsWith("/testOnly")
+    }
+    val testedState = commands.foldLeft(state) { case (current, (_, command)) =>
+      Command.process(command, current, msg => current.log.error(msg))
     }
 
-    selected.split(';').iterator.map(_.trim).filter(_.nonEmpty).foldLeft(state) { case (current, command) =>
-      val projectId = command.takeWhile(_ != '/')
-      val supported = extracted.get(LocalProject(projectId) / crossScalaVersions).contains(version)
-      if (supported) Command.process(command, current, _ => ())
+    // Scoverage assigns cross-project hits to the project that owns the instrumented
+    // classes, so reports run only after every selected test has finished; reporting
+    // one project earlier would undercount it relative to the full run.
+    testCommands.foldLeft(testedState) { case (current, (projectId, _)) =>
+      if (CiAffected.isCoverageEnabled(extracted, projectId))
+        Command.process(s"$projectId/coverageReport", current, msg => current.log.error(msg))
       else current
     }
   }
+
+def ciAffectedPlanCommand: Command = Command.command("ciAffectedPlan") { state =>
+  val extracted = Project.extract(state)
+  val version   = extracted.get(LocalProject("schemaJVM") / scalaVersion)
+  val selection = CiAffected.selection(extracted)
+  state.log.info(CiAffected.summary(selection))
+  state.log.info(CiAffected.flagSummary(selection))
+
+  def logLane(label: String, scala2Command: String, scala3Command: String): Unit = {
+    val commandString = scalaCommandForVersion(version, scala2Command, scala3Command)
+    val commands      = selectedProjectCommands(extracted, version, commandString, selection).map(_._2)
+    val rendered      = if (commands.isEmpty) "<none>" else commands.mkString("; ")
+    state.log.info(s"[ci-affected] plan $label ($version): $rendered")
+  }
+  logLane("testJVM", testJVMScala2Command, testJVMScala3Command)
+  logLane("testJS", "", testJSScala3Command)
+  logLane("docJVM", docJVMScala2Command, docJVMScala3Command)
+  logLane("docJS", "", docJSScala3Command)
+
+  val exampleInfos = CiAffected.exampleInfos(CiAffected.rootBase(extracted))
+  val examples     = AffectedProjects.affectedExamples(
+    selection.changedFiles,
+    selection,
+    CiAffected.projectInfos(extracted),
+    exampleInfos
+  )
+  state.log.info("[ci-affected] plan examples: " + (if (examples.isEmpty) "<none>" else examples.mkString(" ")))
+  exampleInfos.foreach { example =>
+    state.log.info(s"[ci-affected] example ${example.dir}: [${example.moduleDirs.mkString(",")}]")
+  }
+  state
+}
+
+def ciWriteAffectedExamplesCommand: Command = Command.command("ciWriteAffectedExamples") { state =>
+  val extracted = Project.extract(state)
+  val selection = CiAffected.selection(extracted)
+  val examples  = CiAffected.writeAffectedExamples(extracted, selection)
+  state.log.info("[ci-affected] examples: " + (if (examples.isEmpty) "<none>" else examples.mkString(" ")))
+  state
+}
 
 commands ++= Seq(
   commandForScalaVersion("testJVM", testJVMScala2Command, testJVMScala3Command),
@@ -222,7 +298,9 @@ commands ++= Seq(
   commandForScalaVersion("docJVM", docJVMScala2Command, docJVMScala3Command),
   commandForScalaVersion("docJS1", "", docJSScala3Batch1Command),
   commandForScalaVersion("docJS2", "", docJSScala3Batch2Command),
-  commandForScalaVersion("docJS", "", docJSScala3Command)
+  commandForScalaVersion("docJS", "", docJSScala3Command),
+  ciAffectedPlanCommand,
+  ciWriteAffectedExamplesCommand
 )
 
 lazy val root = project
@@ -1471,9 +1549,12 @@ lazy val `scaladoc-check` = project
       "dev.zio" %% "zio-test"     % "2.1.28" % Test,
       "dev.zio" %% "zio-test-sbt" % "2.1.28" % Test
     ),
-    Test / unmanagedSources += (ThisBuild / baseDirectory).value / "project" / "ScaladocSnippets.scala",
-    // `Test / scalacOptions` delegates to the Compile ones, so put the fatal flags back: the spec and
-    // project/ScaladocSnippets.scala are ordinary code. (The generated snippets are Compile sources.)
+    Test / unmanagedSources ++= Seq(
+      (ThisBuild / baseDirectory).value / "project" / "ScaladocSnippets.scala",
+      (ThisBuild / baseDirectory).value / "project" / "AffectedProjects.scala"
+    ),
+    // `Test / scalacOptions` delegates to the Compile ones, so put the fatal flags back: the specs and
+    // the project/*.scala helpers are ordinary code. (The generated snippets are Compile sources.)
     Test / scalacOptions := (Test / scalacOptions).value ++ (schema.jvm / Compile / scalacOptions).value
       .filter(fatalWarningFlags)
   )
