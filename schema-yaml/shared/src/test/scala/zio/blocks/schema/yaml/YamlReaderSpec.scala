@@ -132,10 +132,10 @@ object YamlReaderSpec extends SchemaBaseSpec {
           )
         )
       },
-      test("nested sequences") {
+      test("nested sequences rejected instead of dropping content") {
         val input  = "- - a\n  - b\n- - c"
         val result = Try(YamlReader.read(input)).toEither
-        assertTrue(result.isRight)
+        assertTrue(result.left.exists(_.isInstanceOf[YamlCodecError]))
       },
       test("sequence with empty item (dash only)") {
         val input  = "-\n- value"
@@ -511,6 +511,29 @@ object YamlReaderSpec extends SchemaBaseSpec {
         val input  = "- hello"
         val result = YamlReader.read(input)
         assertTrue(result == Yaml.Sequence(Chunk(Yaml.Scalar("hello"))))
+      }
+    ),
+    suite("strict syntax errors")(
+      test("rejects unterminated double-quoted string") {
+        val result = Try(YamlReader.read("key: \"unterminated")).toEither
+        assertTrue(result.left.exists(_.isInstanceOf[YamlCodecError]))
+      },
+      test("rejects unterminated single-quoted string") {
+        val result = Try(YamlReader.read("key: 'unterminated")).toEither
+        assertTrue(result.left.exists(_.isInstanceOf[YamlCodecError]))
+      },
+      test("rejects unterminated flow sequence") {
+        val result = Try(YamlReader.read("[a, b")).toEither
+        assertTrue(result.left.exists(_.isInstanceOf[YamlCodecError]))
+      },
+      test("rejects unterminated flow mapping") {
+        val result = Try(YamlReader.read("{a: 1")).toEither
+        assertTrue(result.left.exists(_.isInstanceOf[YamlCodecError]))
+      },
+      test("rejects trailing unparseable content") {
+        val input  = "ok: true\nerror false"
+        val result = Try(YamlReader.read(input)).toEither
+        assertTrue(result.left.exists(_.isInstanceOf[YamlCodecError]))
       }
     )
   )

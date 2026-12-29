@@ -25,7 +25,10 @@ package zio.blocks.config.hocon
  */
 object HoconParser {
 
-  private[hocon] val MaxNestingDepth: Int = 256
+  private[hocon] val MaxNestingDepth: Int   = 256
+  private[hocon] val MaxExpandedChars: Long = 1024L * 1024L
+
+  private final class ExpansionBudget(var remaining: Long)
 
   private[hocon] final case class IncludedResource(
     content: String,
@@ -48,23 +51,49 @@ object HoconParser {
     input: String,
     includeCallback: String => Option[String] = _ => None
   ): Either[HoconError, HoconValue] =
-    parseWithResolver(input, resource => includeCallback(resource).map(content => IncludedResource(content)))
+    parse(input, includeCallback, MaxNestingDepth)
+
+  /**
+   * Like `parse`, with `maxNestingDepth` as the maximum number of nested
+   * objects/arrays, dotted key-path segments and substitution-chain links. A
+   * value of 0 or less fails with a [[HoconError]].
+   */
+  def parse(
+    input: String,
+    includeCallback: String => Option[String],
+    maxNestingDepth: Int
+  ): Either[HoconError, HoconValue] =
+    parseWithResolver(
+      input,
+      resource => includeCallback(resource).map(content => IncludedResource(content)),
+      maxNestingDepth
+    )
 
   private[hocon] def parseWithResolver(
     input: String,
     includeResolver: String => Option[IncludedResource]
-  ): Either[HoconError, HoconValue] = {
-    val normalized = input.replace("\r\n", "\n").replace("\r", "\n")
-    val lexer      = new Lexer(normalized)
-    try {
-      val raw = lexer.parseRoot(includeResolver)
-      resolve(raw).left.map { msg =>
-        HoconError(msg, 0, 0)
+  ): Either[HoconError, HoconValue] =
+    parseWithResolver(input, includeResolver, MaxNestingDepth)
+
+  private[hocon] def parseWithResolver(
+    input: String,
+    includeResolver: String => Option[IncludedResource],
+    maxNestingDepth: Int
+  ): Either[HoconError, HoconValue] =
+    if (maxNestingDepth <= 0)
+      Left(HoconError(s"maxNestingDepth must be positive (got $maxNestingDepth)", 0, 0))
+    else {
+      val normalized = input.replace("\r\n", "\n").replace("\r", "\n")
+      val lexer      = new Lexer(normalized, maxNestingDepth)
+      try {
+        val raw = lexer.parseRoot(includeResolver)
+        resolve(raw, maxNestingDepth).left.map { msg =>
+          HoconError(msg, 0, 0)
+        }
+      } catch {
+        case e: HoconError => Left(e)
       }
-    } catch {
-      case e: HoconError => Left(e)
     }
-  }
 
   // ── Internal AST that may contain unresolved substitutions ──────────
 
@@ -80,7 +109,7 @@ object HoconParser {
 
   // ── Lexer / Parser (pass 1) ────────────────────────────────────────
 
-  private class Lexer(input: String) {
+  private class Lexer(input: String, maxNestingDepth: Int) {
     private val len: Int   = input.length
     private var pos: Int   = 0
     private var depth: Int = 0
@@ -144,7 +173,7 @@ object HoconParser {
     private def parseObject(includeResolver: String => Option[IncludedResource]): RawObj = {
       expect('{')
       depth += 1
-      if (depth > MaxNestingDepth) error(s"Nesting depth exceeded (max $MaxNestingDepth)")
+      if (depth > maxNestingDepth) error(s"Nesting depth exceeded (max $maxNestingDepth)")
       try {
         val fields = parseObjectFields(includeResolver)
         skipWhitespaceAndComments()
@@ -271,7 +300,7 @@ object HoconParser {
     private def parseArray(includeResolver: String => Option[IncludedResource]): RawArr = {
       expect('[')
       depth += 1
-      if (depth > MaxNestingDepth) error(s"Nesting depth exceeded (max $MaxNestingDepth)")
+      if (depth > maxNestingDepth) error(s"Nesting depth exceeded (max $maxNestingDepth)")
       try {
         val buf = new scala.collection.mutable.ArrayBuffer[RawValue]()
         skipWhitespaceAndComments()
@@ -460,7 +489,7 @@ object HoconParser {
       val resource = parseQuotedString()
       includeResolver(resource) match {
         case Some(IncludedResource(content, nestedIncludeResolver)) =>
-          val parsed = new Lexer(content.replace("\r\n", "\n").replace("\r", "\n"))
+          val parsed = new Lexer(content.replace("\r\n", "\n").replace("\r", "\n"), maxNestingDepth)
             .parseRoot(nestedIncludeResolver)
           parsed match {
             case RawObj(fields) => buf ++= fields
@@ -480,11 +509,11 @@ object HoconParser {
 
   // ── Pass 2: Build HoconValue from raw AST, resolving substitutions ──
 
-  private def resolve(raw: RawValue): Either[String, HoconValue] = {
+  private def resolve(raw: RawValue, maxNestingDepth: Int): Either[String, HoconValue] = {
     // First, build the full unresolved tree (merging objects, handling +=)
-    val merged = buildMerged(raw)
+    val merged = buildMerged(raw, maxNestingDepth)
     // Then resolve substitutions
-    resolveSubstitutions(merged, merged, Set.empty)
+    resolveSubstitutions(merged, merged, Set.empty, maxNestingDepth, new ExpansionBudget(MaxExpandedChars))
   }
 
   /**
@@ -501,28 +530,28 @@ object HoconParser {
   private case class MSubst(path: String, optional: Boolean) extends MergedValue
   private case class MConcat(parts: Seq[MergedValue])        extends MergedValue
 
-  private def buildMerged(raw: RawValue): MergedValue = raw match {
+  private def buildMerged(raw: RawValue, maxNestingDepth: Int): MergedValue = raw match {
     case RawObj(fields) =>
       var result = Map.empty[String, MergedValue]
       fields.foreach { case (key, value, isAppend) =>
-        val built = buildMerged(value)
+        val built = buildMerged(value, maxNestingDepth)
         // Handle key path syntax: a.b.c = val -> nested objects
         val pathParts = splitKeyPath(key)
-        if (pathParts.size > MaxNestingDepth)
-          throw HoconError(s"Nesting depth exceeded (max $MaxNestingDepth)", 0, 0)
+        if (pathParts.size > maxNestingDepth)
+          throw HoconError(s"Nesting depth exceeded (max $maxNestingDepth)", 0, 0)
         val nested = wrapInPath(pathParts, built, isAppend, result)
         result = deepMergeMaps(result, nested)
       }
       MObj(result)
 
-    case RawArr(elements) => MArr(elements.map(buildMerged))
+    case RawArr(elements) => MArr(elements.map(buildMerged(_, maxNestingDepth)))
     case RawStr(v)        => MStr(v)
     case RawNum(v)        => MNum(v)
     case RawBool(v)       => MBool(v)
     case RawNull          => MNull
     case RawSubst(p, o)   => MSubst(p, o)
     case RawConcat(parts) =>
-      val built = parts.map(buildMerged)
+      val built = parts.map(buildMerged(_, maxNestingDepth))
       MConcat(built)
   }
 
@@ -607,7 +636,9 @@ object HoconParser {
   private def resolveSubstitutions(
     value: MergedValue,
     root: MergedValue,
-    resolving: Set[String]
+    resolving: Set[String],
+    maxNestingDepth: Int,
+    budget: ExpansionBudget
   ): Either[String, HoconValue] =
     value match {
       case MObj(fields) =>
@@ -615,7 +646,7 @@ object HoconParser {
         val it     = fields.iterator
         while (it.hasNext) {
           val (k, v) = it.next()
-          resolveSubstitutions(v, root, resolving) match {
+          resolveSubstitutions(v, root, resolving, maxNestingDepth, budget) match {
             case Right(resolved) => result = result.updated(k, resolved)
             case Left(err)       => return Left(err)
           }
@@ -626,7 +657,7 @@ object HoconParser {
         val builder = new scala.collection.mutable.ArrayBuffer[HoconValue](elements.size)
         val it      = elements.iterator
         while (it.hasNext) {
-          resolveSubstitutions(it.next(), root, resolving) match {
+          resolveSubstitutions(it.next(), root, resolving, maxNestingDepth, budget) match {
             case Right(resolved) => builder += resolved
             case Left(err)       => return Left(err)
           }
@@ -641,12 +672,20 @@ object HoconParser {
       case MSubst(path, optional) =>
         if (resolving.contains(path))
           Left(s"Circular substitution detected for path: $path")
-        else if (resolving.size >= MaxNestingDepth)
-          Left(s"Substitution nesting depth exceeded (max $MaxNestingDepth) for path: $path")
+        else if (resolving.size >= maxNestingDepth)
+          Left(s"Substitution nesting depth exceeded (max $maxNestingDepth) for path: $path")
         else {
           lookupPath(root, path) match {
             case Some(found) =>
-              resolveSubstitutions(found, root, resolving + path)
+              resolveSubstitutions(found, root, resolving + path, maxNestingDepth, budget).flatMap { resolved =>
+                val size = hoconValueSize(resolved)
+                if (size > budget.remaining)
+                  Left(s"Substitution expansion exceeds limit ($MaxExpandedChars chars)")
+                else {
+                  budget.remaining -= size
+                  Right(resolved)
+                }
+              }
             case None =>
               if (optional) Right(HoconValue.Null)
               else Left(s"Unresolved substitution: $${$path}")
@@ -658,13 +697,32 @@ object HoconParser {
         val sb = new java.lang.StringBuilder()
         val it = parts.iterator
         while (it.hasNext) {
-          resolveSubstitutions(it.next(), root, resolving) match {
+          resolveSubstitutions(it.next(), root, resolving, maxNestingDepth, budget) match {
             case Right(v) => sb.append(hoconValueToString(v))
             case Left(e)  => return Left(e)
           }
         }
         Right(HoconValue.Str(sb.toString))
     }
+
+  private def hoconValueSize(v: HoconValue): Long = v match {
+    case HoconValue.Str(s)      => s.length.toLong
+    case HoconValue.Num(_)      => hoconValueToString(v).length.toLong
+    case HoconValue.Bool(_)     => 5L
+    case HoconValue.Null        => 4L
+    case HoconValue.Obj(fields) =>
+      fields.foldLeft(0L) { case (acc, (key, value)) =>
+        val next   = acc + key.length.toLong
+        val capped = if (next < 0L) Long.MaxValue else next
+        val size   = hoconValueSize(value)
+        if (capped > Long.MaxValue - size) Long.MaxValue else capped + size
+      }
+    case HoconValue.Arr(elements) =>
+      elements.foldLeft(0L) { (acc, value) =>
+        val size = hoconValueSize(value)
+        if (acc > Long.MaxValue - size) Long.MaxValue else acc + size
+      }
+  }
 
   private def hoconValueToString(v: HoconValue): String = v match {
     case HoconValue.Str(s)  => s

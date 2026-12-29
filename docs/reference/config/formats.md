@@ -44,7 +44,7 @@ Null omission means an explicit null is indistinguishable from an absent key. A 
 
 ### Nesting depth limit
 
-All three adapters reject documents nested deeper than 256 containers — objects, mappings, arrays or sequences — with a `ConfigError.ParseError` (the HOCON parser returns a `HoconError` directly). The limit bounds recursion and allocation on hostile or accidentally deep input, at a depth far above any ordinary configuration file. HOCON additionally rejects dotted key paths and substitution chains longer than 256 segments.
+All three adapters reject documents nested deeper than 256 containers — objects, mappings, arrays or sequences — with a `ConfigError.ParseError` (the HOCON parser returns a `HoconError` directly). The limit bounds recursion and allocation on hostile or accidentally deep input, at a depth far above any ordinary configuration file. HOCON additionally rejects dotted key paths and substitution chains longer than 256 segments, and caps expanded substitution text at 1 MiB. Each adapter also has an overload taking an explicit `maxNestingDepth`, so a caller can lower or raise the limit; a value of 0 or less is a parse error.
 
 :::warning[Nulls disappear]
 Writing `tag: null` to unset a value from a lower-priority layer does not work. `ConfigSource#orElse` sees no key at all, so the fallback still wins. Override with a real value instead.
@@ -202,7 +202,7 @@ The flattened keys hold expanded strings, and nothing downstream needs to know a
 ConfigSource.fromHocon(withSubstitution, "app.conf")
 ```
 
-The resolution pass detects circular references and reports them as a parse failure rather than looping. It also caps substitution chains at 256 links, so a long chain of references fails with a parse error instead of exhausting the stack.
+The resolution pass detects circular references and reports them as a parse failure rather than looping. It also caps substitution chains at 256 links and expanded substitution text at 1 MiB, so a long chain or expanding reference graph fails with a parse error instead of exhausting the stack or memory.
 
 ### Includes
 
@@ -216,7 +216,7 @@ A known bug in 0.0.56: `ConfigSource.fromHocon` passes no callback, so every `in
 
 ### Loading from a File
 
-`ConfigSource.fromFile` is JVM-only and resolves includes relative to the including file's directory:
+`ConfigSource.fromFile` is JVM-only and resolves includes relative to the including file's directory. Absolute include paths are rejected with a parse error:
 
 ```scala mdoc:compile-only
 import zio.blocks.config._

@@ -72,6 +72,8 @@ abstract class DynamicFlag[A](default: A, defaultExpression: String)(implicit re
     DynamicFlag.initSnapshot(name, initialExpr, default, reader)
   }
 
+  private val redactsValues: Boolean = DynamicFlag.redactsValues(default, reader)
+
   private val _counters: ConcurrentHashMap[String, java.util.concurrent.atomic.LongAdder] =
     new ConcurrentHashMap[String, java.util.concurrent.atomic.LongAdder]()
 
@@ -106,7 +108,19 @@ abstract class DynamicFlag[A](default: A, defaultExpression: String)(implicit re
   def expression: String = _snapshot.expression
 
   private[config] def dumpValue: String =
-    if (reader.typeName == "Secret") "<secret>" else _snapshot.expression
+    displayExpression(_snapshot.expression)
+
+  private def displayExpression(expression: String): String =
+    if (redactsValues) "<secret>" else expression
+
+  private def redactError(error: ConfigError): ConfigError =
+    if (!redactsValues) error
+    else
+      error match {
+        case ConfigError.InvalidValue(path, _, expectedType, source, cause) =>
+          ConfigError.InvalidValue(path, "<secret>", expectedType, source, cause)
+        case other => other
+      }
 
   /**
    * Replaces the expression with `newExpression`, trimmed, and records the
@@ -135,7 +149,7 @@ abstract class DynamicFlag[A](default: A, defaultExpression: String)(implicit re
         _snapshot = DynamicFlag.Snapshot(trimmed, choices, default, reader)
         recordUpdate(oldExpr, trimmed)
         Right(())
-      case Left(err) => Left(err)
+      case Left(err) => Left(redactError(err))
     }
   }
 
@@ -158,9 +172,9 @@ abstract class DynamicFlag[A](default: A, defaultExpression: String)(implicit re
             val oldExpr = _snapshot.expression
             _snapshot = DynamicFlag.Snapshot(trimmed, choices, default, reader)
             recordUpdate(oldExpr, trimmed)
-            Flag.ReloadResult.Updated(oldExpr, trimmed)
+            Flag.ReloadResult.Updated(displayExpression(oldExpr), displayExpression(trimmed))
           case Left(err) =>
-            Flag.ReloadResult.Failed(err)
+            Flag.ReloadResult.Failed(redactError(err))
         }
     }
   }
@@ -243,7 +257,13 @@ abstract class DynamicFlag[A](default: A, defaultExpression: String)(implicit re
 
   private def recordUpdate(oldExpr: String, newExpr: String): Unit =
     _history.synchronized {
-      _history.append(DynamicFlag.UpdateRecord(oldExpr, newExpr, System.currentTimeMillis()))
+      _history.append(
+        DynamicFlag.UpdateRecord(
+          displayExpression(oldExpr),
+          displayExpression(newExpr),
+          System.currentTimeMillis()
+        )
+      )
       while (_history.size > DynamicFlag.MaxHistorySize)
         _history.removeHead()
     }
@@ -277,6 +297,10 @@ object DynamicFlag {
     default: A,
     reader: Flag.Reader[A]
   )
+
+  private[config] def redactsValues(default: Any, reader: Flag.Reader[?]): Boolean =
+    default.isInstanceOf[Secret] ||
+      (reader.asInstanceOf[AnyRef] eq Flag.Reader.secretReader.asInstanceOf[AnyRef])
 
   private[config] def deriveName(clazz: Class[?]): String = {
     val raw = clazz.getName
@@ -325,8 +349,17 @@ object DynamicFlag {
     Rollout.parseChoices(expression) match {
       case Right(choices) => Snapshot(expression, choices, default, reader)
       case Left(err)      =>
+        val redacts = redactsValues(default, reader)
+        val display = if (redacts) "<secret>" else expression
+        val details = if (redacts) {
+          err match {
+            case ConfigError.InvalidValue(path, _, expectedType, source, cause) =>
+              ConfigError.InvalidValue(path, "<secret>", expectedType, source, cause).message
+            case other => other.message
+          }
+        } else err.message
         throw new ExceptionInInitializerError(
-          FlagException.FlagExpressionParseException(name, expression, err.message)
+          FlagException.FlagExpressionParseException(name, display, details)
         )
     }
 

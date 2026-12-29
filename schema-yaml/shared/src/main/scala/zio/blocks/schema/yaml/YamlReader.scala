@@ -22,17 +22,15 @@ import java.nio.charset.StandardCharsets.UTF_8
 /**
  * Reads YAML text into a [[Yaml]] tree. It reads the common block and flow
  * forms (mappings, sequences, plain and quoted scalars, `|` and `>` blocks,
- * comments and a leading `---`), and it is lenient: it reports almost no syntax
- * errors. It sets no tags and keeps no quotes, so `"3"` and `3` read back as
- * the same scalar.
+ * comments and a leading `---`). It rejects unterminated flow collections and
+ * quoted strings, and content left after the first document, with a
+ * [[YamlCodecError]]. It sets no tags and keeps no quotes, so `"3"` and `3`
+ * read back as the same scalar.
  *
- * Known bugs in 0.0.56: the reader stops at the first line it cannot read and
- * drops the rest of the document without an error; it accepts an unclosed `[`,
- * `{` or quote and drops the last character of the value; it misreads or drops
- * valid YAML that it does not support, such as a sequence at the same
- * indentation as its key, anchors and tags (kept as part of the text), and the
- * documents after the first in a stream; and it removes the final line break of
- * every `|` and `>` block.
+ * Known limitations in 0.0.56: it misreads or drops valid YAML that it does not
+ * support, such as a sequence at the same indentation as its key, anchors and
+ * tags (kept as part of the text), and documents after the first in a stream;
+ * and it removes the final line break of every `|` and `>` block.
  *
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/yaml/ YAML]]
@@ -49,8 +47,9 @@ object YamlReader {
    * // {"name":"api","ports":[80,443]}
    * }}}
    *
-   * @throws java.lang.StringIndexOutOfBoundsException
-   *   when a value is a lone `"` or `'` (a known bug)
+   * @throws YamlCodecError
+   *   when a flow collection or quoted string is unterminated, or the document
+   *   has unparseable content after the first value
    */
   def read(input: String): Yaml =
     new YamlParser(input.replace("\r\n", "\n").replace("\r", "\n")).parse()
@@ -73,7 +72,13 @@ object YamlReader {
           skipBlanksAndComments()
         }
         if (lineIdx >= lines.length) Yaml.NullValue
-        else parseValue(0)
+        else {
+          val result = parseValue(0)
+          skipBlanksAndComments()
+          if (lineIdx < lines.length)
+            throw new YamlCodecError(Nil, s"Unexpected YAML content at line ${lineIdx + 1}: ${lines(lineIdx).trim}")
+          result
+        }
       }
     }
 
@@ -432,6 +437,7 @@ object YamlReader {
           }
           sb.append(nextLine)
         }
+        if (depth > 0) throw new YamlCodecError(Nil, s"Unterminated flow collection, expected '$close'")
         sb.toString
       }
     }
@@ -475,16 +481,23 @@ object YamlReader {
     private def parseInlineValue(s: String): Yaml = {
       val trimmed = stripComment(s).trim
       if (trimmed.isEmpty || trimmed == "null" || trimmed == "~") Yaml.NullValue
-      else if (trimmed.startsWith("'")) new Yaml.Scalar(unquoteSingle(trimmed))
-      else if (trimmed.startsWith("\"")) new Yaml.Scalar(unquoteDouble(trimmed))
-      else if (trimmed.startsWith("{")) parseFlowMappingInline(trimmed)
+      else if (trimmed.startsWith("'")) {
+        if (trimmed.length < 2 || !trimmed.endsWith("'"))
+          throw new YamlCodecError(Nil, "Unterminated single-quoted string")
+        new Yaml.Scalar(unquoteSingle(trimmed))
+      } else if (trimmed.startsWith("\"")) {
+        if (trimmed.length < 2 || !trimmed.endsWith("\""))
+          throw new YamlCodecError(Nil, "Unterminated double-quoted string")
+        new Yaml.Scalar(unquoteDouble(trimmed))
+      } else if (trimmed.startsWith("{")) parseFlowMappingInline(trimmed)
       else if (trimmed.startsWith("[")) parseFlowSequenceInline(trimmed)
       else new Yaml.Scalar(trimmed)
     }
 
     private def parseFlowMappingInline(s: String): Yaml =
       if (s == "{}") Yaml.Mapping.empty
-      else if (s.length < 2) Yaml.Mapping.empty
+      else if (s.length < 2 || !s.endsWith("}"))
+        throw new YamlCodecError(Nil, "Unterminated flow mapping, expected '}'")
       else {
         val inner = s.substring(1, s.length - 1).trim
         if (inner.isEmpty) Yaml.Mapping.empty
@@ -508,7 +521,8 @@ object YamlReader {
 
     private def parseFlowSequenceInline(s: String): Yaml =
       if (s == "[]") Yaml.Sequence.empty
-      else if (s.length < 2) Yaml.Sequence.empty
+      else if (s.length < 2 || !s.endsWith("]"))
+        throw new YamlCodecError(Nil, "Unterminated flow sequence, expected ']'")
       else {
         val inner = s.substring(1, s.length - 1).trim
         if (inner.isEmpty) Yaml.Sequence.empty

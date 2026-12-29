@@ -46,7 +46,7 @@ val pages = book("pages").toInt
 
 This works for one flat record and nothing else. A list of authors, a nested record, a value that contains a colon, or two books in one file all break it, and every field still has to be converted and checked by hand. A YAML library solves the parsing, but most Scala YAML libraries come with their own codec type class, so you end up maintaining JSON codecs and YAML codecs side by side.
 
-In this guide, we solve this with `zio-blocks-schema-yaml`: a codec derived from the `Schema` you already have converts YAML to and from your case classes, and the `Yaml` value type lets you build, inspect and convert documents in code. The module is small and lenient, and some YAML features are not supported; the last two sections show exactly which ones, and how to make sure a document was read in full.
+In this guide, we solve this with `zio-blocks-schema-yaml`: a codec derived from the `Schema` you already have converts YAML to and from your case classes, and the `Yaml` value type lets you build, inspect and convert documents in code. The module is small and supports a subset of YAML; the last two sections show exactly which forms are not supported, and how to make sure a document was read in full.
 
 ## Prerequisites
 
@@ -213,7 +213,7 @@ The messages read as follows:
 
 None of the messages has a line or column number: the codec decodes a tree of YAML values, and the tree doesn't remember where each value came from. A path is usually enough to find the value in a file of this size.
 
-Malformed YAML is a different story. `YamlReader`, which turns the text into that tree, never reports a syntax error. It is lenient: it reads what it can, and in some cases it drops the rest of the document without a word. [Guard Against Silent Data Loss](#guard-against-silent-data-loss) shows how to detect that.
+Malformed YAML is a different story. `YamlReader` rejects unterminated flow collections and quoted strings, and content left after the first document, with `YamlCodecError`. It still supports a subset of YAML, so unsupported constructs can read as text; [Guard Against Silent Data Loss](#guard-against-silent-data-loss) shows how to detect that.
 
 ## Write a CI Workflow as YAML
 
@@ -385,7 +385,7 @@ The interpolator has known bugs in @VERSION@:
 - On Scala 2.13 it doesn't compile in user code; the error says that `YamlInterpolatorRuntime` cannot be accessed. Build trees with the `Yaml` constructors there.
 - Splice only scalar values (strings, numbers, booleans, dates). A spliced `List`, case class or `Yaml` tree is written in block style on the line of its key, so it is misread without an error: a list loses all but its first item and every line after it, and a record's fields move up to the parent mapping.
 - Escape sequences in the literal are not processed: `yaml"title: Zionomicon\nprice: 49.99"` is one key whose value contains a backslash and an `n`. Write multi-line YAML in a triple-quoted literal, as above.
-- The compile-time check covers the spliced types, not the YAML syntax: a literal with an unclosed `[` still compiles.
+- The compile-time check runs `YamlReader` on the literal with placeholders, so unterminated quotes or flow collections fail compilation.
 :::
 
 ## Convert Between YAML and JSON
@@ -455,14 +455,14 @@ The table lists what @VERSION@ does with each unsupported form, as run:
 | YAML form                                                                                      | What `YamlReader` does in @VERSION@                                                                              |
 |------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
 | A sequence at the same indentation as its key (`steps:` then `- name: a` on the next line)     | Reads `steps` as `null` and the items as odd keys named `- name`. Common in Kubernetes and docker-compose files. |
-| A sequence nested directly in a sequence (`- - a`)                                             | Keeps the first item as the text `- a` and drops the rest of the document                                        |
-| An anchor on a block value, and `<<` merge keys (`defaults: &defaults` plus an indented block) | Reads the anchor as text and drops the rest of the document                                                      |
+| A sequence nested directly in a sequence (`- - a`)                                             | Rejects the document with `YamlCodecError`                                                                       |
+| An anchor on a block value, and `<<` merge keys (`defaults: &defaults` plus an indented block) | Rejects the document with `YamlCodecError`                                                                       |
 | Anchors and aliases on scalars (`&a text`, `*a`)                                               | Keeps them as part of the text                                                                                   |
 | Tags (`!!str 123`, `!Ref name`)                                                                | Keeps them as part of the text                                                                                   |
-| A second document after `---` or `...`                                                         | Drops it                                                                                                         |
+| A second document after `---` or `...`                                                         | Rejects the document with `YamlCodecError`                                                                       |
 | A tab as indentation                                                                           | Moves the indented keys up to the parent level                                                                   |
-| An unterminated `"`, `'`, `[` or `{`                                                           | Accepts it and drops the last character of the value                                                             |
-| A line it can't read, such as `pages:744` with no space after the colon                        | Drops that line and every line after it                                                                          |
+| An unterminated `"`, `'`, `[` or `{`                                                           | Rejects the document with `YamlCodecError`                                                                       |
+| A line it can't read after earlier mapping entries, such as `pages:744` with no space after `:` | Rejects the document with `YamlCodecError`                                                                       |
 | The final line break of a literal or folded block                                              | Drops it, and ignores the chomping indicators `-` and `+` that ask to strip or keep line breaks                  |
 | `yes`, `no`, `on`, `off`, `True`                                                               | Reads them as text: a `String` field keeps the word, a `Boolean` field accepts only `true` and `false`           |
 | An empty value, `null` or `~` in a `String` field                                              | Decodes it as the empty string                                                                                   |
@@ -474,7 +474,7 @@ The writer has gaps of its own. It quotes most strings that need quoting, but in
 - A string with leading or trailing spaces.
 - Commas and closing brackets in flow style (see [Control the Output Style](#control-the-output-style)).
 
-The first two are read back correctly by `YamlReader`, which is lenient, but YAML readers that follow the spec misread them or reject the file: the `#` starts a comment, so the value is lost. Leading and trailing spaces are lost by every reader, including `YamlReader`.
+The first two are read back correctly by `YamlReader`, which keeps such scalars as text, but YAML readers that follow the spec misread them or reject the file: the `#` starts a comment, so the value is lost. Leading and trailing spaces are lost by every reader, including `YamlReader`.
 
 ## Guard Against Silent Data Loss
 

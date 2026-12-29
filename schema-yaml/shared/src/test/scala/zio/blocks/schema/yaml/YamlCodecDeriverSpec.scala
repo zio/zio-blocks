@@ -250,7 +250,7 @@ object YamlCodecDeriverSpec extends SchemaBaseSpec {
       },
       test("decode error for key") {
         val codec  = Schema[Config].derive(YamlCodecDeriver)
-        val result = codec.decode("settings:\n  : 30\n  retries: 3")
+        val result = codec.decode("settings:\n  : 30")
         assertTrue(
           result.swap.toOption.get.getMessage == "Expected mapping for map at: .settings"
         )

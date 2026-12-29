@@ -5,7 +5,7 @@ title: "YAML Codec Module"
 
 `zio-blocks-schema-yaml` is a **schema-driven YAML codec module** for serializing and deserializing Scala types to and from YAML format. It provides encoding and decoding for the ZIO Blocks Schema primitive types, records, variants, sequences and maps, with optional JSON interoperability, configuration options for pretty-printing, and automatic schema generation.
 
-The module integrates with a pure-Scala YAML parser and writer to provide human-readable serialization. Its reader is lenient: it does not report most YAML syntax errors, so read the [known limits](#known-limits) before you load files written by people.
+The module integrates with a pure-Scala YAML parser and writer to provide human-readable serialization. Its reader rejects unterminated flow collections and quoted strings and trailing unparseable content, but it supports a subset of YAML, so read the [known limits](#known-limits) before you load files written by people.
 
 See also the [How to Read and Write YAML Documents](../../../guides/read-and-write-yaml.md) guide, which reads YAML into case classes, writes CI-style YAML, converts it to JSON, and lists the YAML forms the reader does not support.
 
@@ -709,7 +709,7 @@ The reader does not keep the quotes of a scalar, and the writer quotes a number 
 
 ### Known Limits
 
-The reader does not report most syntax errors. It stops at the first line it cannot read, returns the lines before it, and drops the rest without an error. A key without a space after its colon, such as `pageSize:20`, makes the reader drop that line and every line after it, so `ConfigSource.fromYaml` in `config-yaml` loses every later setting. The reader also accepts an unterminated `"`, `'`, `[` or `{` and drops the last character of the value.
+The reader rejects unterminated `"`, `'`, `[` or `{` constructs and content left after the first document with `YamlCodecError`. It still does not understand every YAML form, such as a sequence at the same indentation as its key, and may read those as text.
 
 The writer leaves some strings unquoted that other readers treat as YAML syntax. A string that starts with `#`, such as an OpenAPI `$ref` (`#/components/schemas/Book`), is read by other YAML readers as a comment, so the value is lost. A known bug in 0.0.56 also affects the `yaml"..."` interpolator: it does not compile on Scala 2.13 in user code, while it compiles on Scala 3.
 

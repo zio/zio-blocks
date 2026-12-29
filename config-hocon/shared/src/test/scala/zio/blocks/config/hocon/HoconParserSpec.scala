@@ -624,6 +624,37 @@ object HoconParserSpec extends ZIOSpecDefault {
           result.isLeft,
           result.left.exists(_.message.contains("Substitution nesting depth exceeded"))
         )
+      },
+      test("honours an explicit nesting depth limit") {
+        val input       = "{ a = { b = 1 } }"
+        val allowed     = HoconParser.parse(input, _ => None, 2)
+        val tooDeep     = HoconParser.parse(input, _ => None, 1)
+        val nonPositive = HoconParser.parse("a = 1", _ => None, 0)
+        assertTrue(
+          allowed.isRight,
+          tooDeep.isLeft,
+          tooDeep.left.exists(_.message.contains("max 1")),
+          nonPositive.isLeft,
+          nonPositive.left.exists(_.message.contains("maxNestingDepth"))
+        )
+      },
+      test("accepts nesting at exactly the default maximum depth") {
+        val depth = HoconParser.MaxNestingDepth
+        val input = ("{ a = " * depth) + "1" + (" }" * depth)
+        assertTrue(HoconParser.parse(input).isRight)
+      },
+      test("rejects substitution expansion beyond the character budget") {
+        val small = "a0 = \"x\"\na1 = ${a0}${a0}"
+        val bomb  = "a0 = \"0123456789\"\n" + (1 to 20)
+          .map(i => s"a$i = $${a${i - 1}}$${a${i - 1}}")
+          .mkString("\n")
+        val smallResult = HoconParser.parse(small)
+        val bombResult  = HoconParser.parse(bomb)
+        assertTrue(
+          smallResult.isRight,
+          bombResult.isLeft,
+          bombResult.left.exists(_.message.contains("Substitution expansion exceeds limit"))
+        )
       }
     )
   )

@@ -63,5 +63,9 @@ trait ConfigSourceHoconSyntax {
      */
     def fromHocon(hocon: String, sourceId: String = "hocon:string"): Either[ConfigError, ConfigSource] =
       HoconConfigSource.fromStringWithId(hocon, sourceId)
+
+    /** Like `fromHocon` with an explicit maximum nesting depth. */
+    def fromHocon(hocon: String, sourceId: String, maxNestingDepth: Int): Either[ConfigError, ConfigSource] =
+      HoconConfigSource.fromStringWithId(hocon, sourceId, maxNestingDepth)
   }
 }
