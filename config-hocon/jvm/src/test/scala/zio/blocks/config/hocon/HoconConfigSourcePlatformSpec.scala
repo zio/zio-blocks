@@ -68,6 +68,24 @@ object HoconConfigSourcePlatformSpec extends ZIOSpecDefault {
         assertTrue(result.isLeft)
       } finally deleteRecursively(root)
     },
+    test("fromFile treats an absolute include path inside the including directory instead of the filesystem root") {
+      val root = Files.createTempDirectory("hocon-platform-include-abs-")
+      try {
+        val allowedBase = root.resolve("conf")
+        val outsideFile = writeFile(root.resolve("outside.conf"), "secret.value = \"outside\"")
+        Files.createDirectories(allowedBase)
+        val main = writeFile(
+          allowedBase.resolve("app.conf"),
+          s"""include "${outsideFile.toString.replace('\\', '/')}""""
+        )
+
+        val result = HoconConfigSourcePlatform.fromFile(main.toString, Some(allowedBase.toFile))
+
+        assertTrue(result.isRight) &&
+        assertTrue(result.toOption.get.get("secret.value").isEmpty) &&
+        assertTrue(!result.toOption.get.all("").exists(_._2.value.contains("outside")))
+      } finally deleteRecursively(root)
+    },
     test("fromFile rejects included files outside allowedBase even when the path shares a string prefix") {
       val root = Files.createTempDirectory("hocon-platform-include-base-")
       try {

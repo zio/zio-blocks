@@ -521,9 +521,9 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
         case _: PrimitiveType.Period         => java.time.Period.parse(raw)
         case _: PrimitiveType.Year           => java.time.Year.parse(raw)
         case _: PrimitiveType.YearMonth      => java.time.YearMonth.parse(raw)
-        case _: PrimitiveType.Month          => java.time.Month.valueOf(raw.toUpperCase)
+        case _: PrimitiveType.Month          => java.time.Month.valueOf(raw.toUpperCase(java.util.Locale.ROOT))
         case _: PrimitiveType.MonthDay       => java.time.MonthDay.parse(raw)
-        case _: PrimitiveType.DayOfWeek      => java.time.DayOfWeek.valueOf(raw.toUpperCase)
+        case _: PrimitiveType.DayOfWeek      => java.time.DayOfWeek.valueOf(raw.toUpperCase(java.util.Locale.ROOT))
         case _: PrimitiveType.Currency       => java.util.Currency.getInstance(raw)
       }
       new Right(value.asInstanceOf[A])
@@ -536,7 +536,7 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
   private def parseBooleanValue(raw: String): Boolean = {
     // Accepts the same words as Flag.Reader.booleanReader, ignoring case:
     // true/false, 1/0, yes/no and on/off.
-    val lower = raw.toLowerCase
+    val lower = raw.toLowerCase(java.util.Locale.ROOT)
     if (lower == "true" || lower == "1" || lower == "yes" || lower == "on") true
     else if (lower == "false" || lower == "0" || lower == "no" || lower == "off") false
     else throw new IllegalArgumentException(s"Cannot parse '$raw' as Boolean")

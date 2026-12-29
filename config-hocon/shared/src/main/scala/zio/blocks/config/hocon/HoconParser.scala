@@ -25,13 +25,18 @@ package zio.blocks.config.hocon
  */
 object HoconParser {
 
+  private[hocon] val MaxNestingDepth: Int = 256
+
   private[hocon] final case class IncludedResource(
     content: String,
     includeResolver: String => Option[IncludedResource] = _ => None
   )
 
   /**
-   * Parse a HOCON string and return the resolved AST.
+   * Parse a HOCON string and return the resolved AST. Objects, arrays and
+   * dotted key paths nested deeper than `MaxNestingDepth` (256) containers, and
+   * substitution chains longer than that, are rejected with an error instead of
+   * overflowing the stack.
    *
    * @param includeCallback
    *   returns the text of the resource named in an `include "file"` directive,
@@ -76,8 +81,9 @@ object HoconParser {
   // ── Lexer / Parser (pass 1) ────────────────────────────────────────
 
   private class Lexer(input: String) {
-    private val len: Int = input.length
-    private var pos: Int = 0
+    private val len: Int   = input.length
+    private var pos: Int   = 0
+    private var depth: Int = 0
 
     private def ch: Char     = if (pos < len) input.charAt(pos) else '\u0000'
     private def eof: Boolean = pos >= len
@@ -137,10 +143,14 @@ object HoconParser {
 
     private def parseObject(includeResolver: String => Option[IncludedResource]): RawObj = {
       expect('{')
-      val fields = parseObjectFields(includeResolver)
-      skipWhitespaceAndComments()
-      expect('}')
-      RawObj(fields)
+      depth += 1
+      if (depth > MaxNestingDepth) error(s"Nesting depth exceeded (max $MaxNestingDepth)")
+      try {
+        val fields = parseObjectFields(includeResolver)
+        skipWhitespaceAndComments()
+        expect('}')
+        RawObj(fields)
+      } finally depth -= 1
     }
 
     private def parseObjectFields(
@@ -260,44 +270,48 @@ object HoconParser {
 
     private def parseArray(includeResolver: String => Option[IncludedResource]): RawArr = {
       expect('[')
-      val buf = new scala.collection.mutable.ArrayBuffer[RawValue]()
-      skipWhitespaceAndComments()
-      if (eof) error("Unterminated array, expected ']'")
-      if (ch == ']') { pos += 1; return RawArr(buf.toSeq) }
-      while (true) {
+      depth += 1
+      if (depth > MaxNestingDepth) error(s"Nesting depth exceeded (max $MaxNestingDepth)")
+      try {
+        val buf = new scala.collection.mutable.ArrayBuffer[RawValue]()
         skipWhitespaceAndComments()
         if (eof) error("Unterminated array, expected ']'")
         if (ch == ']') { pos += 1; return RawArr(buf.toSeq) }
-        if (ch == '}') error("Unexpected '}' in array, expected ']'")
-        if (ch == ',') error("Unexpected ',' in array")
-        val before = pos
-        // Parse one value per element, so `["a" "b"]` has two elements rather than
-        // one concatenated string; unquoted text stops at ',', ']', a newline, a
-        // quote, a comment or a brace.
-        val value = parseSingleValue(includeResolver)
-        if (pos == before) error("Failed to parse array element")
-        buf += value
-        skipWhitespaceAndComments()
-        if (eof) error("Unterminated array, expected ']'")
-        if (ch == ']') { pos += 1; return RawArr(buf.toSeq) }
-        if (ch == '}') error("Unexpected '}' in array, expected ']' or ','")
-        if (ch == ',') {
-          pos += 1
+        while (true) {
           skipWhitespaceAndComments()
-          if (eof) error("Unterminated array, expected ']' after ','")
+          if (eof) error("Unterminated array, expected ']'")
           if (ch == ']') { pos += 1; return RawArr(buf.toSeq) }
-          // trailing comma handled; otherwise loop to parse next element
-        } else {
-          // No comma: newline/comment separated. `skipWhitespaceAndComments` already
-          // consumed newlines and comments, so if next is ']' we will handle at top.
-          // Otherwise continue to parse next element without explicit separator.
-          // If next char starts a value, the loop will parse it; whitespace-only
-          // separation without comma is permissively allowed.
+          if (ch == '}') error("Unexpected '}' in array, expected ']'")
+          if (ch == ',') error("Unexpected ',' in array")
+          val before = pos
+          // Parse one value per element, so `["a" "b"]` has two elements rather than
+          // one concatenated string; unquoted text stops at ',', ']', a newline, a
+          // quote, a comment or a brace.
+          val value = parseSingleValue(includeResolver)
+          if (pos == before) error("Failed to parse array element")
+          buf += value
+          skipWhitespaceAndComments()
+          if (eof) error("Unterminated array, expected ']'")
+          if (ch == ']') { pos += 1; return RawArr(buf.toSeq) }
+          if (ch == '}') error("Unexpected '}' in array, expected ']' or ','")
+          if (ch == ',') {
+            pos += 1
+            skipWhitespaceAndComments()
+            if (eof) error("Unterminated array, expected ']' after ','")
+            if (ch == ']') { pos += 1; return RawArr(buf.toSeq) }
+            // trailing comma handled; otherwise loop to parse next element
+          } else {
+            // No comma: newline/comment separated. `skipWhitespaceAndComments` already
+            // consumed newlines and comments, so if next is ']' we will handle at top.
+            // Otherwise continue to parse next element without explicit separator.
+            // If next char starts a value, the loop will parse it; whitespace-only
+            // separation without comma is permissively allowed.
+          }
         }
-      }
-      // `while(true)` is intentional here; this return is only present to satisfy
-      // the type checker after the early returns above.
-      RawArr(buf.toSeq) // unreachable
+        // `while(true)` is intentional here; this return is only present to satisfy
+        // the type checker after the early returns above.
+        RawArr(buf.toSeq) // unreachable
+      } finally depth -= 1
     }
 
     // ── Strings ──────────────────────────────────────────────────────
@@ -494,7 +508,9 @@ object HoconParser {
         val built = buildMerged(value)
         // Handle key path syntax: a.b.c = val -> nested objects
         val pathParts = splitKeyPath(key)
-        val nested    = wrapInPath(pathParts, built, isAppend, result)
+        if (pathParts.size > MaxNestingDepth)
+          throw HoconError(s"Nesting depth exceeded (max $MaxNestingDepth)", 0, 0)
+        val nested = wrapInPath(pathParts, built, isAppend, result)
         result = deepMergeMaps(result, nested)
       }
       MObj(result)
@@ -625,6 +641,8 @@ object HoconParser {
       case MSubst(path, optional) =>
         if (resolving.contains(path))
           Left(s"Circular substitution detected for path: $path")
+        else if (resolving.size >= MaxNestingDepth)
+          Left(s"Substitution nesting depth exceeded (max $MaxNestingDepth) for path: $path")
         else {
           lookupPath(root, path) match {
             case Some(found) =>

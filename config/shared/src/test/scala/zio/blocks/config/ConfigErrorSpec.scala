@@ -307,6 +307,31 @@ object ConfigErrorSpec extends ConfigBaseSpec {
           sensitive.value == "hunter2",
           sensitive.cause.exists(_.getMessage.contains("hunter2"))
         )
+      },
+      test("InvalidValue toString redacts sensitive value like message") {
+        val err = ConfigError.InvalidValue("db.password", "hunter2", "Int", "src")
+        assertTrue(
+          !err.toString.contains("hunter2"),
+          err.toString.contains("<secret>"),
+          err.toString == err.message
+        )
+      },
+      test("Composite toString does not leak sensitive InvalidValue") {
+        val err       = ConfigError.InvalidValue("db.password", "hunter2", "Int", "src")
+        val composite = ConfigError.Composite(new ::(err, Nil))
+        assertTrue(
+          !composite.toString.contains("hunter2"),
+          composite.toString.contains("<secret>")
+        )
+      },
+      test("ParseError toString omits cause text for document-level errors") {
+        val secret = "SENTINEL_PARSE_TOSTRING_1234567890"
+        val err    = ConfigError.ParseError("", "yaml:string", "valid YAML", Some(new RuntimeException(s"near '$secret'")))
+        assertTrue(
+          !err.toString.contains(secret),
+          err.toString.contains("valid YAML"),
+          err.toString == err.message
+        )
       }
     )
   )

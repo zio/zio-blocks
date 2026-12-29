@@ -69,10 +69,10 @@ object EnvSource extends ConfigSource {
   }
 
   private def toEnvKey(key: String): String =
-    key.replace('.', '_').toUpperCase
+    key.replace('.', '_').toUpperCase(java.util.Locale.ROOT)
 
   private def fromEnvKey(key: String): String =
-    key.toLowerCase.replace('_', '.')
+    key.toLowerCase(java.util.Locale.ROOT).replace('_', '.')
 }
 
 /**
