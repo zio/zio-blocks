@@ -79,6 +79,12 @@ private[smithy] object SmithyParser {
     "resource"
   )
 
+  /**
+   * Maximum nesting depth for node values (arrays, objects and trait values).
+   * Deeper input returns a typed parse error instead of overflowing the stack.
+   */
+  private val MaxNodeNestingDepth: Int = 100
+
   private class SmithyParserState(input: String) {
     import scala.collection.mutable.ListBuffer
 
@@ -205,8 +211,17 @@ private[smithy] object SmithyParser {
     private def parseMetadataEntry(): Either[SmithyError, (String, NodeValue)] = {
       expectString("metadata")
       skipWsInline()
-      val key = readIdentifier()
-      if (key.isEmpty) return Left(error("Expected metadata key"))
+      val key =
+        if (!atEnd && peekChar() == '"') {
+          readQuotedString() match {
+            case Right(k)  => k
+            case Left(err) => return Left(err)
+          }
+        } else {
+          val k = readIdentifier()
+          if (k.isEmpty) return Left(error("Expected metadata key"))
+          k
+        }
       skipWsInline()
       expectChar('=')
       skipWsInline()
@@ -864,14 +879,17 @@ private[smithy] object SmithyParser {
     // Node value parsing
     // -----------------------------------------------------------------------
 
-    private def parseNodeValue(): Either[SmithyError, NodeValue] = {
+    private def parseNodeValue(depth: Int = 0): Either[SmithyError, NodeValue] = {
       skipWsAndComments()
       if (atEnd) return Left(error("Unexpected end of input, expected a value"))
+      if (depth > MaxNodeNestingDepth) {
+        return Left(error(s"Maximum nesting depth exceeded (max is $MaxNodeNestingDepth)"))
+      }
 
       peekChar() match {
         case '"'                         => readQuotedString().map(NodeValue.String(_))
-        case '['                         => parseArrayValue()
-        case '{'                         => parseObjectValue()
+        case '['                         => parseArrayValue(depth + 1)
+        case '{'                         => parseObjectValue(depth + 1)
         case c if c == '-' || isDigit(c) => readNumber().map(NodeValue.Number(_))
         case c if isIdentStart(c)        =>
           val ident = readIdentifier()
@@ -885,7 +903,7 @@ private[smithy] object SmithyParser {
       }
     }
 
-    private def parseArrayValue(): Either[SmithyError, NodeValue] = {
+    private def parseArrayValue(depth: Int): Either[SmithyError, NodeValue] = {
       expectChar('[')
       skipWsAndComments()
       if (!atEnd && peekChar() == ']') {
@@ -908,7 +926,7 @@ private[smithy] object SmithyParser {
         if (!atEnd && peekChar() == ']') {
           // trailing comma case
         } else {
-          parseNodeValue() match {
+          parseNodeValue(depth) match {
             case Right(v)  => values += v
             case Left(err) => return Left(err)
           }
@@ -920,7 +938,7 @@ private[smithy] object SmithyParser {
       Right(NodeValue.Array(values.toList))
     }
 
-    private def parseObjectValue(): Either[SmithyError, NodeValue] = {
+    private def parseObjectValue(depth: Int): Either[SmithyError, NodeValue] = {
       expectChar('{')
       skipWsAndComments()
       if (!atEnd && peekChar() == '}') {
@@ -928,7 +946,7 @@ private[smithy] object SmithyParser {
         return Right(NodeValue.Object(Nil))
       }
 
-      parseObjectFields() match {
+      parseObjectFields(depth) match {
         case Right(fields) =>
           skipWsAndComments()
           expectChar('}')
@@ -937,7 +955,7 @@ private[smithy] object SmithyParser {
       }
     }
 
-    private def parseObjectFields(): Either[SmithyError, List[(String, NodeValue)]] = {
+    private def parseObjectFields(depth: Int = 0): Either[SmithyError, List[(String, NodeValue)]] = {
       val fields = ListBuffer.empty[(String, NodeValue)]
       var first  = true
       while (!atEnd && peekChar() != '}' && peekChar() != ')') {
@@ -965,7 +983,7 @@ private[smithy] object SmithyParser {
           skipWsInline()
           expectChar(':')
           skipWsInline()
-          parseNodeValue() match {
+          parseNodeValue(depth) match {
             case Right(v)  => fields += (key -> v)
             case Left(err) => return Left(err)
           }
@@ -1150,14 +1168,26 @@ private[smithy] object SmithyParser {
           if (atEnd) return Left(error("Unterminated string escape"))
           val escaped = advance()
           escaped match {
-            case 'n'   => sb.append('\n')
-            case 't'   => sb.append('\t')
-            case 'r'   => sb.append('\r')
-            case '\\'  => sb.append('\\')
-            case '"'   => sb.append('"')
-            case '/'   => sb.append('/')
-            case 'b'   => sb.append('\b')
-            case 'f'   => sb.append('\f')
+            case 'n'  => sb.append('\n')
+            case 't'  => sb.append('\t')
+            case 'r'  => sb.append('\r')
+            case '\\' => sb.append('\\')
+            case '"'  => sb.append('"')
+            case '/'  => sb.append('/')
+            case 'b'  => sb.append('\b')
+            case 'f'  => sb.append('\f')
+            case 'u'  =>
+              if (pos + 4 > input.length) return Left(error("Unterminated unicode escape in string"))
+              var value = 0
+              var i     = 0
+              while (i < 4) {
+                val digit = hexValue(input.charAt(pos))
+                if (digit < 0) return Left(error("Invalid unicode escape in string"))
+                value = value * 16 + digit
+                advance()
+                i += 1
+              }
+              sb.append(value.toChar)
             case other => sb.append('\\'); sb.append(other)
           }
         } else {
@@ -1197,6 +1227,12 @@ private[smithy] object SmithyParser {
     private def isIdentStart(c: Char): Boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
     private def isIdentPart(c: Char): Boolean  = isIdentStart(c) || isDigit(c)
     private def isDigit(c: Char): Boolean      = c >= '0' && c <= '9'
+
+    private def hexValue(c: Char): Int =
+      if (c >= '0' && c <= '9') c - '0'
+      else if (c >= 'a' && c <= 'f') c - 'a' + 10
+      else if (c >= 'A' && c <= 'F') c - 'A' + 10
+      else -1
 
     // -----------------------------------------------------------------------
     // Error helpers
