@@ -106,8 +106,7 @@ object CiAffected {
       "ZIB_RUN_JWT_COVERAGE"  -> selection.isAffected("jwtJVM"),
       "ZIB_RUN_BENCHMARKS"    -> selection.isAffected("benchmarks"),
       "ZIB_RUN_SQL_DUMP"      -> selection.isAffected("sqlJVM"),
-      "ZIB_RUN_SCALANEXT_JVM" -> selection.isAffected("scalaNextTestsJVM"),
-      "ZIB_RUN_SCALANEXT_JS"  -> selection.isAffected("scalaNextTestsJS")
+      "ZIB_RUN_SCALANEXT_JVM" -> selection.isAffected("scalaNextTestsJVM")
     )
 
   def writeFlags(selection: AffectedProjects.Selection): Unit =

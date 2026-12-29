@@ -386,7 +386,6 @@ object CiWorkflow {
                |    echo "ZIB_RUN_BENCHMARKS=true"
                |    echo "ZIB_RUN_SQL_DUMP=true"
                |    echo "ZIB_RUN_SCALANEXT_JVM=true"
-               |    echo "ZIB_RUN_SCALANEXT_JS=true"
                |  } >> "$GITHUB_ENV"
                |fi""".stripMargin
           )

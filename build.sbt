@@ -241,7 +241,9 @@ def commandForScalaVersion(name: String, scala2Command: String, scala3Command: S
 
     // Scoverage assigns cross-project hits to the project that owns the instrumented
     // classes, so reports run only after every selected test has finished; reporting
-    // one project earlier would undercount it relative to the full run.
+    // one project earlier would undercount it relative to the full run. The root
+    // coverageReport aggregates every project and fails untested ones, so report only
+    // the selected projects here.
     testCommands.foldLeft(testedState) { case (current, (projectId, _)) =>
       if (CiAffected.isCoverageEnabled(extracted, projectId))
         Command.process(s"$projectId/coverageReport", current, msg => current.log.error(msg))
