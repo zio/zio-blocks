@@ -67,9 +67,8 @@ import zio.blocks.chunk.ChunkBuilder
  * @param extra
  *   every other claim, by name, with its JSON value as a [[JwtValue]]. Do not
  *   put a registered name (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`)
- *   here: `Jwt.sign` writes it after the typed fields, so when the typed field
- *   is also set the claim appears twice and this module's decoder reads the
- *   later value, a known bug.
+ *   here: set the matching typed field instead. `Jwt.sign` rejects a registered
+ *   name in `extra` with `InvalidClaim`, and `JwtClaims.render` omits it.
  *
  * @see
  *   [[https://zioblocks.com/reference/jwt/#claims JWT]]
@@ -99,12 +98,12 @@ object JwtClaims {
    * with [[JwtLimits.Default]]. It checks nothing but the format: no signature,
    * no `exp` or `nbf`.
    *
-   * Returns `InvalidToken` for invalid Base64URL or JSON, or a payload that is
-   * not a JSON object, and `InvalidClaim` for a registered claim of the wrong
-   * type or a NumericDate out of range. A segment or JSON over the limits gives
-   * a size or shape error such as `SegmentTooLarge`, `JsonTooLarge`, `TooDeep`,
-   * `TooManyFields` or `TooManyElements`. A registered claim that is JSON
-   * `null` reads as absent, and when a name appears twice the later value wins.
+   * Returns `InvalidToken` for invalid Base64URL, invalid UTF-8, duplicate JSON
+   * field names, invalid JSON, or a payload that is not a JSON object, and
+   * `InvalidClaim` for a registered claim of the wrong type or a NumericDate
+   * out of range. A segment or JSON over the limits gives a size or shape error
+   * such as `SegmentTooLarge`, `JsonTooLarge`, `TooDeep`, `TooManyFields` or
+   * `TooManyElements`. A registered claim that is JSON `null` reads as absent.
    */
   def parse(base64urlEncoded: String): Either[JwtError, JwtClaims] =
     parse(base64urlEncoded, JwtLimits.Default)
@@ -115,28 +114,29 @@ object JwtClaims {
    */
   def parse(base64urlEncoded: String, limits: JwtLimits): Either[JwtError, JwtClaims] =
     for {
-      _      <- checkSegmentSize(base64urlEncoded, limits)
-      bytes  <- Base64Url.decode(base64urlEncoded)
-      jsonStr = JwtText.decodeUtf8(bytes)
-      _      <- checkJsonSize(jsonStr, limits)
-      fields <- JwtJson.parseObject(jsonStr, limits)
-      iss    <- JwtJson.optionalString(fields, "iss")
-      sub    <- JwtJson.optionalString(fields, "sub")
-      aud    <- JwtJson.optionalAud(fields, "aud")
-      exp    <- JwtJson.optionalNumericDate(fields, "exp")
-      nbf    <- JwtJson.optionalNumericDate(fields, "nbf")
-      iat    <- JwtJson.optionalNumericDate(fields, "iat")
-      jti    <- JwtJson.optionalString(fields, "jti")
-      extra  <- parseExtra(fields)
+      _       <- checkSegmentSize(base64urlEncoded, limits)
+      bytes   <- Base64Url.decode(base64urlEncoded)
+      jsonStr <- JwtText.decodeUtf8(bytes)
+      _       <- checkJsonSize(jsonStr, limits)
+      fields  <- JwtJson.parseObject(jsonStr, limits)
+      iss     <- JwtJson.optionalString(fields, "iss")
+      sub     <- JwtJson.optionalString(fields, "sub")
+      aud     <- JwtJson.optionalAud(fields, "aud")
+      exp     <- JwtJson.optionalNumericDate(fields, "exp")
+      nbf     <- JwtJson.optionalNumericDate(fields, "nbf")
+      iat     <- JwtJson.optionalNumericDate(fields, "iat")
+      jti     <- JwtJson.optionalString(fields, "jti")
+      extra   <- parseExtra(fields)
     } yield JwtClaims(iss = iss, sub = sub, aud = aud, exp = exp, nbf = nbf, iat = iat, jti = jti, extra = extra)
 
   /**
    * Renders `c` as compact JSON, the payload `Jwt.sign` encodes. The registered
    * claims come first, in the order `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`,
-   * `jti`, absent ones left out, then the `extra` claims sorted by name. It
-   * validates nothing: a registered name in `extra` is written after the typed
-   * fields, and twice when its typed field is also set (a known bug), and the
-   * text of a `JwtValue.Num` is written as it is.
+   * `jti`, absent ones left out, then the `extra` claims sorted by name.
+   * Registered names in `extra` are omitted, so rendering never produces
+   * duplicate claim names; `Jwt.sign` rejects them with `InvalidClaim`. The
+   * text of a `JwtValue.Num` is written as it is; `Jwt.sign` rejects a `Num`
+   * whose text is not a valid JSON number with `InvalidClaim`.
    */
   def render(c: JwtClaims): String = {
     val fields = ChunkBuilder.make[String]()
@@ -153,10 +153,39 @@ object JwtClaims {
     c.iat.foreach(value => fields += JwtJson.renderField("iat", JwtValue.Num(value.toString)))
     c.jti.foreach(value => fields += JwtJson.renderField("jti", JwtValue.Str(value)))
     c.extra.toList.sortBy(_._1).foreach { case (key, value) =>
-      fields += JwtJson.renderField(key, value)
+      if (!ReservedClaims.contains(key)) fields += JwtJson.renderField(key, value)
     }
 
     fields.result().mkString("{", ",", "}")
+  }
+
+  private[jwt] def validateForSigning(c: JwtClaims): Either[JwtError, Unit] =
+    c.extra.keys.find(ReservedClaims.contains) match {
+      case Some(name) => Left(JwtError.InvalidClaim(name, "registered claim must be set through its typed field"))
+      case None       =>
+        var found: Option[JwtError] = None
+        val iterator                = c.extra.iterator
+        while (found.isEmpty && iterator.hasNext) {
+          val (key, value) = iterator.next()
+          found = invalidNumber(key, value)
+        }
+        found.toLeft(())
+    }
+
+  private def invalidNumber(key: String, value: JwtValue): Option[JwtError] = value match {
+    case JwtValue.Num(raw) =>
+      if (JwtJson.isJsonNumber(raw)) None else Some(JwtError.InvalidClaim(key, "not a JSON number"))
+    case JwtValue.Arr(items) =>
+      var found: Option[JwtError] = None
+      val iterator                = items.iterator
+      while (found.isEmpty && iterator.hasNext) found = invalidNumber(key, iterator.next())
+      found
+    case JwtValue.Obj(fields) =>
+      var found: Option[JwtError] = None
+      val iterator                = fields.valuesIterator
+      while (found.isEmpty && iterator.hasNext) found = invalidNumber(key, iterator.next())
+      found
+    case _ => None
   }
 
   private def parseExtra(fields: Map[String, JwtValue]): Either[JwtError, Map[String, JwtValue]] = {

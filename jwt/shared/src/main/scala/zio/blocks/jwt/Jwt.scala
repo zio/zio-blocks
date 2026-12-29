@@ -123,15 +123,14 @@ object JwtCrypto {
  * Size and shape limits for a token, so that an oversized or deeply nested
  * token is rejected with a [[JwtError]] instead of being parsed in full.
  *
- * `Jwt.decode` and `Jwt.decodeWithoutVerification` apply all six limits;
- * `JwtHeader.parse` and `JwtClaims.parse` apply all but `maxTokenChars`. On
- * decode, `maxTokenChars` and `maxSegmentChars` run before anything is decoded,
- * the header's JSON limits before the signature check, and the payload's JSON
- * limits, `maxJsonChars` included, only after the signature verifies.
- * `Jwt.sign` applies only the three size limits (`maxTokenChars`,
- * `maxSegmentChars`, `maxJsonChars`), a known bug, so it can sign a token that
- * a decoder with the same limits rejects. Every value is an inclusive maximum,
- * and the constructor throws `IllegalArgumentException` (for example
+ * `Jwt.decode`, `Jwt.decodeWithoutVerification` and `Jwt.sign` apply all six
+ * limits; `JwtHeader.parse` and `JwtClaims.parse` apply all but
+ * `maxTokenChars`. On decode, `maxTokenChars` and `maxSegmentChars` run before
+ * anything is decoded, the header's JSON limits before the signature check, and
+ * the payload's JSON limits, `maxJsonChars` included, only after the signature
+ * verifies. On sign, the rendered header and claims JSON are validated against
+ * the shape limits before the token is encoded. Every value is an inclusive
+ * maximum, and the constructor throws `IllegalArgumentException` (for example
  * "requirement failed: maxDepth must be positive") for a value that is not
  * positive.
  *
@@ -155,9 +154,8 @@ object JwtCrypto {
  * @param maxDepth
  *   the maximum nesting depth of the header and payload JSON (default 32);
  *   returns `TooDeep`. The top-level object is depth 1, a value in it depth 2,
- *   and a value inside a nested array or object one level more. A nested object
- *   counts one level deeper than its position even when it is empty, a known
- *   bug, so `{"a":[]}` passes with `maxDepth = 2` but `{"a":{}}` needs 3.
+ *   and a value inside a nested array or object one level more, so `{"a":[]}`
+ *   and `{"a":{}}` both pass with `maxDepth = 2`.
  * @param maxFields
  *   the maximum number of fields in any one JSON object, the header and the
  *   payload included (default 512); returns `TooManyFields`. The registered
@@ -231,11 +229,10 @@ object JwtLimits {
  *
  * @param clockSkewSeconds
  *   the tolerance, in seconds, for the time checks (default 0): a token is
- *   expired when `now - clockSkewSeconds > exp`, and not yet valid when
- *   `now + clockSkewSeconds < nbf`. A token whose `exp` equals `now` still
- *   passes with no skew, a known bug, since RFC 7519 requires `now` to be
- *   before `exp`. A negative value is not rejected and narrows the window
- *   instead.
+ *   expired when `now - clockSkewSeconds >= exp`, and not yet valid when
+ *   `now + clockSkewSeconds < nbf`. A token whose `exp` equals `now` is
+ *   therefore expired, as RFC 7519 §4.1.4 requires `now` to be before `exp`. A
+ *   negative value is not rejected and narrows the window instead.
  * @param issuer
  *   if set, the `iss` claim must be present (else `MissingClaim("iss")`) and
  *   equal this value, case-sensitively (else `InvalidClaim("iss", ...)`)
@@ -290,11 +287,11 @@ object JwtDecodeOptions {
  *   the backend for this call; `None` uses [[JwtCrypto.backend]], read once
  *   when the call starts
  * @param limits
- *   the size limits for the token: `sign` returns `JsonTooLarge`,
- *   `SegmentTooLarge` or `TokenTooLarge` when the rendered header or claims
- *   JSON, a segment or the whole token would exceed `maxJsonChars`,
- *   `maxSegmentChars` or `maxTokenChars`. It does not apply `maxDepth`,
- *   `maxFields` and `maxArrayElements`, a known bug.
+ *   the limits for the token: `sign` returns `JsonTooLarge`, `SegmentTooLarge`
+ *   or `TokenTooLarge` when the rendered header or claims JSON, a segment or
+ *   the whole token would exceed `maxJsonChars`, `maxSegmentChars` or
+ *   `maxTokenChars`, and `TooDeep`, `TooManyFields` or `TooManyElements` when
+ *   the rendered JSON exceeds a shape limit.
  *
  * @see
  *   [[https://zioblocks.com/reference/jwt/#limits-and-options JWT]]
@@ -353,13 +350,14 @@ object Jwt {
    *
    * For the `HS*` algorithms `key` is the shared secret, at least 32, 48 or 64
    * bytes long for `HS256`, `HS384` or `HS512`; for the others it is the
-   * private key in PKCS#8 DER form. A shorter secret, or a key the JVM backend
-   * cannot use, gives `Left(JwtError.InvalidKey(...))`. On Scala.js an
-   * unreadable private key gives `Left(JwtError.InvalidToken(...))` and the key
-   * type is not checked, a known bug. An algorithm the backend does not support
+   * private key in PKCS#8 DER form. A shorter secret, a key of the wrong type
+   * or curve, an RSA key under 2048 bits, or a key the backend cannot use gives
+   * `Left(JwtError.InvalidKey(...))`. An algorithm the backend does not support
    * gives `Left(JwtError.UnsupportedAlgorithm(...))`. A registered claim name
-   * in `claims.extra` is written a second time after the typed field, and
-   * decoders read the later value, a known bug.
+   * in `claims.extra` is rejected with `InvalidClaim`: set it through the
+   * matching typed field instead. An `HS*` key that looks like a PEM, OpenSSH
+   * or DER asymmetric key is rejected with `InvalidKey` so that a public key
+   * cannot be used as an HMAC secret.
    *
    * {{{
    * val key    = "demo-secret-do-not-use-0123456789".getBytes("UTF-8")
@@ -433,43 +431,48 @@ object Jwt {
     options: JwtSignOptions
   ): Either[JwtError, String] =
     if (header.alg != alg) Left(JwtError.AlgorithmMismatch(alg.name, header.alg.name))
-    else {
-      val backend    = options.backend.getOrElse(JwtCrypto.backend)
-      val limits     = options.limits
-      val headerJson = JwtHeader.render(header)
-      val claimsJson = JwtClaims.render(claims)
-      if (headerJson.length > limits.maxJsonChars)
-        Left(JwtError.JsonTooLarge(headerJson.length, limits.maxJsonChars))
-      else if (claimsJson.length > limits.maxJsonChars)
-        Left(JwtError.JsonTooLarge(claimsJson.length, limits.maxJsonChars))
-      else {
-        val headerSegment  = Base64Url.encode(JwtText.encodeUtf8(headerJson))
-        val payloadSegment = Base64Url.encode(JwtText.encodeUtf8(claimsJson))
-        if (headerSegment.length > limits.maxSegmentChars)
-          Left(JwtError.SegmentTooLarge(headerSegment.length, limits.maxSegmentChars))
-        else if (payloadSegment.length > limits.maxSegmentChars)
-          Left(JwtError.SegmentTooLarge(payloadSegment.length, limits.maxSegmentChars))
-        else {
-          val totalLen = headerSegment.length + 1 + payloadSegment.length
-          if (totalLen > limits.maxTokenChars)
-            Left(JwtError.TokenTooLarge(totalLen, limits.maxTokenChars))
-          else {
-            val signingInput = headerSegment + "." + payloadSegment
-            backend.sign(JwtText.encodeUtf8(signingInput), key, alg).flatMap { signature =>
-              val sigSegment = Base64Url.encode(signature)
-              if (sigSegment.length > limits.maxSegmentChars)
-                Left(JwtError.SegmentTooLarge(sigSegment.length, limits.maxSegmentChars))
+    else
+      JwtClaims.validateForSigning(claims).flatMap { _ =>
+        val backend    = options.backend.getOrElse(JwtCrypto.backend)
+        val limits     = options.limits
+        val headerJson = JwtHeader.render(header)
+        val claimsJson = JwtClaims.render(claims)
+        if (headerJson.length > limits.maxJsonChars)
+          Left(JwtError.JsonTooLarge(headerJson.length, limits.maxJsonChars))
+        else if (claimsJson.length > limits.maxJsonChars)
+          Left(JwtError.JsonTooLarge(claimsJson.length, limits.maxJsonChars))
+        else
+          JwtJson
+            .parseObject(headerJson, limits)
+            .flatMap(_ => JwtJson.parseObject(claimsJson, limits))
+            .flatMap { _ =>
+              val headerSegment  = Base64Url.encode(JwtText.encodeUtf8(headerJson))
+              val payloadSegment = Base64Url.encode(JwtText.encodeUtf8(claimsJson))
+              if (headerSegment.length > limits.maxSegmentChars)
+                Left(JwtError.SegmentTooLarge(headerSegment.length, limits.maxSegmentChars))
+              else if (payloadSegment.length > limits.maxSegmentChars)
+                Left(JwtError.SegmentTooLarge(payloadSegment.length, limits.maxSegmentChars))
               else {
-                val token = signingInput + "." + sigSegment
-                if (token.length > limits.maxTokenChars)
-                  Left(JwtError.TokenTooLarge(token.length, limits.maxTokenChars))
-                else Right(token)
+                val totalLen = headerSegment.length + 1 + payloadSegment.length
+                if (totalLen > limits.maxTokenChars)
+                  Left(JwtError.TokenTooLarge(totalLen, limits.maxTokenChars))
+                else {
+                  val signingInput = headerSegment + "." + payloadSegment
+                  backend.sign(JwtText.encodeUtf8(signingInput), key, alg).flatMap { signature =>
+                    val sigSegment = Base64Url.encode(signature)
+                    if (sigSegment.length > limits.maxSegmentChars)
+                      Left(JwtError.SegmentTooLarge(sigSegment.length, limits.maxSegmentChars))
+                    else {
+                      val token = signingInput + "." + sigSegment
+                      if (token.length > limits.maxTokenChars)
+                        Left(JwtError.TokenTooLarge(token.length, limits.maxTokenChars))
+                      else Right(token)
+                    }
+                  }
+                }
               }
             }
-          }
-        }
       }
-    }
 
   /**
    * Verifies `token` with `key` for `alg` and returns its claims, using the
@@ -552,9 +555,10 @@ object Jwt {
    * the default backend with `RS256`, `InvalidKey` for a key the backend cannot
    * use, and `InvalidSignature`), and only then the payload and its claims
    * (`InvalidToken`, the JSON limits, `InvalidClaim`, `ExpiredToken`,
-   * `NotYetValid`, `MissingClaim`). A tampered payload is therefore reported as
-   * `InvalidSignature`. The header fields other than `alg`, `typ` and `kid` are
-   * not read.
+   * `NotYetValid`, `MissingClaim`, `InvalidClaim`). A tampered payload is
+   * therefore reported as `InvalidSignature`. The header fields other than
+   * `alg`, `typ`, `kid` and `crit` are not read; a `crit` header is rejected
+   * with `InvalidClaim` because this module implements no critical extensions.
    */
   def decode(
     token: String,
@@ -618,6 +622,7 @@ object Jwt {
     for {
       _      <- checkTokenSize(token, limits)
       parts  <- splitCompact(token, limits)
+      _      <- Base64Url.decode(parts.signatureSegment)
       header <- JwtHeader.parse(parts.headerSegment, limits)
       claims <- JwtClaims.parse(parts.payloadSegment, limits)
     } yield (header, claims)
@@ -673,8 +678,8 @@ object Jwt {
     now: Long
   ): Either[JwtError, Unit] =
     claims.exp match {
-      case Some(exp) if now - clockSkewSeconds > exp => Left(JwtError.ExpiredToken(exp, now))
-      case _                                         =>
+      case Some(exp) if now - clockSkewSeconds >= exp => Left(JwtError.ExpiredToken(exp, now))
+      case _                                          =>
         claims.nbf match {
           case Some(nbf) if now + clockSkewSeconds < nbf => Left(JwtError.NotYetValid(nbf, now))
           case _                                         =>
@@ -718,7 +723,64 @@ object Jwt {
 private[jwt] object JwtText {
   def encodeUtf8(value: String): Array[Byte] = value.getBytes("UTF-8")
 
-  def decodeUtf8(bytes: Array[Byte]): String = new String(bytes, "UTF-8")
+  /**
+   * Decodes strict UTF-8, rejecting malformed, overlong and surrogate
+   * sequences.
+   */
+  def decodeUtf8(bytes: Array[Byte]): Either[JwtError, String] =
+    if (isValidUtf8(bytes)) Right(new String(bytes, "UTF-8"))
+    else Left(JwtError.InvalidToken("invalid UTF-8"))
+
+  private def isValidUtf8(bytes: Array[Byte]): Boolean = {
+    val length = bytes.length
+    var index  = 0
+    var valid  = true
+
+    while (valid && index < length) {
+      val b0 = bytes(index) & 0xff
+      if (b0 < 0x80) index += 1
+      else if (b0 >= 0xc2 && b0 <= 0xdf) {
+        if (validSequence(bytes, index, length, 0x80, 0xbf, 1)) index += 2 else valid = false
+      } else if (b0 == 0xe0) {
+        if (validSequence(bytes, index, length, 0xa0, 0xbf, 2)) index += 3 else valid = false
+      } else if ((b0 >= 0xe1 && b0 <= 0xec) || (b0 >= 0xee && b0 <= 0xef)) {
+        if (validSequence(bytes, index, length, 0x80, 0xbf, 2)) index += 3 else valid = false
+      } else if (b0 == 0xed) {
+        if (validSequence(bytes, index, length, 0x80, 0x9f, 2)) index += 3 else valid = false
+      } else if (b0 == 0xf0) {
+        if (validSequence(bytes, index, length, 0x90, 0xbf, 3)) index += 4 else valid = false
+      } else if (b0 >= 0xf1 && b0 <= 0xf3) {
+        if (validSequence(bytes, index, length, 0x80, 0xbf, 3)) index += 4 else valid = false
+      } else if (b0 == 0xf4) {
+        if (validSequence(bytes, index, length, 0x80, 0x8f, 3)) index += 4 else valid = false
+      } else valid = false
+    }
+
+    valid
+  }
+
+  private def validSequence(
+    bytes: Array[Byte],
+    index: Int,
+    length: Int,
+    secondMin: Int,
+    secondMax: Int,
+    extraBytes: Int
+  ): Boolean =
+    if (index + extraBytes >= length) false
+    else {
+      val second = bytes(index + 1) & 0xff
+      if (second < secondMin || second > secondMax) false
+      else {
+        var offset = 2
+        var valid  = true
+        while (valid && offset <= extraBytes) {
+          if (((bytes(index + offset) & 0xff) & 0xc0) != 0x80) valid = false
+          offset += 1
+        }
+        valid
+      }
+    }
 }
 
 /** The JSON reader and writer for token headers and claims. */
@@ -734,6 +796,37 @@ private[jwt] object JwtJson {
 
   def parseObject(input: String): Either[JwtError, Map[String, JwtValue]] =
     parseObject(input, JwtLimits.Default)
+
+  def isJsonNumber(raw: String): Boolean = {
+    val length = raw.length
+    if (length == 0) false
+    else {
+      var index = 0
+      var valid = true
+      if (raw.charAt(index) == '-') index += 1
+      if (index >= length) valid = false
+      else if (raw.charAt(index) == '0') {
+        index += 1
+        if (index < length && raw.charAt(index).isDigit) valid = false
+      } else if (raw.charAt(index) >= '1' && raw.charAt(index) <= '9') {
+        while (index < length && raw.charAt(index).isDigit) index += 1
+      } else valid = false
+      if (valid && index < length && raw.charAt(index) == '.') {
+        index += 1
+        val digitStart = index
+        while (index < length && raw.charAt(index).isDigit) index += 1
+        if (index == digitStart) valid = false
+      }
+      if (valid && index < length && (raw.charAt(index) == 'e' || raw.charAt(index) == 'E')) {
+        index += 1
+        if (index < length && (raw.charAt(index) == '+' || raw.charAt(index) == '-')) index += 1
+        val digitStart = index
+        while (index < length && raw.charAt(index).isDigit) index += 1
+        if (index == digitStart) valid = false
+      }
+      valid && index == length
+    }
+  }
 
   def requiredString(fields: Map[String, JwtValue], key: String): Either[JwtError, String] =
     fields.get(key) match {
@@ -789,15 +882,14 @@ private[jwt] object JwtJson {
     try {
       val bd = scala.math.BigDecimal(raw)
       if (bd.signum < 0) Left(JwtError.InvalidClaim(key, "must be non-negative"))
+      else if (bd < scala.math.BigDecimal(1)) Right(0L)
+      else if (bd >= scala.math.BigDecimal(Long.MaxValue) + scala.math.BigDecimal(1))
+        Left(JwtError.InvalidClaim(key, s"NumericDate out of range: $raw"))
       else {
         val floored = bd.setScale(0, scala.math.BigDecimal.RoundingMode.FLOOR)
-        if (floored > scala.math.BigDecimal(Long.MaxValue))
-          Left(JwtError.InvalidClaim(key, s"NumericDate out of range: $raw"))
-        else {
-          try Right(floored.toLongExact)
-          catch {
-            case _: ArithmeticException => Left(JwtError.InvalidClaim(key, s"invalid NumericDate: $raw"))
-          }
+        try Right(floored.toLongExact)
+        catch {
+          case _: ArithmeticException => Left(JwtError.InvalidClaim(key, s"invalid NumericDate: $raw"))
         }
       }
     } catch {
@@ -870,6 +962,7 @@ private[jwt] object JwtJson {
         while (!done) {
           if (fields.size >= limits.maxFields) throw JwtError.TooManyFields(fields.size + 1, limits.maxFields)
           val key = parseString()
+          if (fields.contains(key)) fail("duplicate field name")
           skipWhitespace()
           expect(':')
           skipWhitespace()
@@ -910,7 +1003,6 @@ private[jwt] object JwtJson {
     }
 
     private def parseObjectValue(depth: Int): Obj = {
-      if (depth + 1 > limits.maxDepth) throw JwtError.TooDeep(depth + 1, limits.maxDepth)
       expect('{')
       skipWhitespace()
       val fields = mutable.LinkedHashMap.empty[String, JwtValue]
@@ -919,6 +1011,7 @@ private[jwt] object JwtJson {
       while (!done) {
         if (fields.size >= limits.maxFields) throw JwtError.TooManyFields(fields.size + 1, limits.maxFields)
         val key = parseString()
+        if (fields.contains(key)) fail("duplicate field name")
         skipWhitespace()
         expect(':')
         skipWhitespace()
@@ -982,8 +1075,17 @@ private[jwt] object JwtJson {
               index += 1
               if (index + 4 > length) fail("invalid unicode escape")
               val codePoint = parseHex(input.substring(index, index + 4))
-              builder.append(codePoint.toChar)
               index += 4
+              val char = codePoint.toChar
+              if (char >= '\ud800' && char <= '\udbff') {
+                if (index + 6 > length || input.charAt(index) != '\\' || input.charAt(index + 1) != 'u')
+                  fail("unpaired unicode surrogate")
+                val low = parseHex(input.substring(index + 2, index + 6))
+                index += 6
+                if (low < 0xdc00 || low > 0xdfff) fail("unpaired unicode surrogate")
+                builder.append(char).append(low.toChar)
+              } else if (char >= '\udc00' && char <= '\udfff') fail("unpaired unicode surrogate")
+              else builder.append(char)
             case _ => fail("invalid escape sequence")
           }
         } else {
@@ -999,7 +1101,13 @@ private[jwt] object JwtJson {
       val start = index
 
       if (input.charAt(index) == '-') index += 1
-      parseDigits(requireAtLeastOne = true)
+      if (index >= length) fail("invalid number")
+      if (input.charAt(index) == '0') {
+        index += 1
+        if (index < length && input.charAt(index).isDigit) fail("leading zero in number")
+      } else if (input.charAt(index) >= '1' && input.charAt(index) <= '9') {
+        while (index < length && input.charAt(index).isDigit) index += 1
+      } else fail("invalid number")
 
       if (index < length && input.charAt(index) == '.') {
         index += 1
@@ -1027,11 +1135,21 @@ private[jwt] object JwtJson {
       index += literal.length
     }
 
-    private def parseHex(value: String): Int =
-      try Integer.parseInt(value, 16)
-      catch {
-        case _: NumberFormatException => fail("invalid unicode escape")
+    private def parseHex(value: String): Int = {
+      var result = 0
+      var index  = 0
+      while (index < 4) {
+        val ch    = value.charAt(index)
+        val digit =
+          if (ch >= '0' && ch <= '9') ch - '0'
+          else if (ch >= 'a' && ch <= 'f') ch - 'a' + 10
+          else if (ch >= 'A' && ch <= 'F') ch - 'A' + 10
+          else fail("invalid unicode escape")
+        result = (result << 4) | digit
+        index += 1
       }
+      result
+    }
 
     private def peek(expected: Char): Boolean = index < length && input.charAt(index) == expected
 
@@ -1040,7 +1158,12 @@ private[jwt] object JwtJson {
       else index += 1
 
     private def skipWhitespace(): Unit =
-      while (index < length && input.charAt(index).isWhitespace) index += 1
+      while (
+        index < length && {
+          val ch = input.charAt(index)
+          ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+        }
+      ) index += 1
 
     private def fail(reason: String): Nothing = throw JwtError.InvalidToken(reason)
   }
@@ -1057,11 +1180,11 @@ private[jwt] object SharedJwtCryptoBackend extends JwtCryptoBackend {
     try {
       alg match {
         case Algorithm.HS256 =>
-          validateHmacKeyOrThrow(key, 32, "HS256"); Right(HmacSha2.hmacSha256(key, data))
+          HmacKeyValidation.validate(key, 32, "HS256"); Right(HmacSha2.hmacSha256(key, data))
         case Algorithm.HS384 =>
-          validateHmacKeyOrThrow(key, 48, "HS384"); Right(HmacSha2.hmacSha384(key, data))
+          HmacKeyValidation.validate(key, 48, "HS384"); Right(HmacSha2.hmacSha384(key, data))
         case Algorithm.HS512 =>
-          validateHmacKeyOrThrow(key, 64, "HS512"); Right(HmacSha2.hmacSha512(key, data))
+          HmacKeyValidation.validate(key, 64, "HS512"); Right(HmacSha2.hmacSha512(key, data))
         case _ => Left(JwtError.UnsupportedAlgorithm(alg.name))
       }
     } catch {
@@ -1071,12 +1194,6 @@ private[jwt] object SharedJwtCryptoBackend extends JwtCryptoBackend {
 
   def verify(data: Array[Byte], signature: Array[Byte], key: Array[Byte], alg: Algorithm): Either[JwtError, Boolean] =
     sign(data, key, alg).map(expected => constantTimeEquals(expected, signature))
-
-  private def validateHmacKeyOrThrow(key: Array[Byte], minBytes: Int, alg: String): Unit =
-    if (key.length < minBytes)
-      throw new IllegalArgumentException(
-        s"HMAC key too short: ${key.length} bytes, minimum $minBytes bytes required for $alg"
-      )
 
   private def constantTimeEquals(left: Array[Byte], right: Array[Byte]): Boolean = {
     var diff  = left.length ^ right.length
@@ -1088,6 +1205,105 @@ private[jwt] object SharedJwtCryptoBackend extends JwtCryptoBackend {
     }
     diff == 0
   }
+}
+
+/**
+ * Validation shared by every HMAC backend: minimum key length and rejection of
+ * asymmetric key material so that a public or private key cannot be used as an
+ * HMAC secret (algorithm-confusion attacks).
+ */
+private[jwt] object HmacKeyValidation {
+  def validate(key: Array[Byte], minBytes: Int, alg: String): Unit = {
+    if (key.length < minBytes)
+      throw new IllegalArgumentException(
+        s"HMAC key too short: ${key.length} bytes, minimum $minBytes bytes required for $alg"
+      )
+    if (looksLikeAsymmetricKey(key))
+      throw new IllegalArgumentException(s"HMAC key must not be a PEM, OpenSSH or DER asymmetric key ($alg)")
+  }
+
+  private def looksLikeAsymmetricKey(key: Array[Byte]): Boolean =
+    startsWithAscii(key, "-----BEGIN ") ||
+      startsWithAscii(key, "ssh-rsa") ||
+      startsWithAscii(key, "ssh-ed25519") ||
+      startsWithAscii(key, "ssh-dss") ||
+      startsWithAscii(key, "ecdsa-sha2-") ||
+      isDerAsymmetricKey(key)
+
+  private def startsWithAscii(bytes: Array[Byte], text: String): Boolean =
+    if (bytes.length < text.length) false
+    else {
+      var index  = 0
+      var match_ = true
+      while (match_ && index < text.length) {
+        if ((bytes(index) & 0xff) != text.charAt(index).toInt) match_ = false
+        index += 1
+      }
+      match_
+    }
+
+  private def isDerAsymmetricKey(bytes: Array[Byte]): Boolean =
+    if (bytes.length < 4 || (bytes(0) & 0xff) != 0x30) false
+    else {
+      val outer = readDer(bytes, 0)
+      if (outer == null || outer.tag != 0x30 || outer.end != bytes.length) false
+      else {
+        val first = readDer(bytes, outer.contentStart)
+        if (first == null || first.end > outer.end) false
+        else if (first.tag == 0x30) {
+          // SubjectPublicKeyInfo: SEQUENCE { SEQUENCE { OID ... }, BIT STRING }
+          val second = readDer(bytes, first.end)
+          second != null && second.tag == 0x03 && second.end == outer.end && hasOidChild(bytes, first)
+        } else if (first.tag == 0x02) {
+          val second = readDer(bytes, first.end)
+          if (second == null || second.end > outer.end) false
+          else if (second.tag == 0x30)
+            // PKCS#8 PrivateKeyInfo: SEQUENCE { INTEGER, SEQUENCE { OID ... }, OCTET STRING ... }
+            hasOidChild(bytes, second) && {
+              val third = readDer(bytes, second.end)
+              third != null && third.tag == 0x04 && third.end <= outer.end
+            }
+          else
+            // PKCS#1 RSAPublicKey/RSAPrivateKey or SEC1 ECPrivateKey
+            second.tag == 0x02 || second.tag == 0x04
+        } else false
+      }
+    }
+
+  private def hasOidChild(bytes: Array[Byte], sequence: DerTlv): Boolean = {
+    val child = readDer(bytes, sequence.contentStart)
+    child != null && child.tag == 0x06 && child.end <= sequence.end
+  }
+
+  private final case class DerTlv(tag: Int, contentStart: Int, end: Int)
+
+  private def readDer(bytes: Array[Byte], offset: Int): DerTlv =
+    if (offset < 0 || offset + 2 > bytes.length) null
+    else {
+      val tag      = bytes(offset) & 0xff
+      val firstLen = bytes(offset + 1) & 0xff
+      var start    = offset + 2
+      var length   = firstLen
+      var valid    = true
+      if ((firstLen & 0x80) != 0) {
+        val count = firstLen & 0x7f
+        if (count == 0 || count > 4 || start + count > bytes.length) valid = false
+        else {
+          length = 0
+          var index = 0
+          while (index < count) {
+            length = (length << 8) | (bytes(start + index) & 0xff)
+            index += 1
+          }
+          if (length < 0) valid = false
+          start += count
+        }
+      }
+      if (valid) {
+        val end = start + length
+        if (end < start || end > bytes.length) null else DerTlv(tag, start, end)
+      } else null
+    }
 }
 
 /** HMAC (RFC 2104) over the pure Scala SHA-2 digests. */

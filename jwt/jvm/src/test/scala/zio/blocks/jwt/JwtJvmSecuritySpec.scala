@@ -285,6 +285,64 @@ object JwtJvmSecuritySpec extends ZIOSpecDefault {
         assertTrue(res match { case Left(_: JwtError.InvalidSignature) => true; case _ => false })
       }
     ),
+    suite("asymmetric key material cannot be used as an HMAC secret")(
+      test("JVM and shared backends reject DER public and private keys for HS256") {
+        val rsa  = rsaKeyPair(2048)
+        val ec   = ecKeyPair("secp256r1")
+        val ed   = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val keys = Seq(
+          rsa.getPrivate.getEncoded,
+          rsa.getPublic.getEncoded,
+          ec.getPrivate.getEncoded,
+          ec.getPublic.getEncoded,
+          ed.getPrivate.getEncoded,
+          ed.getPublic.getEncoded
+        )
+        val data          = "data".getBytes("UTF-8")
+        val fakeSig       = Array.fill(32)(0x00.toByte)
+        val jvmSigns      = keys.map(key => JvmJwtCryptoBackend.sign(data, key, Algorithm.HS256))
+        val sharedSigns   = keys.map(key => SharedJwtCryptoBackend.sign(data, key, Algorithm.HS256))
+        val jvmVerify     = keys.map(key => JvmJwtCryptoBackend.verify(data, fakeSig, key, Algorithm.HS256))
+        val allInvalidKey = (jvmSigns ++ sharedSigns ++ jvmVerify).forall {
+          case Left(_: JwtError.InvalidKey) => true
+          case _                            => false
+        }
+        assertTrue(allInvalidKey)
+      }
+    ),
+    suite("signature scheme separation and malformed signatures")(
+      test("RSA PKCS#1 v1.5 and RSA-PSS signatures are not interchangeable") {
+        val kp     = rsaKeyPair(2048)
+        val priv   = kp.getPrivate.getEncoded
+        val pub    = kp.getPublic.getEncoded
+        val data   = "data".getBytes("UTF-8")
+        val rsSig  = JvmJwtCryptoBackend.sign(data, priv, Algorithm.RS256).fold(e => throw e, identity)
+        val psSig  = JvmJwtCryptoBackend.sign(data, priv, Algorithm.PS256).fold(e => throw e, identity)
+        val rsAsPs = JvmJwtCryptoBackend.verify(data, rsSig, pub, Algorithm.PS256)
+        val psAsRs = JvmJwtCryptoBackend.verify(data, psSig, pub, Algorithm.RS256)
+        assertTrue(rsAsPs == Right(false)) && assertTrue(psAsRs == Right(false))
+      },
+      test("EdDSA rejects a signature of the wrong length with InvalidSignature") {
+        val kp  = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val res = JvmJwtCryptoBackend.verify(
+          "data".getBytes("UTF-8"),
+          Array.fill(63)(0x01.toByte),
+          kp.getPublic.getEncoded,
+          Algorithm.EdDSA
+        )
+        assertTrue(res.left.exists(_.isInstanceOf[JwtError.InvalidSignature]))
+      },
+      test("ECDSA rejects a zero r or s component with InvalidSignature") {
+        val kp  = ecKeyPair("secp256r1")
+        val res = JvmJwtCryptoBackend.verify(
+          "data".getBytes("UTF-8"),
+          Array.fill(64)(0x00.toByte),
+          kp.getPublic.getEncoded,
+          Algorithm.ES256
+        )
+        assertTrue(res.left.exists(_.isInstanceOf[JwtError.InvalidSignature]))
+      }
+    ),
     suite("backend install atomicity")(
       test("install uses atomic setter and is visible") {
         JvmJwtCryptoBackend.install()

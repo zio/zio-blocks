@@ -53,7 +53,7 @@ val result: Either[JwtError, JwtClaims] =
 Time checks:
 
 - `exp` and `nbf` are only checked when present. A token without `exp` never expires; check `claims.exp.isDefined` yourself if your service requires it.
-- A token is expired when `now - clockSkewSeconds > exp`, and not yet valid when `now + clockSkewSeconds < nbf`.
+- A token is expired when `now - clockSkewSeconds >= exp`, and not yet valid when `now + clockSkewSeconds < nbf`. A token whose `exp` equals `now` (or `now + clockSkewSeconds`) is therefore expired, as RFC 7519 §4.1.4 requires `now` to be before `exp`.
 - `now` is `System.currentTimeMillis() / 1000` unless `JwtDecodeOptions(nowSeconds = Some(t))` fixes it, which is useful in tests.
 
 `Jwt.decodeWithoutVerification(token)` returns the header and claims **without checking the signature or any claim**. Use it only to inspect a token; never base an access decision on its output. `Jwt.decodeUnsafe` is an older name for the same operation.
@@ -95,7 +95,7 @@ val claims = JwtClaims(
 )
 ```
 
-Objects and arrays nest up to `JwtLimits.maxDepth` (default 32) and keep their values, except that a repeated field name keeps its last value. Do not put registered claim names (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`) in `extra`; use the dedicated fields.
+Objects and arrays nest up to `JwtLimits.maxDepth` (default 32) and keep their values. A repeated field name in a header or payload object is rejected with `InvalidToken` instead of silently keeping one of the values. Do not put registered claim names (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`) in `extra`; use the dedicated fields: `Jwt.sign` rejects such a name with `InvalidClaim`, and `JwtClaims.render` omits it.
 
 ### Audience
 
@@ -133,7 +133,7 @@ Jwt.sign(claims, key, Algorithm.HS256, signOpts)
 Jwt.decode(token, key, Algorithm.HS256, decodeOpts)
 ```
 
-On decode, the size limits run before any parsing, and the header's JSON limits (`maxDepth`, `maxFields`, `maxArrayElements`) run before the signature is checked. The payload is parsed only after the signature verifies.
+On decode, the size limits run before any parsing, and the header's JSON limits (`maxDepth`, `maxFields`, `maxArrayElements`) run before the signature is checked. The payload is parsed only after the signature verifies. On sign, the rendered header and claims JSON are checked against the same limits before the token is encoded, and a `JwtValue.Num` whose text is not a valid JSON number is rejected with `InvalidClaim`. In `maxDepth`, the top-level object is depth 1 and each nested value is one level deeper, for both objects and arrays. Header and payload JSON must be valid strict UTF-8 and contain no duplicate object field names; both are rejected with `InvalidToken`. A `crit` header is rejected with `InvalidClaim` (RFC 7515 §4.1.11) because the module implements no critical extensions, including RFC 7797 `b64: false`.
 
 `JwtHeader` also carries `kid` and `typ` (default `"JWT"`):
 
@@ -154,18 +154,18 @@ Jwt.sign(claims, key, Algorithm.HS256, hdr)
 | HS256     | ✓   | ✓            | ✓         | 32 bytes |
 | HS384     | ✓   | ✓            | ✓         | 48 bytes |
 | HS512     | ✓   | ✓            | ✓         | 64 bytes |
-| RS256     | ✓   | ✓            | —         | RSA ≥2048 bits (checked on JVM only) |
-| RS384     | ✓   | ✓            | —         | RSA ≥2048 bits (checked on JVM only) |
-| RS512     | ✓   | ✓            | —         | RSA ≥2048 bits (checked on JVM only) |
+| RS256     | ✓   | ✓            | —         | RSA ≥2048 bits |
+| RS384     | ✓   | ✓            | —         | RSA ≥2048 bits |
+| RS512     | ✓   | ✓            | —         | RSA ≥2048 bits |
 | PS256     | ✓   | —            | —         | RSA ≥2048 bits, PSS |
 | PS384     | ✓   | —            | —         | RSA ≥2048 bits, PSS |
 | PS512     | ✓   | —            | —         | RSA ≥2048 bits, PSS |
-| ES256     | ✓   | ✓            | —         | P-256 (`prime256v1`, checked on JVM only) |
-| ES384     | ✓   | ✓            | —         | P-384 (`secp384r1`, checked on JVM only) |
-| ES512     | ✓   | ✓            | —         | P-521 (`secp521r1`, 66-byte components, checked on JVM only) |
+| ES256     | ✓   | ✓            | —         | P-256 (`prime256v1`) |
+| ES384     | ✓   | ✓            | —         | P-384 (`secp384r1`) |
+| ES512     | ✓   | ✓            | —         | P-521 (`secp521r1`, 66-byte components) |
 | EdDSA     | ✓   | —            | —         | Ed25519 |
 
-HMAC keys shorter than the minimum length for their algorithm are rejected with `InvalidKey` (not `UnsupportedAlgorithm` or `InvalidToken`) on every backend. On the JVM, RSA keys under 2048 bits and a P-256, P-384 or P-521 key used with the wrong `ES*` algorithm (e.g. `ES256` with `secp384r1`) are also rejected with `InvalidKey`; the Node.js backend does not check RSA key size or EC curves.
+HMAC keys shorter than the minimum length for their algorithm are rejected with `InvalidKey` (not `UnsupportedAlgorithm` or `InvalidToken`) on every backend. An `HS*` key that looks like a PEM, OpenSSH or DER asymmetric key (a public or private key passed as an HMAC secret) is also rejected with `InvalidKey`, preventing public-key-as-HMAC algorithm confusion. On the JVM and Node.js backends, RSA keys under 2048 bits, a key whose type does not match the algorithm (`EC` key for `RS*`, RSA key for `ES*`) and a P-256, P-384 or P-521 key used with the wrong `ES*` algorithm (e.g. `ES256` with `secp384r1`) are also rejected with `InvalidKey`.
 
 Query what a backend supports at runtime:
 
@@ -197,15 +197,15 @@ All errors are represented as `JwtError` subtypes (no stack traces). Limits and 
 
 | Error                | Meaning                                      |
 |----------------------|----------------------------------------------|
-| `InvalidToken`       | Malformed structure (not three segments, empty segment), invalid Base64URL, or invalid JSON |
-| `ExpiredToken`       | `exp` is in the past (with `clockSkewSeconds` and `nowSeconds`) |
+| `InvalidToken`       | Malformed structure (not three segments, empty segment), invalid Base64URL, invalid UTF-8, duplicate JSON field names, or invalid JSON |
+| `ExpiredToken`       | `exp` is at or before `now - clockSkewSeconds` (with `nowSeconds`) |
 | `NotYetValid`        | `nbf` is in the future                       |
 | `InvalidSignature`   | Signature did not verify (after `alg` check, before claims parsing) |
 | `UnsupportedAlgorithm` | Backend does not support the algorithm, or the `alg` header is unknown (`FOO`, `none`) |
 | `MissingClaim`       | Required claim absent (`alg`, `iss` when `issuer` is set, `aud` when `expectedAudience` is set) |
-| `InvalidClaim`       | A claim has the wrong type (`iss`/`sub` not a string, `exp` not a number, `aud` array with non-strings), or `iss`/`aud` does not match `issuer`/`expectedAudience` |
+| `InvalidClaim`       | A claim has the wrong type (`iss`/`sub` not a string, `exp` not a number, `aud` array with non-strings), `iss`/`aud` does not match `issuer`/`expectedAudience`, a registered claim name appears in `JwtClaims.extra`, or a `crit` header is present |
 | `AlgorithmMismatch`  | On `decode`, the token's `alg` header differs from the `alg` argument; on `sign`, `header.alg` differs from the `alg` argument |
-| `InvalidKey`         | Key bytes are malformed, in the wrong format, or too weak (short HMAC secret; on JVM, RSA under 2048 bits or a P-256/P-384/P-521 key with the wrong `ES*` algorithm) |
+| `InvalidKey`         | Key bytes are malformed, in the wrong format, or too weak (short HMAC secret, HMAC key that looks like asymmetric key material; on JVM, RSA under 2048 bits or a P-256/P-384/P-521 key with the wrong `ES*` algorithm) |
 | `TokenTooLarge`      | Compact token > `maxTokenChars` |
 | `SegmentTooLarge`    | A segment > `maxSegmentChars` |
 | `JsonTooLarge`       | Decoded JSON > `maxJsonChars` |

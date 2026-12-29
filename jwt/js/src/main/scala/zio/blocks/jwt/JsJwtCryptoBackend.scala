@@ -81,29 +81,26 @@ object JsJwtCryptoBackend extends JwtCryptoBackend {
   /**
    * Signs `data` with `key` and returns the raw signature bytes. `HS*` take the
    * secret bytes (at least 32, 48 or 64 for `HS256`, `HS384`, `HS512`). `RS*`
-   * take a PKCS#8 DER RSA private key, and `ES*` a PKCS#8 DER EC private key;
-   * `ES*` return the signature as fixed-width `r || s` (64, 96 or 132 bytes).
-   * Unlike the JVM backend, it does not check RSA key size, EC curve or that
-   * the key's type fits the algorithm: an EC key signs an `RS*` token with
-   * ECDSA, and signing `ES*` with an RSA key or with a key on a larger curve
-   * than the algorithm's fails with `InvalidSignature`.
+   * take a PKCS#8 DER RSA private key of at least 2048 bits, and `ES*` a PKCS#8
+   * DER EC private key on the curve of the algorithm; `ES*` return the
+   * signature as fixed-width `r || s` (64, 96 or 132 bytes). A key of another
+   * type, an RSA key under 2048 bits, or an EC key on the wrong curve returns
+   * `InvalidKey`.
    *
-   * It returns `UnsupportedAlgorithm` for `PS*` and `EdDSA`, for `RS*` and
-   * `ES*` when the Node.js `crypto` module is not available, and for an Ed25519
-   * key with `RS*` or `ES*`. A short `HS*` key gives `InvalidKey`; for a key
-   * Node.js cannot read, the case (`InvalidKey` or `InvalidToken`) depends on
-   * the Node.js error message.
+   * It returns `UnsupportedAlgorithm` for `PS*` and `EdDSA`, and for `RS*` and
+   * `ES*` when the Node.js `crypto` module is not available. A short `HS*` key
+   * or one that looks like asymmetric key material gives `InvalidKey`; a key
+   * Node.js cannot decode also gives `InvalidKey`.
    */
   def sign(data: Array[Byte], key: Array[Byte], alg: Algorithm): Either[JwtError, Array[Byte]] = alg match {
     case Algorithm.HS256 | Algorithm.HS384 | Algorithm.HS512 =>
       SharedJwtCryptoBackend.sign(data, key, alg)
     case Algorithm.RS256 | Algorithm.RS384 | Algorithm.RS512 =>
       if (!JsCryptoCapability.isAvailable) Left(JwtError.UnsupportedAlgorithm(alg.name))
-      else withNodeCrypto(signWithAsymmetric(data, key, nodeRsaAlgorithm(alg)))
+      else withNodeCrypto(signWithAsymmetric(data, key, alg))
     case Algorithm.ES256 | Algorithm.ES384 | Algorithm.ES512 =>
       if (!JsCryptoCapability.isAvailable) Left(JwtError.UnsupportedAlgorithm(alg.name))
-      else
-        withNodeCrypto(EcdsaDer.derToP1363(signWithAsymmetric(data, key, nodeEcAlgorithm(alg)), ecComponentSize(alg)))
+      else withNodeCrypto(EcdsaDer.derToP1363(signWithAsymmetric(data, key, alg), ecComponentSize(alg)))
     case _ =>
       Left(JwtError.UnsupportedAlgorithm(alg.name))
   }
@@ -113,11 +110,10 @@ object JsJwtCryptoBackend extends JwtCryptoBackend {
    * `HS*` and an X.509 SubjectPublicKeyInfo DER public key for `RS*` and `ES*`.
    *
    * It returns `Right(false)` for a signature that does not match, and
-   * `InvalidSignature` for an `ES*` signature of the wrong length. As in
-   * `sign`, the key's size, curve and type are not checked, and the algorithm
-   * errors are the same (an Ed25519 public key for `RS256` gives
-   * `UnsupportedAlgorithm`); a public key Node.js cannot read gives
-   * `InvalidKey`.
+   * `InvalidSignature` for an `ES*` signature of the wrong length. Key type,
+   * RSA key size and EC curve are checked as in `sign`; a key of the wrong type
+   * or curve, an RSA key under 2048 bits, or a public key Node.js cannot decode
+   * gives `InvalidKey`.
    */
   def verify(data: Array[Byte], signature: Array[Byte], key: Array[Byte], alg: Algorithm): Either[JwtError, Boolean] =
     alg match {
@@ -125,12 +121,12 @@ object JsJwtCryptoBackend extends JwtCryptoBackend {
         SharedJwtCryptoBackend.verify(data, signature, key, alg)
       case Algorithm.RS256 | Algorithm.RS384 | Algorithm.RS512 =>
         if (!JsCryptoCapability.isAvailable) Left(JwtError.UnsupportedAlgorithm(alg.name))
-        else withNodeCrypto(verifyWithAsymmetric(data, signature, key, nodeRsaAlgorithm(alg)))
+        else withNodeCrypto(verifyWithAsymmetric(data, signature, key, alg))
       case Algorithm.ES256 | Algorithm.ES384 | Algorithm.ES512 =>
         if (!JsCryptoCapability.isAvailable) Left(JwtError.UnsupportedAlgorithm(alg.name))
         else
           withNodeCrypto(
-            verifyWithAsymmetric(data, EcdsaDer.p1363ToDer(signature, ecComponentSize(alg)), key, nodeEcAlgorithm(alg))
+            verifyWithAsymmetric(data, EcdsaDer.p1363ToDer(signature, ecComponentSize(alg)), key, alg)
           )
       case _ =>
         Left(JwtError.UnsupportedAlgorithm(alg.name))
@@ -138,38 +134,105 @@ object JsJwtCryptoBackend extends JwtCryptoBackend {
 
   private def nodeCrypto: js.Dynamic = g.require("crypto")
 
-  private def signWithAsymmetric(data: Array[Byte], key: Array[Byte], algorithm: String): Array[Byte] = {
+  private def signWithAsymmetric(data: Array[Byte], key: Array[Byte], alg: Algorithm): Array[Byte] = {
     val crypto = nodeCrypto
-    val signer = crypto.createSign(algorithm)
+    val keyObj = loadPrivateKeyObject(key)
+    validateKey(keyObj, alg)
+    val signer = crypto.createSign(nodeAlgorithm(alg))
     signer.update(bytesToBuffer(data))
-    bufferToBytes(signer.sign(privateKeyObject(key)))
+    bufferToBytes(signer.sign(keyObj))
   }
 
   private def verifyWithAsymmetric(
     data: Array[Byte],
     signature: Array[Byte],
     key: Array[Byte],
-    algorithm: String
+    alg: Algorithm
   ): Boolean = {
-    val crypto   = nodeCrypto
-    val verifier = crypto.createVerify(algorithm)
+    val crypto = nodeCrypto
+    val keyObj = loadPublicKeyObject(key)
+    validateKey(keyObj, alg)
+    val verifier = crypto.createVerify(nodeAlgorithm(alg))
     verifier.update(bytesToBuffer(data))
-    verifier.verify(publicKeyObject(key), bytesToBuffer(signature)).asInstanceOf[Boolean]
+    verifier.verify(keyObj, bytesToBuffer(signature)).asInstanceOf[Boolean]
   }
 
-  private def privateKeyObject(key: Array[Byte]): js.Dynamic =
-    js.Dynamic.literal(
-      key = bytesToBuffer(key),
-      format = "der",
-      `type` = "pkcs8"
-    )
+  private def loadPrivateKeyObject(key: Array[Byte]): js.Dynamic =
+    try {
+      nodeCrypto.createPrivateKey(
+        js.Dynamic.literal(
+          key = bytesToBuffer(key),
+          format = "der",
+          `type` = "pkcs8"
+        )
+      )
+    } catch {
+      case js.JavaScriptException(err) =>
+        throw new IllegalArgumentException(s"invalid private key: ${jsErrorMessage(err)}")
+    }
 
-  private def publicKeyObject(key: Array[Byte]): js.Dynamic =
-    js.Dynamic.literal(
-      key = bytesToBuffer(key),
-      format = "der",
-      `type` = "spki"
-    )
+  private def loadPublicKeyObject(key: Array[Byte]): js.Dynamic =
+    try {
+      nodeCrypto.createPublicKey(
+        js.Dynamic.literal(
+          key = bytesToBuffer(key),
+          format = "der",
+          `type` = "spki"
+        )
+      )
+    } catch {
+      case js.JavaScriptException(err) =>
+        throw new IllegalArgumentException(s"invalid public key: ${jsErrorMessage(err)}")
+    }
+
+  private def validateKey(keyObj: js.Dynamic, alg: Algorithm): Unit = {
+    val keyType = keyTypeOf(keyObj)
+    alg match {
+      case Algorithm.RS256 | Algorithm.RS384 | Algorithm.RS512 =>
+        if (keyType != "rsa")
+          throw new IllegalArgumentException(s"${alg.name} requires an RSA key, got $keyType")
+        val details = keyObj.asymmetricKeyDetails
+        if (!js.isUndefined(details) && details != null && !js.isUndefined(details.modulusLength)) {
+          val bits = details.modulusLength.asInstanceOf[Int]
+          if (bits < 2048)
+            throw new IllegalArgumentException(
+              s"${alg.name} RSA key too weak: $bits bits, minimum 2048 bits required"
+            )
+        }
+      case Algorithm.ES256 | Algorithm.ES384 | Algorithm.ES512 =>
+        if (keyType != "ec")
+          throw new IllegalArgumentException(s"${alg.name} requires an EC key, got $keyType")
+        val expectedCurve = alg match {
+          case Algorithm.ES256 => "prime256v1"
+          case Algorithm.ES384 => "secp384r1"
+          case _               => "secp521r1"
+        }
+        val details = keyObj.asymmetricKeyDetails
+        if (!js.isUndefined(details) && details != null && !js.isUndefined(details.namedCurve)) {
+          val actualCurve = details.namedCurve.asInstanceOf[String]
+          if (actualCurve != expectedCurve)
+            throw new IllegalArgumentException(
+              s"${alg.name} EC key curve mismatch: $actualCurve, expected $expectedCurve"
+            )
+        }
+      case _ => ()
+    }
+  }
+
+  private def keyTypeOf(keyObj: js.Dynamic): String = {
+    val keyType = keyObj.asymmetricKeyType
+    if (js.isUndefined(keyType) || keyType == null) "unknown" else keyType.asInstanceOf[String]
+  }
+
+  private def nodeAlgorithm(alg: Algorithm): String = alg match {
+    case Algorithm.RS256 => "RSA-SHA256"
+    case Algorithm.RS384 => "RSA-SHA384"
+    case Algorithm.RS512 => "RSA-SHA512"
+    case Algorithm.ES256 => "SHA256"
+    case Algorithm.ES384 => "SHA384"
+    case Algorithm.ES512 => "SHA512"
+    case other           => throw new IllegalArgumentException("unsupported algorithm: " + other.name)
+  }
 
   private def bytesToBuffer(bytes: Array[Byte]): js.Dynamic = {
     val uint8 = new Uint8Array(bytes.length)
@@ -186,20 +249,6 @@ object JsJwtCryptoBackend extends JwtCryptoBackend {
     val length = buffer.length.asInstanceOf[Int]
     val buf    = buffer.buffer.asInstanceOf[js.typedarray.ArrayBuffer]
     new Int8Array(buf, offset, length).toArray
-  }
-
-  private def nodeRsaAlgorithm(alg: Algorithm): String = alg match {
-    case Algorithm.RS256 => "RSA-SHA256"
-    case Algorithm.RS384 => "RSA-SHA384"
-    case Algorithm.RS512 => "RSA-SHA512"
-    case _               => throw new IllegalArgumentException("unsupported RSA algorithm: " + alg.name)
-  }
-
-  private def nodeEcAlgorithm(alg: Algorithm): String = alg match {
-    case Algorithm.ES256 => "SHA256"
-    case Algorithm.ES384 => "SHA384"
-    case Algorithm.ES512 => "SHA512"
-    case _               => throw new IllegalArgumentException("unsupported ECDSA algorithm: " + alg.name)
   }
 
   private def ecComponentSize(alg: Algorithm): Int = alg match {
