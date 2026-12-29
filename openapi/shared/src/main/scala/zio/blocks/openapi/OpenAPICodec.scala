@@ -121,6 +121,9 @@ object OpenAPICodec {
   private def getField(jObj: Json.Object, name: String): Option[Json] =
     jObj.value.collectFirst { case kv if kv._1 == name => kv._2 }
 
+  private def isPureReference(jObj: Json.Object): Boolean =
+    jObj.value.forall { case (k, _) => k == "$ref" || k == "summary" || k == "description" }
+
   private def reqField[A](jObj: Json.Object, name: String)(implicit dec: JsonCodec[A]): A =
     getField(jObj, name) match {
       case Some(json) => dec.decodeValue(json)
@@ -243,6 +246,8 @@ object OpenAPICodec {
 
     def encodeValue(x: A, out: JsonWriter): Unit = ???
   }
+
+  private abstract class SchemaObjectJsonCodec extends JsonASTCodec[SchemaObject]
 
   private[openapi] implicit val jsonCodec: JsonCodec[Json]     = Json.jsonCodec
   private[openapi] implicit val stringCodec: JsonCodec[String] = Schema[String].jsonCodec
@@ -506,18 +511,23 @@ object OpenAPICodec {
   }
 
   /**
-   * Builds the codec of `ReferenceOr[A]` from the codec of `A`. A JSON object
-   * with a `\$ref` key decodes as `ReferenceOr.Ref`, keeping only `\$ref`,
-   * `summary` and `description`; any other JSON decodes as `ReferenceOr.Value`.
-   * JSON Schema allows `\$ref` next to other keywords, so a schema held in a
-   * `ReferenceOr` (a component schema, or the schema of a parameter or media
-   * type) loses those keywords (a known bug). Schemas nested inside
-   * `SchemaObject.jsonSchema` stay raw JSON and keep them.
+   * Builds the codec of `ReferenceOr[A]` from the codec of `A`. For a
+   * `SchemaObject`, a JSON object with only `\$ref`, `summary` and
+   * `description` decodes as `ReferenceOr.Ref`, while a schema object with
+   * `\$ref` and other JSON Schema keywords (for example `examples` beside
+   * `\$ref`) decodes as `ReferenceOr.Value(SchemaObject)` so the sibling
+   * keywords are kept (OpenAPI 3.1 follows JSON Schema 2020-12, where `\$ref`
+   * may have siblings). For any other `A`, an object with `\$ref` decodes as
+   * `ReferenceOr.Ref`, keeping only `\$ref`, `summary` and `description`, and
+   * any other JSON decodes as `ReferenceOr.Value`. Schemas nested inside
+   * `SchemaObject.jsonSchema` stay raw JSON.
    */
   implicit def referenceOrCodec[A](implicit codec: JsonCodec[A]): JsonCodec[ReferenceOr[A]] =
     new JsonASTCodec[ReferenceOr[A]] {
       override def decodeValue(json: Json): ReferenceOr[A] = json match {
-        case jObj: Json.Object if getField(jObj, "$ref").isDefined =>
+        case jObj: Json.Object
+            if getField(jObj, "$ref").isDefined &&
+              (isPureReference(jObj) || !codec.isInstanceOf[SchemaObjectJsonCodec]) =>
           new ReferenceOr.Ref(referenceCodec.decodeValue(json))
         case _ => new ReferenceOr.Value(codec.decodeValue(json))
       }
@@ -691,7 +701,7 @@ object OpenAPICodec {
         new Json.Object(builder.result())
       }
     }
-  private[openapi] implicit val schemaObjectCodec: JsonCodec[SchemaObject] = new JsonASTCodec[SchemaObject] {
+  private[openapi] implicit val schemaObjectCodec: JsonCodec[SchemaObject] = new SchemaObjectJsonCodec {
     override def decodeValue(json: Json): SchemaObject = json match {
       case jObj: Json.Object =>
         new SchemaObject(
@@ -710,6 +720,8 @@ object OpenAPICodec {
 
     override def encodeValue(x: SchemaObject): Json = x.toJson
   }
+  private[openapi] lazy val schemaReferenceCodec: JsonCodec[ReferenceOr[SchemaObject]] =
+    referenceOrCodec[SchemaObject](using schemaObjectCodec)
   private[openapi] implicit val exampleCodec: JsonCodec[Example] = new JsonASTCodec[Example] {
     override def decodeValue(json: Json): Example = json match {
       case jObj: Json.Object =>
@@ -789,7 +801,7 @@ object OpenAPICodec {
     override def decodeValue(json: Json): MediaType = json match {
       case jObj: Json.Object =>
         new MediaType(
-          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema"),
+          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema")(using schemaReferenceCodec),
           optFieldDec[Json](jObj, "example"),
           chunkMapFieldDec[ReferenceOr[Example]](jObj, "examples"),
           chunkMapFieldDec[Encoding](jObj, "encoding"),
@@ -800,7 +812,7 @@ object OpenAPICodec {
 
     override def encodeValue(x: MediaType): Json = withExtensions(
       obj(
-        "schema"   -> optField(x.schema),
+        "schema"   -> optField(x.schema)(using schemaReferenceCodec),
         "example"  -> optField(x.example),
         "examples" -> chunkMapField(x.examples),
         "encoding" -> chunkMapField(x.encoding)
@@ -819,7 +831,7 @@ object OpenAPICodec {
           optFieldDec[String](jObj, "style"),
           optBoolFieldDec(jObj, "explode"),
           optBoolFieldDec(jObj, "allowReserved"),
-          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema"),
+          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema")(using schemaReferenceCodec),
           optFieldDec[Json](jObj, "example"),
           chunkMapFieldDec[ReferenceOr[Example]](jObj, "examples"),
           chunkMapFieldDec[MediaType](jObj, "content"),
@@ -837,7 +849,7 @@ object OpenAPICodec {
         "style"           -> optField(x.style),
         "explode"         -> optBoolField(x.explode),
         "allowReserved"   -> optBoolField(x.allowReserved),
-        "schema"          -> optField(x.schema),
+        "schema"          -> optField(x.schema)(using schemaReferenceCodec),
         "example"         -> optField(x.example),
         "examples"        -> chunkMapField(x.examples),
         "content"         -> chunkMapField(x.content)
@@ -858,7 +870,7 @@ object OpenAPICodec {
           optFieldDec[String](jObj, "style"),
           optBoolFieldDec(jObj, "explode"),
           optBoolFieldDec(jObj, "allowReserved"),
-          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema"),
+          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema")(using schemaReferenceCodec),
           optFieldDec[Json](jObj, "example"),
           chunkMapFieldDec[ReferenceOr[Example]](jObj, "examples"),
           chunkMapFieldDec[MediaType](jObj, "content"),
@@ -878,7 +890,7 @@ object OpenAPICodec {
         "style"           -> optField(p.style),
         "explode"         -> optBoolField(p.explode),
         "allowReserved"   -> optBoolField(p.allowReserved),
-        "schema"          -> optField(p.schema),
+        "schema"          -> optField(p.schema)(using schemaReferenceCodec),
         "example"         -> optField(p.example),
         "examples"        -> chunkMapField(p.examples),
         "content"         -> chunkMapField(p.content)
@@ -1091,7 +1103,7 @@ object OpenAPICodec {
     override def decodeValue(json: Json): Components = json match {
       case jObj: Json.Object =>
         new Components(
-          chunkMapFieldDec[ReferenceOr[SchemaObject]](jObj, "schemas"),
+          chunkMapFieldDec[ReferenceOr[SchemaObject]](jObj, "schemas")(using schemaReferenceCodec),
           chunkMapFieldDec[ReferenceOr[Response]](jObj, "responses"),
           chunkMapFieldDec[ReferenceOr[Parameter]](jObj, "parameters"),
           chunkMapFieldDec[ReferenceOr[Example]](jObj, "examples"),
@@ -1108,7 +1120,7 @@ object OpenAPICodec {
 
     override def encodeValue(x: Components): Json = withExtensions(
       obj(
-        "schemas"         -> chunkMapField(x.schemas),
+        "schemas"         -> chunkMapField(x.schemas)(using schemaReferenceCodec),
         "responses"       -> chunkMapField(x.responses),
         "parameters"      -> chunkMapField(x.parameters),
         "examples"        -> chunkMapField(x.examples),

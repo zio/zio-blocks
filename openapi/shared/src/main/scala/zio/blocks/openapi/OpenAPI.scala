@@ -582,10 +582,13 @@ object Reference {
  * or a pointer such as `#/components/schemas/Pet`. The library does not resolve
  * references; look the name up in [[Components]] yourself.
  *
- * In JSON, an object with a `\$ref` key decodes as a `Ref` (keeping only
- * `\$ref`, `summary` and `description`) and any other value as a `Value`. A
- * schema held in a `ReferenceOr` that has `\$ref` next to other JSON Schema
- * keywords therefore loses those keywords (a known bug).
+ * For `ReferenceOr[SchemaObject]`, an object with only `\$ref`, `summary` and
+ * `description` decodes as a `Ref`, and any other value as a `Value`; a schema
+ * object that has `\$ref` next to other JSON Schema keywords (such as
+ * `examples`) decodes as `Value(SchemaObject)` and keeps them, as OpenAPI 3.1
+ * follows JSON Schema 2020-12. For any other `ReferenceOr[A]`, an object with
+ * `\$ref` decodes as a `Ref`, keeping only `\$ref`, `summary` and
+ * `description`, and any other value decodes as a `Value`.
  *
  * {{{
  * import zio.blocks.schema.json.Json

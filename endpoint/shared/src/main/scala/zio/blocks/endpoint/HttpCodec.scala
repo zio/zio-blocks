@@ -17,6 +17,7 @@
 package zio.blocks.endpoint
 
 import scala.annotation.unchecked.uncheckedVariance
+import scala.util.control.NonFatal
 
 import zio.blocks.chunk.Chunk
 import zio.blocks.combinators.{Eithers, Tuples}
@@ -120,29 +121,93 @@ object HttpCodec {
 
   private def headerSchema[A](headerType: HttpHeader.Codec[A]): Schema[A] =
     Schema[String].transform[A](
-      value =>
-        headerType.parse(value) match {
+      value => {
+        val parsed =
+          try headerType.parse(value)
+          catch {
+            case NonFatal(_) => validationFailure(s"Invalid ${headerType.name} header value")
+          }
+        parsed match {
           case e: ParseError => validationFailure(e.message)
-          case parsed        => parsed.asInstanceOf[A]
-        },
+          case value         => value.asInstanceOf[A]
+        }
+      },
       value => headerType.render(value)
     )
+
+  private def isMalformedDigestAuthorization(value: String): Boolean = {
+    val trimmed  = value.trim
+    val spaceIdx = trimmed.indexOf(' ')
+    if (spaceIdx < 0 || !trimmed.substring(0, spaceIdx).equalsIgnoreCase("digest")) false
+    else {
+      val params  = trimmed.substring(spaceIdx + 1).trim
+      val length  = params.length
+      var i       = 0
+      var start   = 0
+      var invalid = false
+      while (!invalid && i <= length) {
+        if (i == length || params.charAt(i) == ',') {
+          val part  = params.substring(start, i).trim
+          val eqIdx = part.indexOf('=')
+          if (eqIdx > 0 && part.substring(eqIdx + 1).trim == "\"") invalid = true
+          start = i + 1
+        }
+        i += 1
+      }
+      invalid
+    }
+  }
+
+  private def parseAuthorization[A <: HttpHeader.Authorization](
+    value: String,
+    expectedScheme: String,
+    extract: PartialFunction[HttpHeader.Authorization, A]
+  ): A = {
+    if (isMalformedDigestAuthorization(value))
+      validationFailure(s"Invalid $expectedScheme authorization header")
+    val parsed =
+      try HttpHeader.Authorization.parse(value)
+      catch {
+        case NonFatal(_) => validationFailure(s"Invalid $expectedScheme authorization header")
+      }
+    parsed match {
+      case auth: HttpHeader.Authorization if extract.isDefinedAt(auth) => extract(auth)
+      case other: HttpHeader.Authorization                             =>
+        validationFailure(
+          s"Expected $expectedScheme authorization header but found ${other.getClass.getSimpleName}"
+        )
+      case _: ParseError => validationFailure(s"Invalid $expectedScheme authorization header")
+    }
+  }
 
   private def authorizationSchema[A <: HttpHeader.Authorization](
     expectedScheme: String,
     extract: PartialFunction[HttpHeader.Authorization, A]
   ): Schema[A] =
     Schema[String].transform[A](
-      value =>
-        HttpHeader.Authorization.parse(value) match {
-          case auth: HttpHeader.Authorization if extract.isDefinedAt(auth) => extract(auth)
-          case other: HttpHeader.Authorization                             =>
-            validationFailure(
-              s"Expected $expectedScheme authorization header but found ${other.getClass.getSimpleName}"
-            )
-          case error: ParseError => validationFailure(error.message)
-        },
+      value => parseAuthorization(value, expectedScheme, extract),
       value => HttpHeader.Authorization.render(value)
+    )
+
+  private def anyAuthorizationSchema[A](
+    name: String,
+    parse: String => A | ParseError,
+    render: A => String
+  ): Schema[A] =
+    Schema[String].transform[A](
+      value => {
+        if (isMalformedDigestAuthorization(value)) validationFailure(s"Invalid $name header")
+        val parsed =
+          try parse(value)
+          catch {
+            case NonFatal(_) => validationFailure(s"Invalid $name header")
+          }
+        parsed match {
+          case _: ParseError => validationFailure(s"Invalid $name header")
+          case parsed        => parsed.asInstanceOf[A]
+        }
+      },
+      value => render(value)
     )
 
   // === Combinators ===
@@ -272,7 +337,8 @@ object HttpCodec {
    * Builds a request-header codec from a [[zio.http.Header.Codec]]: the header
    * keeps the codec's name, and its value is parsed and rendered by the codec.
    * A value the codec cannot parse fails schema decoding with the codec's error
-   * message.
+   * message; a codec that throws while parsing fails with a validation error
+   * naming the header.
    *
    * {{{
    * import zio.http.Header
@@ -303,6 +369,8 @@ object HttpCodec {
   /**
    * Builds a response-header codec from a [[zio.http.Header.Codec]]: the header
    * keeps the codec's name, and its value is parsed and rendered by the codec.
+   * A codec that throws while parsing fails with a validation error naming the
+   * header.
    */
   def responseHeader[A](headerType: HttpHeader.Codec[A]): HttpCodec.Header[CodecKind.Response, A] =
     Header[CodecKind.Response, A](headerType.name, headerSchema(headerType))
@@ -360,16 +428,23 @@ object HttpCodec {
 
   /**
    * The `authorization` request header with any scheme
-   * (`Header.Authorization.Basic`, `Bearer`, `Digest` or another one).
+   * (`Header.Authorization.Basic`, `Bearer`, `Digest` or another one). A
+   * malformed header fails schema decoding with "Invalid authorization header",
+   * without echoing the header value.
    */
-  val authorization: HttpCodec[CodecKind.Request, HttpHeader.Authorization] = requestHeader(HttpHeader.Authorization)
+  val authorization: HttpCodec[CodecKind.Request, HttpHeader.Authorization] =
+    requestHeader(
+      "authorization",
+      anyAuthorizationSchema("authorization", HttpHeader.Authorization.parse, HttpHeader.Authorization.render)
+    )
 
   /**
    * The `authorization` request header with Basic credentials. A header with
    * another scheme fails schema decoding with "Expected Basic authorization
    * header but found X", where X is the class of the parsed header: `Basic`,
-   * `Bearer`, `Digest`, or `Unparsed` for any other scheme. The scheme name is
-   * read without regard to case.
+   * `Bearer`, `Digest`, or `Unparsed` for any other scheme. A malformed header
+   * fails with "Invalid Basic authorization header", without echoing the header
+   * value. The scheme name is read without regard to case.
    */
   val basicAuth: HttpCodec[CodecKind.Request, HttpHeader.Authorization.Basic] =
     requestHeader(
@@ -381,7 +456,9 @@ object HttpCodec {
    * The `authorization` request header with a Bearer token. A header with
    * another scheme fails schema decoding with "Expected Bearer authorization
    * header but found X", where X is the class of the parsed header: `Basic`,
-   * `Bearer`, `Digest`, or `Unparsed` for any other scheme.
+   * `Bearer`, `Digest`, or `Unparsed` for any other scheme. A malformed header
+   * fails with "Invalid Bearer authorization header", without echoing the
+   * header value.
    */
   val bearerAuth: HttpCodec[CodecKind.Request, HttpHeader.Authorization.Bearer] =
     requestHeader(
@@ -393,7 +470,9 @@ object HttpCodec {
    * The `authorization` request header with Digest credentials. A header with
    * another scheme fails schema decoding with "Expected Digest authorization
    * header but found X", where X is the class of the parsed header: `Basic`,
-   * `Bearer`, `Digest`, or `Unparsed` for any other scheme.
+   * `Bearer`, `Digest`, or `Unparsed` for any other scheme. A malformed header
+   * fails with "Invalid Digest authorization header", without echoing the
+   * header value.
    */
   val digestAuth: HttpCodec[CodecKind.Request, HttpHeader.Authorization.Digest] =
     requestHeader(
@@ -402,11 +481,19 @@ object HttpCodec {
     )
 
   /**
-   * The `proxy-authorization` request header.
+   * The `proxy-authorization` request header. A malformed header fails schema
+   * decoding with "Invalid proxy-authorization header", without echoing the
+   * header value.
    */
-  val proxyAuthorization: HttpCodec[CodecKind.Request, HttpHeader.ProxyAuthorization] = requestHeader(
-    HttpHeader.ProxyAuthorization
-  )
+  val proxyAuthorization: HttpCodec[CodecKind.Request, HttpHeader.ProxyAuthorization] =
+    requestHeader(
+      "proxy-authorization",
+      anyAuthorizationSchema(
+        "proxy-authorization",
+        HttpHeader.ProxyAuthorization.parse,
+        HttpHeader.ProxyAuthorization.render
+      )
+    )
 
   /**
    * Status 100 Continue.

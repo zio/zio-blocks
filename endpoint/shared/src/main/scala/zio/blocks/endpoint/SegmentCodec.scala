@@ -174,11 +174,16 @@ sealed trait SegmentCodec[A] { self =>
 
   /**
    * Writes `value` after a leading slash, as in `/42`. Numbers and UUIDs use
-   * `toString`, so a UUID is written in lower case. A string is copied as it
-   * is.
+   * `toString`, so a UUID is written in lower case. A captured string stays one
+   * segment, even when it contains `/` or `..`; [[zio.http.Path#encode]]
+   * percent-encodes it, while [[zio.http.Path#render]] shows it raw.
    */
   final def format(value: A): Path =
-    Path(s"/${SegmentCodec.formatSegment(self, value)}")
+    self match {
+      case SegmentCodec.Empty    => Path.root
+      case SegmentCodec.Trailing => Path(s"/${SegmentCodec.formatSegment(self, value)}")
+      case _                     => Path.root / SegmentCodec.formatSegment(self, value)
+    }
 
   /**
    * Renders the segment as a template with a leading slash: literals as they
