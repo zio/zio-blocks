@@ -57,8 +57,9 @@ final case class NamedMetric(
  * appears.
  *
  * A `Double` that is `NaN` or infinite, in a gauge or histogram point or in a
- * `Double` attribute, is written as a bare `NaN` or `Infinity`, which is not
- * valid JSON, a known bug.
+ * `Double` attribute, is written as the JSON string `"NaN"`, `"Infinity"` or
+ * `"-Infinity"`, as protobuf JSON mapping specifies, so the output is always
+ * valid JSON.
  *
  * {{{
  * import zio.blocks.telemetry._
@@ -143,8 +144,8 @@ object OtlpJsonEncoder {
    * Sums and histograms are written without an `aggregationTemporality`, and
    * every sum is marked monotonic, the sums of an `UpDownCounter` included, a
    * known bug. A histogram point that holds no value yet (a series opened by
-   * `Histogram#bind`) is written with a `min` of `Double.MaxValue` and a `max`
-   * of `Double.MinValue`.
+   * `Histogram#bind`) omits `min` and `max` instead of writing sentinel
+   * extrema.
    *
    * {{{
    * import zio.blocks.telemetry._
@@ -265,8 +266,14 @@ object OtlpJsonEncoder {
 
   private def writeKeyDouble(sb: StringBuilder, key: String, value: Double): Unit = {
     writeKey(sb, key)
-    sb.append(value)
+    writeDoubleValue(sb, value)
   }
+
+  private def writeDoubleValue(sb: StringBuilder, value: Double): Unit =
+    if (value.isNaN) sb.append("\"NaN\"")
+    else if (value == Double.PositiveInfinity) sb.append("\"Infinity\"")
+    else if (value == Double.NegativeInfinity) sb.append("\"-Infinity\"")
+    else sb.append(value)
 
   private def writeKeyBool(sb: StringBuilder, key: String, value: Boolean): Unit = {
     writeKey(sb, key)
@@ -361,7 +368,7 @@ object OtlpJsonEncoder {
       seq.foreach { d =>
         if (!first) sb.append(',')
         sb.append("{\"doubleValue\":")
-        sb.append(d)
+        writeDoubleValue(sb, d)
         sb.append('}')
         first = false
       }
@@ -548,10 +555,12 @@ object OtlpJsonEncoder {
     writeKeyLong(sb, "count", pt.count)
     sb.append(',')
     writeKeyDouble(sb, "sum", pt.sum)
-    sb.append(',')
-    writeKeyDouble(sb, "min", pt.min)
-    sb.append(',')
-    writeKeyDouble(sb, "max", pt.max)
+    if (pt.count > 0L) {
+      sb.append(',')
+      writeKeyDouble(sb, "min", pt.min)
+      sb.append(',')
+      writeKeyDouble(sb, "max", pt.max)
+    }
     sb.append(',')
 
     // bucketCounts as quoted strings
@@ -574,7 +583,7 @@ object OtlpJsonEncoder {
     i = 0
     while (i < pt.boundaries.length) {
       if (i > 0) sb.append(',')
-      sb.append(pt.boundaries(i))
+      writeDoubleValue(sb, pt.boundaries(i))
       i += 1
     }
     sb.append(']')

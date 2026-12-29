@@ -128,10 +128,51 @@ private[otel] final class JdkHttpSender(
     .connectTimeout(timeout)
     .build()
 
+  private def isValidHeaderName(name: String): Boolean =
+    if (name == null || name.isEmpty) false
+    else {
+      var i = 0
+      while (i < name.length) {
+        val c     = name.charAt(i)
+        val token = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+          c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' || c == '*' ||
+          c == '+' || c == '-' || c == '.' || c == '^' || c == '_' || c == '`' || c == '|' || c == '~'
+        if (!token) return false
+        i += 1
+      }
+      true
+    }
+
+  private def isValidHeaderValue(value: String): Boolean =
+    if (value == null) false
+    else {
+      var i = 0
+      while (i < value.length) {
+        val c = value.charAt(i)
+        if (c == '\r' || c == '\n' || c == 0x7f || (c < 0x20 && c != '\t')) return false
+        i += 1
+      }
+      true
+    }
+
   def send(url: String, headers: Map[String, String], body: Array[Byte]): HttpResponse = {
+    val uri =
+      try URI.create(url)
+      catch { case _: IllegalArgumentException => throw new IllegalArgumentException("Invalid OTLP endpoint URL") }
+    val scheme = if (uri.getScheme == null) "" else uri.getScheme.toLowerCase(java.util.Locale.ROOT)
+    if ((scheme != "http" && scheme != "https") || uri.getHost == null)
+      throw new IllegalArgumentException("Invalid OTLP endpoint URL (expected an absolute http or https URL)")
+
+    headers.foreach { case (k, v) =>
+      if (!isValidHeaderName(k))
+        throw new IllegalArgumentException("Invalid OTLP HTTP header name")
+      if (!isValidHeaderValue(v))
+        throw new IllegalArgumentException("Invalid OTLP HTTP header value for header " + k)
+    }
+
     val builder = HttpRequest
       .newBuilder()
-      .uri(URI.create(url))
+      .uri(uri)
       .POST(HttpRequest.BodyPublishers.ofByteArray(body))
       .timeout(timeout)
 

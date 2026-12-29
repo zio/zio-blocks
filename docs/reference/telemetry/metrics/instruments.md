@@ -82,6 +82,8 @@ A `Histogram` distributes `Double` observations into buckets and accumulates the
 
 Each boundary is the **inclusive** upper bound of its bucket, so with boundaries `[5, 10]` a value of exactly `5` lands in the first bucket, not the second, and anything above the last boundary falls into one final overflow bucket. Note that the default set starts at `0`, so its first bucket holds only values at or below zero.
 
+Custom boundaries must be finite and strictly increasing (the constructor throws `IllegalArgumentException` otherwise) and are copied when the histogram is created. Observations that are `NaN` or infinite are ignored, so they never corrupt the count, sum, extrema or buckets.
+
 For different boundaries, construct the histogram directly — the builder has no setter for them:
 
 ```scala mdoc:compile-only

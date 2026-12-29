@@ -52,6 +52,7 @@ The output follows the protobuf JSON mapping rather than a naive rendering, whic
 | Enums                     | Integers                                        |
 | Field names               | camelCase                                       |
 | Control characters        | `\uXXXX` escapes, and every UTF-16 surrogate      |
+| Non-finite `Double`       | Quoted `"NaN"`, `"Infinity"`, `"-Infinity"`       |
 
 The quoted-integer rule is the one that surprises people: OTLP timestamps are `uint64`, so they appear as `"1755990000000000000"` rather than a bare number. A collector expects that; a hand-written comparison usually does not.
 
