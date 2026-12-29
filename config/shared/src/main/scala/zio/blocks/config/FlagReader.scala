@@ -36,8 +36,9 @@ trait Flag {
    * Name, Type, Value and Source, or `(no flags registered)` when there is
    * none. For a [[StaticFlag]], Type is the flag's `Flag.Source`, Value is
    * `displayValue` and Source is the id of its provenance. For a
-   * [[DynamicFlag]], Type is `DynamicFlag`, Value is its expression and Source
-   * is `dynamic`. A flag object appears once it has initialized.
+   * [[DynamicFlag]], Type is `DynamicFlag`, Value is its expression (or
+   * `<secret>` when the flag's type is [[Secret]]) and Source is `dynamic`. A
+   * flag object appears once it has initialized.
    */
   def dump(): String = Flag.dump()
 

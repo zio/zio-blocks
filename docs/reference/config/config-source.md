@@ -310,8 +310,8 @@ The key is still listed — you can see that it was set — but the value is rep
 println(ProvenanceMap((), withSecret).dump())
 ```
 
-:::warning[Redaction is name-based only]
-`ProvenanceMap#dump` redacts by key name, not by type. A secret stored under a key like `db.credentials_blob` is redacted; the same secret under `db.blob` is printed in full, even when the field it decodes into is a `Secret`. `Provenance.Resolved#toString` applies the same name-based check and prints `<secret>` instead of `rawValue` for a sensitive key, but the `rawValue` field still holds the raw string, and `ProvenanceMap#provenanceOf` returns that `Provenance` whatever the key. In 0.0.56 this is a known bug: give secret keys a name that contains one of the words above, and don't print `rawValue` directly.
+:::note[Redaction by key name and by Secret fields]
+`ProvenanceMap#dump` redacts a value when its key name looks sensitive or when `Config.loadWithProvenance` decoded that path into a `Secret`, so a `Secret` field under `db.blob` is hidden too. `Provenance.Resolved#toString` hides `rawValue` as `<secret>` for a sensitive key, and `ProvenanceMap#provenanceOf` replaces the raw value with `<secret>` for redacted paths. The `rawValue` field of a `Provenance.Resolved` obtained directly from a source still holds the raw string; read it only where printing it is safe.
 :::
 
 ## Secrets

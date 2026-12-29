@@ -40,18 +40,28 @@ private[json] object JsonConfigSource {
    *   Either a ConfigError if parsing fails, or a ConfigSource
    */
   def fromString(json: String, sourceId: String = "json:string"): Either[ConfigError, ConfigSource] =
-    Json.parse(json) match {
-      case Right(jsonValue) =>
-        flatten(jsonValue) match {
-          case Right(flatMap) => Right(ConfigSource.fromMap(flatMap, sourceId))
-          case Left(_)        =>
-            Left(
-              ConfigError.ParseError("", sourceId, s"valid JSON within nesting depth $MaxNestingDepth")
-            )
-        }
-      case Left(_) =>
-        Left(ConfigError.ParseError("", sourceId, "valid JSON"))
-    }
+    fromString(json, sourceId, MaxNestingDepth)
+
+  /**
+   * Like `fromString`, with `maxNestingDepth` as the maximum number of nested
+   * objects and arrays. A value of 0 or less is a [[ConfigError.ParseError]].
+   */
+  def fromString(json: String, sourceId: String, maxNestingDepth: Int): Either[ConfigError, ConfigSource] =
+    if (maxNestingDepth <= 0)
+      Left(ConfigError.ParseError("", sourceId, s"positive maxNestingDepth (got $maxNestingDepth)"))
+    else
+      Json.parse(json) match {
+        case Right(jsonValue) =>
+          flatten(jsonValue, maxNestingDepth) match {
+            case Right(flatMap) => Right(ConfigSource.fromMap(flatMap, sourceId))
+            case Left(_)        =>
+              Left(
+                ConfigError.ParseError("", sourceId, s"valid JSON within nesting depth $maxNestingDepth")
+              )
+          }
+        case Left(_) =>
+          Left(ConfigError.ParseError("", sourceId, "valid JSON"))
+      }
 
   /**
    * Flattens a JSON value into a map with dot-separated keys.
@@ -61,11 +71,11 @@ private[json] object JsonConfigSource {
    * @return
    *   The flattened map, or `Left(())` when nesting exceeds `MaxNestingDepth`
    */
-  private def flatten(json: Json): Either[Unit, Map[String, String]] = {
+  private def flatten(json: Json, maxNestingDepth: Int): Either[Unit, Map[String, String]] = {
     val builder = scala.collection.mutable.Map.empty[String, String]
 
     def loop(value: Json, prefix: String, depth: Int): Boolean =
-      if (depth > MaxNestingDepth) false
+      if (depth > maxNestingDepth) false
       else
         value match {
           case obj: Json.Object =>

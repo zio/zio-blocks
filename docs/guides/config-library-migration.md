@@ -501,7 +501,7 @@ The code above:
 - prints the provenance table. The rows use the case class's key names, each value names its layer, and `db.password` shows `<secret>`.
 - prints the length of the real password from `Secret.unwrap`, a value the program can use without ever logging it.
 
-`ProvenanceMap#dump` hides a value because its **key name** contains a sensitive word such as `password`, `secret` or `token`, not because the field is a `Secret`. Give every secret setting a name that says what it is. The [Secrets](../reference/config/config-source.md#secrets) section of the `ConfigSource` reference lists the words.
+`ProvenanceMap#dump` hides a value when its **key name** contains a sensitive word such as `password`, `secret` or `token`, and also when `Config.loadWithProvenance` decoded that path into a `Secret` field. The [Secrets](../reference/config/config-source.md#secrets) section of the `ConfigSource` reference lists the words.
 
 :::note
 When `EnvSource` is wrapped in a key format, as in `production` above, `ProvenanceMap#dump` lists an environment override under the variable's own words: `BOOKSTORE_FEATURED_TITLE` appears as `featured.title`, and the overridden `featuredTitle` row from the file stays in the table. The loaded value is correct. To check one key, ask `ProvenanceMap#provenanceOf("featuredTitle")`, which names the variable that supplied it.

@@ -55,5 +55,9 @@ package object json {
      */
     def fromJson(json: String, sourceId: String = "json:string"): Either[ConfigError, ConfigSource] =
       JsonConfigSource.fromString(json, sourceId)
+
+    /** Like `fromJson` with an explicit maximum nesting depth. */
+    def fromJson(json: String, sourceId: String, maxNestingDepth: Int): Either[ConfigError, ConfigSource] =
+      JsonConfigSource.fromString(json, sourceId, maxNestingDepth)
   }
 }

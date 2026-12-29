@@ -280,7 +280,7 @@ Two helpers on `Flag` exist for the two questions that come up when a flag has t
 
 ### Flag.dump
 
-`Flag.dump()` renders every registered flag — static and dynamic — as a table of name, type, value, and source. Static flags show their `displayValue` and provenance source id; dynamic flags show their current expression:
+`Flag.dump()` renders every registered flag — static and dynamic — as a table of name, type, value, and source. Static flags show their `displayValue` and provenance source id; dynamic flags show their current expression, or `<secret>` when the flag's type is `Secret`:
 
 ```scala mdoc:compile-only
 import zio.blocks.config._

@@ -16,6 +16,7 @@
 
 package zio.blocks.config.yaml
 
+import scala.util.control.NonFatal
 import zio.blocks.config.{ConfigError, ConfigSource}
 import zio.blocks.schema.yaml.{Yaml, YamlReader}
 
@@ -56,11 +57,11 @@ object YamlConfigSource {
    * deeper than `MaxNestingDepth` levels (256) is rejected with a
    * [[zio.blocks.config.ConfigError.ParseError]].
    *
-   * The parser is lenient: it stops at the first line it cannot read and keeps
-   * what it read so far, without an error, and a document whose top level is a
-   * single scalar gives a source with no keys; both are known bugs. A
-   * [[zio.blocks.config.ConfigError.ParseError]] with an empty path, and no
-   * cause, is returned when the parser throws or nesting exceeds the limit.
+   * A document whose top level is a single scalar gives a source with no keys,
+   * a known bug. A [[zio.blocks.config.ConfigError.ParseError]] with an empty
+   * path, and no cause, is returned when the parser throws (for example on an
+   * unterminated quote or flow collection, or unparseable trailing content) or
+   * nesting exceeds the limit.
    *
    * @param yaml
    *   the YAML content as a string
@@ -71,17 +72,30 @@ object YamlConfigSource {
    *   source
    */
   def fromString(yaml: String, sourceId: String = "yaml:string"): Either[ConfigError, ConfigSource] =
-    try {
-      val parsed = YamlReader.read(yaml)
-      flatten(parsed) match {
-        case Right(flatMap) => Right(ConfigSource.MapSource(flatMap, sourceId))
-        case Left(_)        =>
-          Left(ConfigError.ParseError("", sourceId, s"valid YAML within nesting depth $MaxNestingDepth"))
+    fromString(yaml, sourceId, MaxNestingDepth)
+
+  /**
+   * Like `fromString`, with `maxNestingDepth` as the maximum number of nested
+   * mappings and sequences. A value of 0 or less is a
+   * [[ConfigError.ParseError]].
+   */
+  def fromString(yaml: String, sourceId: String, maxNestingDepth: Int): Either[ConfigError, ConfigSource] =
+    if (maxNestingDepth <= 0)
+      Left(ConfigError.ParseError("", sourceId, s"positive maxNestingDepth (got $maxNestingDepth)"))
+    else
+      try {
+        val parsed = YamlReader.read(yaml)
+        flatten(parsed, maxNestingDepth) match {
+          case Right(flatMap) => Right(ConfigSource.MapSource(flatMap, sourceId))
+          case Left(_)        =>
+            Left(ConfigError.ParseError("", sourceId, s"valid YAML within nesting depth $maxNestingDepth"))
+        }
+      } catch {
+        case _: StackOverflowError =>
+          Left(ConfigError.ParseError("", sourceId, s"valid YAML within nesting depth $maxNestingDepth"))
+        case NonFatal(_) =>
+          Left(ConfigError.ParseError("", sourceId, "valid YAML"))
       }
-    } catch {
-      case _: Throwable =>
-        Left(ConfigError.ParseError("", sourceId, "valid YAML"))
-    }
 
   /**
    * Flattens a YAML AST into a Map[String, String] with dot-separated keys.
@@ -92,11 +106,11 @@ object YamlConfigSource {
    *     dropped
    *   - Null values are skipped
    */
-  private def flatten(yaml: Yaml): Either[Unit, Map[String, String]] = {
+  private def flatten(yaml: Yaml, maxNestingDepth: Int): Either[Unit, Map[String, String]] = {
     val builder = scala.collection.mutable.Map.empty[String, String]
 
     def loop(value: Yaml, prefix: String, depth: Int): Boolean =
-      if (depth > MaxNestingDepth) false
+      if (depth > maxNestingDepth) false
       else
         value match {
           case Yaml.Mapping(entries) =>
