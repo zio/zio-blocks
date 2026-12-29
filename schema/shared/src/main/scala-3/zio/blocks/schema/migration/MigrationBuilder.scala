@@ -331,7 +331,7 @@ final class MigrationBuilder[A, B, Changeset](
   inline def build(using
     ev: MigrationComplete[A, B, Changeset]
   ): Migration[A, B] =
-    new Migration(sourceSchema, targetSchema, new DynamicMigration(actions))
+    ${ MigrationBuilderBuildMacros.buildImpl[A, B, Changeset]('this) }
 
 }
 
