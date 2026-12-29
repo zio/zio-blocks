@@ -691,6 +691,58 @@ object NioReadersWritersSpec extends StreamsBaseSpec {
         w.writeByte(42)
         w.close()
         assertTrue(channelClosed)
+      },
+      test("close after a failed write flush still closes the channel exactly once") {
+        var writeAttempts = 0
+        var closeCount    = 0
+        val ch            = new java.nio.channels.WritableByteChannel {
+          def write(src: ByteBuffer): Int = {
+            writeAttempts += 1
+            throw new java.io.IOException("write failed")
+          }
+          def isOpen: Boolean = closeCount == 0
+          def close(): Unit   = closeCount += 1
+        }
+        val w                 = NioWriters.fromChannel(ch, bufSize = 1)
+        val first             = w.writeByte(1)
+        val failed            = w.writeByte(2)
+        val closedBeforeClose = w.isClosed
+        w.close()
+        w.close()
+        assertTrue(
+          first,
+          !failed,
+          closedBeforeClose,
+          closeCount == 1,
+          writeAttempts >= 2
+        )
+      }
+    ),
+    suite("ChannelReader validation")(
+      test("fromChannel rejects a non-blocking selectable channel without taking ownership") {
+        val pipe = Pipe.open()
+        pipe.source().configureBlocking(false)
+        val failure = try {
+          NioReaders.fromChannel(pipe.source(), bufSize = 8)
+          None
+        } catch {
+          case e: IllegalArgumentException => Some(e)
+        }
+        val stillOpen = pipe.source().isOpen
+        pipe.source().close()
+        pipe.sink().close()
+        assertTrue(failure.exists(_.getMessage.contains("blocking")), stillOpen)
+      },
+      test("fromChannel accepts a blocking channel") {
+        val pipe = Pipe.open()
+        val data = Array[Byte](1, 2, 3)
+        pipe.sink().write(ByteBuffer.wrap(data))
+        val reader = NioReaders.fromChannel(pipe.source(), bufSize = 4)
+        val out    = new Array[Byte](3)
+        val read   = reader.readBytes(out, 0, 3)
+        pipe.sink().close()
+        reader.close()
+        assertTrue(read == 3, out.toList == data.toList)
       }
     )
   )

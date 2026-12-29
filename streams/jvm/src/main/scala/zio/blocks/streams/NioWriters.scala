@@ -78,9 +78,8 @@ object NioWriters {
    * An `IOException` from `ch` is not thrown. Inside `close()`, it is ignored
    * and `ch` is still closed. When a write has to flush the buffer and the
    * flush fails, the write returns `false` (`writeBytes` returns the bytes it
-   * took so far) and the writer reports closed. A known bug: `close()` then
-   * does nothing, so `ch` is never closed and the bytes left in the buffer are
-   * lost; close `ch` yourself after a failed write.
+   * took so far) and the writer reports closed; a later `close()` still closes
+   * `ch` once and retries flushing what remains buffered.
    */
   def fromChannel(ch: WritableByteChannel, bufSize: Int = 8192): Writer[Byte] =
     new ChannelWriter(ch, bufSize)

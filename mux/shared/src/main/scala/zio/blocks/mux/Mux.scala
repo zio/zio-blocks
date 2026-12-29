@@ -149,7 +149,8 @@ trait Mux[Id, In, Out] {
    * Transitions: IDLE -> OPEN
    *
    * @param id
-   *   Stream identifier
+   *   Stream identifier; a `null` id returns [[MuxError.ProtocolError]] (`"null
+   *   stream id"`) without touching the registry
    * @return
    *   A new MuxStream or an error (e.g., capacity exceeded, mux closed)
    */

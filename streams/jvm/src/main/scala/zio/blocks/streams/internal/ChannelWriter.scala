@@ -25,16 +25,19 @@ import java.nio.channels.WritableByteChannel
 
 /**
  * Writer adapter that writes bytes to a `WritableByteChannel` with internal
- * buffering. A known bug: a failed flush marks the writer closed, so a later
- * `close()` never closes the channel.
+ * buffering. A failed flush stops writes but does not release channel
+ * ownership: a later `close()` still attempts to flush the remaining buffer and
+ * always closes the channel once.
  */
 private[streams] final class ChannelWriter(ch: WritableByteChannel, bufSize: Int) extends Writer[Byte] {
 
-  private var closed = false
-  private val buf    = ByteBuffer.allocate(bufSize)
+  private var closed        = false
+  private var channelClosed = false
+  private val buf           = ByteBuffer.allocate(bufSize)
 
   def close(): Unit =
-    if (!closed) {
+    if (!channelClosed) {
+      channelClosed = true
       closed = true
       try {
         buf.flip()

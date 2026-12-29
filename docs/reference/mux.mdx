@@ -336,7 +336,7 @@ Immutable errors are shared rather than reallocated: `MuxClosed` is a singleton,
 
 **`MuxClosed`** — Set when the mux itself is closed via `closeAll`. After this, `open` returns this error and all active streams transition to CLOSED.
 
-**`ProtocolError(message: String)`** — Returned when the protocol contract is violated (e.g., duplicate stream ID, null message, invalid state transition). These indicate bugs in the protocol implementation or incorrect API usage.
+**`ProtocolError(message: String)`** — Returned when the protocol contract is violated (e.g., duplicate stream ID, `null` stream ID, null message, invalid state transition). `open` returns `ProtocolError("null stream id")` for a null ID; `get(null)` returns `Maybe.absent` and `cancel(null, reason)` is a no-op. These indicate bugs in the protocol implementation or incorrect API usage.
 
 ---
 
@@ -372,6 +372,7 @@ The depth must be a positive power of two — the backend stores each queue in a
 
 **`def open(id: Id): MuxStream[Id, In, Out] | MuxError`** — Open a new stream with the given ID. Transitions the stream from IDLE to OPEN state. Returns the new stream on success, or an error if:
 - Mux is closed (returns `MuxClosed`)
+- Stream ID is `null` (returns `ProtocolError("null stream id")`)
 - Stream ID already exists (returns `ProtocolError`)
 - Capacity exceeded (returns `CapacityExceeded`)
 
@@ -388,7 +389,7 @@ mux.open(1) match {
 }
 ```
 
-**`def get(id: Id): Maybe[MuxStream[Id, In, Out]]`** — Retrieve an existing stream by ID. Returns `Maybe.present(stream)` if the stream is open, `Maybe.absent` otherwise. This is a non-blocking lookup and does not modify any state. (`Maybe` comes from `zio.blocks.maybe`.)
+**`def get(id: Id): Maybe[MuxStream[Id, In, Out]]`** — Retrieve an existing stream by ID. Returns `Maybe.present(stream)` if the stream is open, `Maybe.absent` otherwise (including for a null ID). This is a non-blocking lookup and does not modify any state. (`Maybe` comes from `zio.blocks.maybe`.)
 
 Looking up a stream:
 
@@ -400,7 +401,7 @@ val result = mux.open(1)
 val retrieved = mux.get(1)
 ```
 
-**`def cancel(id: Id, reason: MuxError): Unit`** — Cancel a stream by ID, removing it from the mux and setting a terminal error. The stream transitions to CLOSED and any pending `receive()` calls on that stream return the terminal error. Cancelling a non-existent stream is a no-op.
+**`def cancel(id: Id, reason: MuxError): Unit`** — Cancel a stream by ID, removing it from the mux and setting a terminal error. The stream transitions to CLOSED and any pending `receive()` calls on that stream return the terminal error. Cancelling a non-existent or `null` stream ID is a no-op. The first terminal error assigned to a stream (from `cancel`, `closeAll`, `close`, or completed half-close) is preserved by later close operations.
 
 Cancelling a stream:
 
