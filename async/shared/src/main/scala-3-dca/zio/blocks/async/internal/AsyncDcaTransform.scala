@@ -201,13 +201,27 @@ private[async] object AsyncDcaTransform {
 
     val rewritten = transformer.transformTerm(body.asTerm)(Symbol.spliceOwner).asExprOf[A]
 
-    '{
-      given cps.CpsTryMonadInstanceContext[Async] = AsyncCpsMonad
-      cps
-        .async[Async] {
-          $rewritten
+    AsyncRuntimeAwaitPlatform.runtimeAwait match {
+      case Some(runtimeAwaitGiven) =>
+        '{
+          given cps.CpsTryMonadInstanceContext[Async] = AsyncCpsMonad
+          given cps.CpsRuntimeAwait[Async]            = $runtimeAwaitGiven
+          val _                                       = summon[cps.CpsRuntimeAwait[Async]]
+          cps
+            .async[Async] {
+              $rewritten
+            }
+            .asInstanceOf[Async[A]]
         }
-        .asInstanceOf[Async[A]]
+      case None =>
+        '{
+          given cps.CpsTryMonadInstanceContext[Async] = AsyncCpsMonad
+          cps
+            .async[Async] {
+              $rewritten
+            }
+            .asInstanceOf[Async[A]]
+        }
     }
   }
 

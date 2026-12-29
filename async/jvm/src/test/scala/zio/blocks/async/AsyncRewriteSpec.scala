@@ -46,6 +46,12 @@ object AsyncRewriteSpec extends ZIOSpecDefault {
   }
 
   /**
+   * A user higher-order function with no `AsyncShift`, so DCA uses the
+   * runtime-await fallback.
+   */
+  private def twice(f: Int => Int): Int = f(1) + f(2)
+
+  /**
    * A user EXTENSION named `await` on `Async` itself: invoked in explicit
    * application form (`userAwaitOps.await(fa)`) it elaborates to the same tree
    * shape as our rewritten extension, differing only by symbol owner.
@@ -300,6 +306,11 @@ object AsyncRewriteSpec extends ZIOSpecDefault {
         )
       }
       assertTrue(r.block == 12, log.toList == List("b", "a"))
+    },
+    test("await inside a user higher-order-function lambda uses the runtime-await fallback") {
+      def price(sku: Int): Async[Int] = Async.succeed(sku * 10)
+      val total                       = Async.async(twice(sku => price(sku).await))
+      assertTrue(total.block == 30)
     },
     test("for-comprehension over a pattern-binding generator awaits each yield") {
       val r = Async.async {

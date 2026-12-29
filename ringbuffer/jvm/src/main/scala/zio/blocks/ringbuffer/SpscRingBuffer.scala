@@ -138,36 +138,37 @@ final class SpscRingBuffer[A <: AnyRef](val capacity: Int) extends SpscPad2 {
   }
 
   /**
-   * Returns the number of elements in the buffer. While other threads offer or
-   * take (JVM only), the result is an estimate: the two indices are read one
-   * after the other, so it can be out of date, negative, or larger than
-   * `capacity`.
+   * Returns the number of elements in the buffer, between `0` and `capacity`.
+   * While other threads offer or take (JVM only), the result is an estimate: it
+   * can be out of date by the time it returns, but it never leaves that range.
    */
   def size: Int = {
-    val cIdx = CONSUMER_INDEX.getAcquire(this).asInstanceOf[Long]
-    val pIdx = PRODUCER_INDEX.getAcquire(this).asInstanceOf[Long]
-    (pIdx - cIdx).toInt
+    var cAfter = CONSUMER_INDEX.getAcquire(this).asInstanceOf[Long]
+    var diff   = 0L
+    var stable = false
+    while (!stable) {
+      val cBefore = cAfter
+      val pIdx    = PRODUCER_INDEX.getAcquire(this).asInstanceOf[Long]
+      cAfter = CONSUMER_INDEX.getAcquire(this).asInstanceOf[Long]
+      if (cBefore == cAfter) {
+        diff = pIdx - cAfter
+        stable = true
+      }
+    }
+    if (diff <= 0L) 0 else if (diff >= capacity.toLong) capacity else diff.toInt
   }
 
   /**
    * Returns `true` when the buffer holds no elements. While other threads offer
    * or take (JVM only), the answer can be out of date by the time it returns.
    */
-  def isEmpty: Boolean = {
-    val cIdx = CONSUMER_INDEX.getAcquire(this).asInstanceOf[Long]
-    val pIdx = PRODUCER_INDEX.getAcquire(this).asInstanceOf[Long]
-    pIdx == cIdx
-  }
+  def isEmpty: Boolean = size == 0
 
   /**
    * Returns `true` when every slot holds an element. While other threads offer
    * or take (JVM only), the answer can be out of date by the time it returns.
    */
-  def isFull: Boolean = {
-    val cIdx = CONSUMER_INDEX.getAcquire(this).asInstanceOf[Long]
-    val pIdx = PRODUCER_INDEX.getAcquire(this).asInstanceOf[Long]
-    (pIdx - cIdx).toInt == capacity
-  }
+  def isFull: Boolean = size == capacity
 
   /**
    * Removes up to `limit` elements, oldest first, and passes each one to
@@ -180,9 +181,12 @@ final class SpscRingBuffer[A <: AnyRef](val capacity: Int) extends SpscPad2 {
    *
    * @throws java.lang.IllegalArgumentException
    *   if `limit` is negative
+   * @throws java.lang.NullPointerException
+   *   if `consumer` is `null`; no element is removed
    */
   def drain(consumer: A => Unit, limit: Int): Int = {
     if (limit < 0) throw new IllegalArgumentException(s"limit is negative: $limit")
+    if (consumer == null) throw new NullPointerException("drain: consumer is null")
     val buf   = buffer
     val m     = mask
     var cIdx  = consumerIndex
@@ -214,11 +218,12 @@ final class SpscRingBuffer[A <: AnyRef](val capacity: Int) extends SpscPad2 {
    * @throws java.lang.IllegalArgumentException
    *   if `limit` is negative
    * @throws java.lang.NullPointerException
-   *   if `supplier` returns `null`; the elements appended before stay in the
-   *   buffer
+   *   if `supplier` is `null` (no element is added), or `supplier` returns
+   *   `null` (the elements appended before stay in the buffer)
    */
   def fill(supplier: () => A, limit: Int): Int = {
     if (limit < 0) throw new IllegalArgumentException(s"limit is negative: $limit")
+    if (supplier == null) throw new NullPointerException("fill: supplier is null")
     val buf   = buffer
     val m     = mask
     var pIdx  = producerIndex

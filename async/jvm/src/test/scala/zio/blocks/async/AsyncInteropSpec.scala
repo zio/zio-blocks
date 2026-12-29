@@ -159,6 +159,38 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
         assertTrue(thrown.contains(boom))
       },
+      test("fromCompletionStage: already-failed ExecutionException is unwrapped to its cause") {
+        val down = new IllegalStateException("already down")
+        val cf   = new CompletableFuture[Int]()
+        cf.completeExceptionally(new ExecutionException(down))
+        val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
+        assertTrue(thrown.contains(down))
+      },
+      test("fromCompletionStage: pending ExecutionException is unwrapped to its cause") {
+        val down = new IllegalStateException("later down")
+        val cf   = new CompletableFuture[Int]()
+        val fa   = AsyncInterop.fromCompletionStage(cf)
+        cf.completeExceptionally(new ExecutionException(down))
+        val thrown = scala.util.Try(fa.block).failed.toOption
+        assertTrue(thrown.contains(down))
+      },
+      test(
+        "fromCompletionStage: already-done stage completed with CompletionException(ExecutionException) matches pending unwrapping"
+      ) {
+        val down    = new IllegalStateException("nested down")
+        val already = new CompletableFuture[Int]()
+        already.completeExceptionally(new CompletionException(new ExecutionException(down)))
+        val pending  = new CompletableFuture[Int]()
+        val pendingA = AsyncInterop.fromCompletionStage(pending)
+        pending.completeExceptionally(new CompletionException(new ExecutionException(down)))
+        val alreadyCause                                         = AsyncInterop.fromCompletionStage(already).either.block.left.toOption
+        val pendingCause                                         = pendingA.either.block.left.toOption
+        def isNestedExecution(cause: Option[Throwable]): Boolean = cause.exists {
+          case ee: ExecutionException => ee.getCause eq down
+          case _                      => false
+        }
+        assertTrue(isNestedExecution(alreadyCause), isNestedExecution(pendingCause))
+      },
       test("fromCompletionStage: cancelled stage surfaces the CancellationException") {
         // A cancelled future is done; `get()` throws a CancellationException,
         // which is neither a CompletionException nor an ExecutionException, so

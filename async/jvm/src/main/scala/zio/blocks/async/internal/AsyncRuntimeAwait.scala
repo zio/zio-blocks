@@ -20,6 +20,8 @@ import cps.{CpsRuntimeAwait, CpsTryMonadContext}
 
 import zio.blocks.async.*
 
+import scala.quoted.*
+
 /**
  * JVM-only runtime-await instance for dotty-cps-async (DCA).
  *
@@ -30,9 +32,8 @@ import zio.blocks.async.*
  * would use this instance, which drives the `Async` to its value by blocking
  * the calling thread with the same parker as `block`.
  *
- * DCA does not find this `given` on its own, so such an `.await` fails to
- * compile ("Can't find AsyncShift") unless the user imports
- * `zio.blocks.async.internal.asyncRuntimeAwait`, a known bug. There is no
+ * [[AsyncRuntimeAwaitPlatform]] brings this `given` into the `cps.async` block
+ * that `Async.async` splices, so DCA finds it without an import. There is no
  * equivalent on JS, where such an `.await` is a compile error, since JavaScript
  * cannot block.
  *
@@ -43,4 +44,14 @@ import zio.blocks.async.*
 given asyncRuntimeAwait: CpsRuntimeAwait[Async] with {
   def await[A](fa: Async[A])(ctx: CpsTryMonadContext[Async]): A =
     Async.slowPath.blockGeneric[A](fa)
+}
+
+private[async] object AsyncRuntimeAwaitPlatform {
+
+  /**
+   * The JVM runtime-await instance for the `cps.async` block spliced by
+   * `Async.async`.
+   */
+  def runtimeAwait(using Quotes): Option[Expr[CpsRuntimeAwait[Async]]] =
+    Some('{ asyncRuntimeAwait })
 }
