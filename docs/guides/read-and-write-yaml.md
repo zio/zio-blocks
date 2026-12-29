@@ -1,7 +1,7 @@
 ---
 id: read-and-write-yaml
 title: "How to Read and Write YAML Documents"
-description: "Read YAML files into case classes, write CI-style YAML from Scala values, convert to JSON, and guard against the YAML that schema-yaml silently misreads."
+description: "Read YAML files into case classes, write CI-style YAML from Scala values, convert to JSON, and check malformed or unsupported YAML."
 keywords:
   - "YAML"
   - "Configuration Files"
@@ -21,7 +21,7 @@ We start with a short catalog and add one capability at a time:
 - Control indentation, flow style and document markers.
 - Build YAML values in code.
 - Convert between YAML and JSON.
-- Learn what the YAML module does not support, and guard against silent data loss.
+- Learn what the YAML module does not support and how it rejects malformed input.
 
 ## The Problem
 
@@ -46,7 +46,7 @@ val pages = book("pages").toInt
 
 This works for one flat record and nothing else. A list of authors, a nested record, a value that contains a colon, or two books in one file all break it, and every field still has to be converted and checked by hand. A YAML library solves the parsing, but most Scala YAML libraries come with their own codec type class, so you end up maintaining JSON codecs and YAML codecs side by side.
 
-In this guide, we solve this with `zio-blocks-schema-yaml`: a codec derived from the `Schema` you already have converts YAML to and from your case classes, and the `Yaml` value type lets you build, inspect and convert documents in code. The module is small and lenient, and some YAML features are not supported; the last two sections show exactly which ones, and how to make sure a document was read in full.
+In this guide, we solve this with `zio-blocks-schema-yaml`: a codec derived from the `Schema` you already have converts YAML to and from your case classes, and the `Yaml` value type lets you build, inspect and convert documents in code. The module parses a practical YAML 1.2 subset and rejects malformed input rather than dropping it; the last two sections show which features are unsupported and how errors are reported.
 
 ## Prerequisites
 
@@ -213,7 +213,7 @@ The messages read as follows:
 
 None of the messages has a line or column number: the codec decodes a tree of YAML values, and the tree doesn't remember where each value came from. A path is usually enough to find the value in a file of this size.
 
-Malformed YAML is a different story. `YamlReader`, which turns the text into that tree, never reports a syntax error. It is lenient: it reads what it can, and in some cases it drops the rest of the document without a word. [Guard Against Silent Data Loss](#guard-against-silent-data-loss) shows how to detect that.
+Malformed YAML is a different story. `YamlReader`, which turns the text into that tree, throws a `YamlCodecError` with the line number for syntax errors such as unclosed quotes or flow collections, tab indentation, inconsistent indentation, `: ` in a plain scalar, duplicate keys, multiple documents and unsupported anchors or tags. `YamlCodec#decode` catches that error and returns it as a `Left`.
 
 ## Write a CI Workflow as YAML
 
@@ -318,9 +318,7 @@ To write the step in flow style:
 println(YamlWriter.write(Step.schema.derive(YamlFormat).encodeValue(testStep), YamlOptions.flow))
 ```
 
-:::warning
-In @VERSION@, flow style doesn't quote commas, `]` or `}` inside strings. A title such as `Scala, the Language` is written unquoted and reads back as `Scala`, with the rest lost. Use flow style only for values you know contain none of these characters, or check the output as shown in [Guard Against Silent Data Loss](#guard-against-silent-data-loss).
-:::
+Flow style quotes strings that contain `,`, `[`, `]`, `{` or `}`, so strings such as `Scala, the Language` stay a single value.
 
 ## Build YAML Values in Code
 
@@ -383,9 +381,9 @@ The interpolator builds the text and parses it again with `YamlReader`, so its r
 The interpolator has known bugs in @VERSION@:
 
 - On Scala 2.13 it doesn't compile in user code; the error says that `YamlInterpolatorRuntime` cannot be accessed. Build trees with the `Yaml` constructors there.
-- Splice only scalar values (strings, numbers, booleans, dates). A spliced `List`, case class or `Yaml` tree is written in block style on the line of its key, so it is misread without an error: a list loses all but its first item and every line after it, and a record's fields move up to the parent mapping.
+- A spliced `List`, case class or `Yaml` tree is written in flow style on the line of its key; prefer scalar splices for readability, and note that a spliced string that the writer quotes keeps its quotes in a key or quoted-string position.
 - Escape sequences in the literal are not processed: `yaml"title: Zionomicon\nprice: 49.99"` is one key whose value contains a backslash and an `n`. Write multi-line YAML in a triple-quoted literal, as above.
-- The compile-time check covers the spliced types, not the YAML syntax: a literal with an unclosed `[` still compiles.
+- The compile-time check validates the YAML literal with the same strict `YamlReader` used at run time, so malformed literal syntax fails compilation.
 :::
 
 ## Convert Between YAML and JSON
@@ -406,13 +404,13 @@ println(Yaml.fromJson(bookJson).print)
 
 This tree came from the JSON codec, so the keys are the JSON field names (`pageCount`), not kebab-case. The price prints as `49.990` because of a known bug in @VERSION@: the JSON codec turns a `Double` into a `Json.Number` with an extra trailing zero. The value is the same.
 
-YAML to JSON has to guess, because `YamlReader` keeps the text of each scalar but not whether it was quoted. `Yaml#toJson` makes a scalar a JSON number when its text starts with a digit or `-` and parses as a number, and a JSON boolean or `null` when its text is `true`, `false`, `null` or `~` (in lower, title or upper case). Everything else becomes a JSON string:
+`Yaml#toJson` respects tags: a scalar tagged `YamlTag.Str` (which `YamlReader` sets on quoted or block scalars that look like a number, boolean or null) stays a JSON string. An untagged scalar is guessed from its text: a JSON number when its text starts with a digit or `-` and parses as a number, a JSON boolean or `null` when its text is `true`, `false`, `null` or `~` (in lower, title or upper case), and a string otherwise:
 
 ```scala mdoc
 println(YamlReader.read("isbn: \"9780997148008\"\nversion: \"1.10\"\nimage-tag: 1.4.2\nin-stock: \"true\"\n").toJson.print)
 ```
 
-The quotes were lost: the quoted ISBN and version became numbers (`1.10` keeps its trailing zero only because the number is a `BigDecimal`), and the quoted `"true"` became a boolean. `1.4.2` isn't a number, so it stayed a string.
+The quoted ISBN, version and `"true"` stay strings, while the unquoted `1.4.2` is not a number and also stays a string.
 
 The conversion still has a use when the YAML keys are in camelCase, as in Kubernetes manifests: decoding the JSON with the JSON codec uses the field names as written, and honours `@Modifier.rename`. `Json#as[A]` decodes a `Json` value with the type's schema:
 
@@ -435,46 +433,36 @@ To decode the YAML through the JSON codec, first with a valid container and then
 
 ```scala mdoc
 println(YamlReader.read(containerYaml).toJson.as[Container])
-println(YamlReader.read(containerYaml.replace("name: bookstore-api", "name: \"2024\"")).toJson.as[Container].left.map(_.getMessage))
+println(YamlReader.read(containerYaml.replace("name: bookstore-api", "name: \"2024\"")).toJson.as[Container])
 ```
 
-The second call, on a container whose name is `"2024"`, shows the limit of this route: a quoted value that looks like a number reaches the JSON codec as a number, and a `String` field rejects it. The error is loud, so no data is lost, but a file that quotes numeric strings can't be read this way.
+The second call, on a container whose name is `"2024"`, also succeeds: the quoted scalar keeps its `YamlTag.Str`, so it reaches the JSON codec as a string.
 
 [How to Write an OpenAPI Document and Export It as JSON or YAML](./write-and-export-openapi.md) uses `Yaml.fromJson` to export an OpenAPI document, and shows a workaround for the quoting bug described in the next section.
 
 ## What schema-yaml Does Not Support
 
-`YamlReader` implements the parts of YAML that hand-written files use most: block and flow mappings and sequences, plain, single-quoted and double-quoted scalars, `|` and `>` blocks, comments, and one leading `---`. What it doesn't implement, it doesn't reject either. A sequence at the same indentation as its key is the form hand-written Kubernetes and docker-compose files use most. To see how `YamlReader` reads one:
+`YamlReader` implements a practical subset of YAML 1.2: block and flow mappings and sequences (including an indentless sequence as a mapping value and sequences inside sequences), plain, single-quoted and double-quoted scalars including multi-line values, `|` and `>` block scalars with chomping and indentation indicators, comments, standard scalar tags (`!!str`, `!!int`, `!!float`, `!!bool`, `!!null`), and one leading `---`. Malformed input raises `YamlCodecError` instead of returning a partial tree:
 
 ```scala mdoc
 println(YamlReader.read("steps:\n- name: Check out\n- name: Test\n"))
 ```
 
-The table lists what @VERSION@ does with each unsupported form, as run:
+| YAML form                                                       | What `YamlReader` does in @VERSION@                                        |
+|-----------------------------------------------------------------|----------------------------------------------------------------------------|
+| Anchors and aliases (`&a text`, `*a`)                           | Rejects with an error (no expansion)                                       |
+| Custom or unsupported tags (`!Ref name`, `!!binary`)            | Rejects with an error                                                      |
+| A second document after `---`                                   | Rejects with an error; `...` alone at the end is accepted                  |
+| A tab as indentation                                            | Rejects with an error                                                      |
+| Inconsistent indentation or `: ` inside a plain scalar          | Rejects with an error                                                      |
+| An unterminated `"`, `'`, `[` or `{`                            | Rejects with an error                                                      |
+| Duplicate mapping keys                                          | Rejects with an error                                                      |
+| A line such as `pages:744` with no space after the colon        | Rejects as unexpected content                                              |
+| Block scalar chomping (`|`, `|-`, `|+`) and indentation (`|2`)  | Supports clip, strip, keep and explicit indentation                        |
+| `yes`, `no`, `on`, `off`, `True`                                | Reads them as text: a `String` field keeps the word, a `Boolean` accepts only `true` and `false` |
+| An empty value, `null` or `~` in a `String` field               | Decodes it as the empty string                                             |
 
-| YAML form                                                                                      | What `YamlReader` does in @VERSION@                                                                              |
-|------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
-| A sequence at the same indentation as its key (`steps:` then `- name: a` on the next line)     | Reads `steps` as `null` and the items as odd keys named `- name`. Common in Kubernetes and docker-compose files. |
-| A sequence nested directly in a sequence (`- - a`)                                             | Keeps the first item as the text `- a` and drops the rest of the document                                        |
-| An anchor on a block value, and `<<` merge keys (`defaults: &defaults` plus an indented block) | Reads the anchor as text and drops the rest of the document                                                      |
-| Anchors and aliases on scalars (`&a text`, `*a`)                                               | Keeps them as part of the text                                                                                   |
-| Tags (`!!str 123`, `!Ref name`)                                                                | Keeps them as part of the text                                                                                   |
-| A second document after `---` or `...`                                                         | Drops it                                                                                                         |
-| A tab as indentation                                                                           | Moves the indented keys up to the parent level                                                                   |
-| An unterminated `"`, `'`, `[` or `{`                                                           | Accepts it and drops the last character of the value                                                             |
-| A line it can't read, such as `pages:744` with no space after the colon                        | Drops that line and every line after it                                                                          |
-| The final line break of a literal or folded block                                              | Drops it, and ignores the chomping indicators `-` and `+` that ask to strip or keep line breaks                  |
-| `yes`, `no`, `on`, `off`, `True`                                                               | Reads them as text: a `String` field keeps the word, a `Boolean` field accepts only `true` and `false`           |
-| An empty value, `null` or `~` in a `String` field                                              | Decodes it as the empty string                                                                                   |
-
-The writer has gaps of its own. It quotes most strings that need quoting, but in @VERSION@ it leaves these unquoted:
-
-- A string that starts with `#`, such as an OpenAPI `$ref` (`#/components/schemas/Book`).
-- A string that starts with `- ` or ends with `:`.
-- A string with leading or trailing spaces.
-- Commas and closing brackets in flow style (see [Control the Output Style](#control-the-output-style)).
-
-The first two are read back correctly by `YamlReader`, which is lenient, but YAML readers that follow the spec misread them or reject the file: the `#` starts a comment, so the value is lost. Leading and trailing spaces are lost by every reader, including `YamlReader`.
+The writer quotes strings that start with `#` or `- `, end with `:`, start or end with whitespace, and strings containing flow delimiters in flow style, so other YAML readers read back the same value.
 
 ## Guard Against Silent Data Loss
 
@@ -506,12 +494,12 @@ def keysInTree(yaml: Yaml): List[String] = yaml match {
   case _                       => Nil
 }
 
-def readChecked(text: String): Either[String, Yaml] = {
-  val tree   = YamlReader.read(text)
-  val unread = keysInText(text).diff(keysInTree(tree))
-  if (unread.isEmpty) Right(tree)
-  else Left(s"YAML not fully read, missing keys: ${unread.distinct.mkString(", ")}")
-}
+def readChecked(text: String): Either[String, Yaml] =
+  scala.util.Try(YamlReader.read(text)).toEither.left.map(_.getMessage).flatMap { tree =>
+    val unread = keysInText(text).diff(keysInTree(tree))
+    if (unread.isEmpty) Right(tree)
+    else Left(s"YAML not fully read, missing keys: ${unread.distinct.mkString(", ")}")
+  }
 
 def decodeChecked[A](codec: YamlCodec[A], text: String): Either[String, A] =
   readChecked(text).flatMap { tree =>
@@ -520,7 +508,7 @@ def decodeChecked[A](codec: YamlCodec[A], text: String): Either[String, A] =
   }
 ```
 
-`List#diff` removes one occurrence per match, so a key that appears in several books is counted once per book. `decodeChecked` decodes the checked tree with `YamlCodec#decodeValue`, which throws on a decode error; in that case it decodes the text again with `YamlCodec#decode` to get the `SchemaError` message. Here it is on three documents that `YamlReader` reads without an error:
+`List#diff` removes one occurrence per match, so a key that appears in several books is counted once per book. `decodeChecked` decodes the checked tree with `YamlCodec#decodeValue`, which throws on a decode error; in that case it decodes the text again with `YamlCodec#decode` to get the `SchemaError` message. Here the malformed `page-count:744` line is rejected by the reader, while the same-indentation sequence parses fully:
 
 ```scala mdoc
 println(decodeChecked(catalogCodec, catalogYaml).map(_.books.map(_.title)))
@@ -528,9 +516,9 @@ println(decodeChecked(catalogCodec, catalogYaml.replace("    page-count: 744", "
 println(readChecked("steps:\n- name: Check out\n- name: Test\ntimeout-minutes: 30\n"))
 ```
 
-The check matches keys at the start of a line only. It doesn't see keys inside flow mappings or quoted keys, and a `|` block whose lines look like `key: value` makes it report keys that were never meant to be keys. It catches dropped lines, not wrong values, so keep the codec's own checks too.
+The check matches keys at the start of a line only. It doesn't see keys inside flow mappings or quoted keys, and a `|` block whose lines look like `key: value` makes it report keys that were never meant to be keys.
 
-**Check what you write before you publish it.** Reading the output back with the codec catches the losses that `YamlReader` itself makes, such as leading spaces and commas in flow style. The strings that `YamlReader` reads correctly but other readers misread need a separate look:
+**Check what you write before you publish it.** Reading the output back with `YamlCodec#decode` checks the round trip, and the conservative helper below also flags raw scalar text that older writers left unquoted:
 
 ```scala mdoc:silent
 def misreadByOtherReaders(yaml: Yaml): List[String] = yaml match {
@@ -560,7 +548,7 @@ println(writeChecked(Book.schema.derive(YamlFormat), zionomicon.copy(title = "Zi
 println(writeChecked(Book.schema.derive(YamlFormat), zionomicon.copy(title = "Zionomicon ")))
 ```
 
-When the check fails, change the value (drop the trailing space), or write in block style instead of flow style. For `#` values in a document that must keep them, quote them after printing, as the OpenAPI guide does for `$ref`.
+The writer now quotes flow delimiters and leading or trailing spaces, so the flow-style and trailing-space values round-trip; only the conservative raw-text check for `#` values still reports a risk. Consumers that follow the spec read those quoted values correctly.
 
 ## Putting It Together
 
@@ -690,7 +678,7 @@ sbt "runMain readandwriteyaml.Step6YamlAndJsonExample"
 
 ### Guard Against Silent Data Loss
 
-This example runs the key check on documents that `YamlReader` reads only in part, and the output check on values the writer doesn't quote.
+This example runs the key check on malformed documents and the round-trip check on written output.
 
 <details>
   <summary>schema-examples/src/main/scala/readandwriteyaml/Step7GuardAgainstDataLossExample.scala</summary>

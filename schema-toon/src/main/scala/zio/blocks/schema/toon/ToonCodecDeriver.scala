@@ -649,7 +649,7 @@ class ToonCodecDeriver private (
                   val rawValue = values(valueIdx).trim
                   val value    =
                     if (rawValue.startsWith("\"") && rawValue.endsWith("\"") && rawValue.length >= 2) {
-                      unescapeQuoted(rawValue)
+                      in.unescapeQuoted(rawValue)
                     } else rawValue
                   try fieldInfo.readTabularValue(value, regs)
                   catch {
@@ -851,7 +851,7 @@ class ToonCodecDeriver private (
                             if (key == discriminatorFieldName) {
                               discriminatorValue = lineContent.substring(colonIdx + 1).trim
                               if (discriminatorValue.startsWith("\"")) {
-                                discriminatorValue = unescapeQuoted(discriminatorValue)
+                                discriminatorValue = in.unescapeQuoted(discriminatorValue)
                               }
                             }
                           }
@@ -1074,7 +1074,7 @@ class ToonCodecDeriver private (
                   val values = in.readInlineArray()
                   if (values.nonEmpty) {
                     val firstValue =
-                      if (values(0).startsWith("\"")) unescapeQuoted(values(0))
+                      if (values(0).startsWith("\"")) in.unescapeQuoted(values(0))
                       else values(0)
                     try {
                       constructor.add(builder, elementCodec.decodeValue(createReaderForValue(firstValue)))
@@ -1102,7 +1102,7 @@ class ToonCodecDeriver private (
                     values.foreach { v =>
                       val wasQuoted = v.startsWith("\"") && v.endsWith("\"")
                       val value     =
-                        if (wasQuoted) unescapeQuoted(v)
+                        if (wasQuoted) in.unescapeQuoted(v)
                         else v
                       try {
                         constructor.add(
@@ -1219,7 +1219,7 @@ class ToonCodecDeriver private (
               val v         = values(idx)
               val wasQuoted = v.startsWith("\"") && v.endsWith("\"")
               val value     =
-                if (wasQuoted) unescapeQuoted(v)
+                if (wasQuoted) in.unescapeQuoted(v)
                 else v
               try {
                 constructor.add(
@@ -1253,7 +1253,7 @@ class ToonCodecDeriver private (
                 values.foreach { v =>
                   val wasQuoted = v.startsWith("\"") && v.endsWith("\"")
                   val value     =
-                    if (wasQuoted) unescapeQuoted(v)
+                    if (wasQuoted) in.unescapeQuoted(v)
                     else v
                   try {
                     constructor.add(

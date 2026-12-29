@@ -298,20 +298,20 @@ object YamlReaderSpec extends SchemaBaseSpec {
         val result = YamlReader.read(input)
         assertTrue(result == Yaml.Mapping.fromStringKeys("value" -> Yaml.Scalar("A")))
       },
-      test("double-quoted with invalid unicode escape falls back") {
+      test("double-quoted with invalid unicode escape is rejected") {
         val input  = "value: \"" + "\\uZZZZ" + "\""
         val result = Try(YamlReader.read(input)).toEither
-        assertTrue(result.isRight)
+        assertTrue(result.isLeft)
       },
-      test("double-quoted with invalid hex escape falls back") {
+      test("double-quoted with invalid hex escape is rejected") {
         val input  = """value: "\xZZ""""
         val result = Try(YamlReader.read(input)).toEither
-        assertTrue(result.isRight)
+        assertTrue(result.isLeft)
       },
-      test("double-quoted with unknown escape") {
+      test("double-quoted with unknown escape is rejected") {
         val input  = """value: "\q""""
         val result = Try(YamlReader.read(input)).toEither
-        assertTrue(result.isRight)
+        assertTrue(result.isLeft)
       },
       test("quoted key in mapping") {
         val input  = "'key name': value"
@@ -370,15 +370,15 @@ object YamlReaderSpec extends SchemaBaseSpec {
         val result = Try(YamlReader.read(input)).toEither
         assertTrue(result.isRight)
       },
-      test("folded block at top level with result ending in newline trimmed") {
+      test("folded block at top level keeps final newline by default") {
         val input  = ">\n  line1\n  line2\n"
         val result = YamlReader.read(input)
-        assertTrue(result == Yaml.Scalar("line1 line2"))
+        assertTrue(result == Yaml.Scalar("line1 line2\n"))
       },
-      test("literal block content with trailing newline is trimmed") {
+      test("literal block content keeps final newline by default") {
         val input  = "|\n  hello\n"
         val result = YamlReader.read(input)
-        assertTrue(result == Yaml.Scalar("hello"))
+        assertTrue(result == Yaml.Scalar("hello\n"))
       },
       test("mapping value with > indicator") {
         val input  = "key: >\n  folded line"

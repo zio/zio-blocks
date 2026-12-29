@@ -237,10 +237,8 @@ abstract class YamlCodec[A] extends Codec[A] {
    * an exception from the reader or from `decodeValue` is caught and returned
    * the same way.
    *
-   * The reader is lenient: it reports few syntax errors and stops at the first
-   * line it cannot read, dropping the rest without an error (a known bug), so a
-   * malformed document can decode from its first lines or fail with a
-   * `Missing required field` error.
+   * Malformed YAML makes `YamlReader` throw a [[YamlCodecError]], which
+   * `decode` returns as a `Left` with the reader's message.
    *
    * {{{
    * import zio.blocks.schema._

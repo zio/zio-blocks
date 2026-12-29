@@ -637,6 +637,8 @@ val config = ReaderConfig.withStrict(false)
 // Allows lenient parsing (default: true for strict compliance)
 ```
 
+Strict mode rejects unknown escapes in quoted values everywhere, including inline arrays and table rows. Indentation depth is bounded at 1000 levels; deeper input fails with `Maximum nesting depth 1000 exceeded`.
+
 ---
 
 ## ArrayFormat

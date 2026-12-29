@@ -83,6 +83,9 @@ final class ToonReader private[toon] (
     inlineContext = false
   }
 
+  private[toon] def unescapeQuoted(s: String): String =
+    if (strict) unescapeString(s) else ToonReader.unescapeQuoted(s)
+
   /**
    * Marks the reader as no longer in use.
    */
@@ -448,10 +451,7 @@ final class ToonReader private[toon] (
    * `Expected array header with [`, `Expected closing ] in array header`,
    * `Expected closing } in field list` or `Expected : after array header`. An
    * empty or non-numeric length fails with `Empty array length` or
-   * `Invalid array length: <text>`. Two known bugs: a tab after the length, as
-   * in `[2\t]`, is trimmed away, so the header reads as comma-delimited; and on
-   * an indented line, such as `  k[2]:`, a valid header can fail with
-   * `Expected : after array header`.
+   * `Invalid array length: <text>`, including a negative length.
    *
    * @param isInline
    *   when `true`, stays on the line just after the colon so that inline values
@@ -475,7 +475,7 @@ final class ToonReader private[toon] (
     val (length, delim)       = parseBracketContent(bracketContent)
     var fields: Array[String] = null
     var afterBracket          = bracketEnd + 1
-    val len                   = currentLine.length - linePos
+    val len                   = currentLine.length
     if (afterBracket < len && currentLine.charAt(afterBracket) == '{') {
       val braceEnd = currentLine.indexOf('}', afterBracket)
       if (braceEnd < 0) decodeError("Expected closing } in field list")
@@ -568,21 +568,33 @@ final class ToonReader private[toon] (
     }
     if (strict && indentSize > 0 && spaces % indentSize != 0 && !isWhitespaceOnly(line))
       decodeError(s"Indentation must be multiple of $indentSize spaces")
-    if (indentSize > 0) spaces / indentSize else 0
+    val depth = if (indentSize > 0) spaces / indentSize else 0
+    if (depth > ToonReader.MaxDepth)
+      decodeError(s"Maximum nesting depth ${ToonReader.MaxDepth} exceeded")
+    depth
+  }
+
+  private def trimSpaces(s: String): String = {
+    var start = 0
+    var end   = s.length
+    while (start < end && s.charAt(start) == ' ') start += 1
+    while (end > start && s.charAt(end - 1) == ' ') end -= 1
+    s.substring(start, end)
   }
 
   private def parseBracketContent(content: String): (Int, Delimiter) = {
-    val trimmed = content.trim
+    val trimmed = trimSpaces(content)
     if (trimmed.isEmpty) decodeError("Empty array length")
     val lastChar = trimmed.charAt(trimmed.length - 1)
     val delim    =
       if (lastChar == '\t') Delimiter.Tab
       else if (lastChar == '|') Delimiter.Pipe
       else Delimiter.Comma
-    val lengthStr = if (delim != Delimiter.Comma) trimmed.dropRight(1).trim else trimmed
+    val lengthStr = trimSpaces(if (delim != Delimiter.Comma) trimmed.dropRight(1) else trimmed)
     val length    =
       try lengthStr.toInt
       catch { case _: NumberFormatException => decodeError(s"Invalid array length: $lengthStr") }
+    if (length < 0) decodeError(s"Invalid array length: $lengthStr")
     (length, delim)
   }
 
@@ -750,6 +762,7 @@ final class ToonReader private[toon] (
  * The companion of `ToonReader`; creates readers from a `ReaderConfig`.
  */
 object ToonReader {
+  private[toon] final val MaxDepth: Int     = 1000
   private val pool: ThreadLocal[ToonReader] = new ThreadLocal[ToonReader] {
     override def initialValue(): ToonReader =
       new ToonReader(2, Delimiter.Comma, strict = false, PathExpansion.Off, None)
@@ -762,7 +775,13 @@ object ToonReader {
   def apply(config: ReaderConfig): ToonReader = {
     val reader = pool.get()
     if (reader.isInUse) {
-      new ToonReader(config.indent, config.delimiter, config.strict, config.expandPaths, config.discriminatorField)
+      new ToonReader(
+        config.indent,
+        config.delimiter,
+        config.strict,
+        config.expandPaths,
+        config.discriminatorField
+      )
     } else {
       reader.startUse(config)
       reader
@@ -812,8 +831,7 @@ object ToonReader {
  * @param fields
  *   the field names of a tabular header, or `null` when there are none
  * @param delimiter
- *   the delimiter the header declares (`parseArrayHeader` reports a tab header
- *   as `Delimiter.Comma`, a known bug)
+ *   the delimiter the header declares
  */
 final case class ArrayHeader(
   key: String,

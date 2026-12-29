@@ -5,7 +5,7 @@ title: "YAML Codec Module"
 
 `zio-blocks-schema-yaml` is a **schema-driven YAML codec module** for serializing and deserializing Scala types to and from YAML format. It provides encoding and decoding for the ZIO Blocks Schema primitive types, records, variants, sequences and maps, with optional JSON interoperability, configuration options for pretty-printing, and automatic schema generation.
 
-The module integrates with a pure-Scala YAML parser and writer to provide human-readable serialization. Its reader is lenient: it does not report most YAML syntax errors, so read the [known limits](#known-limits) before you load files written by people.
+The module integrates with a pure-Scala YAML parser and writer to provide human-readable serialization. Its reader parses a practical YAML 1.2 subset and rejects malformed input; read the [known limits](#known-limits) for unsupported forms and error behavior.
 
 See also the [How to Read and Write YAML Documents](../../../guides/read-and-write-yaml.md) guide, which reads YAML into case classes, writes CI-style YAML, converts it to JSON, and lists the YAML forms the reader does not support.
 
@@ -296,7 +296,7 @@ println(flags.print)
 println(flags.printPretty)
 ```
 
-A known bug in 0.0.56: `YamlReader` keeps the text of each scalar but not whether it was quoted, so a tree read from text quotes every number and boolean when you print it again. This changes the types of the fields in a read-modify-write:
+`YamlReader` tags a quoted or block scalar whose text looks like a number, boolean or null with `YamlTag.Str`, so `toJson` keeps it as a string. An untagged plain scalar is still quoted by the writer when printed again:
 
 ```scala mdoc
 println(YamlReader.read("replicas: 3\n").print)
@@ -628,7 +628,7 @@ With `YamlOptions.flow`, every mapping and sequence is written on one line:
 println(YamlWriter.write(endpoint, YamlOptions.flow))
 ```
 
-A known bug in 0.0.56: flow style writes a string that contains a comma, `]` or `}` without quotes. Inside a flow collection those characters end the item, so the output is invalid YAML for other readers, and `YamlReader` reads it back as different data without an error. A title such as `Scala, the Language` comes back as `Scala`. Use flow style only for values that contain none of these characters.
+Flow style quotes strings that contain `,`, `[`, `]`, `{` or `}`, so a title such as `Scala, the Language` stays one value and reads back unchanged.
 
 ---
 
@@ -705,13 +705,13 @@ Errors use zero-overhead exceptions (no stack traces) for efficient error report
 println(YamlWriter.write(YamlReader.read("name: api\nport: 8080\n"), YamlOptions.default))
 ```
 
-The reader does not keep the quotes of a scalar, and the writer quotes a number it reads, so the `8080` comes back quoted. This is the known bug described in [Printing YAML](#printing-yaml).
+A plain number read as an untagged scalar is quoted again by the writer, so the `8080` comes back quoted; a quoted scalar that looks typed carries `YamlTag.Str` and stays a string in `toJson`.
 
 ### Known Limits
 
-The reader does not report most syntax errors. It stops at the first line it cannot read, returns the lines before it, and drops the rest without an error. A key without a space after its colon, such as `pageSize:20`, makes the reader drop that line and every line after it, so `ConfigSource.fromYaml` in `config-yaml` loses every later setting. The reader also accepts an unterminated `"`, `'`, `[` or `{` and drops the last character of the value.
+The reader rejects malformed input with a `YamlCodecError` instead of returning a partial tree: unterminated `"`, `'`, `[` or `{`, tabs used as indentation, inconsistent indentation, `: ` inside a plain scalar, content after a closing quote, duplicate mapping keys, multiple documents, anchors and aliases, and unsupported tags. A key without a space after its colon, such as `pageSize:20`, is therefore an error rather than a silently dropped line. Nesting is capped at a fixed depth.
 
-The writer leaves some strings unquoted that other readers treat as YAML syntax. A string that starts with `#`, such as an OpenAPI `$ref` (`#/components/schemas/Book`), is read by other YAML readers as a comment, so the value is lost. A known bug in 0.0.56 also affects the `yaml"..."` interpolator: it does not compile on Scala 2.13 in user code, while it compiles on Scala 3.
+The writer quotes strings that start with `#` or `- `, end with `:`, start or end with whitespace, and flow delimiters in flow style, so other YAML readers do not interpret them as syntax. A known bug in 0.0.56 still affects the `yaml"..."` interpolator: it does not compile on Scala 2.13 in user code, while it compiles on Scala 3.
 
 The guide [How to Read and Write YAML Documents](../../../guides/read-and-write-yaml.md) has a table of the YAML forms that the reader and writer do not support, with what each one does:
 

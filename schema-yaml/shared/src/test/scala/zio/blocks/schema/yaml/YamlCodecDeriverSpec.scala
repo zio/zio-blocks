@@ -252,7 +252,7 @@ object YamlCodecDeriverSpec extends SchemaBaseSpec {
         val codec  = Schema[Config].derive(YamlCodecDeriver)
         val result = codec.decode("settings:\n  : 30\n  retries: 3")
         assertTrue(
-          result.swap.toOption.get.getMessage == "Expected mapping for map at: .settings"
+          result.swap.toOption.get.getMessage == "Invalid YAML at line 2: Invalid plain scalar ': 30' at: ."
         )
       },
       test("decode error for value") {

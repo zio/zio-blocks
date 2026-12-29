@@ -30,12 +30,11 @@ import java.nio.charset.StandardCharsets.UTF_8
  * `off`, `.inf`, `-.inf`, `.nan` and their capitalized forms), starts with a
  * quote or an indicator such as `[`, `{`, `&`, `*`, `!`, `|` or `>`, starts
  * like a number (a digit; `-` or `+` before a digit or `.`; or `.` before a
- * digit), or contains a line break, a control character other than tab, `: ` or
- * ` #`. An `Int`, `Float`, `Bool` or `Null` tag turns quoting off for non-empty
- * text. Known bugs in 0.0.56: a value that starts with `#` or `- `, ends with
- * `:`, or starts or ends with a space is not quoted, so other YAML readers drop
- * it, reject it or trim it; and flow style does not quote a string because it
- * contains `,`, `[`, `]`, `{` or `}`.
+ * digit), starts with `#` or `- `, ends with `:`, starts or ends with
+ * whitespace, or contains a line break, a control character other than tab,
+ * `: ` or ` #`. In flow style a value containing `,`, `[`, `]`, `{` or `}` is
+ * quoted too. An `Int`, `Float`, `Bool` or `Null` tag turns quoting off for
+ * non-empty text that is otherwise structurally safe.
  *
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/yaml/ YAML]]
@@ -84,7 +83,7 @@ object YamlWriter {
       if (options.flowStyle) writeFlowSequence(sb, elements, options)
       else writeBlockSequence(sb, elements, indent, options, isTopLevel)
     case Yaml.Scalar(value, tag) =>
-      writeScalar(sb, value, tag)
+      writeScalar(sb, value, tag, options.flowStyle)
     case Yaml.NullValue =>
       sb.append("null")
   }
@@ -108,7 +107,7 @@ object YamlWriter {
         sb.append('\n')
         appendIndent(sb, indent)
       }
-      writeScalarKey(sb, key)
+      writeScalarKey(sb, key, flow = false)
       sb.append(':')
       value match {
         case Yaml.Mapping(subEntries) if subEntries.nonEmpty =>
@@ -153,7 +152,7 @@ object YamlWriter {
               sb.append('\n')
               appendIndent(sb, indent + 2)
             }
-            writeScalarKey(sb, k)
+            writeScalarKey(sb, k, flow = false)
             sb.append(':')
             v match {
               case Yaml.Mapping(subEntries) if subEntries.nonEmpty =>
@@ -184,7 +183,7 @@ object YamlWriter {
     while (iter.hasNext) {
       if (!first) sb.append(", ")
       val (key, value) = iter.next()
-      writeScalarKey(sb, key)
+      writeScalarKey(sb, key, flow = true)
       sb.append(": ")
       writeNode(sb, value, 0, options, isTopLevel = false)
       first = false
@@ -208,13 +207,13 @@ object YamlWriter {
     sb.append(']')
   }
 
-  private def writeScalarKey(sb: java.lang.StringBuilder, key: Yaml): Unit = key match {
-    case Yaml.Scalar(value, tag) => writeScalar(sb, value, tag)
+  private def writeScalarKey(sb: java.lang.StringBuilder, key: Yaml, flow: Boolean): Unit = key match {
+    case Yaml.Scalar(value, tag) => writeScalar(sb, value, tag, flow)
     case _                       => sb.append("null")
   }
 
-  private def writeScalar(sb: java.lang.StringBuilder, value: String, tag: Option[YamlTag]): Unit =
-    if (needsQuoting(value, tag)) {
+  private def writeScalar(sb: java.lang.StringBuilder, value: String, tag: Option[YamlTag], flow: Boolean): Unit =
+    if (needsQuoting(value, tag, flow)) {
       sb.append('"')
       var idx = 0
       while (idx < value.length) {
@@ -235,27 +234,37 @@ object YamlWriter {
       sb.append('"')
     } else sb.append(value)
 
-  private def needsQuoting(value: String, tag: Option[YamlTag]): Boolean = {
+  private def needsQuoting(value: String, tag: Option[YamlTag], flow: Boolean): Boolean = {
     if (value.isEmpty) return true
     tag match {
       case Some(YamlTag.Bool) | Some(YamlTag.Int) | Some(YamlTag.Float) | Some(YamlTag.Null) =>
-        return false
+        return structuralNeedsQuoting(value, flow)
       case _ => ()
     }
     if (isSpecialValue(value)) return true
-    val c0 = value.charAt(0)
-    if (
-      c0 == '\'' || c0 == '"' || c0 == '{' || c0 == '[' || c0 == '|' || c0 == '>' ||
-      c0 == '%' || c0 == '@' || c0 == '`' || c0 == '&' || c0 == '*' || c0 == '!' || c0 == '?'
-    ) return true
     if (looksNumeric(value)) return true
+    structuralNeedsQuoting(value, flow)
+  }
+
+  private def structuralNeedsQuoting(value: String, flow: Boolean): Boolean = {
+    val len = value.length
+    val c0  = value.charAt(0)
+    if (c0 == ' ' || c0 == '\t' || value.charAt(len - 1) == ' ' || value.charAt(len - 1) == '\t') return true
+    if (
+      c0 == '\'' || c0 == '"' || c0 == '{' || c0 == '[' || c0 == ']' || c0 == '}' ||
+      c0 == '|' || c0 == '>' || c0 == '%' || c0 == '@' || c0 == '`' || c0 == '&' ||
+      c0 == '*' || c0 == '!' || c0 == '?' || c0 == '#' || c0 == ',' ||
+      (c0 == '-' && len > 1 && (value.charAt(1) == ' ' || value.charAt(1) == '\t'))
+    ) return true
+    if (value.charAt(len - 1) == ':') return true
     var idx = 0
-    while (idx < value.length) {
+    while (idx < len) {
       val c = value.charAt(idx)
       if (c < 0x20 && c != '\t') return true
       if (c == '\n' || c == '\r') return true
-      if (c == ':' && idx + 1 < value.length && value.charAt(idx + 1) == ' ') return true
-      if (c == '#' && idx > 0 && value.charAt(idx - 1) == ' ') return true
+      if (c == ':' && idx + 1 < len && (value.charAt(idx + 1) == ' ' || value.charAt(idx + 1) == '\t')) return true
+      if (c == '#' && idx > 0 && (value.charAt(idx - 1) == ' ' || value.charAt(idx - 1) == '\t')) return true
+      if (flow && (c == ',' || c == '[' || c == ']' || c == '{' || c == '}')) return true
       idx += 1
     }
     false

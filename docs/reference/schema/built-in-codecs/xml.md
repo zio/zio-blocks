@@ -291,7 +291,7 @@ val custom = ReaderConfig(
 |--------|---------|-------------|
 | `maxDepth` | `1000` | Maximum element nesting depth |
 | `maxAttributes` | `1000` | Maximum attributes per element |
-| `maxTextLength` | `10000000` | Maximum text content length |
+| `maxTextLength` | `10000000` | Maximum text run length; also bounds attribute values, CDATA and comments |
 | `preserveWhitespace` | `false` | Preserve whitespace in text nodes |
 
 ## Attributes
@@ -382,7 +382,7 @@ Encode the feed with the default namespace:
 val xml = codec.encodeToString(feed)
 ```
 
-Decoding does not check or resolve namespaces: `XmlReader` keeps the prefix in `XmlName#prefix`, leaves `XmlName#namespace` empty and keeps `xmlns` declarations as ordinary attributes, so a namespaced element read back has no `namespace` (a known bug in 0.0.56).
+Decoding does not check or resolve namespaces: `XmlReader` keeps the prefix in `XmlName#prefix`, leaves `XmlName#namespace` empty and keeps `xmlns` declarations as ordinary attributes, so a namespaced element read back has no `namespace` (a known bug in 0.0.56). It does require the closing tag to match the opening tag's prefix and local name, decodes decimal and hexadecimal character references, rejects `<!DOCTYPE ...>` (and therefore entity expansion/XXE), and rejects content after the root element.
 
 ## XmlSelection
 
