@@ -16,7 +16,7 @@
 
 package zio.blocks.schema.thrift
 
-import zio.blocks.schema.codec.BinaryFormat
+import zio.blocks.schema.codec.Format
 
 /**
  * The Thrift binary format, with MIME type `application/thrift`. Pass it to
@@ -39,4 +39,4 @@ import zio.blocks.schema.codec.BinaryFormat
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/thrift/ Thrift Codec Module]]
  */
-object ThriftFormat extends BinaryFormat("application/thrift", ThriftCodecDeriver)
+object ThriftFormat extends Format[ThriftCodec]("application/thrift", ThriftCodecDeriver)

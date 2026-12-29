@@ -16,6 +16,7 @@
 
 package zio.http
 
+import zio.blocks.bytes.ByteSink
 import zio.blocks.chunk.{Chunk, ChunkBuilder}
 import zio.blocks.maybe.Maybe
 
@@ -127,25 +128,154 @@ final class ServerSentEvent[+A] private (
    */
   def render(implicit encoder: SseDataEncoder[A]): String = {
     val sb = new java.lang.StringBuilder(256)
-    renderTo(sb)
+    renderToBuilder(sb)
     sb.toString
   }
 
-  private def renderTo(sb: java.lang.StringBuilder)(implicit encoder: SseDataEncoder[A]): Unit = {
+  /**
+   * Writes the event in the SSE wire format directly to `sink` as UTF-8,
+   * producing the same bytes as `render.getBytes(StandardCharsets.UTF_8)`
+   * without building an intermediate string.
+   *
+   * {{{
+   * val sink = zio.blocks.bytes.ByteSink.growing(64)
+   * ServerSentEvent("hello", "greeting").renderTo(sink)
+   * new String(sink.toArray, java.nio.charset.StandardCharsets.UTF_8)
+   * // "event: greeting\ndata: hello\n\n"
+   * }}}
+   */
+  def renderTo(sink: ByteSink)(implicit encoder: SseDataEncoder[A]): Unit = {
+    eventType.fold(()) { eventValue =>
+      sink.writeUtf8("event: ")
+      sink.writeUtf8(eventValue)
+      sink.writeByte('\n'.toByte)
+    }
+    eventId.fold(()) { idValue =>
+      sink.writeUtf8("id: ")
+      sink.writeUtf8(idValue)
+      sink.writeByte('\n'.toByte)
+    }
+    retryMillis.fold(()) { millis =>
+      sink.writeUtf8("retry: ")
+      writeRetry(sink, millis)
+      sink.writeByte('\n'.toByte)
+    }
+
+    if (encoder eq SseDataEncoder.string) writeStringData(sink, data.asInstanceOf[String])
+    else if (encoder eq SseDataEncoder.stringChunk) writeStringChunkData(sink, data.asInstanceOf[Chunk[String]])
+    else {
+      val lines = encoder.lines(data)
+      if (lines.isEmpty) {
+        sink.writeUtf8("data: ")
+        sink.writeByte('\n'.toByte)
+      } else {
+        val iterator = lines.iterator
+        while (iterator.hasNext) {
+          sink.writeUtf8("data: ")
+          sink.writeUtf8(iterator.next())
+          sink.writeByte('\n'.toByte)
+        }
+      }
+    }
+    sink.writeByte('\n'.toByte)
+  }
+
+  private def renderToBuilder(sb: java.lang.StringBuilder)(implicit encoder: SseDataEncoder[A]): Unit = {
     eventType.fold(())(eventValue => sb.append("event: ").append(eventValue).append('\n'))
     eventId.fold(())(idValue => sb.append("id: ").append(idValue).append('\n'))
     retryMillis.fold(())(millis => sb.append("retry: ").append(millis).append('\n'))
 
-    val lines = encoder.lines(data)
-    if (lines.isEmpty) sb.append("data: \n")
+    if (encoder eq SseDataEncoder.string) appendStringData(sb, data.asInstanceOf[String])
+    else if (encoder eq SseDataEncoder.stringChunk) appendStringChunkData(sb, data.asInstanceOf[Chunk[String]])
     else {
-      val iterator = lines.iterator
-      while (iterator.hasNext) {
-        sb.append("data: ").append(iterator.next()).append('\n')
+      val lines = encoder.lines(data)
+      if (lines.isEmpty) sb.append("data: \n")
+      else {
+        val iterator = lines.iterator
+        while (iterator.hasNext) {
+          sb.append("data: ").append(iterator.next()).append('\n')
+        }
       }
     }
     sb.append('\n')
   }
+
+  private def appendStringData(sb: java.lang.StringBuilder, value: String): Unit = {
+    var start  = 0
+    var index  = 0
+    val length = value.length
+    while (index < length) {
+      val c = value.charAt(index)
+      if (c == '\n' || c == '\r') {
+        appendDataLine(sb, value, start, index)
+        if (c == '\r' && index + 1 < length && value.charAt(index + 1) == '\n') {
+          index += 1
+        }
+        start = index + 1
+      }
+      index += 1
+    }
+    appendDataLine(sb, value, start, length)
+  }
+
+  private def appendDataLine(sb: java.lang.StringBuilder, value: String, start: Int, end: Int): Unit = {
+    sb.append("data: ")
+    sb.append(value, start, end)
+    sb.append('\n')
+  }
+
+  private def appendStringChunkData(sb: java.lang.StringBuilder, value: Chunk[String]): Unit =
+    if (value.isEmpty) sb.append("data: \n")
+    else {
+      val iterator = value.iterator
+      while (iterator.hasNext) appendStringData(sb, iterator.next())
+    }
+
+  private def writeStringData(sink: ByteSink, value: String): Unit = {
+    var start  = 0
+    var index  = 0
+    val length = value.length
+    while (index < length) {
+      val c = value.charAt(index)
+      if (c == '\n' || c == '\r') {
+        writeDataLine(sink, value, start, index)
+        if (c == '\r' && index + 1 < length && value.charAt(index + 1) == '\n') {
+          index += 1
+        }
+        start = index + 1
+      }
+      index += 1
+    }
+    writeDataLine(sink, value, start, length)
+  }
+
+  private def writeDataLine(sink: ByteSink, value: String, start: Int, end: Int): Unit = {
+    sink.write(ServerSentEvent.DataPrefix, 0, 6)
+    sink.writeUtf8(value, start, end)
+    sink.writeByte('\n'.toByte)
+  }
+
+  private def writeStringChunkData(sink: ByteSink, value: Chunk[String]): Unit =
+    if (value.isEmpty) {
+      sink.write(ServerSentEvent.DataPrefix, 0, 6)
+      sink.writeByte('\n'.toByte)
+    } else {
+      val iterator = value.iterator
+      while (iterator.hasNext) writeStringData(sink, iterator.next())
+    }
+
+  private def writeRetry(sink: ByteSink, millis: Long): Unit =
+    if (millis == 0L) sink.writeByte('0'.toByte)
+    else {
+      var divisor = 1L
+      while (divisor <= millis / 10L) divisor *= 10L
+      var value = millis
+      while (divisor > 0L) {
+        sink.writeByte(('0' + ((value / divisor) % 10L)).toByte)
+        value %= divisor
+        divisor /= 10L
+      }
+    }
 
   /**
    * Two events are equal when their payloads are equal by `==` and their event,
@@ -184,6 +314,9 @@ final class ServerSentEvent[+A] private (
  *   [[https://zioblocks.com/reference/http-model/server-sent-event/#construction Construction]]
  */
 object ServerSentEvent {
+
+  private val DataPrefix: Array[Byte] =
+    Array[Byte]('d'.toByte, 'a'.toByte, 't'.toByte, 'a'.toByte, ':'.toByte, ' '.toByte)
 
   /**
    * Creates an event with the payload `data` and no `event`, `id` or `retry`

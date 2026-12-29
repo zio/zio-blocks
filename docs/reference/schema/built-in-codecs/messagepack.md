@@ -390,7 +390,7 @@ val codec = Status.schema.derive(MessagePackFormat)
 
 ## MessagePackFormat
 
-Integration point with the ZIO Blocks Schema format system. Provides `BinaryFormat[MessagePackCodec]` to enable `Schema[A].derive(MessagePackFormat)` for any supported type.
+Integration point with the ZIO Blocks Schema format system. Provides `Format[MessagePackCodec]` to enable `Schema[A].derive(MessagePackFormat)` for any supported type.
 
 ### Using MessagePackFormat
 
@@ -409,7 +409,7 @@ object Sensor {
 val codec = Sensor.schema.derive(MessagePackFormat)
 ```
 
-`MessagePackFormat` is a singleton object extending `BinaryFormat[MessagePackCodec]` with the MIME type `"application/msgpack"` and the `MessagePackCodecDeriver` as its derivation strategy.
+`MessagePackFormat` is a singleton object extending `Format[MessagePackCodec]` with the MIME type `"application/msgpack"` and the `MessagePackCodecDeriver` as its derivation strategy.
 
 ---
 

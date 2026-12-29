@@ -21,12 +21,12 @@ object BuildHelper {
   /**
    * The legacy Scala 2.13 lane.
    *
-   * 2.13 is kept only for the foundation modules (`chunk`, `typeid`, `maybe`,
-   * `markdown`, `schema`), and only on the JVM (see `jsSettingsNoScala2`).
-   * Every other module cross-builds Scala 3 only, so `stdSettings` defaults to
-   * the Scala 3 lines. Do not add modules here: the lane exists so downstream
-   * libraries that cannot move yet keep a foundation to build on, not as a
-   * general 2.13 build.
+   * 2.13 is kept only for the foundation modules (`bytes`, `chunk`, `typeid`,
+   * `maybe`, `markdown`, `schema`), and only on the JVM (see
+   * `jsSettingsNoScala2`). Every other module cross-builds Scala 3 only, so
+   * `stdSettings` defaults to the Scala 3 lines. Do not add modules here: the
+   * lane exists so downstream libraries that cannot move yet keep a foundation
+   * to build on, not as a general 2.13 build.
    */
   val Scala213FoundationVersions: Seq[String] = Seq(Scala3, Scala3Next, Scala213)
 
@@ -164,7 +164,7 @@ object BuildHelper {
             "-Werror"
           ) ++ (if (scalaVersions.contains(Scala213))
                   Seq(
-                    // Only the five foundation modules still cross-build 2.13 (`Scala213FoundationVersions`), and their
+                    // Only the six foundation modules still cross-build 2.13 (`Scala213FoundationVersions`), and their
                     // shared sources must stay in Scala-2-compatible syntax. Every Scala-3-only module uses `?`/`&`/
                     // `using`/`xs*` and no longer needs these four silencers, so a new occurrence is a real warning there.
                     "-Wconf:msg=with as a type operator has been deprecated:s", // `with` works in both Scala 2 and 3, & only in Scala 3

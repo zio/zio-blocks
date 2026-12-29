@@ -500,10 +500,10 @@ object CiWorkflow {
           env = Map(
             // `sbt ci-release` defaults to `+publishSigned`, which expands the *root* project's
             // crossScalaVersions (3.9 only) — 3.10 and the 2.13 foundation modules would never be
-            // released. Publish each lane explicitly; on 2.13 only the five JVM modules.
+            // released. Publish each lane explicitly; on 2.13 only the six JVM modules.
             "CI_RELEASE" -> (s"++${BuildHelper.Scala3}; publishSigned; ++${BuildHelper.Scala3Next}; publishSigned; " +
               s"++${BuildHelper.Scala213}; " +
-              Seq("chunkJVM", "typeidJVM", "maybeJVM", "markdownJVM", "schemaJVM")
+              Seq("chunkJVM", "bytesJVM", "typeidJVM", "maybeJVM", "markdownJVM", "schemaJVM")
                 .map(_ + "/publishSigned")
                 .mkString("; ")),
             "PGP_PASSPHRASE"    -> "${{ secrets.PGP_PASSPHRASE }}",
@@ -577,7 +577,7 @@ object CiWorkflow {
       Seq("ci"),
       // The 2.13 lane is JVM-only and limited to the foundation modules (see
       // `BuildHelper.Scala213FoundationVersions`); `publish` here must not touch anything else.
-      Seq("chunkJVM", "typeidJVM", "maybeJVM", "markdownJVM", "schemaJVM")
+      Seq("chunkJVM", "bytesJVM", "typeidJVM", "maybeJVM", "markdownJVM", "schemaJVM")
     )
 
   lazy val releaseSnapshot39: Def.Initialize[Job] =

@@ -16,6 +16,7 @@
 
 package zio.blocks.schema.msgpack
 
+import zio.blocks.bytes.ByteSource
 import zio.blocks.schema._
 import zio.blocks.schema.JavaTimeGen._
 import zio.blocks.schema.msgpack.MessagePackTestUtils._
@@ -753,6 +754,22 @@ object MessagePackFormatSpec extends SchemaBaseSpec {
       test("record with wrong field name") {
         // Map with "wrong" instead of expected "value": {wrong: 1}
         decodeError[BasicInt]("81a577726f6e6701", "Unknown field: wrong")
+      }
+    ),
+    suite("byte ranges")(
+      test("decode and decodeFrom honor a nonzero offset and trimmed suffix") {
+        val codec   = MessagePackCodec.stringCodec
+        val payload = codec.encode("hello")
+        val prefix  = Array[Byte](0x01, 0x02)
+        val suffix  = Array[Byte](0x03, 0x04)
+        val input   = prefix ++ payload ++ suffix
+        val from    = prefix.length
+        val to      = from + payload.length
+        assertTrue(
+          codec.decode(input, from, to) == Right("hello"),
+          codec.decodeFrom(ByteSource(input, from, to)) == Right("hello"),
+          codec.decode(input, from, to - 1).isLeft
+        )
       }
     )
   )

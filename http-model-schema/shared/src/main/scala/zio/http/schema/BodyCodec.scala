@@ -16,15 +16,15 @@
 
 package zio.http.schema
 
+import zio.blocks.bytes.ByteSource
 import zio.blocks.chunk.Chunk
 import zio.blocks.maybe.Maybe
 import zio.blocks.mediatype.MediaType
 import zio.blocks.schema.{Schema, SchemaError}
-import zio.blocks.schema.codec.{BinaryCodec, BinaryFormat, Format, TextCodec, TextFormat}
+import zio.blocks.schema.codec.{Codec, Format}
 import zio.blocks.schema.json.JsonFormat
 import zio.http.{Body, Charset, ContentType}
 
-import java.nio.{BufferOverflowException, ByteBuffer, CharBuffer}
 import scala.util.control.NonFatal
 
 /**
@@ -40,7 +40,7 @@ import scala.util.control.NonFatal
  * `application` subtype ending in `+json`. An absent content type is accepted.
  * A mismatch returns [[BodyDecodeError.UnsupportedMediaType]], and malformed
  * bytes or an empty body return [[BodyDecodeError.Malformed]]. Encoding writes
- * a body with the codec's content type and, for text formats, its charset.
+ * a body with the codec's content type and, for a text media type, its charset.
  *
  * {{{
  * import zio.blocks.schema.Schema
@@ -80,6 +80,7 @@ trait BodyCodec[A] {
 object BodyCodec {
 
   private val InitialCapacity = 256
+  private val sinkPool        = new ByteSinkPool(InitialCapacity)
 
   /** Derives a JSON [[BodyCodec]] from the implicit `Schema[A]`. */
   def json[A](using Schema[A]): BodyCodec[A] =
@@ -93,38 +94,39 @@ object BodyCodec {
 
   /**
    * Derives a [[BodyCodec]] from `format`'s default deriver via
-   * `Schema[A]#getInstance`. Binary formats work on UTF-8 bytes; text formats
-   * use the content type's charset when decoding and UTF-8 when encoding. The
-   * media type is parsed from `format.mimeType`.
+   * `Schema[A]#getInstance`. Codecs encode and decode UTF-8 bytes; a media type
+   * whose main type is `text` is treated as text, so its charset is honored
+   * when decoding (falling back to UTF-8) and UTF-8 is written in the encoded
+   * content type. The media type is parsed from `format.mimeType`.
    *
    * @throws IllegalArgumentException
    *   if `format.mimeType` is not a valid media type
    */
-  def fromFormat[A, F <: Format](format: F)(using schema: Schema[A]): BodyCodec[A] = {
+  def fromFormat[A, F <: Format[?]](format: F)(using schema: Schema[A]): BodyCodec[A] = {
     val mediaType = MediaType.parse(format.mimeType) match {
       case Right(value) => value
       case Left(error)  => throw new IllegalArgumentException(s"Invalid media type '${format.mimeType}': $error")
     }
-    val formatCodec = schema.getInstance(format)
-    format match {
-      case _: BinaryFormat[?] =>
-        fromBinary(formatCodec.asInstanceOf[BinaryCodec[A]], mediaType)
-      case _: TextFormat[?] =>
-        fromText(formatCodec.asInstanceOf[TextCodec[A]], mediaType, Charset.UTF8)
-    }
+    val codec = schema.getInstance(format.asInstanceOf[Format[Codec]])
+    fromCodec(codec, mediaType)
   }
 
   /**
-   * Wraps a binary codec with `mediaType`; encoding retries on buffer overflow.
+   * Wraps a [[zio.blocks.schema.codec.Codec]] with `mediaType`. A media type
+   * whose main type is `text` is treated as text: this uses UTF-8 as the
+   * charset for encoding and as the decoding fallback; use the overload with an
+   * explicit `charset` to pick another.
    */
-  def fromCodec[A](codec: BinaryCodec[A], mediaType: MediaType): BodyCodec[A] =
-    fromBinary(codec, mediaType)
+  def fromCodec[A](codec: Codec[A], mediaType: MediaType): BodyCodec[A] =
+    if (isTextMediaType(mediaType)) fromText(codec, mediaType, Charset.UTF8)
+    else fromBytes(codec, mediaType)
 
   /**
-   * Wraps a text codec with `mediaType` and the charset used for encoding and
-   * as the decoding fallback when the content type names no charset.
+   * Wraps a [[zio.blocks.schema.codec.Codec]] with `mediaType` and `charset`;
+   * the charset is used for encoding and as the decoding fallback when the
+   * content type names no charset.
    */
-  def fromCodec[A](codec: TextCodec[A], mediaType: MediaType, charset: Charset = Charset.UTF8): BodyCodec[A] =
+  def fromCodec[A](codec: Codec[A], mediaType: MediaType, charset: Charset): BodyCodec[A] =
     fromText(codec, mediaType, charset)
 
   /**
@@ -153,69 +155,67 @@ object BodyCodec {
       def encode(value: A): Body = encodeFn(value)
     }
 
-  private def fromBinary[A](codec: BinaryCodec[A], mediaType: MediaType): BodyCodec[A] =
+  private def fromBytes[A](codec: Codec[A], mediaType: MediaType): BodyCodec[A] = {
+    val encodedContentType = ContentType(mediaType)
     makeCodec[A](mediaType) { (body, _) =>
-      val bytes = body.toArray
-      if (bytes.isEmpty) BodyDecodeError.Malformed(s"Empty body: cannot decode ${mediaType.fullType}")
-      else decodeResult(codec.decode(ByteBuffer.wrap(bytes)))
+      decodeBody(codec, body, mediaType, Maybe.absent)
     } { value =>
-      Body.fromArray(encodeBytes(codec, value), ContentType(mediaType))
+      encodeBody(codec, value, encodedContentType, Maybe.absent)
     }
+  }
 
-  private def fromText[A](codec: TextCodec[A], mediaType: MediaType, defaultCharset: Charset): BodyCodec[A] =
+  private def fromText[A](codec: Codec[A], mediaType: MediaType, defaultCharset: Charset): BodyCodec[A] = {
+    val encodedContentType = ContentType(mediaType, charset = Maybe.present(defaultCharset))
     makeCodec[A](mediaType) { (body, contentType) =>
-      val bytes = body.toArray
-      if (bytes.isEmpty) BodyDecodeError.Malformed(s"Empty body: cannot decode ${mediaType.fullType}")
-      else {
-        val charset = contentType.flatMap(_.charset).getOrElse(defaultCharset)
-        val text    = new String(bytes, charset.name)
-        decodeResult(codec.decode(CharBuffer.wrap(text)))
-      }
+      val charset = contentType.flatMap(_.charset).getOrElse(defaultCharset)
+      decodeBody(codec, body, mediaType, Maybe.present(charset))
     } { value =>
-      val bytes = new String(encodeChars(codec, value)).getBytes(defaultCharset.name)
-      Body.fromArray(bytes, ContentType(mediaType, charset = Maybe.present(defaultCharset)))
+      encodeBody(codec, value, encodedContentType, Maybe.present(defaultCharset))
     }
+  }
 
-  private def encodeBytes[A](codec: BinaryCodec[A], value: A): Array[Byte] = {
-    var capacity            = InitialCapacity
-    var result: Array[Byte] = null
-    while (result eq null) {
-      val buffer = ByteBuffer.allocate(capacity)
-      try {
-        codec.encode(value, buffer)
-        buffer.flip()
-        val bytes = new Array[Byte](buffer.remaining())
-        buffer.get(bytes)
-        result = bytes
-      } catch {
-        case _: BufferOverflowException => capacity = doubled(capacity)
+  private def decodeBody[A](
+    codec: Codec[A],
+    body: Body,
+    mediaType: MediaType,
+    charset: Maybe[Charset]
+  ): A | BodyDecodeError = {
+    val chunk = body.toChunk
+    if (chunk.isEmpty) BodyDecodeError.Malformed(s"Empty body: cannot decode ${mediaType.fullType}")
+    else {
+      val source = charset.fold(ByteSource.fromChunk(chunk)) { c =>
+        if (c == Charset.UTF8) ByteSource.fromChunk(chunk)
+        else ByteSource(toUtf8(chunk.toArray, c))
       }
+      decodeResult(codec.decodeFrom(source))
     }
-    result
   }
 
-  private def encodeChars[A](codec: TextCodec[A], value: A): Array[Char] = {
-    var capacity            = InitialCapacity
-    var result: Array[Char] = null
-    while (result eq null) {
-      val buffer = CharBuffer.allocate(capacity)
-      try {
-        codec.encode(value, buffer)
-        buffer.flip()
-        val chars = new Array[Char](buffer.remaining())
-        buffer.get(chars)
-        result = chars
-      } catch {
-        case _: BufferOverflowException => capacity = doubled(capacity)
-      }
-    }
-    result
+  private def encodeBody[A](
+    codec: Codec[A],
+    value: A,
+    contentType: ContentType,
+    charset: Maybe[Charset]
+  ): Body = {
+    val sink = sinkPool.borrow()
+    try {
+      codec.encodeTo(value, sink)
+      val bytes        = sink.toArray
+      val encodedBytes = charset.fold(bytes)(c => fromUtf8(bytes, c))
+      Body.fromArray(encodedBytes, contentType)
+    } finally sinkPool.release(sink)
   }
 
-  private def doubled(capacity: Int): Int = {
-    if (capacity > (Int.MaxValue - 8) / 2) throw new BufferOverflowException
-    capacity * 2
-  }
+  private def toUtf8(bytes: Array[Byte], charset: Charset): Array[Byte] =
+    if (charset == Charset.UTF8) bytes
+    else new String(bytes, charset.name).getBytes(Charset.UTF8.name)
+
+  private def fromUtf8(bytes: Array[Byte], charset: Charset): Array[Byte] =
+    if (charset == Charset.UTF8) bytes
+    else new String(bytes, Charset.UTF8.name).getBytes(charset.name)
+
+  private def isTextMediaType(mediaType: MediaType): Boolean =
+    mediaType.mainType.equalsIgnoreCase("text")
 
   private def decodeResult[A](result: => Either[SchemaError, A]): A | BodyDecodeError =
     try

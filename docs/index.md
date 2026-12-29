@@ -44,7 +44,7 @@ Every block is listed in the catalog below. Each row links to its own reference 
 ## All Blocks
 
 Every block is published under the `dev.zio` organization. Most build for **Scala 3.9 and 3.10**
-on **JVM and Scala.js**. The five foundation modules — `chunk`, `typeid`, `maybe`, `markdown` and
+on **JVM and Scala.js**. The six foundation modules — `bytes`, `chunk`, `typeid`, `maybe`, `markdown` and
 `schema` — additionally build for **Scala 2.13, on the JVM only**; every other module is Scala 3
 only. Each row records its own versions.
 
@@ -141,6 +141,7 @@ All of these ship in `zio-blocks-scope`.
 
 | Block | Artifact | Platform | Scala | Description |
 |-------|----------|----------|-------|-------------|
+| [Bytes](./reference/bytes.md) | `zio-blocks-bytes` | JVM · JS | 2.13 (JVM) · 3.x | Effect-free region-oriented byte sources and sinks with explicit ownership |
 | [Chunk](./reference/chunk.md) | `zio-blocks-chunk` | JVM · JS | 2.13 (JVM) · 3.x | High-performance immutable indexed sequences with zero-boxing builders |
 | [Maybe](./reference/maybe.md) | `zio-blocks-maybe` | JVM · JS | 2.13 (JVM) · 3.x | Optional values that store a present reference as is, without a wrapper object (Scala 3) |
 | [Combinators](./reference/combinators.md) | `zio-blocks-combinators` | JVM · JS | 3.x | Compile-time composition and decomposition of tuples, eithers, and unions |

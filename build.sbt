@@ -153,41 +153,41 @@ addCommandAlias(
   "++3.9.0; project streamsJVM; coverage; test; coverageReport"
 )
 lazy val testJVMScala2Command =
-  // The 2.13 lane is the foundation set only: chunk, typeid, maybe, markdown and schema.
-  "typeidJVM/test; maybeJVM/test; chunkJVM/test; markdownJVM/test; schemaJVM/test"
+  // The 2.13 lane is the foundation set only: bytes, chunk, typeid, maybe, markdown and schema.
+  "typeidJVM/test; maybeJVM/test; chunkJVM/test; bytesJVM/test; markdownJVM/test; schemaJVM/test"
 
 lazy val testJVMScala3Command =
-  "typeidJVM/test; maybeJVM/test; chunkJVM/test; markdownJVM/test; combinatorsJVM/test; ringbufferJVM/test; schemaJVM/test; scaladoc-check/test; streamsJVM/test; schema-toonJVM/test; schema-messagepackJVM/test; schema-avro/test; " +
+  "typeidJVM/test; maybeJVM/test; chunkJVM/test; bytesJVM/test; markdownJVM/test; combinatorsJVM/test; ringbufferJVM/test; schemaJVM/test; scaladoc-check/test; streamsJVM/test; schema-toonJVM/test; schema-messagepackJVM/test; schema-avro/test; " +
     "schema-thrift/test; schema-bson/test; schema-xmlJVM/test; schema-yamlJVM/test; schema-csvJVM/test; contextJVM/test; scopeJVM/test; muxJVM/test; mediatypeJVM/test; http-modelJVM/test; " +
     "http-model-schemaJVM/test; configJVM/test; config-yamlJVM/test; config-jsonJVM/test; config-hoconJVM/test; endpointJVM/test; openapiJVM/test; smithy/test; sqlJVM/test; sql-zio/test; scaladoc-check-scala3/test; codegen/test; htmlJVM/test; datastarJVM/test; htmxJVM/test; asyncJVM/test; dataMigrationJVM/test; projectionJVM/test; jwtJVM/test" +
     whenJdkAtLeast(25, "telemetryJVM/test; otel/test; scaladoc-check-jdk21/test")
 
 lazy val testJSScala3Command =
-  "typeidJS/test; maybeJS/test; chunkJS/test; markdownJS/test; combinatorsJS/test; ringbufferJS/test; schemaJS/test; streamsJS/test; schema-toonJS/test; schema-messagepackJS/test; openapiJS/test; " +
+  "typeidJS/test; maybeJS/test; chunkJS/test; bytesJS/test; markdownJS/test; combinatorsJS/test; ringbufferJS/test; schemaJS/test; streamsJS/test; schema-toonJS/test; schema-messagepackJS/test; openapiJS/test; " +
     "schema-xmlJS/test; schema-yamlJS/test; schema-csvJS/test; contextJS/test; scopeJS/test; muxJS/test; mediatypeJS/test; http-modelJS/test; http-model-schemaJS/test; configJS/test; config-yamlJS/test; config-jsonJS/test; config-hoconJS/test; endpointJS/test; sqlJS/test; htmlJS/test; datastarJS/test; htmxJS/test; asyncJS/test; dataMigrationJS/test; jwtJS/test"
 
 lazy val testJS1Scala3Command =
-  "typeidJS/test; maybeJS/test; chunkJS/test; markdownJS/test; combinatorsJS/test; ringbufferJS/test; schemaJS/test; streamsJS/test; schema-toonJS/test; schema-messagepackJS/test; asyncJS/test"
+  "typeidJS/test; maybeJS/test; chunkJS/test; bytesJS/test; markdownJS/test; combinatorsJS/test; ringbufferJS/test; schemaJS/test; streamsJS/test; schema-toonJS/test; schema-messagepackJS/test; asyncJS/test"
 
 lazy val testJS2Scala3Command =
   "openapiJS/test; schema-xmlJS/test; schema-yamlJS/test; schema-csvJS/test; contextJS/test; scopeJS/test; mediatypeJS/test; http-modelJS/test; http-model-schemaJS/test; configJS/test; config-yamlJS/test; config-jsonJS/test; config-hoconJS/test; endpointJS/test; sqlJS/test; htmlJS/test; datastarJS/test; htmxJS/test; jwtJS/test"
 
 lazy val docJVMScala2Command =
-  // The 2.13 lane is the foundation set only: chunk, typeid, maybe, markdown and schema.
-  "typeidJVM/doc; maybeJVM/doc; chunkJVM/doc; markdownJVM/doc; schemaJVM/doc"
+  // The 2.13 lane is the foundation set only: bytes, chunk, typeid, maybe, markdown and schema.
+  "typeidJVM/doc; maybeJVM/doc; chunkJVM/doc; bytesJVM/doc; markdownJVM/doc; schemaJVM/doc"
 
 lazy val docJVMScala3Command =
-  "typeidJVM/doc; maybeJVM/doc; chunkJVM/doc; markdownJVM/doc; combinatorsJVM/doc; ringbufferJVM/doc; schemaJVM/doc; streamsJVM/doc; schema-toonJVM/doc; schema-messagepackJVM/doc; schema-avro/doc; " +
+  "typeidJVM/doc; maybeJVM/doc; chunkJVM/doc; bytesJVM/doc; markdownJVM/doc; combinatorsJVM/doc; ringbufferJVM/doc; schemaJVM/doc; streamsJVM/doc; schema-toonJVM/doc; schema-messagepackJVM/doc; schema-avro/doc; " +
     "schema-thrift/doc; schema-bson/doc; schema-xmlJVM/doc; schema-yamlJVM/doc; schema-csvJVM/doc; contextJVM/doc; scopeJVM/doc; muxJVM/doc; mediatypeJVM/doc; http-modelJVM/doc; " +
     "http-model-schemaJVM/doc; openapiJVM/doc; smithy/doc; sqlJVM/doc; sql-zio/doc; codegen/doc; htmlJVM/doc; datastarJVM/doc; htmxJVM/doc; asyncJVM/doc; dataMigrationJVM/doc; projectionJVM/doc; jwtJVM/doc" +
     whenJdkAtLeast(25, "telemetryJVM/doc; otel/doc")
 
 lazy val docJSScala3Command =
-  "typeidJS/doc; maybeJS/doc; chunkJS/doc; markdownJS/doc; combinatorsJS/doc; ringbufferJS/doc; schemaJS/doc; streamsJS/doc; schema-toonJS/doc; schema-messagepackJS/doc; openapiJS/doc; " +
+  "typeidJS/doc; maybeJS/doc; chunkJS/doc; bytesJS/doc; markdownJS/doc; combinatorsJS/doc; ringbufferJS/doc; schemaJS/doc; streamsJS/doc; schema-toonJS/doc; schema-messagepackJS/doc; openapiJS/doc; " +
     "schema-xmlJS/doc; schema-yamlJS/doc; schema-csvJS/doc; contextJS/doc; scopeJS/doc; muxJS/doc; mediatypeJS/doc; http-modelJS/doc; http-model-schemaJS/doc; sqlJS/doc; htmlJS/doc; datastarJS/doc; htmxJS/doc; asyncJS/doc; dataMigrationJS/doc; jwtJS/doc"
 
 lazy val docJSScala3Batch1Command =
-  "typeidJS/doc; maybeJS/doc; chunkJS/doc; markdownJS/doc; combinatorsJS/doc; ringbufferJS/doc; schemaJS/doc; streamsJS/doc; schema-toonJS/doc; schema-messagepackJS/doc; openapiJS/doc; asyncJS/doc"
+  "typeidJS/doc; maybeJS/doc; chunkJS/doc; bytesJS/doc; markdownJS/doc; combinatorsJS/doc; ringbufferJS/doc; schemaJS/doc; streamsJS/doc; schema-toonJS/doc; schema-messagepackJS/doc; openapiJS/doc; asyncJS/doc"
 
 lazy val docJSScala3Batch2Command =
   "schema-xmlJS/doc; schema-yamlJS/doc; schema-csvJS/doc; contextJS/doc; scopeJS/doc; mediatypeJS/doc; http-modelJS/doc; http-model-schemaJS/doc; endpointJS/doc; sqlJS/doc; htmlJS/doc; datastarJS/doc; htmxJS/doc; jwtJS/doc"
@@ -266,6 +266,8 @@ lazy val root = project
     streams.js,
     chunk.jvm,
     chunk.js,
+    bytes.jvm,
+    bytes.js,
     mediatype.jvm,
     mediatype.js,
     config.jvm,
@@ -673,6 +675,7 @@ lazy val schema = crossProject(JSPlatform, JVMPlatform)
   .enablePlugins(BuildInfoPlugin)
   .jvmSettings(mimaSettings(failOnProblem = false))
   .jsSettings(jsSettingsNoScala2)
+  .dependsOn(bytes)
   .dependsOn(chunk)
   .dependsOn(markdown)
   .dependsOn(maybe)
@@ -907,6 +910,29 @@ lazy val chunk = crossProject(JSPlatform, JVMPlatform)
     coverageMinimumBranchTotal := 86
   )
 
+lazy val bytes = crossProject(JSPlatform, JVMPlatform)
+  .crossType(CrossType.Full)
+  .dependsOn(chunk)
+  .settings(stdSettings("zio-blocks-bytes", Scala213FoundationVersions))
+  .settings(crossProjectSettings)
+  .settings(buildInfoSettings("zio.blocks.bytes"))
+  .enablePlugins(BuildInfoPlugin)
+  // New/unreleased module: no prior artifacts exist, so MiMa previousArtifacts is legitimately empty.
+  .jvmSettings(
+    mimaPreviousArtifacts := Set(),
+    // Forked test JVM flushes scoverage measurements correctly after a project-scoped `clean`.
+    Test / fork := true
+  )
+  .jsSettings(jsSettingsNoScala2)
+  .settings(
+    libraryDependencies ++= Seq(
+      "dev.zio" %%% "zio-test"     % "2.1.28" % Test,
+      "dev.zio" %%% "zio-test-sbt" % "2.1.28" % Test
+    ),
+    coverageMinimumStmtTotal   := 85,
+    coverageMinimumBranchTotal := 81
+  )
+
 lazy val mediatype = crossProject(JSPlatform, JVMPlatform)
   .crossType(CrossType.Full)
   .dependsOn(maybe)
@@ -1048,7 +1074,7 @@ lazy val `http-model` = crossProject(JSPlatform, JVMPlatform)
     Compile / scalaJSLinkerConfig ~= (_.withOptimizer(false).withParallel(false)),
     Test / scalaJSLinkerConfig ~= (_.withOptimizer(false).withParallel(false))
   )
-  .dependsOn(chunk, mediatype, streams, maybe)
+  .dependsOn(bytes, chunk, mediatype, streams, maybe)
   .settings(
     libraryDependencies ++= Seq(
       "dev.zio" %%% "zio-test"     % "2.1.28" % Test,
@@ -1401,6 +1427,7 @@ lazy val fatalWarningFlags: Set[String] = Set("-Werror", "-Xfatal-warnings")
 lazy val scaladocCheckedModules: Seq[Project] =
   Seq(
     chunk.jvm,
+    bytes.jvm,
     schema.jvm,
     scope.jvm,
     streams.jvm,
@@ -1719,6 +1746,7 @@ lazy val docs = project
     // published module must be added here too.
     ScalaUnidoc / unidoc / unidocProjectFilter := inProjects(
       chunk.jvm,
+      bytes.jvm,
       maybe.jvm,
       combinators.jvm,
       typeid.jvm,

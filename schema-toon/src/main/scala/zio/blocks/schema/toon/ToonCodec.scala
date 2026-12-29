@@ -18,7 +18,7 @@ package zio.blocks.schema.toon
 
 import zio.blocks.chunk.{Chunk, ChunkBuilder}
 import zio.blocks.schema.SchemaError.ExpectationMismatch
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.json.{Json, JsonWriter}
 import zio.blocks.schema.{DynamicOptic, DynamicValue, PrimitiveValue, SchemaError}
 import java.nio.ByteBuffer
@@ -63,7 +63,7 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/toon/ TOON]]
  */
-abstract class ToonCodec[A] extends BinaryCodec[A] {
+abstract class ToonCodec[A] extends Codec[A] {
 
   /**
    * Decodes a value of type `A` from `in`, starting at the reader's current
@@ -239,7 +239,7 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    *   `Either` where the `Left` contains a `SchemaError` if decoding fails, or
    *   the `Right` contains the successfully decoded value of type `A`
    */
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = decode(input, ReaderConfig)
+  def decode(input: ByteBuffer): Either[SchemaError, A] = decode(input, ReaderConfig)
 
   /**
    * Writes `value` as UTF-8 TOON into `output` at its position, with the
@@ -251,7 +251,7 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    * @param output
    *   the byte buffer to write TOON output to
    */
-  override def encode(value: A, output: ByteBuffer): Unit = encode(value, output, WriterConfig)
+  def encode(value: A, output: ByteBuffer): Unit = encode(value, output, WriterConfig)
 
   /**
    * Decodes a value of type `A` from the remaining bytes of `input`, read as
@@ -315,7 +315,22 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    * codec.decode(bytes) // Right(Reading(cellar,12.5))
    * }}}
    */
-  def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, ReaderConfig)
+  def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, 0, input.length)
+
+  /**
+   * Decodes a value of type `A` from the bytes of `input` between `from`
+   * (inclusive) and `to` (exclusive), read as UTF-8, with the default
+   * [[ReaderConfig]].
+   */
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+    try {
+      val reader = ToonReader(ReaderConfig)
+      reader.reset(input, from, to - from)
+      try new Right(decodeValue(reader))
+      finally reader.endUse()
+    } catch {
+      case error if NonFatal(error) => new Left(toError(error))
+    }
 
   /**
    * Encodes `value` as UTF-8 TOON bytes, with the default [[WriterConfig]].

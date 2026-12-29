@@ -16,6 +16,7 @@
 
 package zio.blocks.schema
 
+import zio.blocks.bytes.ByteSource
 import zio.blocks.chunk.{Chunk, ChunkMap}
 import zio.blocks.docs.Doc
 import zio.blocks.maybe.Maybe
@@ -58,7 +59,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   [[https://zioblocks.com/reference/schema/schema/ Schema]]
  */
 final case class Schema[A](reflect: Reflect.Bound[A]) extends SchemaVersionSpecific[A] {
-  private[this] val cache: ConcurrentHashMap[codec.Format, ?] = new ConcurrentHashMap
+  private[this] val cache: ConcurrentHashMap[codec.Format[_], AnyRef] = new ConcurrentHashMap
 
   /**
    * The JSON codec of `A`, derived on first use with the default JSON deriver
@@ -107,9 +108,9 @@ final case class Schema[A](reflect: Reflect.Bound[A]) extends SchemaVersionSpeci
    * val cached                 = codec eq Book.schema.getInstance(JsonFormat) // true
    * }}}
    */
-  def getInstance[F <: codec.Format](format: F): format.TypeClass[A] =
+  def getInstance[TC[X] <: codec.Codec[X]](format: codec.Format[TC]): TC[A] =
     cache
-      .asInstanceOf[ConcurrentHashMap[codec.Format, format.TypeClass[A]]]
+      .asInstanceOf[ConcurrentHashMap[codec.Format[TC], TC[A]]]
       .computeIfAbsent(format, _ => deriving(format.deriver).derive)
 
   /**
@@ -215,12 +216,10 @@ final case class Schema[A](reflect: Reflect.Bound[A]) extends SchemaVersionSpeci
     new DerivationBuilder[TC, A](this, deriver, Chunk.empty, Chunk.empty)
 
   /**
-   * Decodes a value of `A` from `decodeInput` with the codec of `format`, the
-   * one `getInstance` returns, and returns `Left` when the input does not
-   * decode.
+   * Decodes a value of `A` from `input` with the codec of `format`, the one
+   * `getInstance` returns, and returns `Left` when the input does not decode.
    *
    * {{{
-   * import java.nio.ByteBuffer
    * import java.nio.charset.StandardCharsets
    * import zio.blocks.schema.json.JsonFormat
    *
@@ -229,15 +228,31 @@ final case class Schema[A](reflect: Reflect.Bound[A]) extends SchemaVersionSpeci
    *   implicit val schema: Schema[Book] = Schema.derived
    * }
    *
-   * val input = ByteBuffer.wrap("""{"title":"Zionomicon","year":2021}""".getBytes(StandardCharsets.UTF_8))
-   * val book  = Book.schema.decode(JsonFormat)(input) // Right(Book(Zionomicon,2021))
+   * val bytes = """{"title":"Zionomicon","year":2021}""".getBytes(StandardCharsets.UTF_8)
+   * val book  = Book.schema.decode(JsonFormat)(bytes) // Right(Book(Zionomicon,2021))
    * }}}
    *
    * @see
    *   [[https://zioblocks.com/reference/schema/schema/ Schema]]
    */
-  def decode[F <: codec.Format](format: F)(decodeInput: format.DecodeInput): Either[SchemaError, A] =
-    getInstance(format).decode(decodeInput)
+  def decode[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(input: Array[Byte]): Either[SchemaError, A] =
+    getInstance(format).decode(input)
+
+  /**
+   * Decodes a value of `A` from the slice `[from, to)` of `input` with the
+   * codec of `format`, the one `getInstance` returns.
+   */
+  def decodeRange[TC[X] <: codec.Codec[X]](
+    format: codec.Format[TC]
+  )(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+    getInstance(format).decode(input, from, to)
+
+  /**
+   * Decodes a value of `A` from `source` with the codec of `format`, the one
+   * `getInstance` returns.
+   */
+  def decodeFrom[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(source: ByteSource): Either[SchemaError, A] =
+    getInstance(format).decodeFrom(source)
 
   /**
    * Returns the documentation of `A` stored in this schema, or `Doc.empty` when
@@ -283,11 +298,10 @@ final case class Schema[A](reflect: Reflect.Bound[A]) extends SchemaVersionSpeci
   def doc[B](optic: Optic[A, B], value: String): Schema[A] = updated(optic)(_.doc(value)).getOrElse(this)
 
   /**
-   * Encodes `value` into `output` with the codec of `format`, the one
-   * `getInstance` returns.
+   * Encodes `value` with the codec of `format`, the one `getInstance` returns,
+   * and returns the encoded bytes.
    *
    * {{{
-   * import java.nio.ByteBuffer
    * import java.nio.charset.StandardCharsets
    * import zio.blocks.schema.json.JsonFormat
    *
@@ -296,17 +310,15 @@ final case class Schema[A](reflect: Reflect.Bound[A]) extends SchemaVersionSpeci
    *   implicit val schema: Schema[Book] = Schema.derived
    * }
    *
-   * val buffer = ByteBuffer.allocate(256)
-   * Book.schema.encode(JsonFormat)(buffer)(Book("Zionomicon", 2021))
-   * buffer.flip()
-   * val json = StandardCharsets.UTF_8.decode(buffer).toString // {"title":"Zionomicon","year":2021}
+   * val bytes = Book.schema.encode(JsonFormat)(Book("Zionomicon", 2021))
+   * val json  = new String(bytes, StandardCharsets.UTF_8) // {"title":"Zionomicon","year":2021}
    * }}}
    *
    * @see
    *   [[https://zioblocks.com/reference/schema/schema/ Schema]]
    */
-  def encode[F <: codec.Format](format: F)(output: format.EncodeOutput)(value: A): Unit =
-    getInstance(format).encode(value, output)
+  def encode[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(value: A): Array[Byte] =
+    getInstance(format).encode(value)
 
   /** Returns the example values of `A` stored in this schema. */
   def examples: Seq[A] = reflect.examples

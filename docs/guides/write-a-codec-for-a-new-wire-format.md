@@ -1,17 +1,17 @@
 ---
 id: write-a-codec-for-a-new-wire-format
 title: "How to Write a Codec for a New Wire Format"
-description: "Write a BinaryCodec and its Deriver for a format ZIO Blocks doesn't ship, report decode errors with paths, and package it as a BinaryFormat."
+description: "Write a Codec and its Deriver for a format ZIO Blocks doesn't ship, report decode errors with paths, and package it as a Format."
 keywords:
   - "Custom Codec"
   - "Wire Format"
-  - "BinaryCodec"
-  - "BinaryFormat"
+  - "Codec"
+  - "Format"
   - "Deriver"
   - "SchemaError"
 ---
 
-In this guide, we write a codec for a small binary format that ZIO Blocks does not ship, and we package it as a [`BinaryFormat`](../reference/schema/format.md) so that any type with a `Schema` gets it through `Schema#derive`, exactly like `derive(JsonFormat)`. By the end, an IoT gateway's sensor readings encode to a compact, length-prefixed binary message and decode back, a broken message fails with an error that names the field that broke (such as `.readings.at(1).takenAt`), and per-type overrides with `Deriver#withInstance` work as they do for the built-in formats.
+In this guide, we write a codec for a small binary format that ZIO Blocks does not ship, and we package it as a [`Format`](../reference/schema/format.md) so that any type with a `Schema` gets it through `Schema#derive`, exactly like `derive(JsonFormat)`. By the end, an IoT gateway's sensor readings encode to a compact, length-prefixed binary message and decode back, a broken message fails with an error that names the field that broke (such as `.readings.at(1).takenAt`), and per-type overrides with `Deriver#withInstance` work as they do for the built-in formats.
 
 The same steps apply to any format you need to integrate: Protobuf, DynamoDB's `AttributeValue`, a message broker's payload, CBOR or an in-house protocol. We build the format one schema node at a time: primitives, records, variants, collections, wrappers, then the format singleton, error paths, recursion and overrides. The guide uses only public API, so the code works from your own module on every Scala version ZIO Blocks supports.
 
@@ -98,7 +98,7 @@ import scala.util.control.NonFatal
 import zio.blocks.docs.Doc
 import zio.blocks.schema._
 import zio.blocks.schema.binding._
-import zio.blocks.schema.codec.{BinaryCodec, BinaryFormat}
+import zio.blocks.schema.codec.{Codec, Format}
 import zio.blocks.schema.derive.Deriver
 import zio.blocks.typeid.TypeId
 ```
@@ -177,14 +177,21 @@ None of these types mentions the packed format. The schemas are all the codec ne
 
 ## Defining the Codec Base Class
 
-Every format's codec extends [`BinaryCodec[A]`](../reference/schema/codec.md), which fixes the contract that `Schema#derive`, `Schema#encode` and `Schema#decode` rely on: `BinaryCodec#encode` writes a value into a `ByteBuffer` the caller provides, and `BinaryCodec#decode` returns `Either[SchemaError, A]`. Our base class adds `PackedCodec#write` and `PackedCodec#read`, which every node's codec implements. `PackedCodec#read` throws on bad input instead of returning `Either`, so a record does not allocate an `Either` per field, and an error travels up through the nested codecs, where each one adds its part of the path. `PackedCodec#decode` catches it once, at the top:
+Every format's codec extends [`Codec[A]`](../reference/schema/codec.md), which fixes the contract that `Schema#derive`, `Schema#encode` and `Schema#decode` rely on: `Codec#encode` returns the value's bytes as an `Array[Byte]`, and `Codec#decode` reads an `Array[Byte]` back into an `Either[SchemaError, A]`. Our base class adds `PackedCodec#write` and `PackedCodec#read`, which every node's codec implements around a `ByteBuffer`, plus a `ByteBuffer` overload of `decode` for the examples that mutate a buffer in place. `PackedCodec#read` throws on bad input instead of returning `Either`, so a record does not allocate an `Either` per field, and an error travels up through the nested codecs, where each one adds its part of the path. `PackedCodec#decode` catches it once, at the top:
 
 ```scala mdoc:silent
-abstract class PackedCodec[A] extends BinaryCodec[A] {
+abstract class PackedCodec[A] extends Codec[A] {
   def write(value: A, out: ByteBuffer): Unit
   def read(in: ByteBuffer): A
 
-  final def encode(value: A, output: ByteBuffer): Unit = write(value, output)
+  final def encode(value: A): Array[Byte] = {
+    val buffer = encodeToBuffer(value)
+    val bytes  = new Array[Byte](buffer.remaining)
+    buffer.get(bytes)
+    bytes
+  }
+
+  final def decode(input: Array[Byte]): Either[SchemaError, A] = decode(ByteBuffer.wrap(input))
 
   final def decode(input: ByteBuffer): Either[SchemaError, A] =
     try Right(read(input))
@@ -526,33 +533,31 @@ The wrapper's codec needs no error handling of its own. `DeviceId`'s schema thro
 
 ## Deriving Codecs and Checking the Round Trip
 
-A format singleton ties the codec type, a MIME type and the deriver together. Extending `BinaryFormat` also brings the implicit that lets `Schema#derive` accept the format:
+A format singleton ties the codec type, a MIME type and the deriver together. Extending `Format` also brings the implicit that lets `Schema#derive` accept the format:
 
 ```scala mdoc:silent
-object PackedFormat extends BinaryFormat[PackedCodec]("application/x-packed", PackedCodecDeriver)
+object PackedFormat extends Format[PackedCodec]("application/x-packed", PackedCodecDeriver)
 ```
 
 Now every type with a schema gets a packed codec through `Schema#derive`, as with `JsonFormat`. `Schema#getInstance`, `Schema#encode` and `Schema#decode` accept `PackedFormat` too:
 
 ```scala mdoc:silent
 val batchCodec: PackedCodec[Batch] = Batch.schema.derive(PackedFormat)
-val batchBytes: ByteBuffer         = batchCodec.encodeToBuffer(Batch.sample)
+val batchBytes: Array[Byte]         = batchCodec.encode(Batch.sample)
 ```
 
 The whole batch, with three readings and two calibration entries, takes 156 bytes, and it decodes back to the value we started with:
 
 ```scala mdoc
-println(s"${PackedFormat.mimeType}: ${batchBytes.remaining} bytes")
-println(batchCodec.decode(batchBytes.duplicate()))
+println(s"${PackedFormat.mimeType}: ${batchBytes.length} bytes")
+println(batchCodec.decode(batchBytes))
 ```
 
-A round-trip check belongs in the test suite of every format: encode a value, decode it, and compare. It also checks that decoding consumed every byte, which catches an encoder that writes something the decoder never reads:
+A round-trip check belongs in the test suite of every format: encode a value, decode it, and compare:
 
 ```scala mdoc:silent
-def roundTrips[A](codec: PackedCodec[A], value: A): Boolean = {
-  val bytes = codec.encodeToBuffer(value)
-  codec.decode(bytes) == Right(value) && !bytes.hasRemaining
-}
+def roundTrips[A](codec: PackedCodec[A], value: A): Boolean =
+  codec.decode(codec.encode(value)) == Right(value)
 
 val readingCodec: PackedCodec[Reading] = Reading.schema.derive(PackedFormat)
 ```
@@ -565,29 +570,16 @@ Batch.sample.readings.foreach { reading =>
 }
 ```
 
-<details>
-  <summary>The whole format in one file, as the example files use it: <code>PackedFormat.scala</code></summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/customwireformat/PackedFormat.scala:show-line-numbers
-```
-
-</details>
-
-<details>
-  <summary>Runnable version, with the model and the format from the shared files: <code>Step10RoundTripExample.scala</code></summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/customwireformat/Step10RoundTripExample.scala:show-line-numbers
-```
-
-</details>
+:::note[Standalone examples use the released API]
+The runnable files under `schema-examples/src/main/scala/customwireformat/` pin the published `0.0.58` artifacts, so they are written against the released API, not the one this guide teaches. The snippets on this page are the current ones; copy them from here, not from those files.
+:::
 
 ## Reporting Errors with Paths
 
 Every `try` around a child's `PackedCodec#read` adds one segment to the error's path, so a decode error names the exact place where it happens. A message cut off after 70 bytes fails inside the second reading:
 
 ```scala mdoc:silent
-val truncated: ByteBuffer = batchCodec.encodeToBuffer(Batch.sample)
-truncated.limit(70)
+val truncated: Array[Byte] = batchCodec.encode(Batch.sample).take(70)
 ```
 
 The error says where the bytes ran out:
@@ -605,7 +597,7 @@ val longIdBatch = Batch.sample.copy(readings = List(Batch.sample.readings.head.c
 The receiver's decoder runs the check through `Binding.Wrapper#wrap`, and the record adds the path:
 
 ```scala mdoc
-println(batchCodec.decode(batchCodec.encodeToBuffer(longIdBatch)))
+println(batchCodec.decode(batchCodec.encode(longIdBatch)))
 ```
 
 In the first reading, the case index of `measurement` starts at byte 20, after the device id (8 bytes) and the timestamp (12 bytes). Overwriting it with an index the variant does not have gives an error at that field:
@@ -633,14 +625,6 @@ object FirmwareUpdate {
 println(Try(FirmwareUpdate.schema.derive(PackedFormat)))
 ```
 
-<details>
-  <summary>Runnable version, with the codec of <code>Batch</code> from the round-trip section: <code>Step11ErrorsExample.scala</code></summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/customwireformat/Step11ErrorsExample.scala:show-line-numbers
-```
-
-</details>
-
 ## Encoding Recursive Types
 
 A `Zone` holds a list of `Zone`s, so its schema refers to itself. The deriver needs no extra code: every codec looks up its children on first use, through a `lazy val` or a `Lazy`, so by the time the `subzones` codec asks for the `Zone` codec, that codec already exists. A site with two floors and a cold room on the first floor round-trips:
@@ -660,20 +644,12 @@ val zoneCodec: PackedCodec[Zone] = Zone.schema.derive(PackedFormat)
 Decoding the encoded site gives back the whole tree:
 
 ```scala mdoc
-println(zoneCodec.decode(zoneCodec.encodeToBuffer(site)))
+println(zoneCodec.decode(zoneCodec.encode(site)))
 ```
 
 :::warning
 Never force a child's instance inside a `derive*` method itself, for example with `D.instance(field.value.metadata).force` outside the codec. For a recursive type, that derives the same type again, without end, until the stack overflows.
 :::
-
-<details>
-  <summary>Runnable version, with the model and the format from the shared files: <code>Step12RecursiveTypesExample.scala</code></summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/customwireformat/Step12RecursiveTypesExample.scala:show-line-numbers
-```
-
-</details>
 
 ## Overriding One Type with `Deriver#withInstance`
 
@@ -693,29 +669,16 @@ val firstReading = Batch.sample.readings.head
 Each timestamp now takes 8 bytes instead of 12, and the reading still decodes:
 
 ```scala mdoc
-println(s"default: ${Reading.schema.derive(PackedFormat).encodeToBuffer(firstReading).remaining} bytes")
-println(s"epoch millis: ${compactReadingCodec.encodeToBuffer(firstReading).remaining} bytes")
-println(compactReadingCodec.decode(compactReadingCodec.encodeToBuffer(firstReading)))
+println(s"default: ${Reading.schema.derive(PackedFormat).encode(firstReading).length} bytes")
+println(s"epoch millis: ${compactReadingCodec.encode(firstReading).length} bytes")
+println(compactReadingCodec.decode(compactReadingCodec.encode(firstReading)))
 ```
 
 The override drops sub-millisecond precision, which these timestamps do not have. `Schema#derive(PackedFormat)`, `Schema#getInstance`, `Schema#encode` and `Schema#decode` keep using the format's default deriver, so pass the configured deriver to `Schema#derive` wherever the override should apply.
 
-<details>
-  <summary>Runnable version, with the model and the format from the shared files: <code>Step13OverrideExample.scala</code></summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/customwireformat/Step13OverrideExample.scala:show-line-numbers
-```
-
-</details>
-
 ## Putting It Together
 
-The complete example runs a gateway's batch through the packed format: it derives the codecs, encodes and decodes the batch, rejects a cut-off message with a path, round-trips the zone tree and sends timestamps as epoch milliseconds. It differs from the sections in three ways: it cuts the already encoded batch to 70 bytes with `ByteBuffer#duplicate` instead of encoding it again, it prints only whether the zone tree round-trips instead of the whole tree, and it applies the epoch-milliseconds override to the whole `Batch` instead of one `Reading`. The format and the model come from `PackedFormat.scala` and `SensorModel.scala`:
-
-```scala mdoc:embed:schema-examples/src/main/scala/customwireformat/CompleteExample.scala
-```
-
-Running it prints:
+The complete example runs a gateway's batch through the packed format: it derives the codecs, encodes and decodes the batch, rejects a cut-off message with a path, round-trips the zone tree and sends timestamps as epoch milliseconds. It differs from the sections in three ways: it cuts the already encoded batch to 70 bytes with `Array#take` instead of encoding it again, it prints only whether the zone tree round-trips instead of the whole tree, and it applies the epoch-milliseconds override to the whole `Batch` instead of one `Reading`. Running the complete example prints:
 
 ```text
 application/x-packed: 156 bytes
@@ -727,7 +690,7 @@ epoch millis: 144 bytes
 
 ## Running the Examples
 
-All runnable code from this guide is in [`schema-examples/src/main/scala/customwireformat/`](https://github.com/zio/zio-blocks/tree/main/schema-examples/src/main/scala/customwireformat). Run any file from that folder with `scala-cli run <File>.scala`, or from `schema-examples` with `sbt "runMain customwireformat.<ObjectName>"`.
+All runnable code from this guide is in [`schema-examples/src/main/scala/customwireformat/`](https://github.com/zio/zio-blocks/tree/main/schema-examples/src/main/scala/customwireformat). That folder pins the published `0.0.58` artifacts, so its files may use older APIs than the snippets on this page — prefer the snippets here when copying code. Run any file from that folder with `scala-cli run <File>.scala`, or from `schema-examples` with `sbt "runMain customwireformat.<ObjectName>"`.
 
 ## Going Further
 

@@ -22,12 +22,11 @@ import zio.blocks.schema.DynamicOptic.Node.{AtIndex, AtMapKey, Elements, MapValu
 import zio.blocks.schema.Reflect.Primitive
 import zio.blocks.schema.SchemaError.{ExpectationMismatch, MissingField}
 import zio.blocks.schema.binding._
-import zio.blocks.schema.codec.{TextCodec, TextFormat}
+import zio.blocks.schema.codec.{Codec, Format}
 import zio.blocks.schema.derive.Deriver
 import zio.blocks.typeid.TypeId
 import zio.test._
 import zio.test.Assertion._
-import java.nio.CharBuffer
 import scala.collection.immutable.ArraySeq
 
 object SchemaSpec extends SchemaBaseSpec {
@@ -74,11 +73,12 @@ object SchemaSpec extends SchemaBaseSpec {
         )
       },
       test("encodes values using provided formats and outputs") {
-        assert(encodeToString(out => Schema[Byte].encode(ToStringFormat)(out)(1: Byte)))(equalTo("1"))
+        assert(encodeToString(Schema[Byte].encode(ToStringFormat)(1: Byte)))(equalTo("1"))
       },
       test("derives codec from format directly") {
         val codec = Schema[Int].derive(ToStringFormat)
-        assert(encodeToString(out => codec.encode(42, out)))(equalTo("42"))
+        assert(encodeToString(codec.encode(42)))(equalTo("42")) &&
+        assert(codec.encodeToChunk(42))(equalTo(Chunk.fromArray("42".getBytes("UTF-8"))))
       }
     ),
     suite("Reflect.Record")(
@@ -690,9 +690,7 @@ object SchemaSpec extends SchemaBaseSpec {
         assert(schema.fromDynamicValue(schema.toDynamicValue(value)))(isRight(equalTo(value)))
       },
       test("encodes values using provided formats and outputs") {
-        assert(encodeToString { out =>
-          Schema[Record].encode(ToStringFormat)(out)(Record(1: Byte, 2))
-        })(equalTo("Record(1,2)"))
+        assert(encodeToString(Schema[Record].encode(ToStringFormat)(Record(1: Byte, 2))))(equalTo("Record(1,2)"))
       },
       test("doesn't generate schema for classes without a primary constructor") {
         typeCheck {
@@ -1139,9 +1137,7 @@ object SchemaSpec extends SchemaBaseSpec {
         assert(schema.fromDynamicValue(schema.toDynamicValue(Timeout())))(isRight(equalTo(Timeout())))
       },
       test("encodes values using provided formats and outputs") {
-        assert(encodeToString { out =>
-          Schema[Variant].encode(ToStringFormat)(out)(Case1('a'))
-        })(equalTo("Case1(a)"))
+        assert(encodeToString(Schema[Variant].encode(ToStringFormat)(Case1('a'))))(equalTo("Case1(a)"))
       },
       test("doesn't generate schema when all generic type parameters cannot be resolved") {
         typeCheck {
@@ -1368,9 +1364,7 @@ object SchemaSpec extends SchemaBaseSpec {
         assert(Schema[Set[Long]].get(elements2.toDynamic))(equalTo(Schema[Set[Long]].get(elements2)))
       },
       test("encodes values using provided formats and outputs") {
-        assert(encodeToString { out =>
-          Schema[List[Int]].encode(ToStringFormat)(out)(List(1, 2, 3))
-        })(equalTo("List(1, 2, 3)"))
+        assert(encodeToString(Schema[List[Int]].encode(ToStringFormat)(List(1, 2, 3))))(equalTo("List(1, 2, 3)"))
       },
       test("Chunk roundtrips through DynamicValue") {
         val intChunk    = Chunk(1, 2, 3)
@@ -1534,12 +1528,12 @@ object SchemaSpec extends SchemaBaseSpec {
         assert(Schema[Map[Int, Long]].get(mapValues.toDynamic))(equalTo(Schema[Map[Int, Long]].get(mapValues)))
       },
       test("encodes values using provided formats and outputs") {
-        assert(encodeToString { out =>
-          Schema[Map[Int, Char]].encode(ToStringFormat)(out)(Map(1 -> 'a', 2 -> 'b', 3 -> 'c'))
-        })(equalTo("Map(1 -> a, 2 -> b, 3 -> c)")) &&
-        assert(encodeToString { out =>
-          Schema[ChunkMap[Int, Char]].encode(ToStringFormat)(out)(ChunkMap(1 -> 'a', 2 -> 'b', 3 -> 'c'))
-        })(equalTo("ChunkMap(1 -> a, 2 -> b, 3 -> c)"))
+        assert(encodeToString(Schema[Map[Int, Char]].encode(ToStringFormat)(Map(1 -> 'a', 2 -> 'b', 3 -> 'c'))))(
+          equalTo("Map(1 -> a, 2 -> b, 3 -> c)")
+        ) &&
+        assert(
+          encodeToString(Schema[ChunkMap[Int, Char]].encode(ToStringFormat)(ChunkMap(1 -> 'a', 2 -> 'b', 3 -> 'c')))
+        )(equalTo("ChunkMap(1 -> a, 2 -> b, 3 -> c)"))
       }
     ),
     suite("Reflect.Dynamic")(
@@ -1576,9 +1570,11 @@ object SchemaSpec extends SchemaBaseSpec {
         )
       },
       test("encodes values using provided formats and outputs") {
-        assert(encodeToString { out =>
-          Schema[DynamicValue].encode(ToStringFormat)(out)(DynamicValue.Primitive(PrimitiveValue.Int(1)))
-        })(equalTo("1"))
+        assert(
+          encodeToString(Schema[DynamicValue].encode(ToStringFormat)(DynamicValue.Primitive(PrimitiveValue.Int(1))))
+        )(
+          equalTo("1")
+        )
       }
     ),
     suite("Reflect.Deferred")(
@@ -1689,7 +1685,7 @@ object SchemaSpec extends SchemaBaseSpec {
       },
       test("encodes values using provided formats and outputs") {
         val deferred1 = Reflect.Deferred[Binding, Int](() => Reflect.int)
-        assert(encodeToString(out => Schema(deferred1).encode(ToStringFormat)(out)(1)))(equalTo("1"))
+        assert(encodeToString(Schema(deferred1).encode(ToStringFormat)(1)))(equalTo("1"))
       },
       test("helps to avoid stack overflow for schemas of recursive data structures") {
         case class Recursive(a: Int, @Modifier.config("field-key", "field-value") b: Option[Recursive] = None)
@@ -1815,9 +1811,7 @@ object SchemaSpec extends SchemaBaseSpec {
         assert(schema.fromDynamicValue(schema.toDynamicValue(value)))(isRight(equalTo(value)))
       },
       test("encodes values using provided formats and outputs") {
-        assert(encodeToString { out =>
-          Schema[PosInt].encode(ToStringFormat)(out)(PosInt.applyUnsafe(1))
-        })(equalTo("PosInt(1)"))
+        assert(encodeToString(Schema[PosInt].encode(ToStringFormat)(PosInt.applyUnsafe(1))))(equalTo("PosInt(1)"))
       }
     ),
     suite("transform (failable in one direction)")(
@@ -2119,16 +2113,18 @@ object SchemaSpec extends SchemaBaseSpec {
     val wrapped: Optional[Email, String] = $(_.wrapped[String])
   }
 
-  def encodeToString(f: CharBuffer => Unit): String = {
-    val out = CharBuffer.allocate(1024)
-    f(out)
-    out.limit(out.position()).position(0).toString
+  def encodeToString(bytes: Array[Byte]): String = new String(bytes, java.nio.charset.StandardCharsets.UTF_8)
+
+  abstract class ToStringCodec[A] extends Codec[A] {
+    def encode(value: A): Array[Byte] = value.toString.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+
+    def decode(input: Array[Byte]): Either[SchemaError, A] = ???
   }
 
   object ToStringFormat
-      extends TextFormat(
+      extends Format[ToStringCodec](
         "text/plain",
-        new Deriver[TextCodec] {
+        new Deriver[ToStringCodec] {
           override def derivePrimitive[A](
             primitiveType: PrimitiveType[A],
             typeId: zio.blocks.typeid.TypeId[A],
@@ -2137,12 +2133,8 @@ object SchemaSpec extends SchemaBaseSpec {
             modifiers: Seq[Modifier.Reflect],
             defaultValue: Option[A],
             examples: Seq[A]
-          ): Lazy[TextCodec[A]] =
-            Lazy(new TextCodec[A] {
-              override def encode(value: A, output: CharBuffer): Unit = output.append(value.toString)
-
-              override def decode(input: CharBuffer): Either[SchemaError, A] = ???
-            })
+          ): Lazy[ToStringCodec[A]] =
+            Lazy(new ToStringCodec[A] {})
 
           override def deriveRecord[F[_, _], A](
             fields: IndexedSeq[Term[F, A, ?]],
@@ -2152,12 +2144,8 @@ object SchemaSpec extends SchemaBaseSpec {
             modifiers: Seq[Modifier.Reflect],
             defaultValue: Option[A],
             examples: Seq[A]
-          )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[A]] =
-            Lazy(new TextCodec[A] {
-              override def encode(value: A, output: CharBuffer): Unit = output.append(value.toString)
-
-              override def decode(input: CharBuffer): Either[SchemaError, A] = ???
-            })
+          )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[ToStringCodec[A]] =
+            Lazy(new ToStringCodec[A] {})
 
           override def deriveVariant[F[_, _], A](
             cases: IndexedSeq[Term[F, A, ?]],
@@ -2167,12 +2155,8 @@ object SchemaSpec extends SchemaBaseSpec {
             modifiers: Seq[Modifier.Reflect],
             defaultValue: Option[A],
             examples: Seq[A]
-          )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[A]] =
-            Lazy(new TextCodec[A] {
-              override def encode(value: A, output: CharBuffer): Unit = output.append(value.toString)
-
-              override def decode(input: CharBuffer): Either[SchemaError, A] = ???
-            })
+          )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[ToStringCodec[A]] =
+            Lazy(new ToStringCodec[A] {})
 
           override def deriveSequence[F[_, _], C[_], A](
             element: Reflect[F, A],
@@ -2182,12 +2166,8 @@ object SchemaSpec extends SchemaBaseSpec {
             modifiers: Seq[Modifier.Reflect],
             defaultValue: Option[C[A]],
             examples: Seq[C[A]]
-          )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[C[A]]] =
-            Lazy(new TextCodec[C[A]] {
-              override def encode(value: C[A], output: CharBuffer): Unit = output.append(value.toString)
-
-              override def decode(input: CharBuffer): Either[SchemaError, C[A]] = ???
-            })
+          )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[ToStringCodec[C[A]]] =
+            Lazy(new ToStringCodec[C[A]] {})
 
           override def deriveMap[F[_, _], M[_, _], K, V](
             key: Reflect[F, K],
@@ -2198,12 +2178,8 @@ object SchemaSpec extends SchemaBaseSpec {
             modifiers: Seq[Modifier.Reflect],
             defaultValue: Option[M[K, V]],
             examples: Seq[M[K, V]]
-          )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[M[K, V]]] =
-            Lazy(new TextCodec[M[K, V]] {
-              override def encode(value: M[K, V], output: CharBuffer): Unit = output.append(value.toString)
-
-              override def decode(input: CharBuffer): Either[SchemaError, M[K, V]] = ???
-            })
+          )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[ToStringCodec[M[K, V]]] =
+            Lazy(new ToStringCodec[M[K, V]] {})
 
           override def deriveDynamic[F[_, _]](
             binding: Binding.Dynamic,
@@ -2214,12 +2190,8 @@ object SchemaSpec extends SchemaBaseSpec {
           )(implicit
             F: HasBinding[F],
             D: HasInstance[F]
-          ): Lazy[TextCodec[DynamicValue]] =
-            Lazy(new TextCodec[DynamicValue] {
-              override def encode(value: DynamicValue, output: CharBuffer): Unit = output.append(value.toString)
-
-              override def decode(input: CharBuffer): Either[SchemaError, DynamicValue] = ???
-            })
+          ): Lazy[ToStringCodec[DynamicValue]] =
+            Lazy(new ToStringCodec[DynamicValue] {})
 
           override def deriveWrapper[F[_, _], A, B](
             wrapped: Reflect[F, B],
@@ -2229,12 +2201,8 @@ object SchemaSpec extends SchemaBaseSpec {
             modifiers: Seq[Modifier.Reflect],
             defaultValue: Option[A],
             examples: Seq[A]
-          )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[TextCodec[A]] =
-            Lazy(new TextCodec[A] {
-              override def encode(value: A, output: CharBuffer): Unit = output.append(value.toString)
-
-              override def decode(input: CharBuffer): Either[SchemaError, A] = ???
-            })
+          )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[ToStringCodec[A]] =
+            Lazy(new ToStringCodec[A] {})
         }
       )
 

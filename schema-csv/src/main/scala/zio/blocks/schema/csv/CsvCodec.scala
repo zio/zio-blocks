@@ -16,20 +16,19 @@
 
 package zio.blocks.schema.csv
 
-import zio.blocks.schema.codec.TextCodec
+import zio.blocks.schema.SchemaError
+import zio.blocks.schema.codec.Codec
+
+import java.nio.ByteBuffer
 
 /**
- * A [[zio.blocks.schema.codec.TextCodec]] that writes a value as one CSV row
- * into a `CharBuffer` and reads it back, and names the row's columns in
- * `headerNames`. Get one with `Schema#derive(CsvFormat)`; see [[CsvFormat]] for
- * the types it accepts.
+ * A [[zio.blocks.schema.codec.Codec]] that writes a value as one CSV row and
+ * reads it back, and names the row's columns in `headerNames`. Get one with
+ * `Schema#derive(CsvFormat)`; see [[CsvFormat]] for the types it accepts.
  *
- * For a record, `encode(value, output)` writes one row, cells separated by
- * commas, quoted where needed and ending with `\r\n`, into a buffer you
- * provide. It throws `java.nio.BufferOverflowException` when the buffer has too
- * little room, and also when one cell is longer than 8192 characters (a known
- * bug). It never writes the header line: write `headerNames` yourself, for
- * example with [[CsvWriter.writeHeader]].
+ * For a record, `encode(value)` writes one row, cells separated by commas,
+ * quoted where needed and ending with `\r\n`. It never writes the header line:
+ * write `headerNames` yourself, for example with [[CsvWriter.writeHeader]].
  *
  * For a record, `decode(input)` reads the first row of `input`, ignores
  * anything after it, and expects one cell per column in the order of
@@ -38,8 +37,7 @@ import zio.blocks.schema.codec.TextCodec
  * different number of cells, or a cell does not convert to its field's type. A
  * missing cell is an error even when the field has a default value, and cells
  * are not trimmed, so ` 42` does not decode as an `Int` (a `Double` or `Float`
- * cell still does, because their parsers skip surrounding spaces). The error
- * quotes the bad value but does not name the column (a known bug). When a
+ * cell still does, because their parsers skip surrounding spaces). When a
  * field's schema comes from `Schema#transform` and its function throws,
  * `decode` throws that exception instead of returning `Left` (a known bug).
  *
@@ -47,7 +45,6 @@ import zio.blocks.schema.codec.TextCodec
  * delimiter, pass a [[CsvConfig]] to [[CsvWriter]] and [[CsvReader]].
  *
  * {{{
- * import java.nio.CharBuffer
  * import zio.blocks.schema._
  *
  * case class Reading(sensor: String, celsius: Double)
@@ -57,9 +54,9 @@ import zio.blocks.schema.codec.TextCodec
  *
  * val codec: CsvCodec[Reading] = Reading.schema.derive(CsvFormat)
  * val columns = codec.headerNames.mkString(",") // sensor,celsius
- * val good    = codec.decode(CharBuffer.wrap("t-7,19.25"))
+ * val good    = codec.decode("t-7,19.25".getBytes("UTF-8"))
  * // Right(Reading(t-7,19.25))
- * val bad = codec.decode(CharBuffer.wrap("t-7,warm")).left.map(_.getMessage)
+ * val bad = codec.decode("t-7,warm".getBytes("UTF-8")).left.map(_.getMessage)
  * // Left(Cannot parse 'warm' as Double: For input string: "warm" at: .)
  * }}}
  *
@@ -69,7 +66,7 @@ import zio.blocks.schema.codec.TextCodec
  * @tparam A
  *   The type of the values the codec encodes and decodes.
  */
-abstract class CsvCodec[A] extends TextCodec[A] {
+abstract class CsvCodec[A] extends Codec[A] {
 
   /**
    * Returns the column names, in the order `encode` writes the cells and
@@ -80,4 +77,27 @@ abstract class CsvCodec[A] extends TextCodec[A] {
    * `Schema#transform` has the names of the type it wraps.
    */
   def headerNames: IndexedSeq[String]
+
+  /**
+   * Encodes `value` into `output` at its position and moves the position past
+   * it. Throws `java.nio.BufferOverflowException` when `output` has too little
+   * room.
+   */
+  def encode(value: A, output: ByteBuffer): Unit = output.put(encode(value))
+
+  /**
+   * Decodes a value from the remaining bytes of `input`, read as UTF-8. A heap
+   * buffer is read in place and keeps its position; any other buffer is copied
+   * first, which moves its position to its limit.
+   */
+  def decode(input: ByteBuffer): Either[SchemaError, A] = {
+    val pos = input.position()
+    val len = input.limit - pos
+    if (input.hasArray) decode(input.array(), input.arrayOffset() + pos, input.arrayOffset() + pos + len)
+    else {
+      val bytes = new Array[Byte](len)
+      input.get(bytes)
+      decode(bytes)
+    }
+  }
 }
