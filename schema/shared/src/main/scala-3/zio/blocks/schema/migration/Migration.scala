@@ -231,7 +231,7 @@ object Migration extends MigrationSelectorSyntax with MigrationCompanionVersionS
           targetSchema,
           dynamicMigration,
           compiled.run,
-          MigrationPlan.Register(compiled.steps)
+          MigrationPlan.Register
         )
       case Left(reason) =>
         dynamicFallback(sourceSchema, targetSchema, dynamicMigration, reason)
@@ -253,7 +253,7 @@ object Migration extends MigrationSelectorSyntax with MigrationCompanionVersionS
             targetSchema,
             dynamicMigration,
             directRun,
-            MigrationPlan.Direct(compiled.steps)
+            MigrationPlan.Direct
           )
         } catch {
           case NonFatal(_) =>
@@ -262,7 +262,7 @@ object Migration extends MigrationSelectorSyntax with MigrationCompanionVersionS
               targetSchema,
               dynamicMigration,
               compiled.run,
-              MigrationPlan.Register(compiled.steps)
+              MigrationPlan.Register
             )
         }
       case Right(compiled) =>
@@ -271,7 +271,7 @@ object Migration extends MigrationSelectorSyntax with MigrationCompanionVersionS
           targetSchema,
           dynamicMigration,
           compiled.run,
-          MigrationPlan.Register(compiled.steps)
+          MigrationPlan.Register
         )
       case Left(reason) =>
         dynamicFallback(sourceSchema, targetSchema, dynamicMigration, reason)

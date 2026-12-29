@@ -148,7 +148,7 @@ object MigrationDirectPlanSpec extends SchemaBaseSpec {
         val input = PersonV1("Alice")
 
         assertTrue(
-          migration.plan == MigrationPlan.Direct(2),
+          migration.plan == MigrationPlan.Direct,
           !migration.plan.isInstanceOf[MigrationPlan.DynamicFallback],
           migration(input) == Right(PersonV2("Alice", 0)),
           sameResult(migration, input)
@@ -166,10 +166,10 @@ object MigrationDirectPlanSpec extends SchemaBaseSpec {
         val nested = NestedV1("Alice", Address("1 Main St"))
 
         assertTrue(
-          migration.plan == MigrationPlan.Direct(3),
+          migration.plan == MigrationPlan.Direct,
           migration(nested) == Right(NestedV2("Alice", 0, Address("1 Main St"))),
           sameResult(migration, nested),
-          personMigration.plan == MigrationPlan.Direct(2),
+          personMigration.plan == MigrationPlan.Direct,
           personMigration(PersonV1(null)) == Right(PersonV2(null, 0)),
           sameResult(personMigration, PersonV1(null))
         )
@@ -202,16 +202,16 @@ object MigrationDirectPlanSpec extends SchemaBaseSpec {
           .build
 
         assertTrue(
-          rename.plan == MigrationPlan.Direct(2),
+          rename.plan == MigrationPlan.Direct,
           rename(RenameV1("Alice", 30)) == Right(RenameV2("Alice", 30)),
           sameResult(rename, RenameV1("Alice", 30)),
-          drop.plan == MigrationPlan.Direct(1),
+          drop.plan == MigrationPlan.Direct,
           drop(DropV1("Alice", 99)) == Right(DropV2("Alice")),
           sameResult(drop, DropV1("Alice", 99)),
-          transform.plan == MigrationPlan.Direct(2),
+          transform.plan == MigrationPlan.Direct,
           transform(ScoreV1("Alice", 10)) == Right(ScoreV2("Alice", 42)),
           sameResult(transform, ScoreV1("Alice", 10)),
-          change.plan == MigrationPlan.Direct(2),
+          change.plan == MigrationPlan.Direct,
           change(ChangeV1("Alice", 7)) == Right(ChangeV2("Alice", "42")),
           sameResult(change, ChangeV1("Alice", 7))
         )
@@ -226,10 +226,10 @@ object MigrationDirectPlanSpec extends SchemaBaseSpec {
         val input    = PersonV1("Alice")
 
         assertTrue(
-          add.plan == MigrationPlan.Direct(2),
+          add.plan == MigrationPlan.Direct,
           add(input) == Right(PersonV2("Alice", 7)),
           sameResult(add, input),
-          identity.plan == MigrationPlan.Direct(1),
+          identity.plan == MigrationPlan.Direct,
           identity(input) == Right(input),
           sameResult(identity, input)
         )
@@ -242,7 +242,7 @@ object MigrationDirectPlanSpec extends SchemaBaseSpec {
         val input = PersonV1("Alice")
 
         assertTrue(
-          migration.plan == MigrationPlan.Direct(2),
+          migration.plan == MigrationPlan.Direct,
           migration(input) == Right(PersonV2("Alice", 0)),
           sameResult(migration, input)
         )
@@ -261,7 +261,7 @@ object MigrationDirectPlanSpec extends SchemaBaseSpec {
         val input    = PersonV1("Alice")
 
         assertTrue(
-          composed.plan == MigrationPlan.Register(3),
+          composed.plan == MigrationPlan.Register,
           composed(input) == Right(PersonV3("Alice", 0, "NY")),
           sameResult(composed, input)
         )

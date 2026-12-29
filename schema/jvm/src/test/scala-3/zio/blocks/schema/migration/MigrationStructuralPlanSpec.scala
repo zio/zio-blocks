@@ -45,7 +45,7 @@ object MigrationStructuralPlanSpec extends SchemaBaseSpec {
       val input = makePersonV0("Alice")
 
       assertTrue(
-        migration.plan == MigrationPlan.Register(1),
+        migration.plan == MigrationPlan.Register,
         migration(input) == Right(PersonV2("Alice")),
         migration(input) == dynamicOutcome(migration, input)
       )
@@ -65,7 +65,7 @@ object MigrationStructuralPlanSpec extends SchemaBaseSpec {
       val input = PersonV1("Alice")
 
       assertTrue(
-        migration.plan == MigrationPlan.Register(2),
+        migration.plan == MigrationPlan.Register,
         migration(input).isRight,
         dynamicOutcome(migration, input).isRight
       )

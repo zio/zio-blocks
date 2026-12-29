@@ -21,19 +21,10 @@ package zio.blocks.schema.migration
  * when it is built, and reuses that plan for every value; the plan is never
  * chosen or compiled per value.
  *
- * The cases are:
- *   - [[MigrationPlan.Direct]]: a Scala 3 `MigrationBuilder#build` expression
- *     whose actions are known at compile time was compiled into direct field
- *     accesses and a target constructor call.
- *   - [[MigrationPlan.Register]]: the schemas' register layouts were compiled
- *     into a sequence of register writes and a constructor call. This plan
- *     works on JVM and Scala.js.
- *   - [[MigrationPlan.DynamicFallback]]: the actions cannot be specialized, so
- *     the migration runs the canonical `DynamicValue` path. `reason` explains
- *     why specialization was skipped.
- *
- * A specialized plan always produces the same result and the same structured
- * [[zio.blocks.schema.SchemaError]] as the dynamic path would.
+ * A plan is either a [[MigrationPlan.Specialized]] plan, which reads and writes
+ * fields without building a `DynamicValue`, or a
+ * [[MigrationPlan.DynamicFallback]], which runs the canonical `DynamicValue`
+ * path. The concrete specialization strategy is internal.
  *
  * {{{
  * import zio.blocks.schema._
@@ -52,13 +43,7 @@ package zio.blocks.schema.migration
  * migration.plan.isSpecialized // true
  * }}}
  */
-sealed trait MigrationPlan extends Product with Serializable {
-
-  /**
-   * The number of target-field writes in a specialized plan; `0` for a
-   * [[MigrationPlan.DynamicFallback]].
-   */
-  def steps: Int
+sealed trait MigrationPlan {
 
   /**
    * The reason specialization was skipped, or `None` when the plan is
@@ -73,27 +58,24 @@ sealed trait MigrationPlan extends Product with Serializable {
 /** The kinds of [[MigrationPlan]]. */
 object MigrationPlan {
 
-  /**
-   * A Scala 3 compile-time direct plan with `steps` target-field writes.
-   *
-   * A Direct plan assumes the schemas' record bindings match the case class's
-   * standard constructor and field accessors: it reads source fields and calls
-   * the target constructor directly. A schema with a hand-built
-   * `Binding.Record` that transforms values differently should use
-   * [[Migration.fromDynamic]] (or let the register plan run) instead.
-   */
-  final case class Direct(steps: Int) extends MigrationPlan {
-    def fallbackReason: Option[String] = None
+  /** A specialized plan that runs compiled field operations directly. */
+  sealed trait Specialized extends MigrationPlan {
+    final def fallbackReason: Option[String] = None
   }
 
-  /** A register-layout plan with `steps` target-field writes. */
-  final case class Register(steps: Int) extends MigrationPlan {
-    def fallbackReason: Option[String] = None
-  }
+  /**
+   * A compile-time direct plan. Its schemas' record bindings must match the
+   * case class's standard constructor and field accessors; hand-built
+   * `Binding.Record` schemas should use [[Migration.fromDynamic]] so the
+   * register plan observes those bindings.
+   */
+  private[migration] case object Direct extends Specialized
+
+  /** A register-layout plan. */
+  private[migration] case object Register extends Specialized
 
   /** The dynamic path, selected because `reason` names an unsupported case. */
   final case class DynamicFallback(reason: String) extends MigrationPlan {
-    def steps: Int                     = 0
     def fallbackReason: Option[String] = Some(reason)
   }
 }

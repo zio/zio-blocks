@@ -29,8 +29,8 @@ object MigrationSpecializationBenchmarkSpec extends SchemaBaseSpec {
 
       assertTrue(
         benchmark.input == PersonV1("Alice"),
-        benchmark.directMigration.plan == MigrationPlan.Direct(2),
-        benchmark.registerMigration.plan == MigrationPlan.Register(2),
+        benchmark.directMigration.plan == MigrationPlan.Direct,
+        benchmark.registerMigration.plan == MigrationPlan.Register,
         benchmark.dynamic == expected,
         benchmark.register == expected,
         benchmark.direct == expected,
@@ -44,8 +44,8 @@ object MigrationSpecializationBenchmarkSpec extends SchemaBaseSpec {
       val benchmark = new MigrationPlanConstructionBenchmark
 
       assertTrue(
-        benchmark.directPlan.plan == MigrationPlan.Direct(2),
-        benchmark.registerPlan.plan == MigrationPlan.Register(2)
+        benchmark.directPlan.plan == MigrationPlan.Direct,
+        benchmark.registerPlan.plan == MigrationPlan.Register
       )
     }
   )

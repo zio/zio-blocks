@@ -241,13 +241,12 @@ This validated `build` step is the public completion path for `MigrationBuilder`
 
 Every `Migration` compiles a `MigrationPlan` once, when it is built, and exposes it as `migration.plan`:
 
-| Plan | How it runs | When it is chosen |
-|---|---|---|
-| `MigrationPlan.Direct(steps)` | Scala 3 compile-time generated field accesses and target constructor | A Scala 3 `MigrationBuilder#build` whose record actions are statically known, top-level and supported by a literal default |
-| `MigrationPlan.Register(steps)` | Schema register layouts: deconstruct source, write target registers, construct | Any supported record migration whose actions are known at run time (`fromDynamic`, `++`/`reverse`, or a builder the direct macro leaves to the register compiler) |
-| `MigrationPlan.DynamicFallback(reason)` | Canonical `DynamicValue` path | Anything specialization cannot reproduce exactly; `reason` says why |
+| Plan | Meaning |
+|---|---|
+| `MigrationPlan.Specialized` | The migration runs a compiled plan over fields directly, without building a `DynamicValue`. |
+| `MigrationPlan.DynamicFallback(reason)` | The canonical `DynamicValue` path; `reason` explains why specialization was skipped. |
 
-`plan.isSpecialized` is `true` for `Direct` and `Register` plans, and `plan.fallbackReason` is `Some(reason)` for `DynamicFallback`. Plans are observable but never change behavior: specialized and dynamic execution return the same `Right` value or the same `Left` `SchemaError` (same error kind and path).
+`plan.isSpecialized` is `true` for specialized plans, and `plan.fallbackReason` is `Some(reason)` for `DynamicFallback`. Plans are diagnostic metadata: specialized and dynamic execution agree on result values and structured `SchemaError`s (same error kind and path).
 
 ```scala mdoc:compile-only
 import zio.blocks.schema._
@@ -264,16 +263,13 @@ val migration = Migration
   .addField(_.age, SchemaExpr.literal(0))
   .build
 
-migration.plan match {
-  case MigrationPlan.Direct(steps)           => println(s"direct plan with $steps steps")
-  case MigrationPlan.Register(steps)         => println(s"register plan with $steps steps")
-  case MigrationPlan.DynamicFallback(reason) => println(s"dynamic fallback: $reason")
-}
+if (migration.plan.isSpecialized) println("specialized plan")
+else println(s"dynamic fallback: ${migration.plan.fallbackReason.getOrElse("")}")
 ```
 
-Supported specialized record actions are `AddField` with a literal default, `DropField`, `RenameField`, and `TransformField`/`ChangeFieldType` with a literal expression, plus unchanged same-name fields. The following select `DynamicFallback`: nested selectors, variant actions (`RenameCase`/`TransformCase`), `MandateField`/`OptionalizeField`, `MigrateField`, collection/map actions, non-literal expressions, non-primitive literal defaults, field types that are unsafe to share (such as dynamic or wrapper fields), and invalid action sequences. The Direct plan is built only for case-class records; the Register plan specializes any supported record migration, including Scala 3 structural record types.
+Supported specialized record actions are `AddField` with a literal default, `DropField`, `RenameField`, and `TransformField`/`ChangeFieldType` with a literal expression, plus unchanged same-name fields. The following select `DynamicFallback`: nested selectors, variant actions (`RenameCase`/`TransformCase`), `MandateField`/`OptionalizeField`, `MigrateField`, collection/map actions, non-literal expressions, non-primitive literal defaults, field types that are unsafe to share (such as dynamic or wrapper fields), and invalid action sequences. Specialization applies to supported record migrations, including Scala 3 structural record types.
 
-Specialized execution has two observable consequences of its design: unchanged object fields are passed by reference (as a hand-written `B(a.name, a.address)` would), and literal defaults are decoded once and reused for every call. Literal defaults are limited to primitive values (`DynamicValue.Primitive`) for that reason; non-primitive literal defaults stay on the dynamic path. The Direct plan also assumes the schemas' record bindings match the case class's standard constructor and field accessors; schemas built by hand with custom `Binding.Record`s should use `Migration.fromDynamic` so the register plan observes those bindings.
+Specialized execution has two observable consequences of its design: unchanged object fields are passed by reference (as a hand-written `B(a.name, a.address)` would), and literal defaults are decoded once and reused for every call. Literal defaults are limited to primitive values (`DynamicValue.Primitive`) for that reason; non-primitive literal defaults stay on the dynamic path. The builder path also assumes the schemas' record bindings match the case class's standard constructor and field accessors; schemas built by hand with custom `Binding.Record`s should use `Migration.fromDynamic` so the register plan observes those bindings.
 
 ## `DynamicMigration`
 

@@ -10,7 +10,7 @@ Migration specialization is implemented in `zio-blocks-schema` itself and runs a
 - **Direct plan** (Scala 3 `MigrationBuilder#build` macro): **40 B/op**, matching the hand-written lambda's **40 B/op** floor — **19.20× less allocation** than the dynamic path's **768 B/op** — at **44.72M ops/s** vs **0.535M ops/s** dynamic (**83.53×**). The hand-written lambda measured **39.43M ops/s** with the same 40 B/op floor; the Direct tier matches/exceeds it. (Absolute ops/s varies widely on the shared host; exact B/op and relative ordering were stable across runs.)
 - **Register plan** (runtime compiler over schema register layouts, Scala 3 JVM/JS): **3.00M ops/s**, **112 B/op** — **5.60× throughput** and **6.86× less allocation** than dynamic.
 - **Fallback**: `DynamicFallback(reason)` wraps the unchanged canonical `DynamicValue` path; every fallback case returns the exact same result or structured `SchemaError` (path + kind) as before.
-- **Observability**: `Migration#plan` exposes `MigrationPlan.Direct(steps)`, `MigrationPlan.Register(steps)`, or `MigrationPlan.DynamicFallback(reason)`, with `isSpecialized` and `fallbackReason`.
+- **Observability**: `Migration#plan` exposes `MigrationPlan.Specialized` or `MigrationPlan.DynamicFallback(reason)`, with `isSpecialized` and `fallbackReason`. The concrete Direct/Register execution tiers are `private[migration]` implementation details used only by the benchmark and tests in `zio.blocks.schema.migration`.
 - **Verification**: 7,315 schema tests pass on Scala 3.9 JVM and 3.10 JVM; 6,332 on Scala 2.13 JVM (migration is Scala 3-only on current main); 7,080 on Scala 3.9 JS (8 pre-existing ignored); coverage 89.03% statement / 83.25% branch; scaladoc-check 53 tests pass on 3.9 and 3.10; migration docs mdoc compile with 0 errors.
 
 ## Implementation
@@ -19,7 +19,7 @@ Migration specialization is implemented in `zio-blocks-schema` itself and runs a
 
 | Path | Change |
 |---|---|
-| `schema/shared/src/main/scala-3/zio/blocks/schema/migration/MigrationPlan.scala` | New public `MigrationPlan` sealed trait: `Direct(steps)`, `Register(steps)`, `DynamicFallback(reason)`, with `steps`, `fallbackReason`, `isSpecialized`. |
+| `schema/shared/src/main/scala-3/zio/blocks/schema/migration/MigrationPlan.scala` | New public `MigrationPlan` sealed trait: `Specialized` and `DynamicFallback(reason)`, with `isSpecialized` and `fallbackReason`; internal `Direct`/`Register` tiers are `private[migration]`. |
 | `schema/shared/src/main/scala-3/zio/blocks/schema/migration/Migration.scala` | `Migration` is now a final class with `plan: MigrationPlan` and a pre-resolved `run` function; `apply`, `++`, `andThen`, `reverse`, `isEmpty`, `size`, `actions`, companion `identity`, `fromDynamic`, `fromAction`, `fromActions`, `apply`/`unapply`, plus internal `uncompiled`, `withDirectCandidate`, `dynamicFallback`. |
 | `schema/shared/src/main/scala-3/zio/blocks/schema/migration/MigrationPlanCompiler.scala` | New runtime register-plan compiler (`Scala 3`, JVM/JS). |
 | `schema/shared/src/main/scala-3/zio/blocks/schema/migration/MigrationBuilderBuildMacros.scala` | New Scala 3 `build` macro deriving the direct plan candidate from `Changeset` marker types and generating direct field access + constructor code via quotes. |
@@ -70,7 +70,6 @@ Environment: OpenJDK 25.0.4.1 (Temurin), Linux x86_64 AMD Ryzen 7 PRO 8700GE, 12
 | Register plan (`Migration.fromDynamic` with same actions) | 2,999,482.0 ± 65,511.2 | **5.60×** | **112.0** | **6.86× lower** (−85.4%) |
 | **Direct plan** (Scala 3 `MigrationBuilder#build`) | **44,719,674.4 ± 2,438,024.6** | **83.53×** | **40.0** | **19.20× lower** (−94.8%) |
 | Hand-written lambda (`p => Right(PersonV2(p.name, 0))`) | 39,428,214.7 ± 615,628.1 | 73.65× | 40.0 | 19.20× lower (−94.8%) |
-
 Direct and hand-written both allocate exactly **40 B/op** (the target value + `Right`).
 
 ### Dynamic-path decomposition

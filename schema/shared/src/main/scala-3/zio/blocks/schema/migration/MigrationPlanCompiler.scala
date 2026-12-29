@@ -48,7 +48,6 @@ private[migration] object MigrationPlanCompiler {
   /** The result of compiling a migration into register operations. */
   final class CompiledPlan[A, B](
     val run: A => Either[SchemaError, B],
-    val steps: Int,
     val bindings: Vector[(String, PlanBinding)],
     val constValues: Array[Any]
   )
@@ -191,7 +190,7 @@ private[migration] object MigrationPlanCompiler {
       new Right[SchemaError, B](constructor.construct(targetRegisters, RegisterOffset.Zero))
     }
 
-    Right(new CompiledPlan[A, B](run, stepCount, bindings.result(), constValues))
+    Right(new CompiledPlan[A, B](run, bindings.result(), constValues))
   }
 
   private def applySymbolic(

@@ -129,7 +129,7 @@ object MigrationPlanSpec extends SchemaBaseSpec {
         val input = PersonV1("Alice")
 
         assertTrue(
-          migration.plan == MigrationPlan.Register(2),
+          migration.plan == MigrationPlan.Register,
           migration.plan.isSpecialized,
           migration.plan.fallbackReason.isEmpty,
           migration(input) == Right(PersonV2("Alice", 0)),
@@ -145,7 +145,6 @@ object MigrationPlanSpec extends SchemaBaseSpec {
 
         assertTrue(
           migration.plan.isSpecialized,
-          migration.plan.steps == 2,
           migration(input) == Right(PersonV2("Alice", 0)),
           sameResult(migration, input)
         )
@@ -184,16 +183,16 @@ object MigrationPlanSpec extends SchemaBaseSpec {
         )
 
         assertTrue(
-          rename.plan == MigrationPlan.Register(2),
+          rename.plan == MigrationPlan.Register,
           sameResult(rename, RenameV1("Alice", 30)),
           rename(RenameV1("Alice", 30)) == Right(RenameV2("Alice", 30)),
-          drop.plan == MigrationPlan.Register(1),
+          drop.plan == MigrationPlan.Register,
           sameResult(drop, DropV1("Alice", 99)),
           drop(DropV1("Alice", 99)) == Right(DropV2("Alice")),
-          transform.plan == MigrationPlan.Register(2),
+          transform.plan == MigrationPlan.Register,
           sameResult(transform, ScoreV1("Alice", 10)),
           transform(ScoreV1("Alice", 10)) == Right(ScoreV2("Alice", 42)),
-          change.plan == MigrationPlan.Register(2),
+          change.plan == MigrationPlan.Register,
           sameResult(change, ChangeV1("Alice", 7)),
           change(ChangeV1("Alice", 7)) == Right(ChangeV2("Alice", "42"))
         )
@@ -207,10 +206,10 @@ object MigrationPlanSpec extends SchemaBaseSpec {
         )
 
         assertTrue(
-          nested.plan == MigrationPlan.Register(3),
+          nested.plan == MigrationPlan.Register,
           sameResult(nested, NestedV1("Alice", Address("1 Main St"))),
           nested(NestedV1("Alice", Address("1 Main St"))) == Right(NestedV2("Alice", 0, Address("1 Main St"))),
-          person.plan == MigrationPlan.Register(2),
+          person.plan == MigrationPlan.Register,
           sameResult(person, PersonV1(null)),
           person(PersonV1(null)) == Right(PersonV2(null, 0))
         )
@@ -223,9 +222,9 @@ object MigrationPlanSpec extends SchemaBaseSpec {
         val reversed = forward.reverse
 
         assertTrue(
-          identity.plan == MigrationPlan.Register(1),
+          identity.plan == MigrationPlan.Register,
           sameResult(identity, PersonV1("Alice")),
-          reversed.plan == MigrationPlan.Register(1),
+          reversed.plan == MigrationPlan.Register,
           sameResult(reversed, PersonV2("Alice", 30)),
           reversed(PersonV2("Alice", 30)) == Right(PersonV1("Alice"))
         )
@@ -243,7 +242,7 @@ object MigrationPlanSpec extends SchemaBaseSpec {
         val input    = PersonV1("Alice")
 
         assertTrue(
-          composed.plan == MigrationPlan.Register(3),
+          composed.plan == MigrationPlan.Register,
           sameResult(composed, input),
           composed(input) == m12(input).flatMap(m23.apply),
           composed(input) == Right(PersonV3("Alice", 0, "NY"))
@@ -440,7 +439,7 @@ object MigrationPlanSpec extends SchemaBaseSpec {
         )
 
         assertTrue(
-          migration.plan == MigrationPlan.Direct(2),
+          migration.plan == MigrationPlan.Direct,
           migration(PersonV1("Alice")) == Right(PersonV2("Alice", 0)),
           sameResult(migration, PersonV1("Alice"))
         )
@@ -460,7 +459,7 @@ object MigrationPlanSpec extends SchemaBaseSpec {
         )
 
         assertTrue(
-          migration.plan == MigrationPlan.Register(2),
+          migration.plan == MigrationPlan.Register,
           migration(PersonV1("Alice")) == Right(PersonV2("Alice", 0)),
           sameResult(migration, PersonV1("Alice"))
         )
@@ -480,7 +479,7 @@ object MigrationPlanSpec extends SchemaBaseSpec {
         )
 
         assertTrue(
-          migration.plan == MigrationPlan.Register(2),
+          migration.plan == MigrationPlan.Register,
           migration(PersonV1("Alice")) == Right(PersonV2("Alice", 0))
         )
       },
