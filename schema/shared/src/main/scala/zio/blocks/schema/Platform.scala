@@ -47,12 +47,6 @@ trait Platform {
    * structural type. It is true on the JVM only.
    */
   final def supportsReflection: Boolean = isJVM
-
-  /**
-   * Whether `err` is a stack overflow on this platform: a `StackOverflowError`
-   * on the JVM or a `RangeError` from exhausted call stack in JavaScript.
-   */
-  def isStackOverflowError(err: Throwable): Boolean = err.isInstanceOf[StackOverflowError]
 }
 
 /** The [[Platform]] that this build runs on. */

@@ -245,6 +245,18 @@ class JsonCodecDeriver private[json] (
       requireDefaultValueFields
     )
 
+  private[this] def nestedJsonCodec[A](codec: JsonCodec[A]): JsonCodec[A] = new JsonCodec[A] {
+    def decodeValue(in: JsonReader): A                  = in.nested(codec.decodeValue(in))
+    def encodeValue(x: A, out: JsonWriter): Unit        = codec.encodeValue(x, out)
+    override def decodeValue(json: Json): A             = codec.decodeValue(json)
+    override def encodeValue(x: A): Json                = codec.encodeValue(x)
+    override def decodeKey(in: JsonReader): A           = codec.decodeKey(in)
+    override def decodeKey(s: String): A                = codec.decodeKey(s)
+    override def encodeKey(x: A, out: JsonWriter): Unit = codec.encodeKey(x, out)
+    override def encodeKey(x: A): String                = codec.encodeKey(x)
+    override def toJsonSchema: JsonSchema               = codec.toJsonSchema
+  }
+
   override def derivePrimitive[A](
     primitiveType: PrimitiveType[A],
     typeId: TypeId[A],
@@ -895,7 +907,7 @@ class JsonCodecDeriver private[json] (
           }
         }
     } else binding.asInstanceOf[BindingInstance[TC, ?, A]].instance
-  }.asInstanceOf[Lazy[JsonCodec[A]]]
+  }.asInstanceOf[Lazy[JsonCodec[A]]].map(codec => nestedJsonCodec(codec))
 
   override def deriveVariant[F[_, _], A](
     cases: IndexedSeq[Term[F, A, ?]],
@@ -1403,6 +1415,7 @@ class JsonCodecDeriver private[json] (
       }
     } else binding.asInstanceOf[BindingInstance[TC, ?, A]].instance
   }.asInstanceOf[Lazy[JsonCodec[A]]]
+    .map(codec => if (typeId == TypeId.of[Json] || typeId.isOption || typeId.isMaybe) codec else nestedJsonCodec(codec))
 
   override def deriveSequence[F[_, _], C[_], A](
     element: Reflect[F, A],
@@ -2761,7 +2774,7 @@ class JsonCodecDeriver private[json] (
         }
       }
     } else binding.asInstanceOf[BindingInstance[TC, ?, A]].instance
-  }.asInstanceOf[Lazy[JsonCodec[C[A]]]]
+  }.asInstanceOf[Lazy[JsonCodec[C[A]]]].map(codec => nestedJsonCodec(codec))
 
   override def deriveMap[F[_, _], M[_, _], K, V](
     key: Reflect[F, K],
@@ -2871,7 +2884,7 @@ class JsonCodecDeriver private[json] (
         }
       }
     } else binding.asInstanceOf[BindingInstance[TC, ?, ?]].instance
-  }.asInstanceOf[Lazy[JsonCodec[M[K, V]]]]
+  }.asInstanceOf[Lazy[JsonCodec[M[K, V]]]].map(codec => nestedJsonCodec(codec))
 
   override def deriveDynamic[F[_, _]](
     binding: Binding.Dynamic,

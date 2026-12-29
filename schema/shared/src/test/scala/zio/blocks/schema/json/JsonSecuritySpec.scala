@@ -16,7 +16,7 @@
 
 package zio.blocks.schema.json
 
-import zio.blocks.schema.{DynamicOptic, SchemaBaseSpec}
+import zio.blocks.schema.{DynamicOptic, Schema, SchemaBaseSpec}
 import zio.test._
 import java.nio.charset.StandardCharsets.UTF_8
 
@@ -26,6 +26,12 @@ import java.nio.charset.StandardCharsets.UTF_8
  * protection tests.
  */
 object JsonSecuritySpec extends SchemaBaseSpec {
+  final case class Chain(next: Option[Chain])
+
+  object Chain {
+    implicit val schema: Schema[Chain] = Schema.derived
+  }
+
   def spec: Spec[TestEnvironment, Any] = suite("JsonSecuritySpec")(
     suite("malformed JSON (RFC 8259 / JSONTestSuite n_ vectors)")(
       test("rejects illegal numbers and literals") {
@@ -165,17 +171,33 @@ object JsonSecuritySpec extends SchemaBaseSpec {
       test("rejects deeply nested arrays with a typed error instead of stack overflow") {
         val deep   = "[" * 100000
         val result = Json.parse(deep)
-        assertTrue(result.isLeft, result.left.exists(_.message.contains("JSON nesting depth exceeds 1000")))
+        assertTrue(result.isLeft, result.left.exists(_.message.contains("nesting depth exceeded 'maxDepth'")))
       },
       test("rejects deeply nested objects with a typed error instead of stack overflow") {
         val deep   = "{\"a\":" * 1500 + "1" + "}" * 1500
         val result = Json.parse(deep)
-        assertTrue(result.isLeft, result.left.exists(_.message.contains("JSON nesting depth exceeds 1000")))
+        assertTrue(result.isLeft, result.left.exists(_.message.contains("nesting depth exceeded 'maxDepth'")))
       },
       test("accepts nesting well below the limit") {
         val depth = 500
         val json  = "[" * depth + "0" + "]" * depth
         assertTrue(Json.parse(json).isRight)
+      },
+      test("ReaderConfig maxDepth bounds Json and derived recursive codecs") {
+        val config = ReaderConfig.withMaxDepth(2)
+        assertTrue(
+          Json.parse("[[1]]", config).isRight,
+          Json.parse("[[[1]]]", config).isLeft,
+          implicitly[Schema[Chain]].jsonCodec.decode("""{"next":{"next":null}}""", config).isRight,
+          implicitly[Schema[Chain]].jsonCodec.decode("""{"next":{"next":{"next":null}}}""", config).isLeft
+        )
+      },
+      test("rejects deep derived recursion at the configured limit") {
+        val depth  = 100
+        val json   = "{\"next\":" * depth + "null" + "}" * depth
+        val result =
+          implicitly[Schema[Chain]].jsonCodec.decode(json, ReaderConfig.withMaxDepth(5))
+        assertTrue(result.isLeft, result.left.exists(_.message.contains("nesting depth exceeded 'maxDepth'")))
       }
     )
   )

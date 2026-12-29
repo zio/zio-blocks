@@ -1033,11 +1033,11 @@ object JsonSchemaSpec extends SchemaBaseSpec {
           schema.conforms(Json.Number(1))
         )
       },
-      test("a cyclic $ref fails with a SchemaError instead of overflowing the stack") {
+      test("a cyclic $ref fails with a deterministic SchemaError") {
         val schema = JsonSchema
           .parse("""{"$defs":{"loop":{"$ref":"#/$defs/loop"}},"$ref":"#/$defs/loop"}""")
           .fold(e => throw e, identity)
-        assertTrue(schema.check(Json.String("x")).isDefined)
+        assertTrue(schema.check(Json.String("x")).exists(_.message.contains("Cyclic $ref")))
       }
     ),
     suite("unevaluatedItems")(

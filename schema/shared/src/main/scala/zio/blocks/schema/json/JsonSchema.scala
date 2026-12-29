@@ -570,9 +570,8 @@ sealed trait JsonSchema extends Product with Serializable {
    *     with `Unsupported \$ref format`.
    *
    * `\$dynamicRef` is ignored, and annotations such as `title`, `default` and
-   * the `content` keywords are not checked. Recursive schemas can exhaust the
-   * stack; a cyclic `\$ref` (or any schema that recurses too deeply) fails with
-   * a `SchemaError` instead of a stack overflow.
+   * the `content` keywords are not checked. Recursive schemas via `\$ref` are
+   * not supported; a cyclic `\$ref` fails with a `SchemaError`.
    *
    * {{{
    * import zio.blocks.schema.json._
@@ -1197,11 +1196,7 @@ object JsonSchema {
     override def check(json: Json): Option[SchemaError] = check(json, ValidationOptions.default)
 
     override def check(json: Json, options: ValidationOptions): Option[SchemaError] =
-      try checkWithEvaluation(toJson, json, options, Nil).toSchemaError
-      catch {
-        case err if Platform.isStackOverflowError(err) =>
-          new Some(SchemaError("JSON Schema validation exceeded the recursion limit"))
-      }
+      checkWithEvaluation(toJson, json, options, Nil, Set.empty).toSchemaError
 
     private[this] def toJsonObject[K, V](m: ChunkMap[K, V], f: K => String, g: V => Json): Json.Object = {
       val keys   = m.keysChunk
@@ -1224,7 +1219,8 @@ object JsonSchema {
       rootSchemaJson: Json,
       json: Json,
       options: ValidationOptions,
-      trace: List[DynamicOptic.Node]
+      trace: List[DynamicOptic.Node],
+      activeRefs: Set[String]
     ): EvaluationResult = {
       var result = EvaluationResult.empty
       $ref match {
@@ -1232,11 +1228,22 @@ object JsonSchema {
           val refUriVal = refUri.value
           val elems     = refUriVal.split('/')
           if (refUriVal.startsWith("#/") && elems.length >= 3 && elems(elems.length - 2) == "$defs") {
-            val path = elems.tail.foldLeft(DynamicOptic.root)((acc, elem) => acc.field(elem))
-            rootSchemaJson.get(path).one.flatMap(fromJson) match {
-              case Right(refSchema) =>
-                result = result ++ collectFromSchema(rootSchemaJson, refSchema, json, options, trace)
-              case _ => result = result.addError(trace, s"Cannot resolve $$ref: $refUriVal")
+            if (activeRefs.contains(refUriVal))
+              result = result.addError(trace, s"Cyclic $$ref: $refUriVal")
+            else {
+              val path = elems.tail.foldLeft(DynamicOptic.root)((acc, elem) => acc.field(elem))
+              rootSchemaJson.get(path).one.flatMap(fromJson) match {
+                case Right(refSchema) =>
+                  result = result ++ collectFromSchema(
+                    rootSchemaJson,
+                    refSchema,
+                    json,
+                    options,
+                    trace,
+                    activeRefs + refUriVal
+                  )
+                case _ => result = result.addError(trace, s"Cannot resolve $$ref: $refUriVal")
+              }
             }
           } else result = result.addError(trace, s"Unsupported $$ref format: $refUriVal")
         case _ =>
@@ -1384,8 +1391,9 @@ object JsonSchema {
                   if (idx < len) {
                     evaluatedIndices += idx
                     val trace_ = new DynamicOptic.Node.AtIndex(idx) :: trace
-                    result =
-                      result.addErrors(collectFromSchema(rootSchemaJson, schema, a.value(idx), options, trace_).errors)
+                    result = result.addErrors(
+                      collectFromSchema(rootSchemaJson, schema, a.value(idx), options, trace_, activeRefs).errors
+                    )
                   }
                   idx += 1
               }
@@ -1403,8 +1411,9 @@ object JsonSchema {
               while (idx < len) {
                 evaluatedIndices += idx
                 val trace_ = new DynamicOptic.Node.AtIndex(idx) :: trace
-                result =
-                  result.addErrors(collectFromSchema(rootSchemaJson, itemSchema, jsons(idx), options, trace_).errors)
+                result = result.addErrors(
+                  collectFromSchema(rootSchemaJson, itemSchema, jsons(idx), options, trace_, activeRefs).errors
+                )
                 idx += 1
               }
             case _ =>
@@ -1414,7 +1423,7 @@ object JsonSchema {
             case Some(containsSchema) =>
               val matchCount =
                 a.value.count(item =>
-                  collectFromSchema(rootSchemaJson, containsSchema, item, options, trace).errors.isEmpty
+                  collectFromSchema(rootSchemaJson, containsSchema, item, options, trace, activeRefs).errors.isEmpty
                 )
               val minC = minContains match {
                 case Some(mc) => mc.value
@@ -1466,7 +1475,8 @@ object JsonSchema {
                   nameSchema,
                   new Json.String(key),
                   options,
-                  trace
+                  trace,
+                  activeRefs
                 ).toSchemaError match {
                   case Some(e) =>
                     result =
@@ -1485,7 +1495,9 @@ object JsonSchema {
                 if (propValue ne null) {
                   localEvaluatedProps.add(propName)
                   val trace_ = new DynamicOptic.Node.Field(propName) :: trace
-                  result = result.addErrors(collectFromSchema(rootSchemaJson, kv._2, propValue, options, trace_).errors)
+                  result = result.addErrors(
+                    collectFromSchema(rootSchemaJson, kv._2, propValue, options, trace_, activeRefs).errors
+                  )
                 }
               }
             case _ =>
@@ -1499,8 +1511,9 @@ object JsonSchema {
                       if (regex.matcher(key).find()) {
                         localEvaluatedProps.add(key)
                         val trace_ = new DynamicOptic.Node.Field(key) :: trace
-                        result =
-                          result.addErrors(collectFromSchema(rootSchemaJson, propSchema, value, options, trace_).errors)
+                        result = result.addErrors(
+                          collectFromSchema(rootSchemaJson, propSchema, value, options, trace_, activeRefs).errors
+                        )
                       }
                     )
                   case _ =>
@@ -1521,8 +1534,9 @@ object JsonSchema {
                 val propValue = fieldMap.get(key)
                 if (propValue ne null) {
                   val trace_ = new DynamicOptic.Node.Field(key) :: trace
-                  result =
-                    result.addErrors(collectFromSchema(rootSchemaJson, addSchema, propValue, options, trace_).errors)
+                  result = result.addErrors(
+                    collectFromSchema(rootSchemaJson, addSchema, propValue, options, trace_, activeRefs).errors
+                  )
                 }
               }
             case _ =>
@@ -1547,7 +1561,7 @@ object JsonSchema {
             case Some(deps) =>
               deps.foreach { case (propName, depSchema) =>
                 if (fieldKeys.contains(propName)) {
-                  result = result ++ collectFromSchema(rootSchemaJson, depSchema, obj, options, trace)
+                  result = result ++ collectFromSchema(rootSchemaJson, depSchema, obj, options, trace, activeRefs)
                 }
               }
             case _ =>
@@ -1557,12 +1571,14 @@ object JsonSchema {
       // Composition validations - collect evaluated properties/items from subschemas
       allOf match {
         case Some(schemas) =>
-          schemas.foreach(schema => result = result ++ collectFromSchema(rootSchemaJson, schema, json, options, trace))
+          schemas.foreach(schema =>
+            result = result ++ collectFromSchema(rootSchemaJson, schema, json, options, trace, activeRefs)
+          )
         case _ =>
       }
       anyOf match {
         case Some(schemas) =>
-          val results = schemas.map(s => collectFromSchema(rootSchemaJson, s, json, options, trace))
+          val results = schemas.map(s => collectFromSchema(rootSchemaJson, s, json, options, trace, activeRefs))
           val valid   = results.filter(_.errors.isEmpty)
           if (valid.isEmpty) result = result.addError(trace, "Value does not match any schema in anyOf")
           else {
@@ -1576,7 +1592,7 @@ object JsonSchema {
       }
       oneOf match {
         case Some(schemas) =>
-          val results    = schemas.map(s => collectFromSchema(rootSchemaJson, s, json, options, trace))
+          val results    = schemas.map(s => collectFromSchema(rootSchemaJson, s, json, options, trace, activeRefs))
           val valid      = results.filter(_.errors.isEmpty)
           val validCount = valid.length
           if (validCount == 0) result = result.addError(trace, "Value does not match any schema in oneOf")
@@ -1590,7 +1606,8 @@ object JsonSchema {
         case _ =>
       }
       not match {
-        case Some(notSchema) if collectFromSchema(rootSchemaJson, notSchema, json, options, trace).errors.isEmpty =>
+        case Some(notSchema)
+            if collectFromSchema(rootSchemaJson, notSchema, json, options, trace, activeRefs).errors.isEmpty =>
           result = result.addError(trace, "Value should not match the 'not' schema")
         // 'not' does not contribute to evaluation per spec
         case _ =>
@@ -1599,20 +1616,20 @@ object JsonSchema {
       // Per spec, 'if' always contributes to evaluation regardless of whether it passes
       `if` match {
         case Some(ifSchema) =>
-          val ifResult = collectFromSchema(rootSchemaJson, ifSchema, json, options, trace)
+          val ifResult = collectFromSchema(rootSchemaJson, ifSchema, json, options, trace, activeRefs)
           val ifValid  = ifResult.errors.isEmpty
           result = result.withEvaluatedProperties(ifResult.evaluatedProperties)
           result = result.withEvaluatedItems(ifResult.evaluatedItems)
           if (ifValid) {
             `then` match {
               case Some(thenSchema) =>
-                result = result ++ collectFromSchema(rootSchemaJson, thenSchema, json, options, trace)
+                result = result ++ collectFromSchema(rootSchemaJson, thenSchema, json, options, trace, activeRefs)
               case _ =>
             }
           } else {
             `else` match {
               case Some(elseSchema) =>
-                result = result ++ collectFromSchema(rootSchemaJson, elseSchema, json, options, trace)
+                result = result ++ collectFromSchema(rootSchemaJson, elseSchema, json, options, trace, activeRefs)
               case _ =>
             }
           }
@@ -1631,7 +1648,7 @@ object JsonSchema {
                 if (!allEvaluated.contains(idx)) {
                   val trace_ = new DynamicOptic.Node.AtIndex(idx) :: trace
                   result = result.addErrors(
-                    collectFromSchema(rootSchemaJson, unevalSchema, jsons(idx), options, trace_).errors
+                    collectFromSchema(rootSchemaJson, unevalSchema, jsons(idx), options, trace_, activeRefs).errors
                   )
                   result = result.withEvaluatedItem(idx)
                 }
@@ -1650,8 +1667,9 @@ object JsonSchema {
                   if (seen.add(key)) {
                     if (!allEvaluated.contains(key)) {
                       val trace_ = new DynamicOptic.Node.Field(key) :: trace
-                      result =
-                        result.addErrors(collectFromSchema(rootSchemaJson, unevalSchema, kv._2, options, trace_).errors)
+                      result = result.addErrors(
+                        collectFromSchema(rootSchemaJson, unevalSchema, kv._2, options, trace_, activeRefs).errors
+                      )
                       result = result.withEvaluatedProperty(key)
                     }
                   }
@@ -1668,9 +1686,10 @@ object JsonSchema {
       schema: JsonSchema,
       json: Json,
       options: ValidationOptions,
-      trace: List[DynamicOptic.Node]
+      trace: List[DynamicOptic.Node],
+      activeRefs: Set[String]
     ): EvaluationResult = schema match {
-      case s: Object => s.checkWithEvaluation(rootSchemaJson, json, options, trace)
+      case s: Object => s.checkWithEvaluation(rootSchemaJson, json, options, trace, activeRefs)
       case _         =>
         schema.check(json, options) match {
           case Some(e) => new EvaluationResult(e.errors, Set.empty, Set.empty)

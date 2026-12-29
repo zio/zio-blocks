@@ -39,9 +39,9 @@ import scala.util.hashing.MurmurHash3
  *   - A number holds a `BigDecimal`. `Json.parse` rounds a number to 34
  *     significant digits and rejects one with 308 or more digits or an exponent
  *     beyond the reader's scale limit.
- *   - `Json.parse` accepts at most 1000 nested arrays and objects and rejects
- *     deeper input with a `SchemaError`, so untrusted input cannot exhaust the
- *     stack.
+ *   - `Json.parse` accepts at most `ReaderConfig#maxDepth` nested arrays and
+ *     objects (1000 by default) and rejects deeper input with a `SchemaError`,
+ *     so untrusted input cannot exhaust the stack.
  *   - Navigation (`get`) returns a [[JsonSelection]], which holds zero or more
  *     values or an error.
  *   - `toString` prints the value indented by two spaces; `print` prints it
@@ -1046,8 +1046,9 @@ object Json {
    * Parses one JSON value from `input`, or returns `Left` with the reader's
    * message and path, such as `unexpected end of input at: .`. Text after the
    * value, other than whitespace, is an error. Numbers are rounded to 34
-   * significant digits. Nesting deeper than 1000 arrays and objects fails with
-   * `JSON nesting depth exceeds 1000` rather than overflowing the stack.
+   * significant digits. Nesting deeper than `ReaderConfig#maxDepth` (1000 by
+   * default) fails with `nesting depth exceeded 'maxDepth'` rather than
+   * overflowing the stack.
    *
    * {{{
    * import zio.blocks.schema.json._
@@ -2551,11 +2552,7 @@ object Json {
 
   /** The codec that reads and writes any JSON value as itself. */
   val jsonCodec: JsonCodec[Json] = new JsonCodec[Json] {
-    private[this] val maxNestingDepth: Int = 1000
-
-    override def decodeValue(in: JsonReader): Json = decodeValue(in, 0)
-
-    private[this] def decodeValue(in: JsonReader, depth: Int): Json = {
+    override def decodeValue(in: JsonReader): Json = {
       var x = in.nextToken().toInt
       if (x == '"') {
         in.rollbackToken()
@@ -2568,56 +2565,58 @@ object Json {
         in.rollbackToken()
         new Number(in.readBigDecimal())
       } else if (x == '[') {
-        if (depth >= maxNestingDepth) error(s"JSON nesting depth exceeds $maxNestingDepth")
-        if (in.isNextToken(']')) Array.empty
-        else {
-          in.rollbackToken()
-          var arr    = new scala.Array[Json](4)
-          var errIdx = 0
-          x = 0
-          try {
-            while ({
-              errIdx = x
-              arr(x) = decodeValue(in, depth + 1)
-              x += 1
-              errIdx = -1
-              in.isNextToken(',')
-            }) {
-              if (arr.length == x) arr = util.Arrays.copyOf(arr, x << 1)
+        in.nested[Json] {
+          if (in.isNextToken(']')) Array.empty
+          else {
+            in.rollbackToken()
+            var arr    = new scala.Array[Json](4)
+            var errIdx = 0
+            x = 0
+            try {
+              while ({
+                errIdx = x
+                arr(x) = decodeValue(in)
+                x += 1
+                errIdx = -1
+                in.isNextToken(',')
+              }) {
+                if (arr.length == x) arr = util.Arrays.copyOf(arr, x << 1)
+              }
+            } catch {
+              case err if NonFatal(err) && errIdx >= 0 => error(new DynamicOptic.Node.AtIndex(errIdx), err)
             }
-          } catch {
-            case err if NonFatal(err) && errIdx >= 0 => error(new DynamicOptic.Node.AtIndex(errIdx), err)
+            if (in.isCurrentToken(']')) {
+              if (arr.length != x) arr = util.Arrays.copyOf(arr, x)
+              new Array(Chunk.fromArray(arr))
+            } else in.arrayEndOrCommaError()
           }
-          if (in.isCurrentToken(']')) {
-            if (arr.length != x) arr = util.Arrays.copyOf(arr, x)
-            new Array(Chunk.fromArray(arr))
-          } else in.arrayEndOrCommaError()
         }
       } else if (x == '{') {
-        if (depth >= maxNestingDepth) error(s"JSON nesting depth exceeds $maxNestingDepth")
-        if (in.isNextToken('}')) Object.empty
-        else {
-          in.rollbackToken()
-          var arr                   = new scala.Array[(java.lang.String, Json)](4)
-          var key: java.lang.String = null
-          x = 0
-          try {
-            while ({
-              key = in.readKeyAsString()
-              arr(x) = new Tuple2(key, decodeValue(in, depth + 1))
-              x += 1
-              key = null
-              in.isNextToken(',')
-            }) {
-              if (arr.length == x) arr = util.Arrays.copyOf(arr, x << 1)
+        in.nested[Json] {
+          if (in.isNextToken('}')) Object.empty
+          else {
+            in.rollbackToken()
+            var arr                   = new scala.Array[(java.lang.String, Json)](4)
+            var key: java.lang.String = null
+            x = 0
+            try {
+              while ({
+                key = in.readKeyAsString()
+                arr(x) = new Tuple2(key, decodeValue(in))
+                x += 1
+                key = null
+                in.isNextToken(',')
+              }) {
+                if (arr.length == x) arr = util.Arrays.copyOf(arr, x << 1)
+              }
+            } catch {
+              case err if NonFatal(err) && (key ne null) => error(new DynamicOptic.Node.Field(key), err)
             }
-          } catch {
-            case err if NonFatal(err) && (key ne null) => error(new DynamicOptic.Node.Field(key), err)
+            if (in.isCurrentToken('}')) {
+              if (arr.length != x) arr = util.Arrays.copyOf(arr, x)
+              new Object(Chunk.fromArray(arr))
+            } else in.objectEndOrCommaError()
           }
-          if (in.isCurrentToken('}')) {
-            if (arr.length != x) arr = util.Arrays.copyOf(arr, x)
-            new Object(Chunk.fromArray(arr))
-          } else in.objectEndOrCommaError()
         }
       } else {
         in.rollbackToken()
