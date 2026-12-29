@@ -20,7 +20,7 @@ import zio.http.ParseError
 
 import _root_.zio.blocks.html.CssSelector
 import _root_.zio.blocks.maybe.Maybe
-import _root_.zio.blocks.schema.json.Json
+import _root_.zio.blocks.schema.json.{Json, WriterConfig}
 import _root_.zio.http.htmx.{HxSwap, HxTarget, HxUrlUpdate}
 import _root_.zio.http.{Header, Path, URL}
 
@@ -67,17 +67,17 @@ object HxEventPayload {
   }
 
   /**
-   * Events with data, as JSON, rendered in compact form.
+   * Events with data, as JSON, rendered in compact form with non-ASCII
+   * characters written as `\u` escapes so the header value stays ASCII.
    *
    * htmx 2 reads the value as JSON only when it starts with `{`, but any
    * [[zio.blocks.schema.json.Json Json]] is accepted, so an array renders and
-   * then fires no useful event (a known bug). Non-ASCII characters are written
-   * unescaped into the header value, which some servers reject (a known bug).
+   * then fires no useful event.
    */
   final case class JsonValue(json: Json) extends HxEventPayload {
 
-    /** Renders the JSON with `Json#print`. */
-    def render: String = json.print
+    /** Renders the JSON with `Json#print`, escaping non-ASCII characters. */
+    def render: String = json.print(HeaderJsonConfig)
   }
 
   /**
@@ -94,6 +94,10 @@ object HxEventPayload {
     else Right(Event(trimmed))
   }
 }
+
+/** Header JSON is ASCII-only so HTTP servers accept it. */
+private[headers] val HeaderJsonConfig: WriterConfig =
+  WriterConfig.withEscapeUnicode(true)
 
 /** Parsing helpers shared by the header codecs. */
 private[headers] object HtmxHeaderSupport {
@@ -442,8 +446,8 @@ object HxPrompt extends Header.Typed[HxPrompt] {
  * class constructor takes any [[zio.blocks.schema.json.Json]] object. htmx 2
  * resolves `target` from the document, so pass a CSS target: a relative one
  * such as `HxTarget.closest("main")` makes htmx fire `htmx:targetError` and do
- * nothing (a known bug). Non-ASCII characters are written unescaped into the
- * header value, which some servers reject (a known bug).
+ * nothing (a known bug). The JSON is rendered with non-ASCII characters written
+ * as `\u` escapes so the header value stays ASCII.
  *
  * {{{
  * import zio.blocks.maybe.Maybe
@@ -465,8 +469,10 @@ final case class HxLocation(value: Json.Object) extends Header {
   /** Returns [[HxLocation.name]]. */
   def headerName: String = HxLocation.name
 
-  /** Returns the JSON object in compact form. */
-  def renderedValue: String = value.print
+  /**
+   * Returns the JSON object in compact form with non-ASCII characters escaped.
+   */
+  def renderedValue: String = value.print(HeaderJsonConfig)
 }
 
 /**
@@ -493,7 +499,9 @@ object HxLocation extends Header.Typed[HxLocation] {
       case Left(m)  => ParseError(m)
     }
 
-  /** Renders the JSON object in compact form. */
+  /**
+   * Renders the JSON object in compact form with non-ASCII characters escaped.
+   */
   def render(h: HxLocation): String = h.renderedValue
 
   /**

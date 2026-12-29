@@ -303,6 +303,7 @@ object Dom {
     private[html] def structuralHashCode: Int = (tag, attributes, children, escapeText).hashCode
 
     private[html] def renderTo(sb: java.lang.StringBuilder): Unit = {
+      Dom.requireValidTagName(tag)
       sb.append('<')
       sb.append(tag)
       renderAttributes(resolveOrPassthrough(attributes), sb)
@@ -329,6 +330,7 @@ object Dom {
       renderTo(sb)
 
     private[html] def renderIndented(sb: java.lang.StringBuilder, level: Int, indent: Int): Unit = {
+      Dom.requireValidTagName(tag)
       sb.append('<')
       sb.append(tag)
       renderAttributes(resolveOrPassthrough(attributes), sb)
@@ -866,6 +868,7 @@ object Dom {
       def apply(attr: Attribute, attrs: Attribute*): Void
 
       private[html] def renderTo(sb: java.lang.StringBuilder): Unit = {
+        Dom.requireValidTagName(tag)
         sb.append('<')
         sb.append(tag)
         renderAttributes(resolveOrPassthrough(attributes), sb)
@@ -1117,14 +1120,30 @@ object Dom {
 
   // --- Rendering ---
 
-  private[html] def isValidAttrName(name: String): Boolean =
-    name.nonEmpty && name.forall(c => c != '"' && c != '\'' && c != '=' && c != '>' && c != ' ' && c != '/' && c != '<')
+  private[html] def isValidAttrName(name: String): Boolean = {
+    if (name.isEmpty) return false
+    var i = 0
+    val n = name.length
+    while (i < n) {
+      val c = name.charAt(i)
+      if (c <= ' ' || c == '\u007f' || c == '"' || c == '\'' || c == '=' || c == '>' || c == '/' || c == '<')
+        return false
+      i += 1
+    }
+    true
+  }
+
+  private[html] def requireValidAttrName(name: String): Unit =
+    if (!isValidAttrName(name)) throw new IllegalArgumentException(s"Invalid HTML attribute name: $name")
 
   private[html] def isValidTagName(tag: String): Boolean =
     tag.nonEmpty && {
       val first = tag.charAt(0)
       (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
     } && tag.forall(c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')
+
+  private[html] def requireValidTagName(tag: String): Unit =
+    if (!isValidTagName(tag)) throw new IllegalArgumentException(s"Invalid HTML tag name: $tag")
 
   private def resolveOrPassthrough(attrs: Chunk[Attribute]): Chunk[Attribute] =
     if (attrs.length <= 1 && (attrs.isEmpty || !attrs(0).isInstanceOf[Attribute.AppendValue])) attrs
@@ -1135,12 +1154,14 @@ object Dom {
     while (i < attrs.length) {
       attrs(i) match {
         case Attribute.KeyValue(name, value) =>
+          requireValidAttrName(name)
           renderAttributeValue(name, value, sb)
 
         case Attribute.AppendValue(_, _, _) =>
           throw new IllegalStateException("AppendValue should be resolved before rendering")
 
         case Attribute.BooleanAttribute(name, enabled) if enabled =>
+          requireValidAttrName(name)
           sb.append(' ')
           sb.append(name)
 
@@ -1279,8 +1300,7 @@ object Dom {
         sb.append(' ')
         sb.append(name)
         sb.append("=\"")
-        val sanitized = if (isUrlAttribute(name)) Escape.sanitizeUrl(v) else v
-        Escape.htmlTo(sanitized, sb)
+        Escape.htmlTo(sanitizeAttributeValue(name, v), sb)
         sb.append('"')
 
       case AttributeValue.MultiValue(values, separator) =>
@@ -1291,7 +1311,7 @@ object Dom {
           var j = 0
           while (j < values.length) {
             if (j > 0) sb.append(separator.render)
-            Escape.htmlTo(values(j), sb)
+            Escape.htmlTo(sanitizeAttributeValue(name, values(j)), sb)
             j += 1
           }
           sb.append('"')
@@ -1392,20 +1412,32 @@ object Dom {
   }
 
   private val urlAttributes: Set[String] = Set(
-    "href",
-    "src",
     "action",
+    "background",
+    "cite",
+    "data",
     "formaction",
-    "hx-get",
-    "hx-post",
-    "hx-put",
-    "hx-patch",
+    "href",
     "hx-delete",
+    "hx-get",
+    "hx-patch",
+    "hx-post",
     "hx-push-url",
-    "hx-replace-url"
+    "hx-put",
+    "hx-replace-url",
+    "longdesc",
+    "manifest",
+    "poster",
+    "src",
+    "xlink:href"
   )
 
   private def isUrlAttribute(name: String): Boolean = urlAttributes.contains(name)
+
+  private def sanitizeAttributeValue(name: String, value: String): String =
+    if (name == "srcset") Escape.sanitizeSrcset(value)
+    else if (isUrlAttribute(name)) Escape.sanitizeUrl(value)
+    else value
 
   private[html] val voidElements: Set[String] = Set(
     "area",

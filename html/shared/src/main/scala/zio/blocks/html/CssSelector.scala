@@ -259,7 +259,22 @@ object CssSelector {
     def render: String = "*"
   }
 
-  private def escapeCssSelectorValue(v: String): String =
-    v.replace("\\", "\\\\").replace("\"", "\\\"")
+  private def escapeCssSelectorValue(v: String): String = {
+    val len = v.length
+    val sb  = new java.lang.StringBuilder(len + 8)
+    var i   = 0
+    while (i < len) {
+      val c = v.charAt(i)
+      if (c == '\\') sb.append("\\\\")
+      else if (c == '"') sb.append("\\\"")
+      else if (c < 32 || (c >= 0x7f && c <= 0x9f) || c == '\u2028' || c == '\u2029') {
+        sb.append('\\')
+        sb.append(Integer.toHexString(c.toInt))
+        sb.append(' ')
+      } else sb.append(c)
+      i += 1
+    }
+    sb.toString
+  }
 
 }

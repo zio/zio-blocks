@@ -77,6 +77,11 @@ object InterpolatorRuntime {
    * Parses the template with the values in place and returns its single root,
    * or [[Dom.Empty]] for an empty template; throws
    * `java.lang.IllegalArgumentException` for more than one root.
+   *
+   * Every value is first replaced by a marker so parsing sees only the
+   * template. Content values and attribute values are then substituted into the
+   * parsed tree, and entities are decoded once, so rendering escapes every
+   * value and template entity exactly once.
    */
   def buildHtml(sc: StringContext, args: Seq[Either[String, Chunk[Dom]]]): Dom = {
     require(args.length == sc.parts.length - 1, "wrong number of arguments for interpolation")
@@ -86,31 +91,16 @@ object InterpolatorRuntime {
     while (i < parts.length) {
       sb.append(parts(i))
       if (i < args.length) {
-        args(i) match {
-          case Left(attrValue) =>
-            val part       = parts(i)
-            val needsQuote = part.nonEmpty && {
-              val lastChar = part.charAt(part.length - 1)
-              lastChar == '=' || (lastChar == ' ' && part.trim.endsWith("="))
-            }
-            if (needsQuote) {
-              sb.append('"')
-              sb.append(attrValue)
-              sb.append('"')
-            } else {
-              sb.append(attrValue)
-            }
-          case Right(_) =>
-            sb.append(SentinelStr)
-            sb.append(i)
-            sb.append(SentinelStr)
-        }
+        sb.append(SentinelStr)
+        sb.append(i)
+        sb.append(SentinelStr)
       }
       i += 1
     }
     val contentArgs = args.zipWithIndex.collect { case (Right(chunk), idx) => (idx, chunk) }.toMap
+    val attrArgs    = args.zipWithIndex.collect { case (Left(value), idx) => (idx, value) }.toMap
     val parsed      = parseHtml(sb.toString)
-    val substituted = substituteContentArgs(parsed, contentArgs)
+    val substituted = substituteArgs(parsed, contentArgs, attrArgs, inRawText = false)
     if (substituted.isEmpty) Dom.Empty
     else if (substituted.length == 1) substituted(0)
     else {
@@ -239,17 +229,22 @@ object InterpolatorRuntime {
     result.result()
   }
 
-  private def substituteContentArgs(nodes: Chunk[Dom], args: Map[Int, Chunk[Dom]]): Chunk[Dom] = {
-    if (args.isEmpty) return nodes
+  private def substituteArgs(
+    nodes: Chunk[Dom],
+    contentArgs: Map[Int, Chunk[Dom]],
+    attrArgs: Map[Int, String],
+    inRawText: Boolean
+  ): Chunk[Dom] = {
     val result = Chunk.newBuilder[Dom]
     var i      = 0
     while (i < nodes.length) {
       nodes(i) match {
-        case Dom.Text(content) if content.contains(SentinelStr) =>
-          result ++= splitAndSubstituteContent(content, args)
+        case Dom.Text(content) =>
+          appendSubstitutedText(content, contentArgs, inRawText, result)
         case el: Dom.Element =>
-          val newChildren = substituteContentArgs(el.children, args)
-          result += el.withChildren(newChildren)
+          val newAttrs    = substituteAttributes(el.attributes, attrArgs)
+          val newChildren = substituteArgs(el.children, contentArgs, attrArgs, inRawText = !el.escapeText)
+          result += el.withAttributes(newAttrs).withChildren(newChildren)
         case other =>
           result += other
       }
@@ -258,29 +253,166 @@ object InterpolatorRuntime {
     result.result()
   }
 
-  private def splitAndSubstituteContent(text: String, args: Map[Int, Chunk[Dom]]): Chunk[Dom] = {
-    val result   = Chunk.newBuilder[Dom]
+  private def appendSubstitutedText(
+    text: String,
+    contentArgs: Map[Int, Chunk[Dom]],
+    inRawText: Boolean,
+    result: scala.collection.mutable.Builder[Dom, Chunk[Dom]]
+  ): Unit = {
+    if (text.indexOf(SentinelStr) < 0) {
+      if (text.nonEmpty) {
+        val decoded = if (inRawText) text else decodeHtmlEntities(text)
+        if (decoded.nonEmpty) result += Dom.Text(decoded)
+      }
+      return
+    }
     val segments = text.split(SentinelStr, -1)
     var i        = 0
     while (i < segments.length) {
+      val segment = segments(i)
       if (i % 2 == 0) {
-        if (segments(i).nonEmpty) result += Dom.Text(segments(i))
+        if (segment.nonEmpty) {
+          val decoded = if (inRawText) segment else decodeHtmlEntities(segment)
+          if (decoded.nonEmpty) result += Dom.Text(decoded)
+        }
       } else {
         try {
-          val argIdx = java.lang.Integer.parseInt(segments(i))
-          args.get(argIdx) match {
+          val argIdx = java.lang.Integer.parseInt(segment)
+          contentArgs.get(argIdx) match {
             case Some(chunk) => result ++= chunk
-            case None        => result += Dom.Text(segments(i))
+            case None        => result += Dom.Text(segment)
           }
         } catch {
           case _: NumberFormatException =>
-            result += Dom.Text(segments(i))
+            result += Dom.Text(if (inRawText) segment else decodeHtmlEntities(segment))
         }
+      }
+      i += 1
+    }
+  }
+
+  private def substituteAttributes(
+    attrs: Chunk[Dom.Attribute],
+    attrArgs: Map[Int, String]
+  ): Chunk[Dom.Attribute] = {
+    if (attrs.isEmpty) return attrs
+    val result = Chunk.newBuilder[Dom.Attribute]
+    var i      = 0
+    while (i < attrs.length) {
+      attrs(i) match {
+        case Dom.Attribute.KeyValue(name, Dom.AttributeValue.StringValue(value)) =>
+          val replaced = replaceAttrMarkers(value, attrArgs)
+          result += Dom.Attribute.KeyValue(
+            name,
+            Dom.AttributeValue.StringValue(decodeHtmlEntities(replaced))
+          )
+        case Dom.Attribute.KeyValue(name, Dom.AttributeValue.MultiValue(values, separator)) =>
+          val replaced = values.map(v => decodeHtmlEntities(replaceAttrMarkers(v, attrArgs)))
+          result += Dom.Attribute.KeyValue(name, Dom.AttributeValue.MultiValue(replaced, separator))
+        case other =>
+          result += other
       }
       i += 1
     }
     result.result()
   }
+
+  private def replaceAttrMarkers(value: String, attrArgs: Map[Int, String]): String = {
+    if (value.indexOf(SentinelStr) < 0) return value
+    val segments = value.split(SentinelStr, -1)
+    val sb       = new java.lang.StringBuilder(value.length)
+    var i        = 0
+    while (i < segments.length) {
+      if (i % 2 == 0) sb.append(segments(i))
+      else {
+        try {
+          val argIdx = java.lang.Integer.parseInt(segments(i))
+          attrArgs.get(argIdx) match {
+            case Some(attrValue) => sb.append(attrValue)
+            case None            => sb.append(segments(i))
+          }
+        } catch {
+          case _: NumberFormatException =>
+            sb.append(segments(i))
+        }
+      }
+      i += 1
+    }
+    sb.toString
+  }
+
+  private def decodeHtmlEntities(s: String): String = {
+    if (s.indexOf('&') < 0) return s
+    val len = s.length
+    val sb  = new java.lang.StringBuilder(len)
+    var i   = 0
+    while (i < len) {
+      val c = s.charAt(i)
+      if (c != '&') {
+        sb.append(c)
+        i += 1
+      } else {
+        val next = appendDecodedEntity(s, i, sb)
+        if (next < 0) {
+          sb.append('&')
+          i += 1
+        } else i = next
+      }
+    }
+    sb.toString
+  }
+
+  /** Appends the entity at `start`, returning the index after it, or -1. */
+  private def appendDecodedEntity(s: String, start: Int, sb: java.lang.StringBuilder): Int = {
+    val len = s.length
+    var i   = start + 1
+    if (i >= len) return -1
+
+    if (s.charAt(i) == '#') {
+      i += 1
+      val hex = i < len && (s.charAt(i) == 'x' || s.charAt(i) == 'X')
+      if (hex) i += 1
+      val digitsStart = i
+      val base        = if (hex) 16 else 10
+      var value       = 0L
+      var overflow    = false
+      while (i < len && isEntityDigit(s.charAt(i), hex)) {
+        val digit = entityDigitValue(s.charAt(i))
+        if (!overflow) {
+          value = value * base + digit
+          if (value > 0x10ffffL) overflow = true
+        }
+        i += 1
+      }
+      if (i == digitsStart || overflow || i >= len || s.charAt(i) != ';') return -1
+      val codePoint = value.toInt
+      if (codePoint == 0 || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return -1
+      sb.appendCodePoint(codePoint)
+      i + 1
+    } else {
+      val semicolon = s.indexOf(';', i)
+      if (semicolon < 0) return -1
+      val name = s.substring(i, semicolon)
+      name match {
+        case "amp"  => sb.append('&')
+        case "lt"   => sb.append('<')
+        case "gt"   => sb.append('>')
+        case "quot" => sb.append('"')
+        case "apos" => sb.append('\'')
+        case _      => return -1
+      }
+      semicolon + 1
+    }
+  }
+
+  private def isEntityDigit(c: Char, hex: Boolean): Boolean =
+    (c >= '0' && c <= '9') ||
+      (hex && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+
+  private def entityDigitValue(c: Char): Int =
+    if (c >= '0' && c <= '9') c - '0'
+    else if (c >= 'a' && c <= 'f') c - 'a' + 10
+    else c - 'A' + 10
 
   private final class StackFrame(
     val tagName: String,

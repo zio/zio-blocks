@@ -760,11 +760,11 @@ The module provides four string interpolators: `html""`, `css""`, `js""`, and `s
 
 The `html""` interpolator is **position-aware**: it detects whether each interpolated argument is in an attribute-value position or content position, then summons the appropriate typeclass.
 
-The `html""` interpolator determines position based on the preceding string:
+The `html""` interpolator scans the template to find each value's position:
 
 **Position detection:**
-- **Attribute position**: if the preceding string part ends with `=`, `='`, or `="`, the next argument is treated as an attribute value and uses `ToAttrValue[A]`
-- **Content position**: otherwise, the argument is treated as element content and uses `ToElements[A]`
+- **Attribute position**: a value inside a quoted attribute value, or after `=` in an unquoted one, is treated as an attribute value and uses `ToAttrValue[A]`
+- **Content position**: any other value is treated as element content and uses `ToElements[A]`
 
 Position-aware interpolation enables safe attribute values and content:
 
@@ -779,7 +779,7 @@ val age = 30
 val elem = html"""<div id=$age class="profile">User: $name</div>"""
 ```
 
-**Single-root requirement**: The `html""` interpolator requires a **single root element**. Multiple top-level nodes cause a compile error for static templates and an exception at runtime for dynamic ones. Whitespace around the root counts too: a template that starts or ends with a newline has three top-level nodes, so begin the template with the root tag and end it right after the closing tag. A `$` inside a quoted attribute value, such as `id="user-$age"`, is not supported in 0.0.56 (a known bug); interpolate the whole value instead, as in `id=$age`:
+**Single-root requirement**: The `html""` interpolator requires a **single root element**. Multiple top-level nodes cause a compile error for static templates and an exception at runtime for dynamic ones. Whitespace around the root counts too: a template that starts or ends with a newline has three top-level nodes, so begin the template with the root tag and end it right after the closing tag. Values can be whole attributes (`id=$age`) or part of a quoted attribute value (`id="user-$age"`), and both render with a single layer of escaping:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -1394,8 +1394,11 @@ println(code.value)
 
 ### URL Sanitization
 
-Attributes named `href`, `src`, `action`, or `formaction` are checked for dangerous schemes at render time:
-- `javascript:`, `vbscript:`, `data:text/html` → prefixed with `unsafe:`
+URL attributes such as `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data` and `xlink:href` are checked for dangerous schemes at render time, and each candidate of `srcset` is checked separately:
+- `javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml` → prefixed with `unsafe:`
+- ASCII tab, LF and CR are stripped before the scheme check, as a browser does, so obfuscated schemes are still caught
+
+Tag and attribute names constructed outside the DSL are validated at render time; an invalid name throws `IllegalArgumentException` instead of producing markup injection.
 
 Dangerous URLs are automatically sanitized in HTML output:
 

@@ -122,6 +122,18 @@ object EscapeSpec extends ZIOSpecDefault {
       test("cssString escapes control characters") {
         val result = Escape.cssString("a\u0001b")
         assertTrue(result == "a\\1 b")
+      },
+      test("cssString escapes DEL and C1 controls") {
+        assertTrue(
+          Escape.cssString("a\u007fb") == "a\\7f b",
+          Escape.cssString("a\u0085b") == "a\\85 b",
+          Escape.cssString("a\u009fb") == "a\\9f b"
+        )
+      },
+      test("cssString escapes Unicode line and paragraph separators") {
+        assertTrue(
+          Escape.cssString("a\u2028b\u2029c") == "a\\2028 b\\2029 c"
+        )
       }
     ),
     suite("htmlTo")(
@@ -194,6 +206,53 @@ object EscapeSpec extends ZIOSpecDefault {
       },
       test("allows fragment-only URLs") {
         assertTrue(Escape.sanitizeUrl("#section") == "#section")
+      },
+      test("blocks a javascript scheme with an embedded tab") {
+        assertTrue(
+          Escape.sanitizeUrl("java\tscript:alert(1)") == "unsafe:java\tscript:alert(1)"
+        )
+      },
+      test("blocks a javascript scheme with an embedded newline or carriage return") {
+        assertTrue(
+          Escape.sanitizeUrl("java\nscript:alert(1)") == "unsafe:java\nscript:alert(1)",
+          Escape.sanitizeUrl("java\rscript:alert(1)") == "unsafe:java\rscript:alert(1)",
+          Escape.sanitizeUrl("JaVa\tScRiPt:alert(1)") == "unsafe:JaVa\tScRiPt:alert(1)"
+        )
+      },
+      test("blocks a javascript scheme behind a control character") {
+        assertTrue(
+          Escape.sanitizeUrl("\u0001javascript:alert(1)") == "unsafe:\u0001javascript:alert(1)"
+        )
+      },
+      test("blocks SVG data URLs") {
+        assertTrue(
+          Escape.sanitizeUrl("data:image/svg+xml,<svg onload=alert(1)>") ==
+            "unsafe:data:image/svg+xml,<svg onload=alert(1)>"
+        )
+      }
+    ),
+    suite("sanitizeSrcset")(
+      test("leaves safe candidates unchanged") {
+        assertTrue(
+          Escape.sanitizeSrcset("/a.png 1x, /b.png 2x") == "/a.png 1x, /b.png 2x"
+        )
+      },
+      test("blocks a dangerous URL in a later candidate") {
+        assertTrue(
+          Escape.sanitizeSrcset("/not-an-image 1x, javascript:alert(1) 2x") ==
+            "/not-an-image 1x, unsafe:javascript:alert(1) 2x"
+        )
+      },
+      test("blocks an obfuscated scheme in a candidate") {
+        assertTrue(
+          Escape.sanitizeSrcset("java\tscript:alert(1) 1x") == "unsafe:java\tscript:alert(1) 1x"
+        )
+      },
+      test("preserves empty input and empty candidates") {
+        assertTrue(
+          Escape.sanitizeSrcset("") == "",
+          Escape.sanitizeSrcset("/a.png 1x,") == "/a.png 1x,"
+        )
       }
     )
   )
