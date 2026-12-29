@@ -16,7 +16,7 @@ BSON is the native wire format for MongoDB and appears widely across modern appl
 - Configurable sum type handling (discriminator fields, wrapper types, or no discriminator)
 - Flexible field name mapping for compatibility with MongoDB conventions
 - Native ObjectId support with automatic detection and encoding
-- Error reporting with location traces showing the path to errors, with a known bug in 0.0.56: a malformed string (such as a bad `UUID`) and, through `decode`, a BSON value of the wrong type throw instead of returning a `Left`
+- Error reporting with location traces showing the path to errors; malformed strings (such as a bad `UUID`), wrong BSON types, out-of-range `Byte`/`Short` values and over-deep recursive values return a `Left`
 - Recursive type support with automatic cycle detection
 - JVM support (not available for Scala.js)
 
