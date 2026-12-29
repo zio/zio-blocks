@@ -55,8 +55,9 @@ macOS 26.5 and OpenJDK 26.0.1.
 
 ## Throughput and allocation
 
-`scala-3.8.3-stream-eval-jmh.json` contains four one-second measurements after
-two one-second warmups, one fork, `N = 10000`, and the JMH GC profiler:
+`scala-3.8.3-stream-eval-jmh.json` (a historical record from the retired Scala
+3.8.3 lane) contains four one-second measurements after two one-second warmups,
+one fork, `N = 10000`, and the JMH GC profiler:
 
 | Benchmark | Throughput (ops/s) | Allocation (B/op) |
 | --- | ---: | ---: |
@@ -79,8 +80,8 @@ new material per-operation allocation.
 
 ## Bytecode goldens
 
-The `scala-2.13.18-*` and `scala-3.8.3-*` files are normalized `javap -c -p`
-instruction listings for all `SyncInterpreter.read*` methods and the named
+The historical `scala-2.13.18-*` and `scala-3.8.3-*` files are normalized
+`javap -c -p` instruction listings for all `SyncInterpreter.read*` methods and the named
 `Sink.FoldLeftInt` / `Sink.Mapped` drain implementations. They intentionally
 omit constant-pool details, file timestamps, and unrelated class methods.
 

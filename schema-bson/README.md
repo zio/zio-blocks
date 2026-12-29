@@ -18,7 +18,7 @@ Add to your `build.sbt`:
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-bson" % "<version>"
 ```
 
-This line is for Scala 2.13 and Scala 3.3 to 3.8. On Scala 3.9 and newer, use `zio-blocks-next-schema-bson` instead and add `scalacOptions += "-experimental"`.
+This line is for Scala 3.9. On Scala 3.10 and newer, use `zio-blocks-next-schema-bson` instead and add `scalacOptions += "-experimental"`.
 
 This module depends on `org.mongodb:bson:5.13.0`, which is included transitively.
 
