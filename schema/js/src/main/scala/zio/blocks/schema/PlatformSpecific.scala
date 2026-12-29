@@ -32,4 +32,12 @@ trait PlatformSpecific extends Platform {
    * and it returns `Some(idn)`.
    */
   def idnToAscii(idn: String): Option[String] = new Some(idn) // no IDN translation
+
+  override def isStackOverflowError(err: Throwable): Boolean = err match {
+    case e: scala.scalajs.js.JavaScriptException =>
+      val message = String.valueOf(e.exception)
+      message.contains("RangeError") &&
+      (message.contains("Maximum call stack size exceeded") || message.contains("too much recursion"))
+    case _ => false
+  }
 }

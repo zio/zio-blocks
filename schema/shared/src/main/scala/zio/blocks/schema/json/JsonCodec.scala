@@ -19,7 +19,7 @@ package zio.blocks.schema.json
 import zio.blocks.bytes.{ByteSink, ByteSource}
 import zio.blocks.chunk.{Chunk, ChunkBuilder, NonEmptyChunk}
 import zio.blocks.schema.SchemaError.ExpectationMismatch
-import zio.blocks.schema.{DynamicOptic, DynamicValue, PrimitiveValue, SchemaError}
+import zio.blocks.schema.{DynamicOptic, DynamicValue, Platform, PrimitiveValue, SchemaError}
 import zio.blocks.schema.binding.Registers
 import zio.blocks.schema.codec.Codec
 import java.nio.ByteBuffer
@@ -186,6 +186,8 @@ abstract class JsonCodec[A] extends Codec[A] {
       if (reader.isInUse) reader = jsonReader(Array.emptyByteArray, config)
       new Right(reader.read(this, input, config))
     } catch {
+      case err if Platform.isStackOverflowError(err) =>
+        new Left(SchemaError("JSON nesting depth exceeded the stack limit"))
       case err if NonFatal(err) => new Left(toError(err))
     }
 
@@ -304,6 +306,8 @@ abstract class JsonCodec[A] extends Codec[A] {
       if (reader.isInUse) reader = jsonReader(input, config)
       new Right(reader.read(this, input, 0, input.length, config))
     } catch {
+      case err if Platform.isStackOverflowError(err) =>
+        new Left(SchemaError("JSON nesting depth exceeded the stack limit"))
       case err if NonFatal(err) => new Left(toError(err))
     }
 
@@ -347,6 +351,8 @@ abstract class JsonCodec[A] extends Codec[A] {
       if (reader.isInUse) reader = jsonReader(input, config)
       new Right(reader.read(this, input, from, to, config))
     } catch {
+      case err if Platform.isStackOverflowError(err) =>
+        new Left(SchemaError("JSON nesting depth exceeded the stack limit"))
       case err if NonFatal(err) => new Left(toError(err))
     }
 
@@ -411,6 +417,8 @@ abstract class JsonCodec[A] extends Codec[A] {
       if (reader.isInUse) reader = jsonReader(Array.emptyByteArray, config)
       new Right(reader.read(this, input, config))
     } catch {
+      case err if Platform.isStackOverflowError(err) =>
+        new Left(SchemaError("JSON nesting depth exceeded the stack limit"))
       case err if NonFatal(err) => new Left(toError(err))
     }
 
@@ -476,6 +484,8 @@ abstract class JsonCodec[A] extends Codec[A] {
       if (reader.isInUse) reader = jsonReader(buf, config)
       new Right(reader.read(this, buf, 0, buf.length, config))
     } catch {
+      case err if Platform.isStackOverflowError(err) =>
+        new Left(SchemaError("JSON nesting depth exceeded the stack limit"))
       case err if NonFatal(err) => new Left(toError(err))
     }
 
@@ -509,6 +519,8 @@ abstract class JsonCodec[A] extends Codec[A] {
   def decode(input: Json): Either[SchemaError, A] =
     try new Right(decodeValue(input))
     catch {
+      case err if Platform.isStackOverflowError(err) =>
+        new Left(SchemaError("JSON nesting depth exceeded the stack limit"))
       case err if NonFatal(err) => new Left(toError(err))
     }
 

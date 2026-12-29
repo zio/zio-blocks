@@ -69,6 +69,8 @@ val parsed: Either[SchemaError, Json] = Json.parse("""{"name": "Alice", "age": 3
 val json = Json.parseUnsafe("""{"items": [1, 2, 3]}""")
 ```
 
+`Json.parse` bounds recursion: input with more than 1000 nested arrays or objects fails with a `SchemaError` (`JSON nesting depth exceeds 1000`) instead of overflowing the stack. Other limits, such as the maximum string length and buffer size, are in `ReaderConfig`.
+
 ### String Interpolators
 
 ZIO Blocks provides compile-time validated string interpolators for JSON:

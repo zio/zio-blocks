@@ -39,6 +39,9 @@ import scala.util.hashing.MurmurHash3
  *   - A number holds a `BigDecimal`. `Json.parse` rounds a number to 34
  *     significant digits and rejects one with 308 or more digits or an exponent
  *     beyond the reader's scale limit.
+ *   - `Json.parse` accepts at most 1000 nested arrays and objects and rejects
+ *     deeper input with a `SchemaError`, so untrusted input cannot exhaust the
+ *     stack.
  *   - Navigation (`get`) returns a [[JsonSelection]], which holds zero or more
  *     values or an error.
  *   - `toString` prints the value indented by two spaces; `print` prints it
@@ -1043,7 +1046,8 @@ object Json {
    * Parses one JSON value from `input`, or returns `Left` with the reader's
    * message and path, such as `unexpected end of input at: .`. Text after the
    * value, other than whitespace, is an error. Numbers are rounded to 34
-   * significant digits.
+   * significant digits. Nesting deeper than 1000 arrays and objects fails with
+   * `JSON nesting depth exceeds 1000` rather than overflowing the stack.
    *
    * {{{
    * import zio.blocks.schema.json._
@@ -2547,7 +2551,11 @@ object Json {
 
   /** The codec that reads and writes any JSON value as itself. */
   val jsonCodec: JsonCodec[Json] = new JsonCodec[Json] {
-    override def decodeValue(in: JsonReader): Json = {
+    private[this] val maxNestingDepth: Int = 1000
+
+    override def decodeValue(in: JsonReader): Json = decodeValue(in, 0)
+
+    private[this] def decodeValue(in: JsonReader, depth: Int): Json = {
       var x = in.nextToken().toInt
       if (x == '"') {
         in.rollbackToken()
@@ -2560,6 +2568,7 @@ object Json {
         in.rollbackToken()
         new Number(in.readBigDecimal())
       } else if (x == '[') {
+        if (depth >= maxNestingDepth) error(s"JSON nesting depth exceeds $maxNestingDepth")
         if (in.isNextToken(']')) Array.empty
         else {
           in.rollbackToken()
@@ -2569,7 +2578,7 @@ object Json {
           try {
             while ({
               errIdx = x
-              arr(x) = decodeValue(in)
+              arr(x) = decodeValue(in, depth + 1)
               x += 1
               errIdx = -1
               in.isNextToken(',')
@@ -2585,6 +2594,7 @@ object Json {
           } else in.arrayEndOrCommaError()
         }
       } else if (x == '{') {
+        if (depth >= maxNestingDepth) error(s"JSON nesting depth exceeds $maxNestingDepth")
         if (in.isNextToken('}')) Object.empty
         else {
           in.rollbackToken()
@@ -2594,7 +2604,7 @@ object Json {
           try {
             while ({
               key = in.readKeyAsString()
-              arr(x) = new Tuple2(key, decodeValue(in))
+              arr(x) = new Tuple2(key, decodeValue(in, depth + 1))
               x += 1
               key = null
               in.isNextToken(',')
