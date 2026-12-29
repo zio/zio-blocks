@@ -1181,7 +1181,7 @@ object PrimitiveType {
   }
 
   private[this] def typeReprToPrimitiveType(repr: TypeRepr): Option[PrimitiveType[?]] = repr match {
-    case TypeRepr.Ref(id) => primitiveTypeByFullName(id.fullName)
+    case TypeRepr.Ref(id) => primitiveTypeByFullName(id.fullName).orElse(fromTypeId(id.asInstanceOf[TypeId[Any]]))
     case _                => None
   }
 

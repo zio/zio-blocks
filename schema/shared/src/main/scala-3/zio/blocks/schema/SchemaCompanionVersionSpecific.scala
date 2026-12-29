@@ -150,12 +150,9 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
 
   private def buildTypeIdForZioPreludeNewtype[T: Type](tpe: TypeRepr)(using Quotes): Expr[zio.blocks.typeid.TypeId[T]] =
     tpe match {
-      case TypeRef(compTpe, "Type") =>
-        val companionSym = compTpe.typeSymbol
-        val newtypeName  = companionSym.name.stripSuffix("$")
-        val ownerExpr    = buildOwner(companionSym.owner)
-        '{ zio.blocks.typeid.TypeId.nominal[T](${ Expr(newtypeName) }, $ownerExpr) }
-      case _ =>
+      // The same TypeId as TypeId.of, so a derived newtype schema and one written with Schema#transform agree.
+      case TypeRef(_, "Type") => '{ zio.blocks.typeid.TypeId.of[T] }
+      case _                  =>
         fail(s"Cannot build TypeId for zio-prelude newtype: ${tpe.show}. Expected TypeRef(compTpe, \"Type\").")
     }
 
