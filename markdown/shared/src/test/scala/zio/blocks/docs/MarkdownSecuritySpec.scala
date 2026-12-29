@@ -79,28 +79,28 @@ object MarkdownSecuritySpec extends MarkdownBaseSpec {
         val error  = result.swap.toOption.get
         assertTrue(
           result.isLeft,
-          error.message == s"Nesting too deep (max is ${Parser.MaxNestingDepth})"
+          error.message == "Nesting too deep (max is 100)"
         )
       },
       test("returns Left instead of overflowing the stack on compact nested block quotes") {
         val result = Parser.parse(">" * 150 + " x")
         assertTrue(
           result.isLeft,
-          result.swap.toOption.get.message == s"Nesting too deep (max is ${Parser.MaxNestingDepth})"
+          result.swap.toOption.get.message == "Nesting too deep (max is 100)"
         )
       },
       test("returns Left instead of overflowing the stack on densely nested bullet lists") {
         val result = Parser.parse("- " * 150 + "x")
         assertTrue(
           result.isLeft,
-          result.swap.toOption.get.message == s"Nesting too deep (max is ${Parser.MaxNestingDepth})"
+          result.swap.toOption.get.message == "Nesting too deep (max is 100)"
         )
       },
       test("returns Left instead of overflowing the stack on densely nested ordered lists") {
         val result = Parser.parse("1. " * 150 + "x")
         assertTrue(
           result.isLeft,
-          result.swap.toOption.get.message == s"Nesting too deep (max is ${Parser.MaxNestingDepth})"
+          result.swap.toOption.get.message == "Nesting too deep (max is 100)"
         )
       },
       test("still accepts nesting well below the limit") {

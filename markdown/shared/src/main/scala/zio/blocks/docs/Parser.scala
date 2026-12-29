@@ -71,9 +71,8 @@ import zio.blocks.chunk.Chunk
  * `case`), a bare address swallows the punctuation after it (`http://a.b.` is
  * one address), and `<b>hi</b> there` at the start of a line is one HTML block,
  * not a paragraph. U+0000 is replaced with U+FFFD, as CommonMark requires for
- * security. Block quotes and list items nested deeper than
- * [[Parser.MaxNestingDepth]] levels give a `Left`, as does an ordered-list
- * marker above 2147483647 (`2147483648. a`).
+ * security. Block quotes and list items nested deeper than 100 levels give a
+ * `Left`, as does an ordered-list marker above 2147483647 (`2147483648. a`).
  *
  * @example
  *   {{{
@@ -91,12 +90,8 @@ import zio.blocks.chunk.Chunk
  */
 object Parser {
 
-  /**
-   * The deepest nesting of block quotes and list items the parser accepts.
-   * Deeper input returns a [[ParseError]] instead of recursing until the stack
-   * overflows.
-   */
-  val MaxNestingDepth: Int = 100
+  /** The deepest nesting of block quotes and list items the parser accepts. */
+  private val MaxNestingDepth: Int = 100
 
   /**
    * Parses a markdown string into a Doc.

@@ -24,10 +24,10 @@ package zio.blocks.docs
  * supported`), a line that starts with more than six `#` characters (`Invalid
  * heading level: 7 (max is 6)`), a code fence that is never closed (`Unclosed
  * code fence`), an ordered-list marker above 2147483647 (`Invalid ordered list
- * start: ...`), and block quotes or list items nested deeper than
- * [[Parser.MaxNestingDepth]] (`Nesting too deep (max is 100)`). Inside a list
- * item the invalid heading and unclosed fence errors are not reported: the
- * item's text becomes a plain paragraph.
+ * start: ...`), and block quotes or list items nested deeper than 100 levels
+ * (`Nesting too deep (max is 100)`). Inside a list item the invalid heading and
+ * unclosed fence errors are not reported: the item's text becomes a plain
+ * paragraph.
  *
  * @param message
  *   The human-readable message
