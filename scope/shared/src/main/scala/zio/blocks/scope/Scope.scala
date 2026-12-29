@@ -198,7 +198,10 @@ sealed abstract class Scope extends Finalizer with ScopeVersionSpecific { self =
    * Acquires a resource in this scope and returns it as a value of this scope.
    *
    * The resource is acquired now, and its finalizers are registered with this
-   * scope, so they run when this scope closes.
+   * scope, so they run when this scope closes. Acquisition is mutually
+   * exclusive with closing the scope: if another thread closes this scope while
+   * an allocation is in progress, it waits for the allocation to register its
+   * finalizers and then runs them.
    *
    * {{{
    * final class Connection extends AutoCloseable {
@@ -224,13 +227,15 @@ sealed abstract class Scope extends Finalizer with ScopeVersionSpecific { self =
    *   if this scope is already closed
    */
   def allocate[A](resource: Resource[A]): $[A] =
-    if (isClosed)
-      throw new IllegalStateException(
-        ErrorMessages.renderAllocateOnClosedScope(scopeDisplayName, color = false)
-      )
-    else {
-      val value = resource.make(this)
-      $wrap(value)
+    finalizers.atomic {
+      if (isClosed)
+        throw new IllegalStateException(
+          ErrorMessages.renderAllocateOnClosedScope(scopeDisplayName, color = false)
+        )
+      else {
+        val value = resource.make(this)
+        $wrap(value)
+      }
     }
 
   /**

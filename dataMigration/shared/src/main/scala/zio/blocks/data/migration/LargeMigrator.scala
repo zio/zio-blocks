@@ -31,9 +31,8 @@ import zio.blocks.sql.*
  * lifecycle methods from one thread; [[pause]] and [[resume]] may come from
  * another thread while `run()` or `drain()` is working.
  *
- * Two known bugs affect the cutover: `run()` can return with keys still queued
- * (see [[run]]), and `complete()` does not check the queue, so check
- * [[pendingCount]] right before it.
+ * One known bug affects the cutover: `run()` can return with keys still queued
+ * (see [[run]]). `complete()` refuses to run while keys remain in the queue.
  *
  * {{{
  * // Every writer to the source table has stopped before this point
@@ -178,15 +177,16 @@ final class LargeMigrator[A, B, ID1, ID2](
    * transaction; for `TargetStrategy.InPlace` it changes no table. The old
    * table, the queue table and any triggers stay; drop them yourself.
    *
-   * It does not check the queue, so a key queued after [[drain]] returned is
-   * left behind and its write is missing from the new table; this is a known
-   * bug. Check that [[pendingCount]] is `0` right before calling it.
+   * Refuses to run while the queue table still holds keys, so a key queued
+   * after [[drain]] returned cannot be lost by the cutover.
    *
    * @throws java.lang.IllegalArgumentException
-   *   if the migrator is not drained
+   *   if the migrator is not drained, or the queue table still holds keys
    */
   def complete(): Unit = synchronized {
     require(state == State.Drained, s"must drain() before complete(); current state: $state")
+    val pending = transactor.connect((tx: DbCon) ?=> QueueTable.pending(queueTable)(using tx))
+    require(pending == 0, s"cannot complete(): $pending item(s) still pending in queue '$queueTable'")
     transactor.transact { (tx: DbTx) ?=>
       TargetStrategyApplier.finalizeTarget(repoV2.table.name, target)
     }

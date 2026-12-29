@@ -191,6 +191,53 @@ object MigrationPreviewSpec extends ZIOSpecDefault {
           "ALTER TABLE users_v2_tmp RENAME TO users_v2"
         )
       )
+    },
+    test("dequeueSQLTemplate rejects non-positive batch sizes") {
+      given Dialect                      = Dialect.SQLite
+      def fails(batchSize: Int): Boolean =
+        scala.util.Try(QueueTable.dequeueSQLTemplate("q", batchSize)).isFailure
+      assertTrue(fails(0), fails(-1), fails(Int.MinValue))
+    },
+    test("migrator previewSql rejects non-positive batch sizes") {
+      given Transactor   = throwingTransactor
+      given DbCodec[Int] = DbCodec.intCodec
+      val small          = {
+        given Dialect = Dialect.SQLite
+        SmallMigrator[Int, Int, Int, Int](v1Repo, v2Repo, unusedMigration, "q", 0, TargetStrategy.InPlace)
+      }
+      val large = {
+        given Dialect = Dialect.Postgres
+        LargeMigrator[Int, Int, Int, Int](v1Repo, v2Repo, unusedMigration, "q", -1, TargetStrategy.InPlace)
+      }
+      assertTrue(
+        scala.util.Try(small.previewSql()).isFailure,
+        scala.util.Try(large.previewSql()).isFailure
+      )
+    },
+    test("every SQL-generating helper rejects injection payloads in identifiers") {
+      given Dialect                      = Dialect.Postgres
+      given DbCodec[Int]                 = DbCodec.intCodec
+      val table                          = Table[Int]("users", DbCodec.intCodec, idColumns)
+      val badTable                       = "users; DROP TABLE users; --"
+      val badColumn                      = "id); DROP TABLE users; --"
+      val badSuffix                      = "v2; DROP TABLE users; --"
+      def rejects(body: => Any): Boolean = scala.util.Try(body).isFailure
+      assertTrue(
+        rejects(QueueTable.queueTableDDL(badTable)),
+        rejects(QueueTable.queueTableDDL("1orders")),
+        rejects(QueueTable.queueTableDDL("orders\n")),
+        rejects(QueueTable.triggerDDLs("q", badTable, "id")),
+        rejects(QueueTable.triggerDDLs("q", "users", badColumn)),
+        rejects(QueueTable.dequeueSQLTemplate(badTable, 10)),
+        rejects(QueueTable.ddl(badTable)),
+        rejects(ShadowTable.createPreview(table, badSuffix)),
+        rejects(ShadowTable.swapPreview(badTable, "v2")),
+        rejects(ShadowTable.swapPreview("users", badSuffix)),
+        rejects(TargetStrategyApplier.resolveTableName(table, TargetStrategy.ShadowTable(badSuffix))),
+        rejects(TargetStrategyApplier.preparePreview(table, TargetStrategy.ShadowTable(badSuffix))),
+        rejects(TargetStrategyApplier.finalizePreview(badTable, TargetStrategy.ShadowTable("v2"))),
+        rejects(TargetStrategyApplier.finalizePreview("users", TargetStrategy.ShadowTable(badSuffix)))
+      )
     }
   )
 }

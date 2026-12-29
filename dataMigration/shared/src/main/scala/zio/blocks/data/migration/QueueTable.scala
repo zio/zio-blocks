@@ -222,8 +222,12 @@ object QueueTable {
   /**
    * Returns the `SELECT` that [[dequeue]] runs to claim keys, without running
    * it.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `batchSize` is `0` or less, or `tableName` is not a plain identifier
    */
   def dequeueSQLTemplate(tableName: String, batchSize: Int)(using dialect: Dialect): String = {
+    require(batchSize > 0, "batchSize must be positive")
     val validated = SqlId.validate("table", tableName)
     val colName   = SqlId.validate("column", QueueKeyColumn)
     dialect.dequeueSQL(validated, colName, batchSize)

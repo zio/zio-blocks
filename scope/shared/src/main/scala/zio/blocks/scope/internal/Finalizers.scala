@@ -81,33 +81,45 @@ private[scope] final class Finalizers extends AtomicReference[AnyRef](Finalizers
   }
 
   /**
+   * Runs `f` while holding this registry's close lock, so that registrations
+   * made inside `f` cannot race with `runAll` closing the registry.
+   */
+  private[scope] def atomic[A](f: => A): A = synchronized(f)
+
+  /**
    * Runs all registered finalizers in LIFO order and returns any errors.
    *
    * This method is idempotent - calling it multiple times will only run the
    * finalizers once. Subsequent calls return an empty Finalization.
    *
+   * Marks the registry closed under the close lock, so an acquisition already
+   * in progress finishes registering its finalizers before the snapshot is
+   * taken.
+   *
    * @return
    *   A Finalization containing any exceptions thrown by finalizers
    */
   def runAll(): Finalization = {
-    val snapshot = getAndSet(Closed)
-    if ((snapshot eq Closed) || (snapshot eq Empty)) return Finalization.empty
-    var cur                             = snapshot.asInstanceOf[Node]
-    var errors: ChunkBuilder[Throwable] = null
-    while (cur != null) {
-      if (!cur.cancelled) {
-        try cur.run()
-        catch {
-          case t: Throwable =>
-            if (errors == null) errors = Chunk.newBuilder[Throwable]
-            errors += t
+    val snapshot = synchronized(getAndSet(Closed))
+    if ((snapshot eq Closed) || (snapshot eq Empty)) Finalization.empty
+    else {
+      var cur                             = snapshot.asInstanceOf[Node]
+      var errors: ChunkBuilder[Throwable] = null
+      while (cur != null) {
+        if (!cur.cancelled) {
+          try cur.run()
+          catch {
+            case t: Throwable =>
+              if (errors == null) errors = Chunk.newBuilder[Throwable]
+              errors += t
+          }
         }
+        val next = cur.next
+        cur.next = null // help GC
+        cur = if ((next eq Empty) || (next eq Closed)) null else next.asInstanceOf[Node]
       }
-      val next = cur.next
-      cur.next = null // help GC
-      cur = if ((next eq Empty) || (next eq Closed)) null else next.asInstanceOf[Node]
+      if (errors == null) Finalization.empty else Finalization(errors.result())
     }
-    if (errors == null) Finalization.empty else Finalization(errors.result())
   }
 
   /**
