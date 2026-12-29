@@ -32,9 +32,7 @@ object TypeIdMacros {
    * type constructor when one is predefined or found implicitly. On Scala 3 it
    * also derives opaque types, enums and their cases, and union types; an
    * intersection type gets an id on both versions (named `"Intersection"` on
-   * Scala 3 and `"<refinement>"` on Scala 2). On Scala 2, an applied type
-   * written with an alias from the `scala` package or `Predef`, such as
-   * `List[Int]`, gives the alias instead (a known bug).
+   * Scala 3 and `"<refinement>"` on Scala 2).
    */
   def derived[A]: TypeId[A] = macro derivedImpl[A]
 
@@ -104,7 +102,7 @@ object TypeIdMacros {
    * [[TypeIdLowPriority#derived]].
    */
   def derivedImpl[A: c.WeakTypeTag](c: blackbox.Context): c.Expr[TypeId[A]] =
-    deriveTypeId[A](c)
+    ofImpl[A](c)
 
   private def deriveTypeId[A: c.WeakTypeTag](c: blackbox.Context): c.Expr[TypeId[A]] = {
     import c.universe._

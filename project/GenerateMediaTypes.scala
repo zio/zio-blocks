@@ -76,8 +76,10 @@ object GenerateMediaTypes {
     "yield"
   )
 
+  private val mimeDbCommit = "6abfe5f81"
+
   def fetchMimeDb(): Map[String, MimeDetails] = {
-    val url  = "https://raw.githubusercontent.com/jshttp/mime-db/master/db.json"
+    val url  = s"https://raw.githubusercontent.com/jshttp/mime-db/$mimeDbCommit/db.json"
     val json = Using(Source.fromURL(java.net.URI.create(url).toURL))(_.mkString).get
     parseJson(json)
   }
@@ -118,7 +120,7 @@ object GenerateMediaTypes {
             else None
 
           val extensions = {
-            val extMatch = """\"extensions\"\s*:\s*\[(.*?)\]""".r.findFirstMatchIn(objJson)
+            val extMatch = """(?s)\"extensions\"\s*:\s*\[(.*?)\]""".r.findFirstMatchIn(objJson)
             extMatch.map { m =>
               val extStr = m.group(1)
               """\"([^\"]+)\"""".r.findAllMatchIn(extStr).map(_.group(1)).toList

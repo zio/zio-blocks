@@ -788,7 +788,7 @@ colorId.isEnum
 |-------------|--------------------------------------------------------|
 | `isTuple`   | Normalized type is `scala.TupleN`                      |
 | `isProduct` | Normalized type is `scala.Product` or `scala.ProductN` |
-| `isSum`     | Normalized type is named `Either` or `Option`          |
+| `isSum`     | Normalized type is `Option` or `Either`                |
 | `isEither`  | Normalized type is `scala.util.Either`                 |
 | `isOption`  | Normalized type is `scala.Option`                      |
 
@@ -823,9 +823,9 @@ TypeId.of[Either[String, Int]].isEither
 TypeId.of[Either[String, Int]].isSum
 ```
 
-[//]: # (:::note)
-[//]: # (**Practical guidance:** Always use `isEither` for `scala.util.Either` and `isOption` for `scala.Option`. The `isSum` predicate is rarely needed — it checks for hypothetical types named `"Option"` or `"Either"` placed directly in the `scala` package itself &#40;not in `scala.util` subpackage&#41;, which almost never occurs in real code.)
-[//]: # (:::)
+:::note
+`isSum` is true for both `scala.Option` and `scala.util.Either` (and for a synthetic type named `Either` in package `scala`), so `TypeId.of[Either[String, Int]].isSum` and `TypeId.of[Option[String]].isSum` both return `true`. Use `isEither` or `isOption` when you need to distinguish them.
+:::
 
 ### Subtype Relationships
 
@@ -1364,7 +1364,7 @@ TypeId.of[Vector[Int]].construct(Chunk(1: Integer, 2: Integer, 3: Integer))
 TypeId.of[Set[String]].construct(Chunk("x", "y", "z"))
 ```
 
-`Array`, `ArraySeq`, and `Chunk` are not among the types `construct` knows, so it falls back to reflection, which cannot build them. `Chunk` and `ArraySeq` give `Left`. `Array` gives `Left` too, except for a single boxed `Int`, where it returns a meaningless `scala.Array` object instead of an array (a known bug in 0.0.56):
+`Array` is built from its type argument: boxed arguments are stored in an array of the element type, and mismatched or nested raw array element types give `Left`. `ArraySeq` and `Chunk` are not among the types `construct` knows, so they fall back to reflection and give `Left`:
 
 ```scala mdoc
 TypeId.of[Chunk[Int]].construct(Chunk(1: Integer, 2: Integer))
