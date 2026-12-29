@@ -44,9 +44,9 @@ package zio.blocks.context
  *
  * Each context caches the values it has looked up, per requested type. On the
  * JVM the cache is a `ConcurrentHashMap`, so several threads can read one
- * context; on Scala.js it is a `mutable.HashMap`. Java serialization of a
- * context fails with a `NotSerializableException`, although the class extends
- * `Serializable` (a known bug).
+ * context; on Scala.js it is a `mutable.HashMap`. A context can be serialized
+ * with Java serialization on the JVM; the cache is rebuilt after
+ * deserialization.
  *
  * @tparam R
  *   the stored types, as an intersection such as `Config & Logger`; `Any` for
@@ -102,8 +102,7 @@ final class Context[+R] private (
    *   the type to look up: a type in `R`, or a supertype of one
    * @throws java.util.NoSuchElementException
    *   if no stored value matches, with the message `Bug in Context: type <A>
-   *   was expected but not found`. The type bound rules this out, except after
-   *   `prune` with a supertype (a known bug).
+   *   was expected but not found`.
    */
   def get[A >: R](implicit ev: IsNominalType[A]): A = {
     val key    = ev.typeIdErased
@@ -239,9 +238,8 @@ final class Context[+R] private (
    * Returns a context that keeps only the entries stored under the types that
    * make up `A`, an intersection of types from `R`.
    *
-   * An entry is kept only when its type is exactly one of the components of
-   * `A`. Pruning to a supertype (`prune[Logger]` on a stored `ConsoleLogger`)
-   * drops that entry, and a later `get[Logger]` throws (a known bug).
+   * An entry is kept when its type is one of the components of `A` or a subtype
+   * of one, matching how `get` finds it.
    *
    * {{{
    * final case class Config(port: Int)

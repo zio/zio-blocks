@@ -104,7 +104,7 @@ object TypeIdMacros {
    * [[TypeIdLowPriority#derived]].
    */
   def derivedImpl[A: c.WeakTypeTag](c: blackbox.Context): c.Expr[TypeId[A]] =
-    deriveTypeId[A](c)
+    ofImpl[A](c)
 
   private def deriveTypeId[A: c.WeakTypeTag](c: blackbox.Context): c.Expr[TypeId[A]] = {
     import c.universe._

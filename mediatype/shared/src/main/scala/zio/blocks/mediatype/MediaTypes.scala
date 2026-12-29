@@ -10879,7 +10879,13 @@ object MediaTypes {
       MediaType("message", "delivery-status", compressible = false, binary = true)
 
     lazy val `disposition-notification`: MediaType =
-      MediaType("message", "disposition-notification", compressible = false, binary = true)
+      MediaType(
+        "message",
+        "disposition-notification",
+        compressible = false,
+        binary = true,
+        fileExtensions = List("disposition-notification")
+      )
 
     lazy val `external-body`: MediaType =
       MediaType("message", "external-body", compressible = false, binary = true)

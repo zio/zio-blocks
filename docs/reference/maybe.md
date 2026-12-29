@@ -89,7 +89,7 @@ The API surface is consistent across Scala 2.13 and Scala 3, but the underlying 
 
 - **`Maybe.present(null)`**: On Scala 3, produces `Present(null)`, a present `null`. On Scala 2.13, produces `MaybeValue.Present(null)`, also a present `null`. Both are distinguishable from `Maybe.absent`, and `isPresent` is `true` and `isAbsent` is `false` for them.
 - **`Maybe.fromOption(Some(null))`**: Routes through `present`, so same behavior as above.
-- **`Maybe(Maybe.absent)`**: absent on Scala 3, present on Scala 2.
+- **`Maybe(Maybe.absent)`**: present on both Scala 3 and Scala 2 (use `Maybe.present` for nested values explicitly; `Maybe.apply` only treats `null` as absent).
 - **`toString` and `==`**: `Maybe.present(8080)` prints `8080` on Scala 3 and equals `8080` only when compared as `Any` (a direct `Maybe.present(8080) == 8080` does not compile there); on Scala 2 it prints `Present(8080)`. `Maybe.absent` prints `zio.blocks.maybe.Absent$@<hash>` on Scala 3 and `Absent` on Scala 2.
 - **Pattern matching**: On Scala 3, `Present(v)` matches both present shapes (a raw value and a `Present(...)` wrapper); absent matches `case Absent` (stable-identifier pattern, no `case _` required inside the package; external two-case matches also compile without exhaustivity warning). On Scala 2.13, `MaybeValue.Present(v)` / `MaybeValue.Absent` are the compiler-checked native patterns.
 

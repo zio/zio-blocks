@@ -145,6 +145,23 @@ object Scala3DerivationSpec extends ZIOSpecDefault {
         val statusId  = TypeId.of[Status]
 
         assertTrue(pendingId.isSubtypeOf(statusId))
+      },
+      test("enum case ordinal follows declaration order and case object flag") {
+        enum Color {
+          case Red, Green
+          case Custom(rgb: Int)
+        }
+
+        def ordinalAndObject(id: TypeId[?]): (Int, Boolean) = id.defKind match {
+          case TypeDefKind.EnumCase(_, ordinal, isObject) => (ordinal, isObject)
+          case _                                          => (-1, false)
+        }
+
+        assertTrue(
+          ordinalAndObject(TypeId.of[Color.Red.type]) == ((0, true)),
+          ordinalAndObject(TypeId.of[Color.Green.type]) == ((1, true)),
+          ordinalAndObject(TypeId.of[Color.Custom]) == ((2, false))
+        )
       }
     ),
     suite("Union and Intersection Types")(

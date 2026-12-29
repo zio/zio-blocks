@@ -373,7 +373,7 @@ val merged = left ++ right
 
 #### `Context#prune`
 
-Narrows a context to contain only specified types. All other entries are discarded:
+Narrows a context to contain only specified types (an entry stored under a subtype of a specified type is kept). All other entries are discarded:
 
 ```scala mdoc:compile-only
 import zio.blocks.context._

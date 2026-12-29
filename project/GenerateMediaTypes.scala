@@ -118,7 +118,7 @@ object GenerateMediaTypes {
             else None
 
           val extensions = {
-            val extMatch = """\"extensions\"\s*:\s*\[(.*?)\]""".r.findFirstMatchIn(objJson)
+            val extMatch = """(?s)\"extensions\"\s*:\s*\[(.*?)\]""".r.findFirstMatchIn(objJson)
             extMatch.map { m =>
               val extStr = m.group(1)
               """\"([^\"]+)\"""".r.findAllMatchIn(extStr).map(_.group(1)).toList

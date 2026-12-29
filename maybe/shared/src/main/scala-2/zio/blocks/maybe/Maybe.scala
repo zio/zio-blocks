@@ -64,6 +64,12 @@ object MaybeValue {
   case object Absent extends MaybeValue[Nothing]
 
   /**
+   * Converts an `Option` to a `Maybe` implicitly, so `val m: Maybe[Int] =
+   * Some(1)` compiles without importing `Maybe._`.
+   */
+  implicit def optionToMaybe[A](opt: Option[A]): Maybe[A] = Maybe.fromOption(opt)
+
+  /**
    * On Scala 2, adds the `Maybe` operations to a `Maybe` value. Scala 3 defines
    * the same operations as extension methods.
    */

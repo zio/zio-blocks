@@ -601,16 +601,38 @@ object TypeIdMacros {
   private def analyzeEnumCaseDefKind(using Quotes)(caseSym: quotes.reflect.Symbol): TypeDefKind = {
     import quotes.reflect.*
 
-    val parentSym = caseSym.owner
-    val siblings  = parentSym.children.filter(_.flags.is(Flags.Case))
-    val ordinal   = siblings.indexOf(caseSym)
+    val (enumClass, ordinal) = enumClassAndOrdinal(caseSym)
 
     val isObjectCase = caseSym.flags.is(Flags.Module) ||
       caseSym.primaryConstructor.paramSymss.flatten.isEmpty
 
-    val parentTypeRepr = analyzeTypeReprMinimal(parentSym.typeRef)
+    val parentTypeRepr = analyzeTypeReprMinimal(enumClass.typeRef)
 
     TypeDefKind.EnumCase(parentTypeRepr, ordinal, isObjectCase)
+  }
+
+  private def enumClassAndOrdinal(using Quotes)(caseSym: quotes.reflect.Symbol): (quotes.reflect.Symbol, Int) = {
+    import quotes.reflect.*
+
+    val parentSym = caseSym.owner
+    val companion =
+      if (parentSym.flags.is(Flags.Module)) parentSym.companionClass
+      else Symbol.noSymbol
+    val enumClass = if (companion != Symbol.noSymbol) companion else parentSym
+
+    def candidates(sym: Symbol): List[Symbol] =
+      sym.children.filter(s => s.flags.is(Flags.Case) || s.flags.is(Flags.Module) || s.isClassDef)
+
+    val fromEnum    = candidates(enumClass)
+    val fromParent  = candidates(parentSym)
+    val shortName   = caseSym.name.stripSuffix("$")
+    val inEnum      = fromEnum.exists(s => s.name.stripSuffix("$") == shortName)
+    val source      = if (inEnum) fromEnum else if (fromParent.nonEmpty) fromParent else fromEnum
+    val directIndex = source.indexWhere(s => (s eq caseSym) || s.name == caseSym.name)
+    val ordinal     =
+      if (directIndex >= 0) directIndex
+      else source.indexWhere(_.name.stripSuffix("$") == shortName)
+    (enumClass, ordinal)
   }
 
   private def analyzeAnnotations(using Quotes)(sym: quotes.reflect.Symbol): List[Annotation] = {
@@ -1799,15 +1821,12 @@ object TypeIdMacros {
   ): Expr[TypeDefKind] = {
     import quotes.reflect.*
 
-    val parentSym = termSym.owner
-
-    val siblings = parentSym.children.filter(_.flags.is(Flags.Case))
-    val ordinal  = siblings.indexOf(termSym)
+    val (enumClass, ordinal) = enumClassAndOrdinal(termSym)
 
     val isObjectCase = termSym.flags.is(Flags.Module) ||
       termSym.primaryConstructor.paramSymss.flatten.isEmpty
 
-    val parentTypeRepr = buildTypeReprFromTypeRepr(parentSym.typeRef, Set.empty[String])
+    val parentTypeRepr = buildTypeReprFromTypeRepr(enumClass.typeRef, Set.empty[String])
 
     '{ TypeDefKind.EnumCase($parentTypeRepr, ${ Expr(ordinal) }, ${ Expr(isObjectCase) }) }
   }

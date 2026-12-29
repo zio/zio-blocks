@@ -210,6 +210,34 @@ object UnionsSpec extends ZIOSpecDefault {
           errors.length == 1,
           errors.head.message == expected
         )
+      },
+      test("Unions rejects an overlapping subtype on the right") {
+        val errors = scala.compiletime.testing.typeCheckErrors("""
+          import zio.blocks.combinators.Unions
+          sealed trait Shape
+          final case class Circle(radius: Double) extends Shape
+          summon[Unions.Unions.WithOut[Shape, Circle, Shape | Circle]]
+        """)
+        val expected =
+          "Union types must contain unique types. Found overlapping types: Shape, Circle. Use Either, a wrapper type, opaque type, or newtype to distinguish values of the same underlying type."
+        assertTrue(
+          errors.length == 1,
+          errors.head.message == expected
+        )
+      },
+      test("Unions rejects an overlapping subtype on the left") {
+        val errors = scala.compiletime.testing.typeCheckErrors("""
+          import zio.blocks.combinators.Unions
+          sealed trait Shape
+          final case class Circle(radius: Double) extends Shape
+          summon[Unions.Unions.WithOut[Circle, Shape, Circle | Shape]]
+        """)
+        val expected =
+          "Union types must contain unique types. Found overlapping types: Circle, Shape. Use Either, a wrapper type, opaque type, or newtype to distinguish values of the same underlying type."
+        assertTrue(
+          errors.length == 1,
+          errors.head.message == expected
+        )
       }
     ),
     suite("Real-world API usage with type inference")(

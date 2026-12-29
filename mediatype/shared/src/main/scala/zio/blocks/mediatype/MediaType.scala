@@ -68,16 +68,58 @@ final case class MediaType(
  * `MediaTypes`.
  */
 object MediaType {
+  private def isTokenChar(c: Char): Boolean =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+      (c match {
+        case '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`' | '|' | '~' => true
+        case _                                                                                        => false
+      })
+
+  private def isToken(s: String): Boolean = {
+    if (s.isEmpty) return false
+    var i = 0
+    while (i < s.length) {
+      if (!isTokenChar(s.charAt(i))) return false
+      i += 1
+    }
+    true
+  }
+
+  private def asciiLower(s: String): String = {
+    var i = 0
+    while (i < s.length && !(s.charAt(i) >= 'A' && s.charAt(i) <= 'Z')) i += 1
+    if (i == s.length) s
+    else {
+      val chars = s.toCharArray
+      while (i < chars.length) {
+        val c = chars(i)
+        if (c >= 'A' && c <= 'Z') chars(i) = (c + ('a' - 'A')).toChar
+        i += 1
+      }
+      new String(chars)
+    }
+  }
+
+  private def hasControlChar(s: String): Boolean = {
+    var i = 0
+    while (i < s.length) {
+      val c = s.charAt(i)
+      if (c < 0x20 || c == 0x7f) return true
+      i += 1
+    }
+    false
+  }
+
   private lazy val contentTypeMap: Map[String, MediaType] =
-    MediaTypes.allMediaTypes.map(m => m.fullType.toLowerCase -> m).toMap
+    MediaTypes.allMediaTypes.map(m => asciiLower(m.fullType) -> m).toMap
 
   private lazy val extensionMap: Map[String, MediaType] = {
     val allExtensionMappings = MediaTypes.allMediaTypes
-      .flatMap(m => m.fileExtensions.map(ext => ext.toLowerCase -> m))
+      .flatMap(m => m.fileExtensions.map(ext => asciiLower(ext) -> m))
       .toMap
 
     val textTypeExtensionMappings = MediaTypes.text.all
-      .flatMap(m => m.fileExtensions.map(ext => ext.toLowerCase -> m))
+      .flatMap(m => m.fileExtensions.map(ext => asciiLower(ext) -> m))
       .toMap
 
     allExtensionMappings ++ textTypeExtensionMappings
@@ -94,22 +136,25 @@ object MediaType {
    */
   def forFileExtension(ext: String): Maybe[MediaType] = {
     if (ext.isEmpty) return Maybe.absent
-    val normalized = ext.stripPrefix(".").toLowerCase
+    val normalized = asciiLower(ext.stripPrefix("."))
     if (normalized.isEmpty) Maybe.absent else Maybe.fromOption(extensionMap.get(normalized))
   }
 
   /**
    * Parses a string such as `text/plain; charset=utf-8` into a `MediaType`, or
-   * returns `Left` with a message when the string is empty, has no `/`, or has
-   * an empty main type or subtype. When the type matches a predefined one,
-   * ignoring case, the result is that predefined media type, with its own
-   * lowercase names, plus the parsed parameters. Any other type gives a new
-   * `MediaType` with the names as written and `compressible` and `binary` set
-   * to `false`. Parameter names are lowercased, values keep their case, and
-   * entries without `=` are dropped.
+   * returns `Left` with a message when the string is empty, contains control
+   * characters, has no `/`, has an empty main type or subtype, has an invalid
+   * type or subtype token, or has malformed parameters. When the type matches a
+   * predefined one, ignoring case, the result is that predefined media type,
+   * with its own lowercase names, plus the parsed parameters. Any other type
+   * gives a new `MediaType` with the names as written and `compressible` and
+   * `binary` set to `false`. Parameter names are lowercased, values keep their
+   * case, double-quoted values are unquoted with backslash escapes resolved,
+   * duplicate names keep the last value, and entries without `=` are dropped.
    */
   def parse(s: String): Either[String, MediaType] = {
     if (s.isEmpty) return Left("Invalid media type: cannot be empty")
+    if (hasControlChar(s)) return Left("Invalid media type: contains control characters")
 
     val (typePart, paramsPart) = s.indexOf(';') match {
       case -1 => (s, "")
@@ -124,30 +169,85 @@ object MediaType {
 
     if (mainType.isEmpty) return Left("Invalid media type: main type cannot be empty")
     if (subType.isEmpty) return Left("Invalid media type: subtype cannot be empty")
+    if (!isToken(mainType)) return Left("Invalid media type: main type contains invalid characters")
+    if (!isToken(subType)) return Left("Invalid media type: subtype contains invalid characters")
+    if (mainType == "*" && subType != "*")
+      return Left("Invalid media type: wildcard main type requires wildcard subtype")
 
-    val parameters    = parseParameters(paramsPart)
-    val fullTypeLower = s"$mainType/$subType".toLowerCase
+    parseParameters(paramsPart) match {
+      case Left(err)         => Left(err)
+      case Right(parameters) =>
+        val fullTypeLower = asciiLower(s"$mainType/$subType")
 
-    contentTypeMap.get(fullTypeLower) match {
-      case Some(predefined) if parameters.isEmpty => Right(predefined)
-      case Some(predefined)                       => Right(predefined.copy(parameters = parameters))
-      case None                                   => Right(MediaType(mainType, subType, parameters = parameters))
+        contentTypeMap.get(fullTypeLower) match {
+          case Some(predefined) if parameters.isEmpty => Right(predefined)
+          case Some(predefined)                       => Right(predefined.copy(parameters = parameters))
+          case None                                   => Right(MediaType(mainType, subType, parameters = parameters))
+        }
     }
   }
 
-  private def parseParameters(s: String): Map[String, String] = {
-    if (s.isEmpty) return Map.empty
+  private def skipOws(s: String, start: Int): Int = {
+    var i = start
+    while (i < s.length && s.charAt(i) == ' ') i += 1
+    i
+  }
 
-    s.split(';')
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .flatMap { param =>
-        param.split("=", 2) match {
-          case Array(key, value) => Some(key.trim.toLowerCase -> value.trim)
-          case _                 => None
+  private def parseParameters(s: String): Either[String, Map[String, String]] = {
+    if (s.isEmpty) return Right(Map.empty)
+    var result = Map.empty[String, String]
+    val len    = s.length
+    var i      = 0
+    while (i < len) {
+      while (i < len && (s.charAt(i) == ';' || s.charAt(i) == ' ')) i += 1
+      if (i < len) {
+        val keyStart = i
+        while (i < len && s.charAt(i) != '=' && s.charAt(i) != ';') i += 1
+        if (i < len && s.charAt(i) == '=') {
+          val key = s.substring(keyStart, i).trim
+          i += 1
+          i = skipOws(s, i)
+          val value =
+            if (i < len && s.charAt(i) == '"') {
+              i += 1
+              val sb     = new scala.collection.mutable.StringBuilder
+              var closed = false
+              while (i < len && !closed) {
+                val c = s.charAt(i)
+                if (c == '\\') {
+                  if (i + 1 >= len) return Left("Invalid media type: unterminated quoted parameter value")
+                  sb.append(s.charAt(i + 1))
+                  i += 2
+                } else if (c == '"') {
+                  closed = true
+                  i += 1
+                } else {
+                  sb.append(c)
+                  i += 1
+                }
+              }
+              if (!closed) return Left("Invalid media type: unterminated quoted parameter value")
+              i = skipOws(s, i)
+              if (i < len && s.charAt(i) != ';')
+                return Left("Invalid media type: unexpected character after quoted parameter value")
+              sb.toString
+            } else {
+              val valueStart = i
+              while (i < len && s.charAt(i) != ';') i += 1
+              val raw = s.substring(valueStart, i).trim
+              if (!isToken(raw)) return Left("Invalid media type: parameter value contains invalid characters")
+              raw
+            }
+          if (key.isEmpty || !isToken(key))
+            return Left("Invalid media type: parameter name contains invalid characters")
+          result = result.updated(asciiLower(key), value)
+        } else {
+          // Entries without '=' are ignored.
+          while (i < len && s.charAt(i) != ';') i += 1
         }
       }
-      .toMap
+    }
+    Right(result)
   }
 
   /**

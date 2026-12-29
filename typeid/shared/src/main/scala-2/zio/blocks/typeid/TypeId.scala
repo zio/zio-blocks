@@ -369,13 +369,12 @@ sealed trait TypeId[A] extends TypeIdPlatformSpecific {
 
   /**
    * Returns `true` if the type, after [[TypeId.normalize]], is `scala.Option`
-   * or a type named `Either` in package `scala`. The id of
-   * `Either[String, Int]` is `scala.util.Either`, so it gives `false` (a known
-   * bug); use [[isEither]] for it.
+   * or `scala.util.Either` (or a synthetic `Either` in package `scala`).
    */
   final def isSum: Boolean = {
     val norm = TypeId.normalize(this)
-    norm.owner == Owner.fromPackagePath("scala") && (norm.name == "Either" || norm.name == "Option")
+    (norm.owner == Owner.fromPackagePath("scala") && (norm.name == "Either" || norm.name == "Option")) ||
+    (norm.owner == Owner.fromPackagePath("scala.util") && norm.name == "Either")
   }
 
   /**
@@ -573,7 +572,8 @@ object TypeId extends TypeIdInstances with TypeIdLowPriority {
     val aliasedTo: Option[TypeRepr],
     val representation: Option[TypeRepr],
     val annotations: List[Annotation]
-  ) extends TypeId[A] {
+  ) extends TypeId[A]
+      with Serializable {
     private val cachedHash: Int = TypeIdOps.structuralHash(this)
 
     override def hashCode(): Int = cachedHash

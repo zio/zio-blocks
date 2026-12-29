@@ -338,13 +338,18 @@ u.separate("hello": Int | String)
 ```
 ### Same-Type Rejection
 
-Union types collapse same types (`A | A` = `A`), making them ambiguous. The separator rejects overlapping types at compile time:
+Union types collapse same types (`A | A` = `A`), making them ambiguous. The separator rejects overlapping types at compile time, including when one side is a subtype of the other (`Shape` and `Circle`, either way round):
 
 ```scala mdoc:compile-only
 import zio.blocks.combinators.Unions
 
 // Compile error: Union types must contain unique types
 // val u = summon[Unions.Unions.WithOut[Int, Int, Int | Int]]
+
+// Compile error: a subtype and its supertype overlap
+// sealed trait Shape
+// final case class Circle(radius: Double) extends Shape
+// val s = summon[Unions.Unions.WithOut[Shape, Circle, Shape | Circle]]
 
 // Use Either for same-type alternation instead:
 import zio.blocks.combinators.Eithers

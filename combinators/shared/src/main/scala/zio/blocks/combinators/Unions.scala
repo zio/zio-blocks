@@ -25,11 +25,10 @@ import scala.reflect.TypeTest
  * Use it to expose a union type in an API while code underneath works with
  * `Either`, or the other way round. The `Unions.Unions` type class does the
  * work. `combine` drops the `Left`/`Right` wrapper; `separate` decides the side
- * with a run-time type test for `R`, so it is reliable only when no value of
- * `L` passes that test. If one type is a subtype of the other (`Shape` and
- * `Circle`, either way round), or the two differ only in erased type arguments
- * (`List[Int]` and `List[String]`), a left value that passes the test comes
- * back as `Right`.
+ * with a run-time type test for `R`. The given rejects overlapping types,
+ * including when one side is a subtype of the other (`Shape` and `Circle`,
+ * either way round). Types that differ only in erased type arguments
+ * (`List[Int]` and `List[String]`) are not detected.
  *
  * {{{
  * val port: Int | String = Unions.combine(Left(8080): Either[Int, String]) // 8080
@@ -83,11 +82,10 @@ object Unions {
 
     /**
      * Derives the instance for `L` and `R`, using a `TypeTest` for `R`. It does
-     * not compile when `L` and `R` share a type (`Union types must contain
-     * unique types. Found overlapping types: Int. ...`), or when `R` is a union
-     * (`The right type of a Unions.Unions must not be a union type. ...`). Only
-     * equal types count as shared: a subtype relation between `L` and `R` is
-     * accepted.
+     * not compile when `L` and `R` share a type or one is a subtype of the
+     * other (`Union types must contain unique types. Found overlapping types:
+     * ...`), or when `R` is a union (`The right type of a Unions.Unions must
+     * not be a union type. ...`).
      */
     inline given unions[L, R](using tt: TypeTest[L | R, R]): WithOut[L, R, L | R] =
       ${ unionsMacro[L, R]('tt) }
@@ -111,6 +109,23 @@ object Unions {
 
       if (overlap.nonEmpty) {
         val overlapNames = overlap.map(_.typeSymbol.name).mkString(", ")
+        report.errorAndAbort(
+          s"Union types must contain unique types. Found overlapping types: $overlapNames. " +
+            "Use Either, a wrapper type, opaque type, or newtype to distinguish values of the same underlying type."
+        )
+      }
+
+      val subtypeOverlap = for {
+        lType <- lTypes
+        rType <- rTypes
+        if lType <:< rType || rType <:< lType
+      } yield (lType, rType)
+
+      if (subtypeOverlap.nonEmpty) {
+        val overlapNames = subtypeOverlap.map { case (lType, rType) =>
+          s"${lType.typeSymbol.name}, ${rType.typeSymbol.name}"
+        }.distinct
+          .mkString("; ")
         report.errorAndAbort(
           s"Union types must contain unique types. Found overlapping types: $overlapNames. " +
             "Use Either, a wrapper type, opaque type, or newtype to distinguish values of the same underlying type."
