@@ -725,8 +725,9 @@ object ProjectionEngine {
   /**
    * Checks that a folder path cannot escape the storage directory, and throws
    * `IllegalArgumentException` if it can. It rejects an empty path,
-   * backslashes, `..`, `//`, and absolute paths. A nested relative path such as
-   * `a/b` passes.
+   * backslashes, `..`, `//`, `:`, NUL, and absolute paths including Windows
+   * drive-letter paths such as `C:/data`. A nested relative path such as `a/b`
+   * passes.
    *
    * @param path
    *   the folder path to check
@@ -735,7 +736,8 @@ object ProjectionEngine {
    */
   def validateBasePath(path: String): Unit = {
     require(
-      path.nonEmpty && !path.contains("\\") && !path.contains("..") && !path.contains("//"),
+      path.nonEmpty && !path.contains("\\") && !path.contains("..") && !path.contains("//") &&
+        !path.contains(":") && path.indexOf(0) < 0,
       s"invalid basePath $path"
     )
     // also forbid absolute or traversal segments

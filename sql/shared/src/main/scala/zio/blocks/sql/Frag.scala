@@ -521,12 +521,10 @@ object Frag {
      * // Right(Chunk(2,2,1))
      * }}}
      *
-     * A failing statement or a row that fails to decode ends the stream with
-     * `Left(error)` from terminal operations such as `runCollect`, and the
-     * stream reports one event to the connection's [[SqlLogger]]. When the
-     * result set has fewer columns than the row type needs, the terminal
-     * operation throws instead and the logger records a success: a known bug in
-     * 0.0.56.
+     * A failing statement, a result set with fewer columns than the row type
+     * needs, or a row that fails to decode ends the stream with `Left(error)`
+     * from terminal operations such as `runCollect`, and the stream reports one
+     * event to the connection's [[SqlLogger]].
      *
      * @throws java.lang.IllegalArgumentException
      *   when called with a `chunkSize` below 1, before any stream is built
@@ -571,39 +569,48 @@ object Frag {
             }
           }
         ) { case (_, rs, mark) =>
-          val reader = rs.reader
-          val decode = rowDecoder(reader, codec)
-          Stream
-            .fromReader[Throwable, A](new Reader.SyncReader[A] {
-              private var done                    = false
-              def isClosed: Boolean               = done
-              def read[A1 >: A](sentinel: A1): A1 =
-                if (done) sentinel
-                else
-                  try {
-                    if (rs.next()) { mark.count.incrementAndGet(); decode(reader).asInstanceOf[A1] }
-                    else {
-                      done = true
-                      if (mark.logged.compareAndSet(false, true)) {
-                        val duration = java.time.Duration.ofNanos(System.nanoTime() - mark.start)
-                        con.logger.onSuccess(
-                          SqlLogger.SuccessEvent(sqlStr, frag.queryParams, duration, mark.count.get)
-                        )
+          Stream.attempt {
+            val reader = rs.reader
+            (reader, rowDecoder(reader, codec))
+          }.mapError { e =>
+            if (mark.logged.compareAndSet(false, true)) {
+              val duration = java.time.Duration.ofNanos(System.nanoTime() - mark.start)
+              con.logger.onError(SqlLogger.ErrorEvent(sqlStr, frag.queryParams, duration, e))
+            }
+            e
+          }.flatMap { case (reader, decode) =>
+            Stream
+              .fromReader[Throwable, A](new Reader.SyncReader[A] {
+                private var done                    = false
+                def isClosed: Boolean               = done
+                def read[A1 >: A](sentinel: A1): A1 =
+                  if (done) sentinel
+                  else
+                    try {
+                      if (rs.next()) { mark.count.incrementAndGet(); decode(reader).asInstanceOf[A1] }
+                      else {
+                        done = true
+                        if (mark.logged.compareAndSet(false, true)) {
+                          val duration = java.time.Duration.ofNanos(System.nanoTime() - mark.start)
+                          con.logger.onSuccess(
+                            SqlLogger.SuccessEvent(sqlStr, frag.queryParams, duration, mark.count.get)
+                          )
+                        }
+                        sentinel
                       }
-                      sentinel
+                    } catch {
+                      case e: Throwable =>
+                        done = true
+                        if (mark.logged.compareAndSet(false, true)) {
+                          val duration = java.time.Duration.ofNanos(System.nanoTime() - mark.start)
+                          con.logger.onError(SqlLogger.ErrorEvent(sqlStr, frag.queryParams, duration, e))
+                        }
+                        failSource(e)
                     }
-                  } catch {
-                    case e: Throwable =>
-                      done = true
-                      if (mark.logged.compareAndSet(false, true)) {
-                        val duration = java.time.Duration.ofNanos(System.nanoTime() - mark.start)
-                        con.logger.onError(SqlLogger.ErrorEvent(sqlStr, frag.queryParams, duration, e))
-                      }
-                      failSource(e)
-                  }
-              def close(): Unit = done = true
-            })
-            .chunked(chunkSize)
+                def close(): Unit = done = true
+              })
+              .chunked(chunkSize)
+          }
         }
       }
     }

@@ -443,7 +443,7 @@ JdbcTransactor                         TransactorZIO
                                          layer(url, dialect): ZLayer[Any, Nothing, TransactorZIO]
 ```
 
-`TransactorZIO` holds a private `JdbcTransactor` field and delegates the synchronous `connect` and `transact` calls to it, wrapping each in `ZIO.attemptBlocking`. The effect-aware `connectZIO` and `transactZIO` bypass `JdbcTransactor` entirely and manage the connection lifecycle with `ZIO.acquireRelease` directly.
+`TransactorZIO` holds a private `JdbcTransactor` field and delegates the synchronous `connect` and `transact` calls to it, wrapping each in `ZIO.attemptBlocking`. The effect-aware `connectZIO` and `transactZIO` manage the connection lifecycle with `ZIO.acquireRelease` directly, using the same `JdbcTransactor` connection-opening helper for dialect-specific settings such as SQLite's busy timeout and `IMMEDIATE` transaction mode.
 
 ## See Also
 

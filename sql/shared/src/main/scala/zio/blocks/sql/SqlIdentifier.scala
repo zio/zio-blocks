@@ -33,4 +33,48 @@ private[sql] object SqlIdentifier {
           s"Invalid SQL $kind identifier '$value'. Only ASCII letters, digits, and underscores are supported, and the first character must be a letter or underscore."
         )
     }
+
+  private val SqlTypePattern =
+    raw"""[A-Za-z_][A-Za-z0-9_]*(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*)*(?:\([ \t]*[A-Za-z0-9_]+(?:[ \t]*,[ \t]*[A-Za-z0-9_]+)*[ \t]*\))?(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*)*(?:\[\])?""".r
+
+  private val DisallowedSqlTypeWords = Set(
+    "DEFAULT",
+    "CHECK",
+    "COLLATE",
+    "REFERENCES",
+    "PRIMARY",
+    "UNIQUE",
+    "FOREIGN",
+    "CONSTRAINT",
+    "GENERATED",
+    "NOT",
+    "AS",
+    "ON",
+    "UPDATE",
+    "DELETE",
+    "CASCADE",
+    "RESTRICT",
+    "SET",
+    "USING",
+    "AUTOINCREMENT",
+    "TRUE",
+    "FALSE"
+  )
+
+  /**
+   * Returns `value` trimmed when it is a SQL type name with optional multi-word
+   * type name, numeric/name precision and `[]` array suffix, and contains no
+   * column or table constraint keywords; otherwise throws an
+   * `IllegalArgumentException` naming `kind` (such as `column type`).
+   */
+  def validateSqlType(kind: String, value: String): String = {
+    val trimmed = if (value == null) "" else value.trim
+    val matches = trimmed.nonEmpty && SqlTypePattern.matches(trimmed)
+    val words   = trimmed.split("[^A-Za-z0-9_]+").filter(_.nonEmpty).map(_.toUpperCase)
+    if (matches && !words.exists(DisallowedSqlTypeWords.contains)) trimmed
+    else
+      throw new IllegalArgumentException(
+        s"Invalid SQL $kind '$value'. Expected a SQL type name with optional precision/scale and [] array suffix, without constraints or SQL clauses."
+      )
+  }
 }

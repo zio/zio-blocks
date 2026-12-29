@@ -103,6 +103,44 @@ object DdlSpec extends ZIOSpecDefault {
           case e: IllegalArgumentException => e
         }
         assertTrue(error.getMessage.contains("Invalid SQL column identifier"))
+      },
+      test("accepts SQL type names with precision, spaces and array suffix") {
+        val columns = IndexedSeq(
+          ColumnDef("tags", "TEXT[]", false),
+          ColumnDef("price", "NUMERIC(10, 2)", false),
+          ColumnDef("name", "character varying(255)", false),
+          ColumnDef("ts", "timestamp(6) with time zone", true),
+          ColumnDef("loc", "geography(Point,4326)", true)
+        )
+        val sql = Ddl.createTable("types_table", columns).sql(SqlDialect.PostgreSQL)
+        assertTrue(
+          sql.contains("  tags TEXT[] NOT NULL"),
+          sql.contains("  price NUMERIC(10, 2) NOT NULL"),
+          sql.contains("  name character varying(255) NOT NULL"),
+          sql.contains("  ts timestamp(6) with time zone"),
+          sql.contains("  loc geography(Point,4326)")
+        )
+      },
+      test("rejects SQL injection and constraint clauses in column sqlType") {
+        val badTypes = List(
+          "TEXT); DROP TABLE users; --",
+          "TEXT DEFAULT 'x'",
+          "INTEGER DEFAULT 0",
+          "TEXT CHECK (length(x) > 0)",
+          "TEXT NOT NULL",
+          "TEXT COLLATE NOCASE",
+          "TEXT PRIMARY KEY",
+          "TEXT; DELETE FROM users",
+          "TEXT /* comment */"
+        )
+        val attempts = badTypes.map { sqlType =>
+          scala.util.Try(Ddl.createTable("users", IndexedSeq(ColumnDef("x", sqlType, nullable = false))))
+        }
+        assertTrue(
+          attempts.forall(_.isFailure),
+          attempts.forall(_.failed.get.isInstanceOf[IllegalArgumentException]),
+          attempts.forall(_.failed.get.getMessage.contains("Invalid SQL column type"))
+        )
       }
     ),
     suite("dropTable")(
