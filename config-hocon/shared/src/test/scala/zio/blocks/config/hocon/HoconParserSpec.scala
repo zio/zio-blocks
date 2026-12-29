@@ -580,6 +580,51 @@ object HoconParserSpec extends ZIOSpecDefault {
         val result = parsed("""{ a = 1   }""")
         assertTrue(result == HoconValue.Obj(Map("a" -> HoconValue.Num(1.0))))
       }
+    ),
+    suite("resource limits")(
+      test("rejects objects nested beyond the maximum nesting depth") {
+        val depth  = HoconParser.MaxNestingDepth + 5
+        val input  = ("{ a = " * depth) + "1" + (" }" * depth)
+        val result = HoconParser.parse(input)
+        assertTrue(
+          result.isLeft,
+          result.left.exists(_.message.contains("Nesting depth exceeded"))
+        )
+      },
+      test("rejects arrays nested beyond the maximum nesting depth") {
+        val depth  = HoconParser.MaxNestingDepth + 5
+        val input  = "a = " + "[" * depth + "]" * depth
+        val result = HoconParser.parse(input)
+        assertTrue(
+          result.isLeft,
+          result.left.exists(_.message.contains("Nesting depth exceeded"))
+        )
+      },
+      test("accepts nesting within the maximum nesting depth") {
+        val depth  = 64
+        val input  = ("{ a = " * depth) + "1" + (" }" * depth)
+        val result = HoconParser.parse(input)
+        assertTrue(result.isRight)
+      },
+      test("rejects dotted key paths deeper than the maximum nesting depth") {
+        val depth  = HoconParser.MaxNestingDepth + 5
+        val input  = ("a." * depth) + "b = 1"
+        val result = HoconParser.parse(input)
+        assertTrue(
+          result.isLeft,
+          result.left.exists(_.message.contains("Nesting depth exceeded"))
+        )
+      },
+      test("rejects substitution chains longer than the maximum depth") {
+        val depth = HoconParser.MaxNestingDepth + 5
+        val input =
+          (0 until depth).map(i => s"k$i = $${k${i + 1}}").mkString("\n") + s"\nk$depth = 1"
+        val result = HoconParser.parse(input)
+        assertTrue(
+          result.isLeft,
+          result.left.exists(_.message.contains("Substitution nesting depth exceeded"))
+        )
+      }
     )
   )
 }

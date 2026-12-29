@@ -21,12 +21,16 @@ import zio.blocks.schema.json.Json
 
 private[json] object JsonConfigSource {
 
+  private[json] val MaxNestingDepth: Int = 256
+
   /**
    * Creates a ConfigSource from a JSON string.
    *
    * Parses the JSON string and flattens it into a map with dot-separated keys.
    * Objects are recursively flattened with keys joined by dots. Arrays are
-   * indexed with numeric keys (e.g., "array.0", "array.1").
+   * indexed with numeric keys (e.g., "array.0", "array.1"). A document nested
+   * deeper than `MaxNestingDepth` levels (256) is rejected with a
+   * [[ConfigError.ParseError]].
    *
    * @param json
    *   The JSON string to parse
@@ -38,8 +42,13 @@ private[json] object JsonConfigSource {
   def fromString(json: String, sourceId: String = "json:string"): Either[ConfigError, ConfigSource] =
     Json.parse(json) match {
       case Right(jsonValue) =>
-        val flatMap = flatten(jsonValue, "")
-        Right(ConfigSource.fromMap(flatMap, sourceId))
+        flatten(jsonValue) match {
+          case Right(flatMap) => Right(ConfigSource.fromMap(flatMap, sourceId))
+          case Left(_)        =>
+            Left(
+              ConfigError.ParseError("", sourceId, s"valid JSON within nesting depth $MaxNestingDepth")
+            )
+        }
       case Left(_) =>
         Left(ConfigError.ParseError("", sourceId, "valid JSON"))
     }
@@ -49,46 +58,56 @@ private[json] object JsonConfigSource {
    *
    * @param json
    *   The JSON value to flatten
-   * @param prefix
-   *   The current key prefix (empty string for root)
    * @return
-   *   A map of flattened key-value pairs
+   *   The flattened map, or `Left(())` when nesting exceeds `MaxNestingDepth`
    */
-  private def flatten(json: Json, prefix: String): Map[String, String] = {
+  private def flatten(json: Json): Either[Unit, Map[String, String]] = {
     val builder = scala.collection.mutable.Map.empty[String, String]
-    flattenRec(json, prefix, builder)
-    builder.toMap
+
+    def loop(value: Json, prefix: String, depth: Int): Boolean =
+      if (depth > MaxNestingDepth) false
+      else
+        value match {
+          case obj: Json.Object =>
+            val fields = obj.fields
+            val len    = fields.length
+            var idx    = 0
+            var ok     = true
+            while (idx < len && ok) {
+              val (key, child) = fields(idx)
+              val newKey       = if (prefix.isEmpty) key else s"$prefix.$key"
+              ok = loop(child, newKey, depth + 1)
+              idx += 1
+            }
+            ok
+
+          case arr: Json.Array =>
+            val elements = arr.elements
+            val len      = elements.length
+            var idx      = 0
+            var ok       = true
+            while (idx < len && ok) {
+              val newKey = if (prefix.isEmpty) idx.toString else s"$prefix.$idx"
+              ok = loop(elements(idx), newKey, depth + 1)
+              idx += 1
+            }
+            ok
+
+          case str: Json.String =>
+            builder(prefix) = str.value
+            true
+
+          case num: Json.Number =>
+            builder(prefix) = num.value.toString
+            true
+
+          case bool: Json.Boolean =>
+            builder(prefix) = bool.value.toString
+            true
+
+          case Json.Null => true
+        }
+
+    if (loop(json, "", 0)) Right(builder.toMap) else Left(())
   }
-
-  private def flattenRec(
-    json: Json,
-    prefix: String,
-    builder: scala.collection.mutable.Map[String, String]
-  ): Unit =
-    json match {
-      case obj: Json.Object =>
-        obj.fields.foreach { case (key, value) =>
-          val newKey = if (prefix.isEmpty) key else s"$prefix.$key"
-          flattenRec(value, newKey, builder)
-        }
-
-      case arr: Json.Array =>
-        var idx = 0
-        arr.elements.foreach { value =>
-          val newKey = if (prefix.isEmpty) idx.toString else s"$prefix.$idx"
-          flattenRec(value, newKey, builder)
-          idx += 1
-        }
-
-      case str: Json.String =>
-        builder(prefix) = str.value
-
-      case num: Json.Number =>
-        builder(prefix) = num.value.toString
-
-      case bool: Json.Boolean =>
-        builder(prefix) = bool.value.toString
-
-      case Json.Null => ()
-    }
 }

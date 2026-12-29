@@ -21,8 +21,9 @@ import zio.test.TestAspect
 
 object FlagDumpSpec extends ConfigBaseSpec {
 
-  object PlainFlag  extends StaticFlag[String]("plain-value")
-  object SecretFlag extends StaticFlag[Secret](Secret("hunter2"))
+  object PlainFlag         extends StaticFlag[String]("plain-value")
+  object SecretFlag        extends StaticFlag[Secret](Secret("hunter2"))
+  object SecretDynamicFlag extends DynamicFlag[Secret](Secret("fallback"), "dyn-s3cr3t-expression")
 
   def spec = suite("FlagDumpSpec")(
     suite("Flag.dump")(
@@ -39,6 +40,14 @@ object FlagDumpSpec extends ConfigBaseSpec {
           dumped.contains(SecretFlag.name),
           dumped.contains("<secret>"),
           !dumped.contains("hunter2")
+        )
+      },
+      test("redacts dynamic secret expression in dump") {
+        val _      = SecretDynamicFlag.evaluate("key")
+        val dumped = Flag.dump()
+        assertTrue(
+          dumped.contains(SecretDynamicFlag.name),
+          !dumped.contains("dyn-s3cr3t-expression")
         )
       }
     ),

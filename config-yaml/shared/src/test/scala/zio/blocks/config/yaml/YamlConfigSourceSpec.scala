@@ -171,6 +171,34 @@ object YamlConfigSourceSpec extends ZIOSpecDefault {
       assertTrue(result.isRight) &&
       assertTrue(result.toOption.get.get("count").map(_.value) == Maybe.present("42"))
     },
+    test("rejects nesting beyond the configured depth limit") {
+      val depth  = YamlConfigSource.MaxNestingDepth + 5
+      val yaml   = ("a: {" * depth) + "leaf" + ("}" * depth)
+      val result = YamlConfigSource.fromString(yaml, "yaml:deep")
+      assertTrue(result.isLeft) &&
+      assertTrue(
+        result.left.toOption.get.message.contains("nesting depth") &&
+          result.left.toOption.get.message.contains("yaml:deep")
+      )
+    },
+    test("does not expand YAML alias references") {
+      val yaml   = "base: &base [\"a\", \"b\"]\nref: *base\n"
+      val result = YamlConfigSource.fromString(yaml, "yaml:alias")
+      assertTrue(result.isRight) &&
+      assertTrue(result.toOption.get.get("ref.0").isEmpty) &&
+      assertTrue(result.toOption.get.get("base").isDefined)
+    },
+    test("treats YAML tags as literal text instead of constructing typed values") {
+      val yaml   = "payload: !!python/object/apply:os.system [\"echo pwned\"]\n"
+      val result = YamlConfigSource.fromString(yaml, "yaml:tag")
+      assertTrue(result.isRight) &&
+      assertTrue(
+        result.toOption.get
+          .get("payload")
+          .map(_.value)
+          .exists(value => value.startsWith("!!python/object/apply:os.system") && value.contains("echo pwned"))
+      )
+    },
     suite("parse error redaction")(
       test("invalid YAML does not leak document excerpt or cause, contains source and expected format") {
         // `bad: "` triggers StringIndexOutOfBounds via unquoteDouble substring bounds, while secret is in prior line

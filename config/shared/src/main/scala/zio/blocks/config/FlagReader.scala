@@ -144,7 +144,7 @@ trait Flag {
      */
     implicit val booleanReader: Scalar[Boolean] = scalar(
       (flagName, raw) => {
-        val lower = raw.toLowerCase
+        val lower = raw.toLowerCase(java.util.Locale.ROOT)
         if (lower == "true" || lower == "1" || lower == "yes" || lower == "on") Right(true)
         else if (lower == "false" || lower == "0" || lower == "no" || lower == "off") Right(false)
         else
@@ -209,7 +209,7 @@ trait Flag {
           case pattern(numStr, unit) =>
             Try {
               val num = numStr.toLong
-              unit.toLowerCase match {
+              unit.toLowerCase(java.util.Locale.ROOT) match {
                 case "ms" | "millis" | "milliseconds" => new FiniteDuration(num, MILLISECONDS)
                 case "s" | "sec" | "secs" | "seconds" => new FiniteDuration(num, SECONDS)
                 case "m" | "min" | "mins" | "minutes" => new FiniteDuration(num, MINUTES)
@@ -255,7 +255,7 @@ object Flag extends Flag {
         case sf: StaticFlag[_] =>
           (name, sf.source.toString, sf.displayValue, sf.provenance.sourceId)
         case df: DynamicFlag[_] =>
-          (name, "DynamicFlag", df.expression, "dynamic")
+          (name, "DynamicFlag", df.dumpValue, "dynamic")
         case other =>
           (name, "Unknown", other.toString, "unknown")
       }
@@ -323,15 +323,16 @@ object Flag extends Flag {
   }
 
   override def nearMissWarnings(flagName: String): List[String] = {
-    val lowerName = flagName.toLowerCase
-    val envName   = flagName.replace('.', '_').toUpperCase
+    val locale    = java.util.Locale.ROOT
+    val lowerName = flagName.toLowerCase(locale)
+    val envName   = flagName.replace('.', '_').toUpperCase(locale)
     val warnings  = scala.collection.mutable.LinkedHashSet.empty[String]
 
     val props    = System.getProperties
     val propIter = props.stringPropertyNames().iterator()
     while (propIter.hasNext) {
       val prop = propIter.next()
-      if (prop.toLowerCase == lowerName && prop != flagName)
+      if (prop.toLowerCase(locale) == lowerName && prop != flagName)
         warnings += s"Near-miss: system property '$prop' looks similar to flag '$flagName' (case mismatch)"
     }
 
@@ -345,13 +346,13 @@ object Flag extends Flag {
     val candidates = List(
       flagName,
       lowerName,
-      flagName.toUpperCase,
+      flagName.toUpperCase(locale),
       flagName.replace('.', '_'),
-      flagName.replace('.', '_').toLowerCase,
+      flagName.replace('.', '_').toLowerCase(locale),
       envName,
       flagName.replace('_', '.'),
-      flagName.replace('_', '.').toLowerCase,
-      flagName.replace('_', '.').toUpperCase
+      flagName.replace('_', '.').toLowerCase(locale),
+      flagName.replace('_', '.').toUpperCase(locale)
     ).distinct
 
     FlagSource.Registry.all.foreach { source =>

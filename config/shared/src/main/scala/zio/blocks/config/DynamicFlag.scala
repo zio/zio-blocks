@@ -65,7 +65,7 @@ abstract class DynamicFlag[A](default: A, defaultExpression: String)(implicit re
    */
   val name: String = DynamicFlag.deriveName(getClass)
 
-  private val envName: String = name.replace('.', '_').toUpperCase
+  private val envName: String = name.replace('.', '_').toUpperCase(java.util.Locale.ROOT)
 
   @volatile private var _snapshot: DynamicFlag.Snapshot[A] = {
     val initialExpr = DynamicFlag.resolveInitialExpression(name, envName, defaultExpression)
@@ -104,6 +104,9 @@ abstract class DynamicFlag[A](default: A, defaultExpression: String)(implicit re
    * initial expression is kept as it was found, a known bug.
    */
   def expression: String = _snapshot.expression
+
+  private[config] def dumpValue: String =
+    if (reader.typeName == "Secret") "<secret>" else _snapshot.expression
 
   /**
    * Replaces the expression with `newExpression`, trimmed, and records the

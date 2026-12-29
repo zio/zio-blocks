@@ -16,7 +16,7 @@
 
 package zio.blocks.config.hocon
 
-import zio.blocks.config.Provenance
+import zio.blocks.config.{ConfigError, Provenance}
 import zio.blocks.maybe.Maybe
 import zio.test._
 
@@ -125,6 +125,17 @@ object HoconConfigSourceSpec extends ZIOSpecDefault {
         val hocon  = """{ missing = null }"""
         val source = HoconConfigSource.fromString(hocon).toOption.get
         assertTrue(source.get("missing").isEmpty)
+      },
+      test("rejects documents nested beyond the maximum nesting depth") {
+        val depth  = HoconParser.MaxNestingDepth + 5
+        val hocon  = ("{ a = " * depth) + "1" + (" }" * depth)
+        val result = HoconConfigSource.fromStringWithId(hocon, "hocon:deep")
+        assertTrue(result.isLeft) &&
+        assertTrue(result.left.exists {
+          case e: ConfigError.ParseError =>
+            e.message.contains("hocon:deep") && e.cause.exists(_.getMessage.contains("Nesting depth exceeded"))
+          case _ => false
+        })
       }
     ),
     suite("fromStringWithId")(

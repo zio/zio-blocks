@@ -124,6 +124,23 @@ object JsonConfigSourceSpec extends ZIOSpecDefault {
       assertTrue(result.toOption.get.get("a.b.c.d").isDefined) &&
       assertTrue(result.toOption.get.get("a.b.c.d").get.value == "value")
     },
+    test("rejects nesting beyond the configured depth limit") {
+      val depth  = JsonConfigSource.MaxNestingDepth + 5
+      val json   = "{\"a\":" * depth + "\"leaf\"" + "}" * depth
+      val result = JsonConfigSource.fromString(json, "json:deep")
+      assertTrue(result.isLeft) &&
+      assertTrue(
+        result.left.toOption.get.message.contains("nesting depth") &&
+          result.left.toOption.get.message.contains("json:deep")
+      )
+    },
+    test("accepts nesting within the configured depth limit") {
+      val depth  = 64
+      val json   = "{\"a\":" * depth + "\"leaf\"" + "}" * depth
+      val result = JsonConfigSource.fromString(json, "json:ok")
+      val key    = List.fill(depth)("a").mkString(".")
+      assertTrue(result.isRight && result.toOption.get.get(key).exists(_.value == "leaf"))
+    },
     test("handles empty objects and arrays") {
       val json   = """{"empty_obj": {}, "empty_arr": []}"""
       val result = JsonConfigSource.fromString(json)

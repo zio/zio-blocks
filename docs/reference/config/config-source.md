@@ -293,7 +293,7 @@ loaded.provenanceOf("nonexistent")
 println(loaded.dump())
 ```
 
-Values are redacted when the key name looks sensitive. The check lowercases the path, normalizes hyphens to underscores, and looks for any of `secret`, `password`, `passwd`, `token`, `apikey`, `api_key`, `accesskey`, `access_key`, `privatekey`, `private_key`, `credential`, or `credentials` as a substring:
+Values are redacted when the key name looks sensitive. The check lowercases the path with a locale-independent mapping, normalizes hyphens to underscores, and looks for any of `secret`, `password`, `passwd`, `token`, `apikey`, `api_key`, `accesskey`, `access_key`, `privatekey`, `private_key`, `credential`, or `credentials` as a substring:
 
 ```scala mdoc:silent:reset
 import zio.blocks.config._
@@ -311,7 +311,7 @@ println(ProvenanceMap((), withSecret).dump())
 ```
 
 :::warning[Redaction is name-based only]
-`ProvenanceMap#dump` redacts by key name, not by type. A secret stored under a key like `db.credentials_blob` is redacted; the same secret under `db.blob` is printed in full, even when the field it decodes into is a `Secret`. `ProvenanceMap#provenanceOf` returns the raw value inside its `Provenance` whatever the key. In 0.0.56 this is a known bug: give secret keys a name that contains one of the words above, and don't log their provenance.
+`ProvenanceMap#dump` redacts by key name, not by type. A secret stored under a key like `db.credentials_blob` is redacted; the same secret under `db.blob` is printed in full, even when the field it decodes into is a `Secret`. `Provenance.Resolved#toString` applies the same name-based check and prints `<secret>` instead of `rawValue` for a sensitive key, but the `rawValue` field still holds the raw string, and `ProvenanceMap#provenanceOf` returns that `Provenance` whatever the key. In 0.0.56 this is a known bug: give secret keys a name that contains one of the words above, and don't print `rawValue` directly.
 :::
 
 ## Secrets
