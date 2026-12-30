@@ -16,7 +16,7 @@
 
 package zio.blocks.schema.json
 
-import zio.blocks.chunk.{Chunk, ChunkMap, NonEmptyChunk}
+import zio.blocks.chunk.{Chunk, ChunkBuilder, ChunkMap, NonEmptyChunk}
 import zio.blocks.schema._
 import zio.blocks.schema.binding._
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
@@ -32,13 +32,23 @@ import zio.blocks.typeid.{Owner, TypeId}
  * a `const` field (a variant), `prefixItems` with `items: false` (a tuple), and
  * a single primitive `type`; anything else accepts any value.
  *
- * Known bugs: every property of a record is required, whatever `required` says;
- * `null` does not decode for a nullable type; and a value of a string `enum`,
- * or of a `oneOf` of keyed or `const`-tagged objects, never decodes, because
- * the decoded value loses its case. Other `oneOf` and `enum` schemas fall
- * through to the later shapes, usually any value, which `check` then validates.
+ * A property listed in `required` must be present; any other property may be
+ * absent, in which case the rebuilt record leaves it out.
+ *
+ * Known bugs: `null` does not decode for a nullable type; and a value of a
+ * string `enum`, or of a `oneOf` of keyed or `const`-tagged objects, never
+ * decodes, because the decoded value loses its case. Other `oneOf` and `enum`
+ * schemas fall through to the later shapes, usually any value, which `check`
+ * then validates.
  */
 private[schema] object JsonSchemaToReflect {
+
+  // A null register value marks an absent optional field; a present JSON null
+  // decodes to DynamicValue.Null, which is distinct.
+  private[this] val absentFieldValue: DynamicValue = null.asInstanceOf[DynamicValue]
+
+  private[this] def optionalFieldReflect: Reflect[Binding, DynamicValue] =
+    Reflect.dynamic[Binding].defaultValue(absentFieldValue)
 
   private[this] def extractTitle(schema: JsonSchema): Option[String] = schema match {
     case obj: JsonSchema.Object => obj.title
@@ -82,7 +92,10 @@ private[schema] object JsonSchemaToReflect {
      */
     case class Primitive(kind: PrimKind, schema: JsonSchema.Object) extends Shape
 
-    /** An object with `properties`; `required` is not used (a known bug). */
+    /**
+     * An object with `properties`; `required` names the fields that must be
+     * present, and every other field may be absent.
+     */
     case class Record(fields: ChunkMap[String, JsonSchema], required: Set[String], closed: Boolean) extends Shape
 
     /**
@@ -357,29 +370,38 @@ private[schema] object JsonSchemaToReflect {
 
   private[this] def buildRecord(
     fields: ChunkMap[String, JsonSchema],
-    @scala.annotation.unused required: Set[String],
+    required: Set[String],
     closed: Boolean,
     title: Option[String]
   ): Reflect[Binding, DynamicValue] = {
     val fieldCount = fields.size
     val fieldTerms = Chunk.from(fields).map { case (fieldName, fieldSchema) =>
-      new Term[Binding, DynamicValue, DynamicValue](fieldName, toReflect(fieldSchema))
+      val fieldReflect =
+        if (required.contains(fieldName)) toReflect(fieldSchema)
+        else optionalFieldReflect
+      new Term[Binding, DynamicValue, DynamicValue](fieldName, fieldReflect)
     }
-    val fieldNames    = fields.toArray.map(_._1)
-    val recordBinding = new Binding.Record[DynamicValue](
+    val fieldEntries   = fields.toArray
+    val fieldNames     = fieldEntries.map(_._1)
+    val fieldOptionals = fieldEntries.map(kv => !required.contains(kv._1))
+    val recordBinding  = new Binding.Record[DynamicValue](
       constructor = new Constructor[DynamicValue] {
         def usedRegisters: RegisterOffset = RegisterOffset(objects = fieldCount)
 
         def construct(in: Registers, offset: RegisterOffset): DynamicValue = {
-          val result = new Array[(String, DynamicValue)](fieldCount)
+          val result = ChunkBuilder.make[(String, DynamicValue)](fieldCount)
           var idx    = 0
           while (idx < fieldCount) {
             var elem = in.getObject(offset + idx).asInstanceOf[DynamicValue]
-            if (elem eq null) elem = DynamicValue.Null
-            result(idx) = (fieldNames(idx), elem)
+            if (fieldOptionals(idx)) {
+              if (elem ne null) result.addOne((fieldNames(idx), elem))
+            } else {
+              if (elem eq null) elem = DynamicValue.Null
+              result.addOne((fieldNames(idx), elem))
+            }
             idx += 1
           }
-          new DynamicValue.Record(Chunk.fromArray(result))
+          new DynamicValue.Record(result.result())
         }
       },
       deconstructor = new Deconstructor[DynamicValue] {
@@ -390,14 +412,16 @@ private[schema] object JsonSchemaToReflect {
             val fieldMap = r.fields.toMap
             var idx      = 0
             while (idx < fieldCount) {
-              val value = fieldMap.getOrElse(fieldNames(idx), DynamicValue.Null)
+              val name  = fieldNames(idx)
+              val value = fieldMap.getOrElse(name, if (fieldOptionals(idx)) absentFieldValue else DynamicValue.Null)
               out.setObject(offset + idx, value.asInstanceOf[AnyRef])
               idx += 1
             }
           case _ =>
             var idx = 0
             while (idx < fieldCount) {
-              out.setObject(offset + idx, DynamicValue.Null.asInstanceOf[AnyRef])
+              val value = if (fieldOptionals(idx)) absentFieldValue else DynamicValue.Null
+              out.setObject(offset + idx, value.asInstanceOf[AnyRef])
               idx += 1
             }
         }

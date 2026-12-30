@@ -775,12 +775,12 @@ object Schema extends SchemaCompanionVersionSpecific with TypeIdSchemas with Doc
    * `Left` when the check fails. The check runs at decode time, not when the
    * schema is built.
    *
-   * Every property listed in `"properties"` is treated as required, even when
-   * `"required"` leaves it out: an object without it fails to decode with
-   * `missing required field`. Decode errors carry an extra `.wrapped` step,
-   * from the wrapper that runs the check, and a failed check is reported at
-   * that step, with the place inside the JSON value only in the message text,
-   * as in the example below.
+   * A property listed in `"required"` must be present; an object without one
+   * fails to decode with `missing required field`. A property listed only in
+   * `"properties"` may be absent, and the decoded JSON leaves it out. Decode
+   * errors carry an extra `.wrapped` step, from the wrapper that runs the
+   * check, and a failed check is reported at that step, with the place inside
+   * the JSON value only in the message text, as in the example below.
    *
    * {{{
    * import zio.blocks.schema.json.JsonSchema
