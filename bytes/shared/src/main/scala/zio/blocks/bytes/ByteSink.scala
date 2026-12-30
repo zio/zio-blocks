@@ -120,6 +120,8 @@ trait ByteSink {
    * bytes do not all fit. The chunked and flushing sinks override this to split
    * a large write across consecutive regions without restarting it.
    *
+   * @throws java.lang.NullPointerException
+   *   if `bytes` is null
    * @throws java.lang.IndexOutOfBoundsException
    *   if `offset` or `length` is negative, or the range is out of bounds for
    *   `bytes`
@@ -138,8 +140,12 @@ trait ByteSink {
   /**
    * Copies all bytes of `chunk` in order and commits the new position. This is
    * equivalent to a bulk `write` of `chunk.length` bytes.
+   *
+   * @throws java.lang.NullPointerException
+   *   if `chunk` is null
    */
   def write(chunk: Chunk[Byte]): Unit = {
+    if (chunk eq null) throw new NullPointerException("chunk")
     val len = chunk.length
     if (len > 0) {
       ensureWritable(len)
@@ -476,6 +482,7 @@ object ByteSink {
     }
 
     override def write(chunk: Chunk[Byte]): Unit = {
+      if (chunk eq null) throw new NullPointerException("chunk")
       val len = chunk.length
       var i   = 0
       while (i < len) {
@@ -497,7 +504,8 @@ object ByteSink {
     /**
      * Returns all bytes accumulated since creation or the previous `result`
      * call as one `Chunk[Byte]`, seals and consumes the current segment, and
-     * resets the sink for the next batch. The returned chunk is independent of
+     * resets the sink for the next batch, including returning an oversized
+     * current segment to `segmentSize`. The returned chunk is independent of
      * later writes.
      */
     def result(): Chunk[Byte] = {
@@ -517,6 +525,9 @@ object ByteSink {
         }
         lim = buf.length
         pos = 0
+      } else if (buf.length != segmentSize) {
+        buf = new Array[Byte](segmentSize)
+        lim = segmentSize
       }
       completed.clear()
       acc
@@ -605,6 +616,7 @@ object ByteSink {
     }
 
     override def write(chunk: Chunk[Byte]): Unit = {
+      if (chunk eq null) throw new NullPointerException("chunk")
       val len = chunk.length
       var i   = 0
       while (i < len) {
@@ -687,12 +699,14 @@ object ByteSink {
     new FlushingTo(output, bufferSize)
   }
 
-  private[bytes] def checkRange(bytes: Array[Byte], offset: Int, length: Int): Unit =
+  private[bytes] def checkRange(bytes: Array[Byte], offset: Int, length: Int): Unit = {
+    if (bytes eq null) throw new NullPointerException("bytes")
     if (offset < 0 || length < 0 || offset.toLong + length.toLong > bytes.length.toLong) {
       throw new IndexOutOfBoundsException(
         "offset " + offset + " and length " + length + " out of bounds for array of length " + bytes.length
       )
     }
+  }
 }
 
 private[bytes] object Utf8 {

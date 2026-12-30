@@ -24,7 +24,7 @@ Factories:
 - `ByteSink.chunked(segmentSize)` keeps completed segments and returns them as an immutable `Chunk[Byte]` from `result()`.
 - `ByteSink.flushingTo(output, bufferSize)` buffers writes and flushes them to a stream. `flush()` drains the buffer and flushes the stream; closing the sink's stream adapter never closes the destination.
 
-`writeUtf8` encodes text directly as UTF-8 without an intermediate byte array; `writeUtf8(value, from, to)` encodes the substring `[from, to)` under the same rules.
+`writeUtf8` encodes text directly as UTF-8 without an intermediate byte array; `writeUtf8(value, from, to)` encodes the substring `[from, to)` under the same rules. Unpaired UTF-16 surrogates are encoded as a single `?` (`0x3f`) byte, matching `String#getBytes(StandardCharsets.UTF_8)` on the JVM rather than the WHATWG `U+FFFD` replacement.
 
 `ensureWritable` may switch to a new backing array. Writers must re-read `array`, `position`, and `limit` after calling it. Commits advance monotonically within the current region.
 
