@@ -44,8 +44,12 @@ private[otel] object OtlpJsonExporter {
    *
    * Export is at-least-once: when one part of a split batch fails retryably,
    * the outer retry may resend parts that already succeeded. That is harmless
-   * for cumulative sums but can double-count [[AggregationTemporality.Delta]]
-   * sums, so a delta exporter should treat retries accordingly.
+   * for cumulative sums but can double-count
+   * [[zio.blocks.telemetry.AggregationTemporality.Delta]] sums, so a delta
+   * exporter should treat retries accordingly. If one part fails non-retryably
+   * and another fails retryably, the merged failure is retryable so the
+   * transient part can still be delivered; the permanently failing part is
+   * retried with it until the retry limit is reached.
    */
   private[otel] def send[A](
     items: Seq[A],

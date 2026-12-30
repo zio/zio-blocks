@@ -16,11 +16,14 @@
 
 package zio.blocks.telemetry.otel
 
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse => JdkHttpResponse}
+import java.nio.ByteBuffer
 import java.time.{Clock, DateTimeException, Duration, OffsetDateTime}
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.{CompletableFuture, CompletionStage, Flow}
 
 /**
  * The response to an [[HttpSender]] request: the status code, the body bytes
@@ -246,7 +249,7 @@ private[otel] final class JdkHttpSender(
     }
 
     val request  = builder.build()
-    val response = client.send(request, JdkHttpResponse.BodyHandlers.ofInputStream())
+    val response = client.send(request, BoundedBodyHandler)
 
     val responseHeaders = scala.collection.mutable.Map[String, Seq[String]]()
     val it              = response.headers().map().entrySet().iterator()
@@ -260,28 +263,74 @@ private[otel] final class JdkHttpSender(
 
     HttpResponse(
       statusCode = response.statusCode(),
-      body = readBoundedBody(response.body()),
+      body = response.body(),
       headers = responseHeaders.toMap
     )
   }
 
-  private def readBoundedBody(in: java.io.InputStream): Array[Byte] = {
-    val max  = OtlpResponseParser.MaxBodyBytes
-    val out  = new java.io.ByteArrayOutputStream(math.min(max, 256))
-    val buf  = new Array[Byte](math.min(8192, max))
-    var left = max
-    try {
-      while (left > 0) {
-        val n = in.read(buf, 0, math.min(buf.length, left))
-        if (n < 0) left = 0
-        else {
-          out.write(buf, 0, n)
-          left -= n
-        }
-      }
-      out.toByteArray
-    } finally in.close()
+  def shutdown(): Unit = ()
+}
+
+private object BoundedBodyHandler extends JdkHttpResponse.BodyHandler[Array[Byte]] {
+  def apply(info: JdkHttpResponse.ResponseInfo): JdkHttpResponse.BodySubscriber[Array[Byte]] =
+    new BoundedBodySubscriber(OtlpResponseParser.MaxBodyBytes)
+}
+
+/**
+ * Collects a response body up to `maxBytes` and cancels the subscription once
+ * the cap is reached, so `HttpClient#send` still completes (or times out) under
+ * its request timeout. A larger body is truncated instead of growing memory
+ * without bound.
+ */
+private[otel] final class BoundedBodySubscriber(maxBytes: Int) extends JdkHttpResponse.BodySubscriber[Array[Byte]] {
+  require(maxBytes > 0, "maxBytes must be positive")
+
+  private val out                    = new ByteArrayOutputStream(math.min(maxBytes, 256))
+  private val body                   = new CompletableFuture[Array[Byte]]()
+  private var sub: Flow.Subscription = null
+  private var done                   = false
+
+  def getBody(): CompletionStage[Array[Byte]] = body
+
+  def onSubscribe(s: Flow.Subscription): Unit = {
+    sub = s
+    s.request(1L)
   }
 
-  def shutdown(): Unit = ()
+  def onNext(items: java.util.List[ByteBuffer]): Unit =
+    if (!done) {
+      val it     = items.iterator()
+      var capped = false
+      while (it.hasNext && !capped) {
+        val buf = it.next()
+        if (buf.hasRemaining) {
+          val remaining = maxBytes - out.size()
+          if (remaining <= 0) capped = true
+          else {
+            val n   = math.min(buf.remaining(), remaining)
+            val arr = new Array[Byte](n)
+            buf.get(arr)
+            out.write(arr, 0, n)
+            if (out.size() >= maxBytes && (buf.hasRemaining || it.hasNext)) capped = true
+          }
+        }
+      }
+      if (capped) {
+        done = true
+        if (sub != null) sub.cancel()
+        body.complete(out.toByteArray)
+      } else if (sub != null) sub.request(1L)
+    }
+
+  def onError(t: Throwable): Unit = {
+    done = true
+    body.completeExceptionally(t)
+    ()
+  }
+
+  def onComplete(): Unit =
+    if (!done) {
+      done = true
+      body.complete(out.toByteArray)
+    }
 }

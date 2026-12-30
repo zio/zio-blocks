@@ -791,7 +791,7 @@ final class OtlpBuffer[A](
   }
 
   private def logSafe(message: String): String =
-    message.map(c => if (c < ' ' || c == 0x7f) '?' else c).take(1000)
+    message.map(c => if (c < ' ' || (c >= 0x7f && c <= 0x9f) || c == 0x2028 || c == 0x2029) '?' else c).take(1000)
 }
 
 final class Telemetry(config: ExporterConfig, resource: Resource, metrics: () => Seq[NamedMetric]) {

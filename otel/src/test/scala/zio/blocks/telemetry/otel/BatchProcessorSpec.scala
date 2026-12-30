@@ -225,11 +225,13 @@ object BatchProcessorSpec extends ZIOSpecDefault {
     },
     test("logSafe strips control characters and truncates long messages") {
       val longMessage = "a" * 1500
-      val safe        = BatchProcessor.logSafe("line1\nline2\r\u0000\u007f" + longMessage)
+      val safe        = BatchProcessor.logSafe("line1\nline2\r\u0000\u007f\u0085\u2028\u2029" + longMessage)
       assertTrue(
         BatchProcessor.logSafe(null) == "",
         BatchProcessor.logSafe("a\nb") == "a?b",
-        !safe.exists(c => c == '\n' || c == '\r' || c == '\u0000' || c == 0x7f),
+        !safe.exists(c =>
+          c == '\n' || c == '\r' || c == '\u0000' || c == 0x7f || c == 0x85 || c == 0x2028 || c == 0x2029
+        ),
         safe.endsWith("..."),
         safe.length == 1003
       )

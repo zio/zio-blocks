@@ -748,6 +748,36 @@ object OtlpJsonExporterSpec extends ZIOSpecDefault {
           assertTrue(ok, captured.get().isEmpty)
         } finally exporter.shutdown()
       },
+      test("split batch with mixed outcomes reports a retryable failure naming both parts") {
+        val m1    = sampleNamedMetric()
+        val m2    = sampleNamedMetric().copy(name = "test.counter.two")
+        val limit = math.max(
+          OtlpJsonEncoder.encodeMetrics(Seq(m1), testResource, testScope).length,
+          OtlpJsonEncoder.encodeMetrics(Seq(m2), testResource, testScope).length
+        )
+        val sender = new HttpSender {
+          def send(url: String, headers: Map[String, String], body: Array[Byte]): HttpResponse = {
+            val text = new String(body, StandardCharsets.UTF_8)
+            if (text.contains("test.counter.two")) HttpResponse(503, Array.emptyByteArray, Map.empty)
+            else HttpResponse(400, Array.emptyByteArray, Map.empty)
+          }
+          def shutdown(): Unit = ()
+        }
+        val exporter = new OtlpJsonMetricExporter(
+          ExporterConfig(maxPayloadSizeBytes = limit),
+          testResource,
+          testScope,
+          sender,
+          () => List(m1, m2)
+        )
+        try {
+          exporter.exportMetrics() match {
+            case ExportResult.Failure(retryable, message, None) =>
+              assertTrue(retryable, message.contains("HTTP 400"), message.contains("HTTP 503"))
+            case other => assertTrue(false)
+          }
+        } finally exporter.shutdown()
+      },
       test("metric exporter returns PartialSuccess parsed from the response") {
         val responseBody = """{"partialSuccess":{"rejectedDataPoints":"2","errorMessage":"bad point"}}"""
           .getBytes(StandardCharsets.UTF_8)

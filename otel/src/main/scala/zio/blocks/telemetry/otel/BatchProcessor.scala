@@ -177,7 +177,7 @@ private[otel] object BatchProcessor {
       var i  = 0
       while (i < n) {
         val c = message.charAt(i)
-        sb.append(if (c < 0x20 || c == 0x7f) '?' else c)
+        sb.append(if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || c == 0x2028 || c == 0x2029) '?' else c)
         i += 1
       }
       if (message.length > 1000) sb.append("...")
