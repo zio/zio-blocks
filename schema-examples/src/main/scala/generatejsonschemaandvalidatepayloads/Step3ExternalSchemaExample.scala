@@ -78,7 +78,7 @@ object Step3ExternalSchemaExample extends App {
     case Right(json) => println(s"decoded: $json")
   }
 
-  // The decoder treats every listed property as required, so this conforming payload fails without an isbn
+  // The decoder honors "required": this conforming payload omits the optional isbn and decodes successfully
   println(
     catalogSchema.jsonCodec.decode("""{"title":"Zionomicon","firstAuthor":"John A. De Goes","year":2024}""")
   )

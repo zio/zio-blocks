@@ -269,17 +269,13 @@ catalogSchema.jsonCodec.decode(
 }
 ```
 
-:::warning
-The first stage treats every property listed in `"properties"` as required, even when `"required"` leaves it out. The Zionomicon submission, which conforms to the catalog schema, fails to decode because it has no `isbn`:
+Only properties listed in `"required"` must be present. The Zionomicon submission, which conforms to the catalog schema and leaves out the optional `isbn`, decodes successfully:
 
 ```scala mdoc
 println(
   catalogSchema.jsonCodec.decode("""{"title":"Zionomicon","firstAuthor":"John A. De Goes","year":2024}""")
 )
 ```
-
-When payloads may leave out optional properties, parse them with `Json.parse` and validate them with `JsonSchema#check`, as in the previous section.
-:::
 
 ## Typed Decoding or JSON Schema Validation?
 
@@ -365,7 +361,7 @@ sbt "runMain generatejsonschemaandvalidatepayloads.Step2ValidatePayloadsExample"
 
 ### Load an External Schema
 
-This example parses the catalog team's JSON Schema with `JsonSchema.parse`, checks payloads against it, and decodes payloads through `Schema.fromJsonSchema`, including the payload without an `isbn` that the decoder rejects.
+This example parses the catalog team's JSON Schema with `JsonSchema.parse`, checks payloads against it, and decodes payloads through `Schema.fromJsonSchema`, including the conforming payload that omits the optional `isbn`.
 
 <details>
   <summary>schema-examples/src/main/scala/generatejsonschemaandvalidatepayloads/Step3ExternalSchemaExample.scala</summary>
