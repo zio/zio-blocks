@@ -988,6 +988,63 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
           deriveCodec[PersonList](_.withArrayFormat(ArrayFormat.Tabular).withDelimiter(Delimiter.Pipe))
         )
       },
+      test("ArrayFormat.Tabular applies snake_case fieldNameMapper to header names") {
+        val codec = deriveCodec[TableShelf](
+          _.withArrayFormat(ArrayFormat.Tabular).withFieldNameMapper(SnakeCase)
+        )
+        roundTrip(
+          TableShelf(List(TableBook("Zionomicon", "John A. De Goes", 2024))),
+          """books[1]{title,first_author,year}:
+            |  Zionomicon,John A. De Goes,2024""".stripMargin,
+          codec
+        ) &&
+        decode(
+          """books[1]{title,first_author,year}:
+            |  Zionomicon,John A. De Goes,2024""".stripMargin,
+          TableShelf(List(TableBook("Zionomicon", "John A. De Goes", 2024))),
+          codec
+        )
+      },
+      test("ArrayFormat.Tabular applies kebab-case fieldNameMapper to header names") {
+        roundTrip(
+          TableShelf(List(TableBook("Zionomicon", "John A. De Goes", 2024))),
+          """books[1]{title,"first-author",year}:
+            |  Zionomicon,John A. De Goes,2024""".stripMargin,
+          deriveCodec[TableShelf](
+            _.withArrayFormat(ArrayFormat.Tabular).withFieldNameMapper(KebabCase)
+          )
+        )
+      },
+      test("ArrayFormat.Tabular applies custom fieldNameMapper to header names") {
+        roundTrip(
+          TableShelf(List(TableBook("Zionomicon", "John A. De Goes", 2024))),
+          """BOOKS[1]{TITLE,FIRSTAUTHOR,YEAR}:
+            |  Zionomicon,John A. De Goes,2024""".stripMargin,
+          deriveCodec[TableShelf](
+            _.withArrayFormat(ArrayFormat.Tabular).withFieldNameMapper(Custom(_.toUpperCase))
+          )
+        )
+      },
+      test("ArrayFormat.Tabular header uses fieldNameMapper rather than caseNameMapper") {
+        roundTrip(
+          TableShelf(List(TableBook("Zionomicon", "John A. De Goes", 2024))),
+          """books[1]{title,firstAuthor,year}:
+            |  Zionomicon,John A. De Goes,2024""".stripMargin,
+          deriveCodec[TableShelf](
+            _.withArrayFormat(ArrayFormat.Tabular).withCaseNameMapper(SnakeCase)
+          )
+        )
+      },
+      test("ArrayFormat.Tabular header honours Modifier.rename over fieldNameMapper") {
+        roundTrip(
+          RenamedTable(List(RenamedTableRow("alpha", 1))),
+          """rows[1]{first_field,releaseYear}:
+            |  alpha,1""".stripMargin,
+          deriveCodec[RenamedTable](
+            _.withArrayFormat(ArrayFormat.Tabular).withFieldNameMapper(SnakeCase)
+          )
+        )
+      },
       test("ArrayFormat.List forces list format even for primitives") {
         roundTrip(
           IntList(List(1, 2, 3)),
@@ -1343,6 +1400,30 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
 
   object PersonList {
     implicit val schema: Schema[PersonList] = Schema.derived
+  }
+
+  case class TableBook(title: String, firstAuthor: String, year: Int)
+
+  object TableBook {
+    implicit val schema: Schema[TableBook] = Schema.derived
+  }
+
+  case class TableShelf(books: List[TableBook])
+
+  object TableShelf {
+    implicit val schema: Schema[TableShelf] = Schema.derived
+  }
+
+  case class RenamedTableRow(firstField: String, @Modifier.rename("releaseYear") secondField: Int)
+
+  object RenamedTableRow {
+    implicit val schema: Schema[RenamedTableRow] = Schema.derived
+  }
+
+  case class RenamedTable(rows: List[RenamedTableRow])
+
+  object RenamedTable {
+    implicit val schema: Schema[RenamedTable] = Schema.derived
   }
 
   case class RecordWithMapField(name: String, metadata: Map[String, String], count: Int)
