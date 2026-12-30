@@ -210,27 +210,27 @@ Expands to (pseudocode):
 The important things the macro does:
 - Captures `code.filepath`, `code.namespace`, `code.function`, `code.lineno` at compile time
 - Resolves each enrichment argument type at compile time and calls the specific builder method (no runtime dispatch on the fast path)
-- For rate-limited variants (`infoEvery`, `warnAtMost`), hashes the source position into a `siteId` constant so each call site gets its own rate-limit slot
+- For rate-limited variants (`infoEvery`, `warnAtMost`), captures the source position as a `siteKey` constant so each call site has its own rate-limit state
 
-For `*Every(N, msg)`, the macro emits a guard against a shared global table:
-
-```scala
-// siteId is a compile-time constant: (sourcePath + ":" + line).hashCode
-if (LogRateLimit.shouldLogEvery(siteId, N)) { log.emit(...) }
-
-// LogRateLimit keeps one AtomicLongArray of 4096 counters:
-//   counters.incrementAndGet(siteId & 4095) % N == 0
-```
-
-For `*AtMost(windowMs, msg)`, it's the same shape against a parallel timestamp array:
+For `*Every(N, msg)`, the macro emits a guard against per-site state:
 
 ```scala
-if (LogRateLimit.shouldLogAtMost(siteId, windowMs)) { log.emit(...) }
+// siteKey is a compile-time constant: sourcePath + ":" + line + ":" + column
+if (LogRateLimit.shouldLogEvery(siteKey, N)) { log.emit(...) }
 
-// timestamps.get(idx); if (now - last >= windowMs) timestamps.compareAndSet(idx, last, now)
+// LogRateLimit keeps one AtomicLong counter per distinct siteKey:
+//   counterFor(siteKey).incrementAndGet() % N == 0
 ```
 
-Two consequences of the shared table: `*Every(N, …)` emits on the *Nth* call rather than the first (the counter is incremented before the modulo), and two call sites whose `siteId` collides modulo 4096 share one slot.
+For `*AtMost(windowMs, msg)`, it's the same shape against a per-site timestamp:
+
+```scala
+if (LogRateLimit.shouldLogAtMost(siteKey, windowMs)) { log.emit(...) }
+
+// timestampFor(siteKey).compareAndSet(last, now) when now - last >= windowMs
+```
+
+One consequence of the counter semantics: `*Every(N, …)` emits on the *Nth* call rather than the first (the counter is incremented before the modulo). Call sites are keyed by their exact file, line and column, so unrelated sites keep independent counters and timestamps.
 
 ### Custom enrichment types
 

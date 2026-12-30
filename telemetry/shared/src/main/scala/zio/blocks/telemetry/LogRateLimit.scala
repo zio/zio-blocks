@@ -16,30 +16,64 @@
 
 package zio.blocks.telemetry
 
-import java.util.concurrent.atomic.AtomicLongArray
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Per-call-site counters and timestamps for the `*Every` and `*AtMost` log
  * methods.
+ *
+ * State is keyed by the full call-site identity. The macro passes the exact
+ * `path:line:column` string key, so distinct call sites do not share a counter
+ * or timestamp. The retained `Int` overloads are kept for binary compatibility:
+ * they key by the full 32-bit `siteId` (distinct `Int` values do not collide)
+ * and box the key for the map lookup.
  */
 private[telemetry] object LogRateLimit {
-  private val SIZE       = 4096
-  private val MASK       = SIZE - 1
-  private val counters   = new AtomicLongArray(SIZE)
-  private val timestamps = new AtomicLongArray(SIZE)
+  private val counters   = new ConcurrentHashMap[AnyRef, AtomicLong]()
+  private val timestamps = new ConcurrentHashMap[AnyRef, AtomicLong]()
 
-  def shouldLogEvery(siteId: Int, every: Int): Boolean = {
+  def shouldLogEvery(siteKey: String, every: Int): Boolean =
+    shouldLogEveryKey(siteKey, every)
+
+  def shouldLogEvery(siteId: Int, every: Int): Boolean =
+    shouldLogEveryKey(java.lang.Integer.valueOf(siteId), every)
+
+  private def shouldLogEveryKey(siteKey: AnyRef, every: Int): Boolean = {
     if (every <= 0) return false
-    val idx = siteId & MASK
-    counters.incrementAndGet(idx) % every == 0
+    counterFor(siteKey).incrementAndGet() % every == 0
   }
 
-  def shouldLogAtMost(siteId: Int, intervalMillis: Long): Boolean = {
-    val idx  = siteId & MASK
-    val now  = System.currentTimeMillis()
-    val last = timestamps.get(idx)
-    if (now - last >= intervalMillis) {
-      timestamps.compareAndSet(idx, last, now)
-    } else false
+  def shouldLogAtMost(siteKey: String, intervalMillis: Long): Boolean =
+    shouldLogAtMostKey(siteKey, intervalMillis)
+
+  def shouldLogAtMost(siteId: Int, intervalMillis: Long): Boolean =
+    shouldLogAtMostKey(java.lang.Integer.valueOf(siteId), intervalMillis)
+
+  private def shouldLogAtMostKey(siteKey: AnyRef, intervalMillis: Long): Boolean = {
+    val lastRef = timestampFor(siteKey)
+    val now     = System.currentTimeMillis()
+    var last    = lastRef.get()
+    while (now - last >= intervalMillis) {
+      if (lastRef.compareAndSet(last, now)) return true
+      last = lastRef.get()
+    }
+    false
+  }
+
+  private def counterFor(siteKey: AnyRef): AtomicLong =
+    stateFor(counters, siteKey)
+
+  private def timestampFor(siteKey: AnyRef): AtomicLong =
+    stateFor(timestamps, siteKey)
+
+  private def stateFor(states: ConcurrentHashMap[AnyRef, AtomicLong], siteKey: AnyRef): AtomicLong = {
+    val existing = states.get(siteKey)
+    if (existing != null) existing
+    else {
+      val created  = new AtomicLong()
+      val previous = states.putIfAbsent(siteKey, created)
+      if (previous != null) previous else created
+    }
   }
 }
