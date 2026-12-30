@@ -55,8 +55,8 @@ import zio.blocks.schema.json._
  * Use the `Json` methods: `encodeValue(api)` returns a `Json` whose `print` is
  * the document text, and `decode(json)` reads a parsed document. The text and
  * byte methods that every `JsonCodec` has (`encodeToString`, `encode`, `decode`
- * on a `String`) do not work: the encoders throw `NotImplementedError` and the
- * decoders return a `Left` (a known bug).
+ * on a `String`, `ByteBuffer`, bytes or a stream) also work; they write and
+ * read the same JSON through the `Json` conversion.
  *
  * The decoder keeps the keys that start with `x-` as extensions and ignores
  * other unknown keys; the encoder writes every extension entry as is and leaves
@@ -242,12 +242,20 @@ object OpenAPICodec {
   }
 
   private abstract class JsonASTCodec[A] extends JsonCodec[A] {
-    def decodeValue(in: JsonReader): A = ???
+    def decodeValue(json: Json): A
 
-    def encodeValue(x: A, out: JsonWriter): Unit = ???
+    def encodeValue(x: A): Json
+
+    final override def decodeValue(in: JsonReader): A =
+      decodeValue(jsonCodec.decodeValue(in))
+
+    final override def encodeValue(x: A, out: JsonWriter): Unit =
+      jsonCodec.encodeValue(encodeValue(x), out)
   }
 
-  private abstract class SchemaObjectJsonCodec extends JsonASTCodec[SchemaObject]
+  private trait ReferenceSiblingAware
+
+  private abstract class SchemaObjectJsonCodec extends JsonASTCodec[SchemaObject] with ReferenceSiblingAware
 
   private[openapi] implicit val jsonCodec: JsonCodec[Json]     = Json.jsonCodec
   private[openapi] implicit val stringCodec: JsonCodec[String] = Schema[String].jsonCodec
@@ -512,12 +520,11 @@ object OpenAPICodec {
 
   /**
    * Builds the codec of `ReferenceOr[A]` from the codec of `A`. For a
-   * `SchemaObject`, a JSON object with only `\$ref`, `summary` and
-   * `description` decodes as `ReferenceOr.Ref`, while a schema object with
-   * `\$ref` and other JSON Schema keywords (for example `examples` beside
-   * `\$ref`) decodes as `ReferenceOr.Value(SchemaObject)` so the sibling
-   * keywords are kept (OpenAPI 3.1 follows JSON Schema 2020-12, where `\$ref`
-   * may have siblings). For any other `A`, an object with `\$ref` decodes as
+   * `SchemaObject` or `PathItem`, a JSON object with only `\$ref`, `summary`
+   * and `description` decodes as `ReferenceOr.Ref`, while `\$ref` beside other
+   * fields (JSON Schema keywords in a schema, or operations/servers/parameters
+   * in a path item) decodes as `ReferenceOr.Value` so the sibling fields are
+   * kept. For any other `A`, an object with `\$ref` decodes as
    * `ReferenceOr.Ref`, keeping only `\$ref`, `summary` and `description`, and
    * any other JSON decodes as `ReferenceOr.Value`. Schemas nested inside
    * `SchemaObject.jsonSchema` stay raw JSON.
@@ -527,7 +534,7 @@ object OpenAPICodec {
       override def decodeValue(json: Json): ReferenceOr[A] = json match {
         case jObj: Json.Object
             if getField(jObj, "$ref").isDefined &&
-              (isPureReference(jObj) || !codec.isInstanceOf[SchemaObjectJsonCodec]) =>
+              (isPureReference(jObj) || !codec.isInstanceOf[ReferenceSiblingAware]) =>
           new ReferenceOr.Ref(referenceCodec.decodeValue(json))
         case _ => new ReferenceOr.Value(codec.decodeValue(json))
       }
@@ -1040,45 +1047,48 @@ object OpenAPICodec {
       x.extensions
     )
   }
-  private[openapi] implicit lazy val pathItemCodec: JsonCodec[PathItem] = new JsonASTCodec[PathItem] {
-    override def decodeValue(json: Json): PathItem = json match {
-      case jObj: Json.Object =>
-        new PathItem(
-          optFieldDec[Doc](jObj, "summary"),
-          optFieldDec[Doc](jObj, "description"),
-          optFieldDec[Operation](jObj, "get"),
-          optFieldDec[Operation](jObj, "put"),
-          optFieldDec[Operation](jObj, "post"),
-          optFieldDec[Operation](jObj, "delete"),
-          optFieldDec[Operation](jObj, "options"),
-          optFieldDec[Operation](jObj, "head"),
-          optFieldDec[Operation](jObj, "patch"),
-          optFieldDec[Operation](jObj, "trace"),
-          chunkFieldDec[Server](jObj, "servers"),
-          chunkFieldDec[ReferenceOr[Parameter]](jObj, "parameters"),
-          extractExtensions(jObj)
-        )
-      case _ => error("Expected Json.Object for PathItem")
-    }
+  private[openapi] implicit lazy val pathItemCodec: JsonCodec[PathItem] =
+    new JsonASTCodec[PathItem] with ReferenceSiblingAware {
+      override def decodeValue(json: Json): PathItem = json match {
+        case jObj: Json.Object =>
+          new PathItem(
+            optFieldDec[Doc](jObj, "summary"),
+            optFieldDec[Doc](jObj, "description"),
+            optFieldDec[Operation](jObj, "get"),
+            optFieldDec[Operation](jObj, "put"),
+            optFieldDec[Operation](jObj, "post"),
+            optFieldDec[Operation](jObj, "delete"),
+            optFieldDec[Operation](jObj, "options"),
+            optFieldDec[Operation](jObj, "head"),
+            optFieldDec[Operation](jObj, "patch"),
+            optFieldDec[Operation](jObj, "trace"),
+            chunkFieldDec[Server](jObj, "servers"),
+            chunkFieldDec[ReferenceOr[Parameter]](jObj, "parameters"),
+            extractExtensions(jObj),
+            optFieldDec[String](jObj, "$ref")
+          )
+        case _ => error("Expected Json.Object for PathItem")
+      }
 
-    override def encodeValue(x: PathItem): Json = withExtensions(
-      obj(
-        "summary"     -> optField(x.summary),
-        "description" -> optField(x.description),
-        "get"         -> optField(x.get),
-        "put"         -> optField(x.put),
-        "post"        -> optField(x.post),
-        "delete"      -> optField(x.delete),
-        "options"     -> optField(x.options),
-        "head"        -> optField(x.head),
-        "patch"       -> optField(x.patch),
-        "trace"       -> optField(x.trace),
-        "servers"     -> chunkField(x.servers),
-        "parameters"  -> chunkField(x.parameters)
-      ),
-      x.extensions
-    )
-  }
+      override def encodeValue(x: PathItem): Json = withExtensions(
+        obj(
+          "$ref"        -> optField(x.`$ref`),
+          "summary"     -> optField(x.summary),
+          "description" -> optField(x.description),
+          "get"         -> optField(x.get),
+          "put"         -> optField(x.put),
+          "post"        -> optField(x.post),
+          "delete"      -> optField(x.delete),
+          "options"     -> optField(x.options),
+          "head"        -> optField(x.head),
+          "patch"       -> optField(x.patch),
+          "trace"       -> optField(x.trace),
+          "servers"     -> chunkField(x.servers),
+          "parameters"  -> chunkField(x.parameters)
+        ),
+        x.extensions
+      )
+    }
   private[openapi] implicit lazy val pathsCodec: JsonCodec[Paths] = new JsonASTCodec[Paths] {
     override def decodeValue(json: Json): Paths = json match {
       case jObj: Json.Object =>
@@ -1138,8 +1148,8 @@ object OpenAPICodec {
   /**
    * The JSON codec of an [[OpenAPI]] document. Decoding fails with a `Left`
    * when `openapi` or `info` is missing; it does not check the `openapi`
-   * version, so an OpenAPI 3.0 document decodes too. Use the `Json` methods
-   * only, as the object description explains.
+   * version, so an OpenAPI 3.0 document decodes too. Both the `Json` methods
+   * and the text and byte `JsonCodec` methods work.
    */
   implicit lazy val openAPICodec: JsonCodec[OpenAPI] = new JsonASTCodec[OpenAPI] {
     override def decodeValue(json: Json): OpenAPI = json match {

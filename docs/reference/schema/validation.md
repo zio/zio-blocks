@@ -3,7 +3,7 @@ id: validation
 title: "Validation"
 ---
 
-`Validation` is a sealed trait in ZIO Blocks that represents declarative constraints on primitive values. Validations are attached to `PrimitiveType` instances and are checked by `DynamicSchema#check`. Decoding does not check them; a wrapper type built with `Schema#transform` is the way to enforce a rule while decoding.
+`Validation` is a sealed trait in ZIO Blocks that represents declarative constraints on primitive values. Validations are attached to `PrimitiveType` instances and are checked by `DynamicSchema#check`. The `http-model-schema` query/header accessors and derived codecs check them too; the other schema codecs (JSON, `fromDynamicValue`, and so on) do not, and a wrapper type built with `Schema#transform` is the way to enforce a rule in those decoders while decoding.
 
 ## Overview
 

@@ -24,9 +24,14 @@ import zio.blocks.maybe.Maybe
 /**
  * A cookie as a client sends it in the `cookie` request header: a name and a
  * value, without attributes. Neither field is checked; [[Cookie.renderRequest]]
- * writes them as given.
+ * writes them as given. `toString` masks `value` as `<redacted>`; use `value`
+ * or [[Cookie.renderRequest]] to read or write the real value.
  */
-final case class RequestCookie(name: String, value: String)
+final case class RequestCookie(name: String, value: String) {
+
+  /** Renders `RequestCookie(name,<redacted>)`, hiding the cookie value. */
+  override def toString: String = s"RequestCookie($name,<redacted>)"
+}
 
 /**
  * A cookie that a server sets with a `set-cookie` response header: the name,
@@ -89,7 +94,27 @@ final case class ResponseCookie(
   sameSite: Maybe[SameSite] = Maybe.absent,
   isPartitioned: Boolean = false,
   priority: Maybe[CookiePriority] = Maybe.absent
-)
+) {
+
+  /**
+   * Renders the cookie with `value` masked as `<redacted>` and every other
+   * field as the case class would print it; use `value` or
+   * [[Cookie.renderResponse]] to read or write the real value.
+   */
+  override def toString: String = {
+    val sb = new StringBuilder("ResponseCookie(")
+    sb.append(name)
+    sb.append(",<redacted>")
+    var i = 2
+    while (i < productArity) {
+      sb.append(',')
+      sb.append(productElement(i))
+      i += 1
+    }
+    sb.append(')')
+    sb.toString
+  }
+}
 
 /**
  * The `SameSite` attribute of a cookie: whether the browser sends it on
@@ -146,7 +171,7 @@ object CookiePriority {
  * import zio.blocks.maybe.Maybe
  *
  * Cookie.parseRequest("session=abc123; theme=dark")
- * // Chunk(RequestCookie(session,abc123),RequestCookie(theme,dark))
+ * // Chunk(RequestCookie(session,<redacted>),RequestCookie(theme,<redacted>))
  *
  * Cookie.renderResponse(ResponseCookie("theme", "dark", maxAge = Maybe.present(0L)))
  * // theme=dark; Max-Age=0
@@ -166,7 +191,7 @@ object Cookie {
    *
    * {{{
    * Cookie.parseRequest("session=abc123;theme; =x; lang=en")
-   * // Chunk(RequestCookie(session,abc123),RequestCookie(lang,en))
+   * // Chunk(RequestCookie(session,<redacted>),RequestCookie(lang,<redacted>))
    * }}}
    */
   def parseRequest(s: String): Chunk[RequestCookie] = {

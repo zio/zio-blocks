@@ -82,9 +82,36 @@ object CookieSpec extends HttpModelBaseSpec {
           val rendered = Cookie.renderRequest(Chunk.empty[RequestCookie])
           assertTrue(rendered == "")
         }
+      ),
+      suite("toString")(
+        test("masks the cookie value") {
+          val rendered = RequestCookie("session", "abc123").toString
+          assertTrue(
+            rendered == "RequestCookie(session,<redacted>)",
+            !rendered.contains("abc123")
+          )
+        }
       )
     ),
     suite("ResponseCookie")(
+      suite("toString")(
+        test("masks the cookie value and keeps the attributes") {
+          val cookie = ResponseCookie(
+            name = "session",
+            value = "abc123",
+            path = Maybe.present(Path("/")),
+            isSecure = true,
+            isHttpOnly = true
+          )
+          val rendered = cookie.toString
+          assertTrue(
+            !rendered.contains("abc123"),
+            rendered.contains("session"),
+            rendered.contains("<redacted>"),
+            rendered.contains("true")
+          )
+        }
+      ),
       suite("parseResponse")(
         test("parses minimal cookie (name=value only)") {
           val result = Cookie.parseResponse("session=abc123")

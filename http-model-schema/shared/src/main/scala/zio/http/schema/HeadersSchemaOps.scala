@@ -32,10 +32,11 @@ import zio.http.{Header, Headers, ParseError}
  * absent header gives [[HeaderError.Missing]], and a value that does not decode
  * gives [[HeaderError.Malformed]] with the raw value and the reason; both carry
  * the name as the caller spelled it, or the codec's `name`. The `Schema[T]`
- * methods decode the same types as [[QueryParamsSchemaOps]]: `String`,
- * `Boolean`, `Char`, the numeric types and `java.util.UUID`. Any other schema
- * compiles but gives `Malformed` for every value, a known bug. To read a whole
- * case class of headers at once, derive a [[HeaderCodec]] instead.
+ * methods decode the same primitive types as [[QueryParamsSchemaOps]],
+ * including `java.util.Currency`, `Unit` and the `java.time` types, and check
+ * the primitive schema's `Validation` after parsing. Any other schema compiles
+ * but gives `Malformed` for every value. To read a whole case class of headers
+ * at once, derive a [[HeaderCodec]] instead.
  *
  * {{{
  * import zio.http.{Header, Headers}
@@ -163,14 +164,20 @@ final class HeadersSchemaOps(private val headers: Headers) extends AnyVal {
 
   /**
    * Decodes the first header named `name` as a `T`, or returns `default` when
-   * there is none or its value does not decode. A malformed value is dropped
-   * without a trace, a known bug: `headerOrElse[Int]("X-Retry-After", 30)`
-   * returns `30` for `X-Retry-After: soon`. `default` is evaluated only when it
-   * is returned.
+   * there is none. A value that does not decode, including one rejected by the
+   * schema's `Validation`, throws an `IllegalArgumentException` carrying the
+   * [[HeaderError.Malformed#message]], so `X-Retry-After: soon` is not silently
+   * replaced by `default`: `headerOrElse[Int]("X-Retry-After", 30)` throws for
+   * it. `default` is evaluated only when it is returned.
    *
    * @throws java.lang.IllegalArgumentException
-   *   if `name` is not a valid header name, such as one with a space
+   *   if `name` is not a valid header name, such as one with a space, or if the
+   *   header is present and its value does not decode
    */
   def headerOrElse[T](name: String, default: => T)(implicit schema: Schema[T]): T =
-    header[T](name).getOrElse(default)
+    header[T](name) match {
+      case Right(value)                 => value
+      case Left(_: HeaderError.Missing) => default
+      case Left(error)                  => throw new IllegalArgumentException(error.message)
+    }
 }

@@ -22,7 +22,7 @@ import zio.blocks.maybe.Maybe
 import zio.blocks.schema.binding.{Binding, HasBinding, Register, SeqConstructor}
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
 import zio.blocks.schema.derive.{BindingInstance, Deriver}
-import zio.blocks.schema.{DynamicOptic, Lazy, Modifier, PrimitiveType, Reflect, SchemaError, Term}
+import zio.blocks.schema.{DynamicOptic, Lazy, Modifier, PrimitiveType, Reflect, SchemaError, Term, Validation}
 import zio.blocks.typeid.TypeId
 
 import scala.annotation.switch
@@ -152,7 +152,7 @@ private[schema] object ParamCodecDeriver {
     register: Register[Any]
   ): Option[(Int, RegisterOffset, PrimitiveType[Any])] =
     fieldCodec match {
-      case SinglePrimitive(primitiveType) =>
+      case SinglePrimitive(primitiveType) if primitiveType.validation == Validation.None =>
         if (register.isInstanceOf[Register.Int] && primitiveType.isInstanceOf[PrimitiveType.Int])
           Some((1, register.asInstanceOf[Register.Int].offset, null))
         else if (register.isInstanceOf[Register.Long] && primitiveType.isInstanceOf[PrimitiveType.Long])
@@ -180,8 +180,8 @@ private[schema] object ParamCodecDeriver {
   /**
    * Object-tagged primitives the fast path renders and parses without boxing:
    * every `String`-wire primitive except the unboxed eight above. Any other
-   * primitive (timestamps, `Unit`, ...) keeps the boxed path with its current
-   * throw-on-encode / fail-on-decode behavior.
+   * primitive (`java.time` types, `Currency`, `Unit`) keeps the boxed path,
+   * which renders and parses its string form and applies its `Validation`.
    */
   private def isScalarObjectPrimitive(primitiveType: PrimitiveType[?]): Boolean =
     primitiveType.isInstanceOf[PrimitiveType.String] ||
