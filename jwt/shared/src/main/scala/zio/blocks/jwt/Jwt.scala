@@ -547,18 +547,19 @@ object Jwt {
    * The checks run in this order, and the first failure is returned: the token
    * size (`TokenTooLarge`), its three non-empty segments (`InvalidToken`,
    * `SegmentTooLarge`), the header (`InvalidToken`, the JSON limits,
-   * `MissingClaim("alg")` for a missing `alg`, `InvalidClaim` for an `alg`,
-   * `typ` or `kid` that is not a string, `UnsupportedAlgorithm` for an unknown
-   * `alg`), the header's `alg` against `alg` (`AlgorithmMismatch`), the
-   * signature (`InvalidToken` for a segment that is not Base64URL,
-   * `UnsupportedAlgorithm` when the backend does not support `alg`, for example
-   * the default backend with `RS256`, `InvalidKey` for a key the backend cannot
-   * use, and `InvalidSignature`), and only then the payload and its claims
-   * (`InvalidToken`, the JSON limits, `InvalidClaim`, `ExpiredToken`,
-   * `NotYetValid`, `MissingClaim`, `InvalidClaim`). A tampered payload is
-   * therefore reported as `InvalidSignature`. The header fields other than
-   * `alg`, `typ`, `kid` and `crit` are not read; a `crit` header is rejected
-   * with `InvalidClaim` because this module implements no critical extensions.
+   * `InvalidClaim` for a `crit` header, `MissingClaim("alg")` for a missing
+   * `alg`, `InvalidClaim` for an `alg`, `typ` or `kid` that is not a string,
+   * `UnsupportedAlgorithm` for an unknown `alg`), the header's `alg` against
+   * `alg` (`AlgorithmMismatch`), the signature (`InvalidToken` for a segment
+   * that is not Base64URL, `UnsupportedAlgorithm` when the backend does not
+   * support `alg`, for example the default backend with `RS256`, `InvalidKey`
+   * for a key the backend cannot use, and `InvalidSignature`), and only then
+   * the payload and its claims (`InvalidToken`, the JSON limits,
+   * `InvalidClaim`, `ExpiredToken`, `NotYetValid`, `MissingClaim`,
+   * `InvalidClaim`). A tampered payload is therefore reported as
+   * `InvalidSignature`. The header fields other than `alg`, `typ`, `kid` and
+   * `crit` are not read; a `crit` header is rejected because this module
+   * implements no critical extensions.
    */
   def decode(
     token: String,
@@ -598,9 +599,10 @@ object Jwt {
    *
    * It applies `limits` and the format checks of `decode`: three non-empty
    * segments, valid Base64URL, JSON objects, a known `alg` and well-typed
-   * registered claims. The signature segment must be present but is not
-   * decoded. Use it to inspect a token, for example to read its `kid`, and
-   * verify it with `decode` before trusting any claim.
+   * registered claims. The signature segment must be present and valid
+   * canonical Base64URL, but its signature is not verified. Use it to inspect a
+   * token, for example to read its `kid`, and verify it with `decode` before
+   * trusting any claim.
    *
    * {{{
    * val key   = "demo-secret-do-not-use-0123456789".getBytes("UTF-8")
@@ -797,6 +799,8 @@ private[jwt] object JwtJson {
   def parseObject(input: String): Either[JwtError, Map[String, JwtValue]] =
     parseObject(input, JwtLimits.Default)
 
+  private def isAsciiDigit(ch: Char): Boolean = ch >= '0' && ch <= '9'
+
   def isJsonNumber(raw: String): Boolean = {
     val length = raw.length
     if (length == 0) false
@@ -807,21 +811,21 @@ private[jwt] object JwtJson {
       if (index >= length) valid = false
       else if (raw.charAt(index) == '0') {
         index += 1
-        if (index < length && raw.charAt(index).isDigit) valid = false
+        if (index < length && isAsciiDigit(raw.charAt(index))) valid = false
       } else if (raw.charAt(index) >= '1' && raw.charAt(index) <= '9') {
-        while (index < length && raw.charAt(index).isDigit) index += 1
+        while (index < length && isAsciiDigit(raw.charAt(index))) index += 1
       } else valid = false
       if (valid && index < length && raw.charAt(index) == '.') {
         index += 1
         val digitStart = index
-        while (index < length && raw.charAt(index).isDigit) index += 1
+        while (index < length && isAsciiDigit(raw.charAt(index))) index += 1
         if (index == digitStart) valid = false
       }
       if (valid && index < length && (raw.charAt(index) == 'e' || raw.charAt(index) == 'E')) {
         index += 1
         if (index < length && (raw.charAt(index) == '+' || raw.charAt(index) == '-')) index += 1
         val digitStart = index
-        while (index < length && raw.charAt(index).isDigit) index += 1
+        while (index < length && isAsciiDigit(raw.charAt(index))) index += 1
         if (index == digitStart) valid = false
       }
       valid && index == length
@@ -1104,9 +1108,9 @@ private[jwt] object JwtJson {
       if (index >= length) fail("invalid number")
       if (input.charAt(index) == '0') {
         index += 1
-        if (index < length && input.charAt(index).isDigit) fail("leading zero in number")
+        if (index < length && isAsciiDigit(input.charAt(index))) fail("leading zero in number")
       } else if (input.charAt(index) >= '1' && input.charAt(index) <= '9') {
-        while (index < length && input.charAt(index).isDigit) index += 1
+        while (index < length && isAsciiDigit(input.charAt(index))) index += 1
       } else fail("invalid number")
 
       if (index < length && input.charAt(index) == '.') {
@@ -1125,7 +1129,7 @@ private[jwt] object JwtJson {
 
     private def parseDigits(requireAtLeastOne: Boolean): Unit = {
       val start = index
-      while (index < length && input.charAt(index).isDigit) index += 1
+      while (index < length && isAsciiDigit(input.charAt(index))) index += 1
       if (requireAtLeastOne && start == index) fail("invalid number")
     }
 

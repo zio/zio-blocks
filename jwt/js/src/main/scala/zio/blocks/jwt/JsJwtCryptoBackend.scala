@@ -49,7 +49,9 @@ private[jwt] object JsCryptoCapability {
 /**
  * A [[JwtCryptoBackend]] for Scala.js. It supports `HS*` with the built-in pure
  * Scala implementation, and `RS*` and `ES*` through the `crypto` module of
- * Node.js. `PS*` and `EdDSA` are not supported. Call `install()` once at
+ * Node.js. `PS*` and `EdDSA` are not supported. Key type, RSA size and EC curve
+ * inspection for `RS*` and `ES*` requires Node.js 15.7 or newer, where
+ * `KeyObject.asymmetricKeyDetails` is available. Call `install()` once at
  * startup so that [[Jwt]] uses it; until then the built-in backend handles HMAC
  * algorithms.
  */
@@ -192,13 +194,11 @@ object JsJwtCryptoBackend extends JwtCryptoBackend {
         if (keyType != "rsa")
           throw new IllegalArgumentException(s"${alg.name} requires an RSA key, got $keyType")
         val details = keyObj.asymmetricKeyDetails
-        if (!js.isUndefined(details) && details != null && !js.isUndefined(details.modulusLength)) {
-          val bits = details.modulusLength.asInstanceOf[Int]
-          if (bits < 2048)
-            throw new IllegalArgumentException(
-              s"${alg.name} RSA key too weak: $bits bits, minimum 2048 bits required"
-            )
-        }
+        if (js.isUndefined(details) || details == null || js.isUndefined(details.modulusLength))
+          throw new IllegalArgumentException(s"${alg.name} requires Node.js 15.7+ to inspect RSA key size")
+        val bits = details.modulusLength.asInstanceOf[Int]
+        if (bits < 2048)
+          throw new IllegalArgumentException(s"${alg.name} RSA key too weak: $bits bits, minimum 2048 bits required")
       case Algorithm.ES256 | Algorithm.ES384 | Algorithm.ES512 =>
         if (keyType != "ec")
           throw new IllegalArgumentException(s"${alg.name} requires an EC key, got $keyType")
@@ -208,13 +208,13 @@ object JsJwtCryptoBackend extends JwtCryptoBackend {
           case _               => "secp521r1"
         }
         val details = keyObj.asymmetricKeyDetails
-        if (!js.isUndefined(details) && details != null && !js.isUndefined(details.namedCurve)) {
-          val actualCurve = details.namedCurve.asInstanceOf[String]
-          if (actualCurve != expectedCurve)
-            throw new IllegalArgumentException(
-              s"${alg.name} EC key curve mismatch: $actualCurve, expected $expectedCurve"
-            )
-        }
+        if (js.isUndefined(details) || details == null || js.isUndefined(details.namedCurve))
+          throw new IllegalArgumentException(s"${alg.name} requires Node.js 15.7+ to inspect EC key curve")
+        val actualCurve = details.namedCurve.asInstanceOf[String]
+        if (actualCurve != expectedCurve)
+          throw new IllegalArgumentException(
+            s"${alg.name} EC key curve mismatch: $actualCurve, expected $expectedCurve"
+          )
       case _ => ()
     }
   }

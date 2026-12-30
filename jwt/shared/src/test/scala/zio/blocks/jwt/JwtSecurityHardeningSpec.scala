@@ -139,14 +139,13 @@ object JwtSecurityHardeningSpec extends ZIOSpecDefault {
         assertTrue(hugeNegative.left.exists(_.isInstanceOf[JwtError.InvalidClaim]))
       },
       test("fractional and tiny NumericDates still floor as before") {
-        val tiny       = decodeRaw("""{"sub":"x","exp":0.999}""")
         val tinyDecode = Jwt.decode(
           rawToken(headerJson, """{"sub":"x","exp":0.999}"""),
           key256,
           Algorithm.HS256,
           JwtDecodeOptions(nowSeconds = Some(0L))
         )
-        assertTrue(tiny.isLeft) && assertTrue(tinyDecode == Left(JwtError.ExpiredToken(0L, 0L)))
+        assertTrue(tinyDecode == Left(JwtError.ExpiredToken(0L, 0L)))
       }
     ),
     suite("JSON parsing hardening")(
@@ -164,16 +163,18 @@ object JwtSecurityHardeningSpec extends ZIOSpecDefault {
         assertTrue(negative == Left(JwtError.InvalidToken("leading zero in number"))) &&
         assertTrue(header == Left(JwtError.InvalidToken("leading zero in number")))
       },
+      test("rejects non-ASCII digits in JSON numbers and JwtValue.Num") {
+        val arabicTwo = 0x0662.toChar
+        val payload   = decodeRaw(s"""{"sub":"x","n":1$arabicTwo}""")
+        val header    = decodeRawWith(s"""{"alg":"HS256","n":1$arabicTwo}""", """{"sub":"x"}""")
+        val signed    = Jwt.sign(JwtClaims(extra = Map("n" -> JwtValue.Num(s"1$arabicTwo"))), key256, Algorithm.HS256)
+        assertTrue(payload.left.exists(_.isInstanceOf[JwtError.InvalidToken])) &&
+        assertTrue(header.left.exists(_.isInstanceOf[JwtError.InvalidToken])) &&
+        assertTrue(signed == Left(JwtError.InvalidClaim("n", "not a JSON number")))
+      },
       test("rejects non-JSON whitespace and signed unicode escapes") {
         val verticalTab = decodeRawWith("{\u000b\"alg\":\"HS256\"}", """{"sub":"x"}""")
-        val formFeed    = Jwt.decode(
-          rawTokenBytes(
-            Array.concat("{\f\"alg\":\"HS256\"}".getBytes("UTF-8"), Array.emptyByteArray),
-            """{"sub":"x"}""".getBytes("UTF-8")
-          ),
-          key256,
-          Algorithm.HS256
-        )
+        val formFeed    = decodeRawWith("{\f\"alg\":\"HS256\"}", """{"sub":"x"}""")
         val plusEscape  = decodeRaw("{\"sub\":\"\\u+041\"}")
         val minusEscape = decodeRaw("{\"sub\":\"\\u-041\"}")
         assertTrue(verticalTab == Left(JwtError.InvalidToken("expected '\"'"))) &&

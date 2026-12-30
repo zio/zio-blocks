@@ -160,7 +160,7 @@ object JwtClaims {
   }
 
   private[jwt] def validateForSigning(c: JwtClaims): Either[JwtError, Unit] =
-    c.extra.keys.find(ReservedClaims.contains) match {
+    ReservedClaims.toSeq.sorted.find(c.extra.contains) match {
       case Some(name) => Left(JwtError.InvalidClaim(name, "registered claim must be set through its typed field"))
       case None       =>
         var found: Option[JwtError] = None
