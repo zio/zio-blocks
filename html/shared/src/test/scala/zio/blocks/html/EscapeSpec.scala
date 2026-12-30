@@ -229,6 +229,9 @@ object EscapeSpec extends ZIOSpecDefault {
           Escape.sanitizeUrl("data:image/svg+xml,<svg onload=alert(1)>") ==
             "unsafe:data:image/svg+xml,<svg onload=alert(1)>"
         )
+      },
+      test("empty URL passes through") {
+        assertTrue(Escape.sanitizeUrl("") == "")
       }
     ),
     suite("sanitizeSrcset")(

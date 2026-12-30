@@ -1097,7 +1097,8 @@ object DomSpec extends ZIOSpecDefault {
         )
       },
       test("invalid attribute names are rejected") {
-        val names = List("id=\" onclick=\"x", "id' onclick='x", "data x", "a=b", "a>b", "<a", "a/b", "a\nb", "")
+        val names =
+          List("id=\" onclick=\"x", "id' onclick='x", "data x", "a=b", "a>b", "<a", "a/b", "a\nb", "a\u007fb", "")
         assertTrue(
           names.forall { name =>
             scala.util.Try(div(Dom.Attribute.KeyValue(name, Dom.AttributeValue.StringValue("v"))).render).isFailure &&

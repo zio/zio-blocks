@@ -171,21 +171,11 @@ private[html] object Escape {
     var urlStart = 0
     while (urlStart < len && isHtmlWhitespace(candidate.charAt(urlStart))) urlStart += 1
     val trimmedCandidate = candidate.substring(urlStart)
-    val wholeSanitized   = sanitizeUrl(trimmedCandidate)
-    if (wholeSanitized != trimmedCandidate) {
-      sb.append(candidate, 0, urlStart)
-      sb.append(wholeSanitized)
-      return
-    }
-    var urlEnd = urlStart
-    while (urlEnd < len && !isHtmlWhitespace(candidate.charAt(urlEnd))) urlEnd += 1
-    val url       = candidate.substring(urlStart, urlEnd)
-    val sanitized = sanitizeUrl(url)
-    if (sanitized == url) sb.append(candidate)
+    val sanitized        = sanitizeUrl(trimmedCandidate)
+    if (sanitized == trimmedCandidate) sb.append(candidate)
     else {
       sb.append(candidate, 0, urlStart)
       sb.append(sanitized)
-      sb.append(candidate, urlEnd, len)
     }
   }
 

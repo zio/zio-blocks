@@ -306,9 +306,6 @@ object InterpolatorRuntime {
             name,
             Dom.AttributeValue.StringValue(decodeHtmlEntities(replaced))
           )
-        case Dom.Attribute.KeyValue(name, Dom.AttributeValue.MultiValue(values, separator)) =>
-          val replaced = values.map(v => decodeHtmlEntities(replaceAttrMarkers(v, attrArgs)))
-          result += Dom.Attribute.KeyValue(name, Dom.AttributeValue.MultiValue(replaced, separator))
         case other =>
           result += other
       }
@@ -325,16 +322,11 @@ object InterpolatorRuntime {
     while (i < segments.length) {
       if (i % 2 == 0) sb.append(segments(i))
       else {
-        try {
-          val argIdx = java.lang.Integer.parseInt(segments(i))
-          attrArgs.get(argIdx) match {
-            case Some(attrValue) => sb.append(attrValue)
-            case None            => sb.append(segments(i))
-          }
-        } catch {
-          case _: NumberFormatException =>
-            sb.append(segments(i))
-        }
+        val segment     = segments(i)
+        val replacement =
+          try attrArgs.getOrElse(java.lang.Integer.parseInt(segment), segment)
+          catch { case _: NumberFormatException => segment }
+        sb.append(replacement)
       }
       i += 1
     }

@@ -99,6 +99,32 @@ $value>x</div>"""
           scriptResult.render == "<script>a &amp;&amp; b</script>",
           styleResult.render == "<style>a &amp; b</style>"
         )
+      },
+      test("all supported named entities decode once") {
+        val result = html"<p>&amp;&lt;&gt;&quot;&apos;</p>"
+        assertTrue(result.render == "<p>&amp;&lt;&gt;&quot;&#x27;</p>")
+      },
+      test("unknown named entities stay literal") {
+        val result = html"<p>&unknown;</p>"
+        assertTrue(result.render == "<p>&amp;unknown;</p>")
+      },
+      test("decimal numeric entities decode once") {
+        val result = html"<p>&#39;&#60;&#62;</p>"
+        assertTrue(result.render == "<p>&#x27;&lt;&gt;</p>")
+      },
+      test("hex numeric entities accept either x case") {
+        val result = html"<p>&#x27;&#X3c;</p>"
+        assertTrue(result.render == "<p>&#x27;&lt;</p>")
+      },
+      test("malformed numeric entities stay literal") {
+        val result = html"<p>&#;&#39&#x;&#0;&#xD800;&#x110000;</p>"
+        assertTrue(
+          result.render == "<p>&amp;#;&amp;#39&amp;#x;&amp;#0;&amp;#xD800;&amp;#x110000;</p>"
+        )
+      },
+      test("lonely ampersands stay literal") {
+        val result = html"<p>&&#</p>"
+        assertTrue(result.render == "<p>&amp;&amp;#</p>")
       }
     ),
     suite("URL attributes")(
