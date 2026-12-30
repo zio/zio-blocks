@@ -141,10 +141,9 @@ log.info("user signed in", "user_id" -> "u-7890", "method" -> "oauth2")
 // Numbers are unboxed on the fast path
 log.info("payment processed", "amount_cents" -> 4999L, "currency" -> "EUR")
 
-// Exceptions get type, message, and stacktrace automatically.
-// Bind to a Throwable-typed val; an inline `new SomeException(...)` does not resolve.
-val declined: Throwable = new IllegalStateException("card declined")
-log.error("payment failed", declined)
+// Exceptions get type, message, and stacktrace automatically,
+// whether passed inline or as a Throwable-typed value.
+log.error("payment failed", new IllegalStateException("card declined"))
 
 // Mix freely
 val timeout: Throwable = new RuntimeException("timeout")
