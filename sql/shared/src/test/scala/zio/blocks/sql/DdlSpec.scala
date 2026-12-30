@@ -114,11 +114,14 @@ object DdlSpec extends ZIOSpecDefault {
         )
         val sql = Ddl.createTable("types_table", columns).sql(SqlDialect.PostgreSQL)
         assertTrue(
-          sql.contains("  tags TEXT[] NOT NULL"),
-          sql.contains("  price NUMERIC(10, 2) NOT NULL"),
-          sql.contains("  name character varying(255) NOT NULL"),
-          sql.contains("  ts timestamp(6) with time zone"),
-          sql.contains("  loc geography(Point,4326)")
+          sql ==
+            "CREATE TABLE IF NOT EXISTS types_table (\n" +
+            "  tags TEXT[] NOT NULL,\n" +
+            "  price NUMERIC(10, 2) NOT NULL,\n" +
+            "  name character varying(255) NOT NULL,\n" +
+            "  ts timestamp(6) with time zone,\n" +
+            "  loc geography(Point,4326)\n" +
+            ")"
         )
       },
       test("rejects SQL injection and constraint clauses in column sqlType") {

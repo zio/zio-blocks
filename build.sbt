@@ -612,12 +612,13 @@ lazy val projection = crossProject(JVMPlatform)
 
 lazy val `sql-zio` = project
   .settings(stdSettings("zio-blocks-sql-zio", Seq(BuildHelper.Scala3, BuildHelper.Scala3Next)))
-  .dependsOn(sql.jvm % "compile->compile;test->test")
+  .dependsOn(sql.jvm)
   .settings(
     libraryDependencies ++= Seq(
-      "dev.zio" %% "zio"          % "2.1.28",
-      "dev.zio" %% "zio-test"     % "2.1.28" % Test,
-      "dev.zio" %% "zio-test-sbt" % "2.1.28" % Test
+      "dev.zio"   %% "zio"          % "2.1.28",
+      "dev.zio"   %% "zio-test"     % "2.1.28"   % Test,
+      "dev.zio"   %% "zio-test-sbt" % "2.1.28"   % Test,
+      "org.xerial" % "sqlite-jdbc"  % "3.55.0.0" % Test
     ),
     coverageMinimumStmtTotal   := 0,
     coverageMinimumBranchTotal := 0

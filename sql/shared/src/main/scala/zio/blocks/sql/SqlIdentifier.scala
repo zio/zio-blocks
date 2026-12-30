@@ -17,7 +17,7 @@
 package zio.blocks.sql
 
 /** Checks names that are written into SQL without quotes. */
-private[sql] object SqlIdentifier {
+private[blocks] object SqlIdentifier {
   private val Identifier = raw"[A-Za-z_][A-Za-z0-9_]*".r
 
   /**

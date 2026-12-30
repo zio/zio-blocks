@@ -94,6 +94,15 @@ object EntityPathSpec extends ZIOSpecDefault {
         assertTrue(ep.entityIdField == "id")
       }
     ),
+    suite("validateBasePath")(
+      test("rejects colon and NUL paths and accepts a relative folder") {
+        val fails = List("C:/data", "a:b", "a\u0000b")
+        assertTrue(
+          fails.forall(p => scala.util.Try(EntityPath.validateBasePath(p)).isFailure),
+          scala.util.Try(EntityPath.validateBasePath("users")).isSuccess
+        )
+      }
+    ),
     suite("Error cases")(
       test("derivation throws RuntimeException for entity without @Modifier.id field") {
         implicit val schema: Schema[NoIdField] = Schema.derived[NoIdField]

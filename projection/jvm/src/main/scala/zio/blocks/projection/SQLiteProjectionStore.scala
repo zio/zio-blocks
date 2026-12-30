@@ -113,44 +113,6 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
   private def validateColumnName(name: String): Unit =
     require(name.matches("[a-zA-Z_][a-zA-Z0-9_]*"), s"invalid column name $name")
 
-  private val SqlTypePattern =
-    raw"""[A-Za-z_][A-Za-z0-9_]*(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*)*(?:\([ \t]*[A-Za-z0-9_]+(?:[ \t]*,[ \t]*[A-Za-z0-9_]+)*[ \t]*\))?(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*)*(?:\[\])?""".r
-
-  private val DisallowedSqlTypeWords = Set(
-    "DEFAULT",
-    "CHECK",
-    "COLLATE",
-    "REFERENCES",
-    "PRIMARY",
-    "UNIQUE",
-    "FOREIGN",
-    "CONSTRAINT",
-    "GENERATED",
-    "NOT",
-    "AS",
-    "ON",
-    "UPDATE",
-    "DELETE",
-    "CASCADE",
-    "RESTRICT",
-    "SET",
-    "USING",
-    "AUTOINCREMENT",
-    "TRUE",
-    "FALSE"
-  )
-
-  private def validateSqlType(sqlType: String): String = {
-    val trimmed = if (sqlType == null) "" else sqlType.trim
-    val words   = trimmed.split("[^A-Za-z0-9_]+").filter(_.nonEmpty).map(_.toUpperCase)
-    if (trimmed.nonEmpty && SqlTypePattern.matches(trimmed) && !words.exists(DisallowedSqlTypeWords.contains))
-      trimmed
-    else
-      throw new IllegalArgumentException(
-        s"invalid column type '$sqlType': expected a SQL type name with optional precision/scale and [] array suffix"
-      )
-  }
-
   private def ensureTables: Task[Unit] =
     initFlag.get.flatMap {
       case true  => ZIO.unit
@@ -623,7 +585,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
   override def addColumn(columnName: String, sqlType: String): Task[Unit] =
     ZIO.attempt {
       validateColumnName(columnName)
-      validateSqlType(sqlType)
+      SqlIdentifier.validateSqlType("column type", sqlType)
     }.flatMap { validatedType =>
       ensureTables *>
         cache.get(path).flatMap { tx =>
