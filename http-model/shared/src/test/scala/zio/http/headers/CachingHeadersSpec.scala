@@ -180,6 +180,18 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         val original = ETag("v1", weak = true)
         val rendered = ETag.render(original)
         assertTrue(ETag.parse(rendered) == (original))
+      },
+      test("a lone quote returns ParseError instead of throwing") {
+        val attempts = List(
+          scala.util.Try(ETag.parse("\"")),
+          scala.util.Try(ETag.parse("W/\"")),
+          scala.util.Try(IfMatch.parse("\"")),
+          scala.util.Try(IfNoneMatch.parse("\""))
+        )
+        assertTrue(
+          attempts.forall(t => t.isSuccess && t.get.isLeft),
+          scala.util.Try(Headers("etag" -> "\"").get(Header.ETag)).get == zio.blocks.maybe.Maybe.absent
+        )
       }
     ),
     suite("IfMatch")(
@@ -205,6 +217,16 @@ object CachingHeadersSpec extends ZIOSpecDefault {
       test("render etags") {
         val h = IfMatch.ETags(Chunk(ETag("x", weak = false)))
         assertTrue(IfMatch.render(h) == """"x"""")
+      },
+      test("parse tags containing commas inside quotes") {
+        val result = IfMatch.parse(""""v1,2", W/"x,y"""")
+        assertTrue(
+          result == IfMatch.ETags(Chunk(ETag("v1,2", weak = false), ETag("x,y", weak = true)))
+        )
+      },
+      test("IfMatch quoted tag with comma round-trips through render") {
+        val value = IfMatch.ETags(Chunk(ETag("v1,2", weak = false)))
+        assertTrue(IfMatch.parse(IfMatch.render(value)) == value)
       }
     ),
     suite("IfNoneMatch")(
@@ -242,6 +264,12 @@ object CachingHeadersSpec extends ZIOSpecDefault {
         val original = IfNoneMatch.ETags(Chunk(ETag("test", weak = false)))
         val rendered = IfNoneMatch.render(original)
         assertTrue(IfNoneMatch.parse(rendered) == (original))
+      },
+      test("parse tags containing commas inside quotes") {
+        val result = IfNoneMatch.parse(""""v1,2", W/"x,y"""")
+        assertTrue(
+          result == IfNoneMatch.ETags(Chunk(ETag("v1,2", weak = false), ETag("x,y", weak = true)))
+        )
       }
     ),
     suite("IfModifiedSince")(

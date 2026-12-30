@@ -739,7 +739,7 @@ replaced.rawGetAll("set-cookie")
 `Headers#remove` drops every entry with a name, `Headers#++` concatenates two collections without deduplicating, and `Headers#toList` and `Headers#toChunk` expose the pairs for iteration. Every operation returns a new `Headers`.
 
 :::warning[Names and values are validated by throwing]
-A header name must be an HTTP token and a value must not contain CR or LF — the latter is what prevents response splitting. The mutating methods enforce both with `IllegalArgumentException`, so check untrusted input with `Headers.validateName` or `Headers.validateValue` first. See [Header](./headers.md) for the rules and the safe pre-checks.
+A header name must be an HTTP token and a value must not contain CR, LF or another disallowed control character (horizontal tab is allowed) — the latter is what prevents response splitting and parser differentials. The mutating methods enforce both with `IllegalArgumentException`, so check untrusted input with `Headers.validateName` or `Headers.validateValue` first. See [Header](./headers.md) for the rules and the safe pre-checks.
 :::
 
 ---

@@ -115,8 +115,8 @@ Encoding a record yields one entry per field:
 headerCodec.encodeToHeaders(Trace("trace-1", "secret"))
 ```
 
-:::warning[The builder is a reused thread-local]
-`HeaderCodec#encodeToHeaders` and `QueryCodec#encodeToQueryParams` borrow a per-thread builder, reset it, fill it, and snapshot it. The returned collection is safe to keep, but the builder is not reentrant: if a custom codec's `encode` calls `HeaderCodec#encodeToHeaders` again on the same thread, the inner call resets the buffer the outer one was filling. Inside a custom `encode`, write to the `output` builder you were handed rather than calling the convenience encoder.
+:::note[Nested convenience encoders are isolated]
+`HeaderCodec#encodeToHeaders` and `QueryCodec#encodeToQueryParams` borrow a per-thread builder, reset it, fill it, and snapshot it. A nested call made from a custom codec's `encode` gets its own builder, so it does not clear the outer output. Inside a custom `encode`, writing to the `output` builder you were handed is still the cheapest path.
 :::
 
 ### `encode` and `decode`

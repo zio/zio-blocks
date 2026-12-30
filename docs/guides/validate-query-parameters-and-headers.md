@@ -11,7 +11,7 @@ keywords:
   - "HeaderError"
 ---
 
-In this guide, we read the query parameters and headers of a bookstore API as typed values: `limit` and `offset` as `Int`s, an author and year filter as a case class, and an `X-Request-Id` header as a `UUID`. By the end, `GET /books` answers every missing, malformed or out-of-range input with a 400 response whose JSON body names each bad parameter and says what is wrong with it. It never crashes, and it never quietly falls back to a default.
+In this guide, we read the query parameters and headers of a bookstore API as typed values: `limit` and `offset` as `Int`s, an author and year filter as a case class, and an `X-Request-Id` header as a `UUID`. By the end, `GET /books` answers every missing, malformed or out-of-range input with a 400 response whose JSON body names each bad parameter and says what is wrong with it. It never crashes, and it never quietly accepts a malformed value.
 
 We use the typed accessors of the `http-model-schema` module (`query[T]`, `header[T]` and a derived `QueryCodec`) on top of the small JDK server from [How to Serve http-model Requests with the JDK HTTP Server](./serve-http-model-requests.md). Every section starts that server on a free port, calls it, and prints what came back. The guide covers:
 
@@ -439,8 +439,8 @@ JdkHttp.withServer(listFiltered) { port =>
 
 The codec stops at the first bad field, so `?year=abc` with another bad field still reports one problem.
 
-:::warning
-A derived `QueryCodec` ignores default values. `Paging(limit: Int = 20, offset: Int = 0)` does not fall back to `offset = 0` when `offset` is missing; decoding fails instead:
+:::note
+A derived `QueryCodec` applies a field's declared default when its parameter is absent. `DefaultedPaging(limit: Int = 20, offset: Int = 0)` therefore uses `offset = 0` when only `limit` is sent:
 
 ```scala mdoc:silent
 final case class DefaultedPaging(limit: Int = 20, offset: Int = 0)
@@ -457,7 +457,7 @@ println(DefaultedPaging.codec.decode(QueryParams.fromEncoded("limit=5&offset=10"
 println(DefaultedPaging.codec.decode(QueryParams.fromEncoded("limit=5")))
 ```
 
-Use `Option` fields and apply the defaults yourself, or decode the parameters one by one as in the previous sections.
+A malformed value still fails with `SchemaError`; a default is used only when the parameter is absent. Use `Option` fields when you need to tell absent from present explicitly, or decode the parameters one by one as in the previous sections.
 :::
 
 Use a derived codec when a group of optional parameters maps onto a case class you already have, and one error at a time is enough. Use `query[T]` per parameter when you need defaults, every error at once, or the parameter name as structured data.
