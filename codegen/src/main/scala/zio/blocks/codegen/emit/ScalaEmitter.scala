@@ -27,16 +27,17 @@ import zio.blocks.codegen.ir._
  * import sorting and trailing commas.
  *
  * Type, field, member and parameter names are wrapped in backquotes when they
- * are Scala 2 or Scala 3 keywords or not plain identifiers. Enum case names in
- * Scala 3 output, import paths and annotation names are written as is, so an
- * enum case named `new` breaks Scala 3 output (a known bug). `macro`, a
- * reserved word in Scala 2, is not in the keyword list, so a field named
- * `macro` breaks Scala 2 output (a known bug). In Scala 2 output, an extension
- * block on a type with type arguments or a qualified name gets an invalid class
- * name (a known bug, see `ObjectMember.ExtensionBlock`). The output is not
- * checked by a compiler, and a few IR fields are accepted but never emitted
- * (known bugs, listed on `Enum`, `SealedTrait`, `Field`, `AbstractClass` and
- * `EnumCase.ParameterizedCase`).
+ * are Scala 2 or Scala 3 keywords or not plain identifiers; a name containing a
+ * backquote or a line break is rejected with `IllegalArgumentException`. Enum
+ * case names, package and import paths, annotation names and derived type names
+ * escape each dot-separated segment the same way; raw type references are
+ * checked to use only safe Scala type syntax characters. Doc comments escape
+ * comment openers and closers so comment text cannot break out of the comment.
+ * In Scala 2 output, an extension block's implicit class name is derived from
+ * the emitted parameter type with non-identifier characters removed. The output
+ * is not checked by a compiler, and a few IR fields are accepted but never
+ * emitted (known bugs, listed on `Enum`, `SealedTrait`, `Field`,
+ * `AbstractClass` and `EnumCase.ParameterizedCase`).
  *
  * {{{
  * import zio.blocks.codegen.ir._
@@ -81,22 +82,26 @@ object ScalaEmitter {
 
   /**
    * Emits a Scala type reference as a string. A name that contains a `.` or one
-   * of `()[]=>` is written as is; any other name that is a keyword or not a
-   * plain identifier is wrapped in backquotes.
+   * of `()[]=>` is written as is after checking that it only uses safe Scala
+   * type syntax characters; any other name that is a keyword or not a plain
+   * identifier is wrapped in backquotes.
    *
    * @param typeRef
    *   The type reference to emit
    * @return
    *   The Scala type string (e.g., "String", "List[Int]", "Map[String, Int]")
+   * @throws IllegalArgumentException
+   *   if a raw type name contains characters that could escape type position
    */
   def emitTypeRef(typeRef: TypeRef): String = typeRef.name match {
     case "|" => typeRef.typeArgs.map(emitTypeRef).mkString(" | ")
     case "&" => typeRef.typeArgs.map(emitTypeRef).mkString(" & ")
     case _   =>
       val safeName =
-        if (typeRef.name.contains('.') || typeRef.name.exists(c => "()[]=>".contains(c)))
+        if (typeRef.name.contains('.') || typeRef.name.exists(c => "()[]=>".contains(c))) {
+          rejectUnsafeTypeRefName(typeRef.name)
           typeRef.name
-        else escapeName(typeRef.name)
+        } else escapeName(typeRef.name)
       if (typeRef.typeArgs.isEmpty) safeName
       else s"${safeName}[${typeRef.typeArgs.map(emitTypeRef).mkString(", ")}]"
   }
@@ -137,12 +142,14 @@ object ScalaEmitter {
    *   The Scala annotation string (e.g., "@required", "@deprecated(message =
    *   \"use v2\")")
    */
-  def emitAnnotation(annotation: Annotation): String =
-    if (annotation.args.isEmpty) s"@${annotation.name}"
+  def emitAnnotation(annotation: Annotation): String = {
+    val name = emitQualifiedName(annotation.name, "annotation name")
+    if (annotation.args.isEmpty) s"@$name"
     else {
-      val argsStr = annotation.args.map { case (k, v) => s"$k = $v" }.mkString(", ")
-      s"@${annotation.name}($argsStr)"
+      val argsStr = annotation.args.map { case (k, v) => s"${escapeName(k)} = $v" }.mkString(", ")
+      s"@$name($argsStr)"
     }
+  }
 
   /**
    * Emits a case class field as a string, including annotations and default
@@ -188,15 +195,18 @@ object ScalaEmitter {
    *   The Scala import string
    */
   def emitImport(imp: Import, config: EmitterConfig): String = imp match {
-    case Import.SingleImport(path, name) => s"import $path.$name"
-    case Import.WildcardImport(path)     =>
+    case Import.SingleImport(path, name) =>
+      s"import ${emitQualifiedName(path, "import path")}.${checkedName(name, "import name")}"
+    case Import.WildcardImport(path) =>
       val wildcard = if (config.scala3Syntax) "*" else "_"
-      s"import $path.$wildcard"
+      s"import ${emitQualifiedName(path, "import path")}.$wildcard"
     case Import.RenameImport(path, from, to) =>
       val arrow = if (config.scala3Syntax) "as" else "=>"
-      s"import $path.{$from $arrow $to}"
+      s"import ${emitQualifiedName(path, "import path")}.{${checkedName(from, "import name")} $arrow ${checkedName(to, "import alias")}}"
     case Import.GroupImport(path, names) =>
-      s"import $path.{${names.mkString(", ")}}"
+      if (names.isEmpty) ""
+      else
+        s"import ${emitQualifiedName(path, "import path")}.{${names.map(n => checkedName(n, "import name")).mkString(", ")}}"
   }
 
   /**
@@ -209,7 +219,7 @@ object ScalaEmitter {
    *   empty string for an empty path
    */
   def emitPackageDecl(pkg: PackageDecl): String =
-    if (pkg.path.isEmpty) "" else s"package ${pkg.path}"
+    if (pkg.path.isEmpty) "" else s"package ${emitQualifiedName(pkg.path, "package path")}"
 
   /**
    * Organizes imports by deduplicating and optionally sorting them.
@@ -219,12 +229,13 @@ object ScalaEmitter {
    * @param config
    *   The emitter configuration (controls whether sorting is applied)
    * @return
-   *   The organized list of imports. Sorting two or more imports throws
-   *   `NoSuchElementException` when one of them is a `GroupImport` with no
-   *   names (a known bug).
+   *   The organized list of imports; empty group imports are dropped
    */
   def organizeImports(imports: List[Import], config: EmitterConfig): List[Import] = {
-    val deduped = imports.distinct
+    val deduped = imports.distinct.filter {
+      case Import.GroupImport(_, names) => names.nonEmpty
+      case _                            => true
+    }
     if (config.sortImports) deduped.sortBy(importSortKey)
     else deduped
   }
@@ -233,7 +244,7 @@ object ScalaEmitter {
     case Import.SingleImport(path, name)     => s"$path.$name"
     case Import.WildcardImport(path)         => s"$path.*"
     case Import.RenameImport(path, from, to) => s"$path.$from"
-    case Import.GroupImport(path, names)     => s"$path.${names.head}"
+    case Import.GroupImport(path, names)     => s"$path.${names.headOption.getOrElse("")}"
   }
 
   private def ind(level: Int, config: EmitterConfig): String =
@@ -257,11 +268,12 @@ object ScalaEmitter {
     if (pkgStr.nonEmpty) {
       sb.append(pkgStr).append("\n")
     }
-    val organized = organizeImports(file.imports, config)
-    if (organized.nonEmpty) {
+    val organized   = organizeImports(file.imports, config)
+    val importLines = organized.map(imp => emitImport(imp, config)).filter(_.nonEmpty)
+    if (importLines.nonEmpty) {
       sb.append("\n")
-      organized.foreach { imp =>
-        sb.append(emitImport(imp, config))
+      importLines.foreach { line =>
+        sb.append(line)
         sb.append("\n")
       }
     }
@@ -315,9 +327,7 @@ object ScalaEmitter {
     val prefix = ind(indent, config)
     val inner  = ind(indent + 1, config)
 
-    cc.doc.foreach { d =>
-      sb.append(prefix).append("/** ").append(d).append(" */\n")
-    }
+    appendDoc(sb, prefix, cc.doc)
     cc.annotations.foreach { a =>
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
@@ -352,7 +362,8 @@ object ScalaEmitter {
       sb.append(" extends ").append(allExtends.map(emitTypeRef).mkString(" with "))
 
     if (config.scala3Syntax && cc.derives.nonEmpty)
-      sb.append(" derives ").append(cc.derives.mkString(", "))
+      sb.append(" derives ")
+        .append(cc.derives.map(d => emitQualifiedName(d, "derived type name")).mkString(", "))
 
     cc.companion.foreach { comp =>
       sb.append("\n")
@@ -378,9 +389,7 @@ object ScalaEmitter {
     val sb     = new StringBuilder
     val prefix = ind(indent, config)
 
-    st.doc.foreach { d =>
-      sb.append(prefix).append("/** ").append(d).append(" */\n")
-    }
+    appendDoc(sb, prefix, st.doc)
     st.annotations.foreach { a =>
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
@@ -442,9 +451,7 @@ object ScalaEmitter {
     val prefix = ind(indent, config)
     val inner  = ind(indent + 1, config)
 
-    en.doc.foreach { d =>
-      sb.append(prefix).append("/** ").append(d).append(" */\n")
-    }
+    appendDoc(sb, prefix, en.doc)
     en.annotations.foreach { a =>
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
@@ -454,7 +461,7 @@ object ScalaEmitter {
       sb.append(" extends ").append(en.extendsTypes.map(emitTypeRef).mkString(" with "))
     sb.append(" {\n")
 
-    val simples       = en.cases.collect { case EnumCase.SimpleCase(n) => n }
+    val simples       = en.cases.collect { case EnumCase.SimpleCase(n) => escapeName(n) }
     val parameterized = en.cases.collect { case p: EnumCase.ParameterizedCase => p }
 
     if (parameterized.isEmpty && simples.nonEmpty) {
@@ -462,9 +469,9 @@ object ScalaEmitter {
     } else {
       en.cases.foreach {
         case EnumCase.SimpleCase(n) =>
-          sb.append(inner).append("case ").append(n).append("\n")
+          sb.append(inner).append("case ").append(escapeName(n)).append("\n")
         case EnumCase.ParameterizedCase(n, fields, _) =>
-          sb.append(inner).append("case ").append(n).append("(")
+          sb.append(inner).append("case ").append(escapeName(n)).append("(")
           sb.append(fields.map(f => emitFieldInline(f, config)).mkString(", "))
           sb.append(")\n")
       }
@@ -507,9 +514,7 @@ object ScalaEmitter {
     val sb     = new StringBuilder
     val prefix = ind(indent, config)
 
-    obj.doc.foreach { d =>
-      sb.append(prefix).append("/** ").append(d).append(" */\n")
-    }
+    appendDoc(sb, prefix, obj.doc)
     obj.annotations.foreach { a =>
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
@@ -552,9 +557,7 @@ object ScalaEmitter {
     val sb     = new StringBuilder
     val prefix = ind(indent, config)
 
-    nt.doc.foreach { d =>
-      sb.append(prefix).append("/** ").append(d).append(" */\n")
-    }
+    appendDoc(sb, prefix, nt.doc)
     nt.annotations.foreach { a =>
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
@@ -587,9 +590,7 @@ object ScalaEmitter {
     val sb     = new StringBuilder
     val prefix = ind(indent, config)
 
-    t.doc.foreach { d =>
-      sb.append(prefix).append("/** ").append(d).append(" */\n")
-    }
+    appendDoc(sb, prefix, t.doc)
     t.annotations.foreach { a =>
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
@@ -637,9 +638,7 @@ object ScalaEmitter {
     val prefix = ind(indent, config)
     val inner  = ind(indent + 1, config)
 
-    ac.doc.foreach { d =>
-      sb.append(prefix).append("/** ").append(d).append(" */\n")
-    }
+    appendDoc(sb, prefix, ac.doc)
     ac.annotations.foreach { a =>
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
@@ -703,9 +702,7 @@ object ScalaEmitter {
     val sb     = new StringBuilder
     val prefix = ind(indent, config)
 
-    ot.doc.foreach { d =>
-      sb.append(prefix).append("/** ").append(d).append(" */\n")
-    }
+    appendDoc(sb, prefix, ot.doc)
     ot.annotations.foreach { a =>
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
@@ -779,9 +776,7 @@ object ScalaEmitter {
   def emitTypeAlias(ta: TypeAlias, config: EmitterConfig, indent: Int = 0): String = {
     val sb     = new StringBuilder
     val prefix = ind(indent, config)
-    ta.doc.foreach { d =>
-      sb.append(prefix).append("/** ").append(d).append(" */\n")
-    }
+    appendDoc(sb, prefix, ta.doc)
     ta.annotations.foreach { a =>
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
@@ -810,9 +805,7 @@ object ScalaEmitter {
     val sb     = new StringBuilder
     val prefix = ind(indent, config)
 
-    method.doc.foreach { d =>
-      sb.append(prefix).append("/** ").append(d).append(" */\n")
-    }
+    appendDoc(sb, prefix, method.doc)
     method.annotations.foreach { a =>
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
@@ -897,8 +890,7 @@ object ScalaEmitter {
             sb.append(s"${prefix}}\n")
           }
         } else {
-          val typeName  = emitTypeRef(on.typeRef)
-          val className = s"${typeName}Ops"
+          val className = extensionClassName(on.typeRef)
           sb.append(s"${prefix}implicit class $className(val ${emitMethodParam(on)}) extends AnyVal {\n")
           methods.foreach { m =>
             sb.append(inner).append(emitMethod(m, config).trim).append("\n")
@@ -949,6 +941,7 @@ object ScalaEmitter {
     "implicit",
     "import",
     "lazy",
+    "macro",
     "match",
     "new",
     "null",
@@ -974,8 +967,66 @@ object ScalaEmitter {
     "yield"
   )
 
-  private def escapeName(name: String): String =
+  private def rejectUnsafeName(name: String, kind: String): Unit =
+    if (name.exists(c => c == '`' || c == '\n' || c == '\r' || c == '\u0000'))
+      throw new IllegalArgumentException(s"Invalid Scala $kind: $name")
+
+  private def rejectUnsafeTypeRefName(name: String): Unit = {
+    rejectUnsafeName(name, "type reference")
+    val allowedPunctuation = "._$()[], =>|&*?#<>:+@-"
+    if (!name.forall(c => c.isLetterOrDigit || allowedPunctuation.indexOf(c) >= 0))
+      throw new IllegalArgumentException(s"Invalid Scala type reference: $name")
+  }
+
+  private def checkedName(name: String, kind: String): String = {
+    if (name.isEmpty) throw new IllegalArgumentException(s"Invalid Scala $kind: empty name")
+    escapeName(name)
+  }
+
+  private def escapeName(name: String): String = {
+    rejectUnsafeName(name, "identifier")
     if (scalaKeywords.contains(name) || !name.matches("^[a-zA-Z_][a-zA-Z0-9_]*$"))
       s"`$name`"
     else name
+  }
+
+  private def emitQualifiedName(path: String, kind: String): String = {
+    if (path.isEmpty) throw new IllegalArgumentException(s"Invalid Scala $kind: empty name")
+    val segments = path.split("\\.", -1)
+    if (segments.exists(_.isEmpty)) throw new IllegalArgumentException(s"Invalid Scala $kind: $path")
+    segments.map(escapeName).mkString(".")
+  }
+
+  private def escapeDocText(text: String): String = {
+    val sb = new StringBuilder(text.length)
+    var i  = 0
+    while (i < text.length) {
+      val c = text.charAt(i)
+      if (c == '/' && i + 1 < text.length && text.charAt(i + 1) == '*') {
+        sb.append("/&#42;")
+        i += 2
+      } else if (c == '*' && i + 1 < text.length && text.charAt(i + 1) == '/') {
+        sb.append("*&#47;")
+        i += 2
+      } else {
+        sb.append(c)
+        i += 1
+      }
+    }
+    sb.toString
+  }
+
+  private def appendDoc(sb: StringBuilder, prefix: String, doc: Option[String]): Unit =
+    doc.foreach { d =>
+      sb.append(prefix).append("/** ").append(escapeDocText(d)).append(" */\n")
+    }
+
+  private def extensionClassName(typeRef: TypeRef): String = {
+    val name = emitTypeRef(typeRef).filter(c => c.isLetterOrDigit || c == '_')
+    val base =
+      if (name.isEmpty) "Value"
+      else if (name.head.isDigit) "_" + name
+      else name
+    escapeName(base + "Ops")
+  }
 }

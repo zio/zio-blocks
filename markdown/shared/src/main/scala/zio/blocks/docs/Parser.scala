@@ -22,8 +22,8 @@ import zio.blocks.chunk.Chunk
  * Reads GitHub Flavored Markdown text into a [[Doc]].
  *
  * [[Parser.parse]] is a small line-based parser, not a full CommonMark
- * implementation. It returns a [[ParseError]] in only three cases (see
- * [[ParseError]]); every other input gives a `Doc`, with anything it does not
+ * implementation. It returns a [[ParseError]] for the cases listed on
+ * [[ParseError]]; every other input gives a `Doc`, with anything it does not
  * understand kept as plain text.
  *
  * ==What it reads==
@@ -70,10 +70,9 @@ import zio.blocks.chunk.Chunk
  * asterisk inside a word starts emphasis (`snake_case_name` has emphasized
  * `case`), a bare address swallows the punctuation after it (`http://a.b.` is
  * one address), and `<b>hi</b> there` at the start of a line is one HTML block,
- * not a paragraph. An ordered-list marker above 2147483647 (`2147483648. a`)
- * throws a `NumberFormatException` instead of returning a `Left`, a known bug
- * in 0.0.56; in an `md` literal the same line makes the compilation fail with
- * that exception.
+ * not a paragraph. U+0000 is replaced with U+FFFD, as CommonMark requires for
+ * security. Block quotes and list items nested deeper than 100 levels give a
+ * `Left`, as does an ordered-list marker above 2147483647 (`2147483648. a`).
  *
  * @example
  *   {{{
@@ -90,6 +89,13 @@ import zio.blocks.chunk.Chunk
  *   [[https://zioblocks.com/reference/docs/ Docs]]
  */
 object Parser {
+
+  /** The deepest nesting of block quotes and list items the parser accepts. */
+  private val MaxNestingDepth: Int = 100
+
+  private val NestingErrorMessage: String = s"Nesting too deep (max is $MaxNestingDepth)"
+
+  private def isNestingError(err: ParseError): Boolean = err.message == NestingErrorMessage
 
   /**
    * Parses a markdown string into a Doc.
@@ -114,13 +120,17 @@ object Parser {
    *   }}}
    */
   def parse(input: String): Either[ParseError, Doc] = {
-    val state = new ParserState(input)
+    val sanitized = input.replace("\u0000", "\uFFFD")
+    val state     = new ParserState(sanitized)
     state.parseDocument()
   }
 
-  private class ParserState(input: String) {
+  private class ParserState(input: String, depth: Int = 0) {
     private val lines: Array[String] = input.split("\n", -1)
     private var lineIndex: Int       = 0
+
+    private def nestingError(): ParseError =
+      ParseError(NestingErrorMessage, lineIndex + 1, 1, currentLine)
 
     def parseDocument(): Either[ParseError, Doc] =
       for {
@@ -257,6 +267,8 @@ object Parser {
     }
 
     private def parseBlockQuote(): Either[ParseError, BlockQuote] = {
+      if (depth >= MaxNestingDepth) return Left(nestingError())
+
       val quoteLines = Chunk.newBuilder[String]
 
       while (lineIndex < lines.length && currentLine.startsWith(">")) {
@@ -267,7 +279,7 @@ object Parser {
       }
 
       val innerInput = quoteLines.result().toList.mkString("\n")
-      val innerState = new ParserState(innerInput)
+      val innerState = new ParserState(innerInput, depth + 1)
       innerState.parseBlocks().map(blocks => BlockQuote(blocks))
     }
 
@@ -289,6 +301,8 @@ object Parser {
     }
 
     private def parseBulletList(): Either[ParseError, BulletList] = {
+      if (depth >= MaxNestingDepth) return Left(nestingError())
+
       val items = Chunk.newBuilder[ListItem]
 
       while (lineIndex < lines.length && isBulletListItem(currentLine)) {
@@ -309,8 +323,12 @@ object Parser {
         }
 
         val itemText    = continuationLines.result().toList.mkString("\n")
-        val innerState  = new ParserState(itemText)
-        val innerBlocks = innerState.parseBlocks().getOrElse(Chunk.empty)
+        val innerState  = new ParserState(itemText, depth + 1)
+        val innerBlocks = innerState.parseBlocks() match {
+          case Right(blocks)                    => blocks
+          case Left(err) if isNestingError(err) => return Left(err)
+          case Left(_)                          => Chunk.empty
+        }
 
         val finalBlocks =
           if (innerBlocks.isEmpty) Chunk(Paragraph(parseInlines(itemText)))
@@ -340,6 +358,8 @@ object Parser {
     }
 
     private def parseOrderedList(): Either[ParseError, OrderedList] = {
+      if (depth >= MaxNestingDepth) return Left(nestingError())
+
       val items = Chunk.newBuilder[ListItem]
       var start = 1
 
@@ -348,7 +368,10 @@ object Parser {
         val line    = currentLine
         val trimmed = line.dropWhile(_ == ' ')
         val digits  = trimmed.takeWhile(_.isDigit)
-        val num     = digits.toInt
+        val num     = digits.toIntOption match {
+          case Some(value) => value
+          case None        => return Left(ParseError(s"Invalid ordered list start: $digits", lineIndex + 1, 1, line))
+        }
 
         if (first) {
           start = num
@@ -367,8 +390,12 @@ object Parser {
         }
 
         val itemText    = continuationLines.result().toList.mkString("\n")
-        val innerState  = new ParserState(itemText)
-        val innerBlocks = innerState.parseBlocks().getOrElse(Chunk.empty)
+        val innerState  = new ParserState(itemText, depth + 1)
+        val innerBlocks = innerState.parseBlocks() match {
+          case Right(blocks)                    => blocks
+          case Left(err) if isNestingError(err) => return Left(err)
+          case Left(_)                          => Chunk.empty
+        }
 
         val finalBlocks =
           if (innerBlocks.isEmpty) Chunk(Paragraph(parseInlines(itemText)))
@@ -728,21 +755,29 @@ object Parser {
     private def mergeAdjacentText(inlines: Chunk[Inline]): Chunk[Inline] = {
       if (inlines.isEmpty) return inlines
 
-      val result                  = Chunk.newBuilder[Inline]
-      var pending: Option[String] = None
+      val result     = Chunk.newBuilder[Inline]
+      val pending    = new StringBuilder
+      var hasPending = false
+
+      def flush(): Unit =
+        if (hasPending) {
+          result += Text(pending.toString)
+          pending.clear()
+          hasPending = false
+        }
 
       for (inline <- inlines) {
         inline match {
           case Text(value) =>
-            pending = Some(pending.getOrElse("") + value)
+            pending.append(value)
+            hasPending = true
           case other =>
-            pending.foreach(t => result += Text(t))
-            pending = None
+            flush()
             result += other
         }
       }
 
-      pending.foreach(t => result += Text(t))
+      flush()
       result.result()
     }
   }

@@ -23,10 +23,13 @@ package zio.blocks.smithy
  * The printer writes the version statement, namespace, use statements, metadata
  * (sorted by key), shape definitions and apply statements, each group separated
  * by blank lines. A `@documentation` trait with a string value becomes `///`
- * comment lines, and every trait of an apply statement gets its own `apply`
- * line. Trait ids in `smithy.api` are written without their namespace, and so
- * are shape references in `smithy.api`, in the model's namespace or with an
- * empty namespace.
+ * comment lines (unless the text contains a carriage return, which is written
+ * as an escaped string trait instead), and every trait of an apply statement
+ * gets its own `apply` line. Invalid identifiers or namespaces throw
+ * `IllegalArgumentException` rather than emitting malformed or injected IDL.
+ * Trait ids in `smithy.api` are written without their namespace, and so are
+ * shape references in `smithy.api`, in the model's namespace or with an empty
+ * namespace.
  *
  * {{{
  * val model = SmithyModel("2.0", "com.example", Nil, Map.empty, List(
@@ -67,13 +70,15 @@ private[smithy] object SmithyPrinter {
     val sb  = new StringBuilder
     val pad = " " * indent
 
-    sb.append("$version: \"").append(model.version).append("\"\n")
+    checkedNamespace(model.namespace, "namespace")
+    sb.append("$version: \"").append(escapeString(model.version)).append("\"\n")
     sb.append('\n')
     sb.append("namespace ").append(model.namespace).append('\n')
 
     if (model.useStatements.nonEmpty) {
       sb.append('\n')
       model.useStatements.foreach { id =>
+        checkedShapeId(id, "use statement")
         sb.append("use ").append(id.toString).append('\n')
       }
     }
@@ -81,7 +86,9 @@ private[smithy] object SmithyPrinter {
     if (model.metadata.nonEmpty) {
       sb.append('\n')
       model.metadata.toList.sortBy(_._1).foreach { case (key, value) =>
-        sb.append("metadata ").append(key).append(" = ")
+        val printedKey =
+          if (isValidSmithyIdentifier(key)) key else "\"" + escapeString(key) + "\""
+        sb.append("metadata ").append(printedKey).append(" = ")
         appendNodeValue(sb, value)
         sb.append('\n')
       }
@@ -96,9 +103,10 @@ private[smithy] object SmithyPrinter {
 
     if (model.applyStatements.nonEmpty) {
       model.applyStatements.foreach { a =>
+        val target = checkedApplyTarget(a.target)
         sb.append('\n')
         a.traits.foreach { t =>
-          sb.append("apply ").append(a.target)
+          sb.append("apply ").append(target)
           sb.append(' ')
           appendTraitApplication(sb, t)
           sb.append('\n')
@@ -110,6 +118,7 @@ private[smithy] object SmithyPrinter {
   }
 
   private def printShapeDefinition(sd: ShapeDefinition, pad: String, ns: String): String = {
+    checkedIdentifier(sd.name, "shape name")
     val sb = new StringBuilder
     appendShapeTraits(sb, sd.shape.traits, "")
     appendShape(sb, sd, pad, ns)
@@ -140,7 +149,7 @@ private[smithy] object SmithyPrinter {
     prefix: String
   ): Unit =
     t.value match {
-      case Some(NodeValue.String(text)) =>
+      case Some(NodeValue.String(text)) if !text.contains('\r') =>
         text.split("\n", -1).foreach { line =>
           sb.append(prefix).append("///")
           if (line.nonEmpty) sb.append(' ').append(line)
@@ -167,9 +176,12 @@ private[smithy] object SmithyPrinter {
     }
   }
 
-  private def appendTraitId(sb: StringBuilder, id: ShapeId): Unit =
+  private def appendTraitId(sb: StringBuilder, id: ShapeId): Unit = {
+    if (id.namespace.isEmpty) throw new IllegalArgumentException(s"Invalid Smithy trait id: $id")
+    checkedShapeId(id, "trait id")
     if (id.namespace == "smithy.api") sb.append(id.name)
     else sb.append(id.toString)
+  }
 
   private def appendShape(sb: StringBuilder, sd: ShapeDefinition, pad: String, ns: String): Unit =
     sd.shape match {
@@ -214,7 +226,11 @@ private[smithy] object SmithyPrinter {
       sb.append(" {\n")
       s.members.foreach { m =>
         appendShapeTraits(sb, m.traits, pad)
-        sb.append(pad).append(m.name).append(": ").append(renderShapeRef(m.target, ns)).append('\n')
+        sb.append(pad)
+          .append(checkedIdentifier(m.name, "member name"))
+          .append(": ")
+          .append(renderShapeRef(m.target, ns))
+          .append('\n')
       }
       sb.append('}')
     }
@@ -234,7 +250,11 @@ private[smithy] object SmithyPrinter {
       sb.append(" {\n")
       s.members.foreach { m =>
         appendShapeTraits(sb, m.traits, pad)
-        sb.append(pad).append(m.name).append(": ").append(renderShapeRef(m.target, ns)).append('\n')
+        sb.append(pad)
+          .append(checkedIdentifier(m.name, "member name"))
+          .append(": ")
+          .append(renderShapeRef(m.target, ns))
+          .append('\n')
       }
       sb.append('}')
     }
@@ -249,7 +269,11 @@ private[smithy] object SmithyPrinter {
   ): Unit = {
     sb.append("list ").append(name).append(" {\n")
     appendShapeTraits(sb, s.member.traits, pad)
-    sb.append(pad).append(s.member.name).append(": ").append(renderShapeRef(s.member.target, ns)).append('\n')
+    sb.append(pad)
+      .append(checkedIdentifier(s.member.name, "member name"))
+      .append(": ")
+      .append(renderShapeRef(s.member.target, ns))
+      .append('\n')
     sb.append('}')
   }
 
@@ -262,9 +286,17 @@ private[smithy] object SmithyPrinter {
   ): Unit = {
     sb.append("map ").append(name).append(" {\n")
     appendShapeTraits(sb, s.key.traits, pad)
-    sb.append(pad).append(s.key.name).append(": ").append(renderShapeRef(s.key.target, ns)).append('\n')
+    sb.append(pad)
+      .append(checkedIdentifier(s.key.name, "member name"))
+      .append(": ")
+      .append(renderShapeRef(s.key.target, ns))
+      .append('\n')
     appendShapeTraits(sb, s.value.traits, pad)
-    sb.append(pad).append(s.value.name).append(": ").append(renderShapeRef(s.value.target, ns)).append('\n')
+    sb.append(pad)
+      .append(checkedIdentifier(s.value.name, "member name"))
+      .append(": ")
+      .append(renderShapeRef(s.value.target, ns))
+      .append('\n')
     sb.append('}')
   }
 
@@ -281,7 +313,7 @@ private[smithy] object SmithyPrinter {
       sb.append(" {\n")
       s.members.foreach { m =>
         appendShapeTraits(sb, m.traits, pad)
-        sb.append(pad).append(m.name)
+        sb.append(pad).append(checkedIdentifier(m.name, "enum member name"))
         m.value.foreach(v => sb.append(" = \"").append(escapeString(v)).append('"'))
         sb.append('\n')
       }
@@ -302,7 +334,7 @@ private[smithy] object SmithyPrinter {
       sb.append(" {\n")
       s.members.foreach { m =>
         appendShapeTraits(sb, m.traits, pad)
-        sb.append(pad).append(m.name).append(" = ").append(m.value).append('\n')
+        sb.append(pad).append(checkedIdentifier(m.name, "enum member name")).append(" = ").append(m.value).append('\n')
       }
       sb.append('}')
     }
@@ -359,7 +391,7 @@ private[smithy] object SmithyPrinter {
       sb.append(pad).append("identifiers: {")
       val entries = s.identifiers.toList.sortBy(_._1)
       entries.zipWithIndex.foreach { case ((k, v), i) =>
-        sb.append(k).append(": ").append(renderShapeRef(v, ns))
+        sb.append(checkedIdentifier(k, "resource identifier")).append(": ").append(renderShapeRef(v, ns))
         if (i < entries.length - 1) sb.append(", ")
       }
       sb.append("}\n")
@@ -393,9 +425,11 @@ private[smithy] object SmithyPrinter {
     sb.append("]\n")
   }
 
-  private def renderShapeRef(id: ShapeId, modelNamespace: String): String =
+  private def renderShapeRef(id: ShapeId, modelNamespace: String): String = {
+    checkedShapeRef(id)
     if (id.namespace.isEmpty || id.namespace == "smithy.api" || id.namespace == modelNamespace) id.name
     else id.toString
+  }
 
   private def appendNodeValue(sb: StringBuilder, v: NodeValue): Unit =
     v match {
@@ -428,8 +462,39 @@ private[smithy] object SmithyPrinter {
       if (i < fields.length - 1) sb.append(", ")
     }
 
+  private def isAsciiLetter(c: Char): Boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  private def isAsciiDigit(c: Char): Boolean  = c >= '0' && c <= '9'
+
   private def isValidSmithyIdentifier(s: String): Boolean =
-    s.nonEmpty && (s.charAt(0).isLetter || s.charAt(0) == '_') && s.forall(c => c.isLetterOrDigit || c == '_')
+    s.nonEmpty && (isAsciiLetter(s.charAt(0)) || s.charAt(0) == '_') &&
+      s.forall(c => isAsciiLetter(c) || isAsciiDigit(c) || c == '_')
+
+  private def checkedIdentifier(name: String, kind: String): String =
+    if (isValidSmithyIdentifier(name)) name
+    else throw new IllegalArgumentException(s"Invalid Smithy $kind: $name")
+
+  private def checkedNamespace(namespace: String, kind: String): String = {
+    val segments = namespace.split("\\.", -1)
+    if (namespace.isEmpty || segments.exists(segment => !isValidSmithyIdentifier(segment)))
+      throw new IllegalArgumentException(s"Invalid Smithy $kind: $namespace")
+    namespace
+  }
+
+  private def checkedShapeRef(id: ShapeId): ShapeId = {
+    if (id.namespace.nonEmpty) checkedNamespace(id.namespace, "shape namespace")
+    checkedIdentifier(id.name, "shape name")
+    id
+  }
+
+  private def checkedShapeId(id: ShapeId, kind: String): ShapeId = {
+    if (id.namespace.isEmpty) throw new IllegalArgumentException(s"Invalid Smithy $kind: $id")
+    checkedShapeRef(id)
+    id
+  }
+
+  private def checkedApplyTarget(target: String): String =
+    if (target.matches("^[A-Za-z_][A-Za-z0-9_.$#]*$")) target
+    else throw new IllegalArgumentException(s"Invalid Smithy shape target: $target")
 
   private def escapeString(s: String): String = {
     val sb = new StringBuilder(s.length)
