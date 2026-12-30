@@ -506,12 +506,15 @@ def keysInTree(yaml: Yaml): List[String] = yaml match {
   case _                       => Nil
 }
 
-def readChecked(text: String): Either[String, Yaml] = {
-  val tree   = YamlReader.read(text)
-  val unread = keysInText(text).diff(keysInTree(tree))
-  if (unread.isEmpty) Right(tree)
-  else Left(s"YAML not fully read, missing keys: ${unread.distinct.mkString(", ")}")
-}
+def readChecked(text: String): Either[String, Yaml] =
+  try {
+    val tree   = YamlReader.read(text)
+    val unread = keysInText(text).diff(keysInTree(tree))
+    if (unread.isEmpty) Right(tree)
+    else Left(s"YAML not fully read, missing keys: ${unread.distinct.mkString(", ")}")
+  } catch {
+    case e: YamlCodecError => Left(s"YAML parse error: ${e.getMessage}")
+  }
 
 def decodeChecked[A](codec: YamlCodec[A], text: String): Either[String, A] =
   readChecked(text).flatMap { tree =>
@@ -520,7 +523,7 @@ def decodeChecked[A](codec: YamlCodec[A], text: String): Either[String, A] =
   }
 ```
 
-`List#diff` removes one occurrence per match, so a key that appears in several books is counted once per book. `decodeChecked` decodes the checked tree with `YamlCodec#decodeValue`, which throws on a decode error; in that case it decodes the text again with `YamlCodec#decode` to get the `SchemaError` message. Here it is on three documents that `YamlReader` reads without an error:
+`List#diff` removes one occurrence per match, so a key that appears in several books is counted once per book. `decodeChecked` decodes the checked tree with `YamlCodec#decodeValue`, which throws on a decode error; in that case it decodes the text again with `YamlCodec#decode` to get the `SchemaError` message. Here it is on a valid document, a malformed one, and one with unsupported YAML:
 
 ```scala mdoc
 println(decodeChecked(catalogCodec, catalogYaml).map(_.books.map(_.title)))
