@@ -28,6 +28,14 @@ Factories:
 
 `ensureWritable` may switch to a new backing array. Writers must re-read `array`, `position`, and `limit` after calling it. Commits advance monotonically within the current region.
 
+### Buffer sizing and limits
+
+Size parameters are caller configuration, validated for range and allocated eagerly:
+
+- `ByteSink.growing(initialCapacity)` and `ByteSink.chunked(segmentSize)` allocate their starting array when constructed; `ByteSink.flushingTo(output, bufferSize)` allocates its buffer then, and grows it if `ensureWritable` needs a larger contiguous region; `ByteSource.fromInputStream(input, bufferSize)` allocates its buffer when constructed, even though no stream read happens until the first region is pulled.
+- Caller-supplied sizes (`segmentSize > 0`, `bufferSize > 0`, `initialCapacity >= 0`) have no arbitrary library upper cap beyond the platform array limit. A huge value may throw `OutOfMemoryError` at construction, so callers passing sizes derived from untrusted input must clamp them first.
+- Growth that would require more than `Int.MaxValue` bytes in a `growing` sink or `readAll` throws `OutOfMemoryError` instead of overflowing an index, and a single-region `writeUtf8` whose encoded length would exceed `Int.MaxValue` throws `OutOfMemoryError` before writing.
+
 ## ByteSource
 
 `ByteSource` exposes the current readable region through `unsafeArray`, `position`, and `limit`. The array is borrowed: callers must not modify it or retain a reference after consuming or advancing past the region.

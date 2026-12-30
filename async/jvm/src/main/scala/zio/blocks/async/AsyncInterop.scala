@@ -90,13 +90,13 @@ private[async] object AsyncInterop {
         try Async.succeed(cf.get())
         catch { case t: Throwable => Async.fail(unwrapCompletionException(unwrapCompletionException(t))) }
     } else
-      Async.promiseInternal[A] { c =>
+      Async.cancellablePromise[A] { c =>
         cf.whenComplete(new BiConsumer[A, Throwable] {
           def accept(value: A, error: Throwable): Unit =
             if (error eq null) c.succeed(value)
             else c.fail(unwrapCompletionException(error))
         })
-        ()
+        () => { val _ = cf.cancel(false) }
       }
   }
 

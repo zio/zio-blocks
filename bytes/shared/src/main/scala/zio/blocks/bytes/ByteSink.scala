@@ -61,7 +61,9 @@ import zio.blocks.chunk.Chunk
  * a single `?` (`0x3f`) byte, while a valid surrogate pair is encoded as one
  * four-byte sequence. `writeUtf8(value, from, to)` encodes the substring
  * `[from, to)` with the same rules, using single-region writes by default and
- * streaming across regions on the chunked and flushing sinks.
+ * streaming across regions on the chunked and flushing sinks. If a
+ * single-region encode would need more than `Int.MaxValue` bytes, it throws
+ * `OutOfMemoryError` before writing.
  *
  * ==Flush and stream view==
  *
@@ -308,7 +310,10 @@ object ByteSink {
    * A reusable, resettable sink backed by a growable array. Call [[reset]]
    * before each value and [[toArray]] to obtain a fresh copy of the bytes
    * written since the last reset. Growing preserves already committed bytes and
-   * never rotates; [[array]] exposes the backing array without copying.
+   * never rotates; [[array]] exposes the backing array without copying. The
+   * initial backing array is allocated eagerly by the factory, and
+   * `ensureWritable` throws `OutOfMemoryError` when `position + minimum` would
+   * exceed `Int.MaxValue`.
    */
   final class Growing private[bytes] (
     private var buf: Array[Byte],
@@ -427,7 +432,10 @@ object ByteSink {
    * chunks without copying them), consumes the current segment, and resets the
    * sink to accumulate a new result. The returned chunk is an immutable
    * snapshot and is not affected by later writes. If no bytes are pending,
-   * `result` returns `Chunk.empty`.
+   * `result` returns `Chunk.empty`. The first segment of `segmentSize` bytes is
+   * allocated eagerly on construction; `segmentSize` has no additional upper
+   * cap beyond the platform array limit, so a huge caller-supplied value may
+   * throw `OutOfMemoryError`.
    */
   final class Chunked private[bytes] (private val segmentSize: Int) extends ByteSink {
     private val completed        = new ArrayBuffer[Chunk[Byte]]()
@@ -553,7 +561,11 @@ object ByteSink {
    * This sink never closes `output`. Closing the stream returned by
    * [[asOutputStream]] only calls [[flush]], so `output` remains open. If
    * [[ensureWritable]] asks for more than the current buffer capacity, the
-   * buffer grows to at least that size for the current region.
+   * buffer grows to at least that size for the current region. The initial
+   * buffer of `bufferSize` bytes is allocated eagerly on construction;
+   * `bufferSize` (and an oversized `ensureWritable` request) has no additional
+   * upper cap beyond the platform array limit, so a huge caller-supplied size
+   * may throw `OutOfMemoryError`.
    */
   final class FlushingTo private[bytes] (private val out: OutputStream, bufferSize: Int) extends ByteSink {
     private var buf: Array[Byte] = new Array[Byte](bufferSize)
@@ -644,7 +656,10 @@ object ByteSink {
 
   /**
    * Returns a growable, resettable sink whose backing array starts with
-   * `initialCapacity` bytes. `initialCapacity` must be non-negative.
+   * `initialCapacity` bytes, allocated eagerly. `initialCapacity` must be
+   * non-negative. There is no arbitrary upper cap beyond the platform array
+   * limit, so a huge caller-supplied value may throw `OutOfMemoryError`; bound
+   * it when it comes from untrusted input.
    */
   def growing(initialCapacity: Int = 256): Growing = {
     if (initialCapacity < 0) {
@@ -681,7 +696,10 @@ object ByteSink {
   /**
    * Returns a segmented sink that seals completed segments into immutable
    * chunks. `segmentSize` must be positive, or `IllegalArgumentException` is
-   * thrown.
+   * thrown. The first segment is allocated eagerly and there is no arbitrary
+   * upper cap on `segmentSize` beyond the platform array limit, so a huge
+   * caller-supplied value may throw `OutOfMemoryError`; bound it when it comes
+   * from untrusted input.
    */
   def chunked(segmentSize: Int = 8192): Chunked = {
     require(segmentSize > 0, "segmentSize must be positive, got " + segmentSize)
@@ -691,7 +709,10 @@ object ByteSink {
   /**
    * Returns a buffered sink that writes to `output` without ever closing it.
    * `output` must not be null and `bufferSize` must be positive, or
-   * `IllegalArgumentException` is thrown.
+   * `IllegalArgumentException` is thrown. The buffer is allocated eagerly and
+   * there is no arbitrary upper cap on `bufferSize` beyond the platform array
+   * limit, so a huge caller-supplied value may throw `OutOfMemoryError`; bound
+   * it when it comes from untrusted input.
    */
   def flushingTo(output: OutputStream, bufferSize: Int = 8192): FlushingTo = {
     require(output ne null, "output must not be null")

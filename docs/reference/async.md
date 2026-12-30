@@ -200,7 +200,7 @@ You are unlikely to meet it by hand. A handful of `map` and `flatMap` calls arou
 Whether you are anywhere near the limit comes down to a single question: is the chain being built on top of a value that is still waiting?
 
 - **On a value that is already there, chains are safe at any length.** Each step runs as you write it and gives back a plain value again, so nothing is left holding anything open. A loop like `var fa = …; while (…) fa = fa.flatMap(g)` stays flat no matter how many times it goes round — the suite takes it to a million.
-- **On a value that is still waiting, an iterative chain is safe, and a recursive one is not.** A spine of `map` and `flatMap` wrappers built in a loop (`fa = fa.map(g)`, or `fa = fa.flatMap(g)` where `g` returns a plain or ready value) is interpreted by a loop rather than by nested calls, so a chain of 1,000,000 over a pending `Completer` completes without a `StackOverflowError`. Recursion through `flatMap`, where each continuation builds the next wrapper (`def loop(n) = src.flatMap(_ => loop(n - 1)).map(_ + 1)`), still opens one call per level and runs out of stack somewhere above 100,000 levels on a default JVM. A chain whose continuations return new pending wrappers (`fa = fa.flatMap(_ => src.flatMap(…))` over a still-pending `src`) does not overflow either, but each step walks the chain again, so its time grows with the square of the length: a known bug in 0.0.56.
+- **On a value that is still waiting, an iterative chain is safe, and a recursive one is not.** A spine of `map` and `flatMap` wrappers built in a loop (`fa = fa.map(g)`, or `fa = fa.flatMap(g)` where `g` returns a plain or ready value) is interpreted by a loop rather than by nested calls, so a chain of 1,000,000 over a pending `Completer` completes without a `StackOverflowError`. Recursion through `flatMap`, where each continuation builds the next wrapper (`def loop(n) = src.flatMap(_ => loop(n - 1)).map(_ + 1)`), still opens one call per level and runs out of stack somewhere above 100,000 levels on a default JVM. A chain whose continuations return new pending wrappers (`fa = fa.flatMap(_ => src.flatMap(…))` over a still-pending `src`) also stays depth-safe and runs in linear time: each absorbed replacement is polled from where it was installed instead of re-walking the chain prefix (the quadratic behaviour of 0.0.56 is fixed).
 - **`Async.collectAll` and a `while` loop inside `Async.async` stay safe even when the values are still waiting** — both are tested at 50,000 such steps. `collectAll` is a single step that walks the collection itself, stacking no wrappers at all, and the direct-style loop runs one turn each time it is asked rather than building the whole chain in advance.
 
 So for long, wait-heavy work whose depth comes from recursion, reach for `collectAll` or an `Async.async` `while` loop instead of a hand-built tower of `flatMap`. `Future` never runs into this, but only because it sends every `flatMap` through an `ExecutionContext`; `Async` skips that hop to stay fast and takes the depth limit instead.
@@ -364,6 +364,7 @@ object Async {
   def fail(cause: Throwable): Async[Nothing]
   def attempt[A](body: => A): Async[A]
   def promise[A](body: Completer[A] => Unit): Async[A]  // shape differs on Scala 3; see Completer
+  inline def cancellable[A](inline body: Completer[A] ?=> (() => Unit)): Async[A]
   def start[A](body: => A): Async.Running[A]
   val never: Async[Nothing]
   def collectAll[A](as: IterableOnce[Async[A]]): Async[List[A]]
@@ -626,6 +627,22 @@ val result: String = async.block  // waits for the callback; this stub already f
 The two lines inside `legacyApi` are the whole bridge: whichever callback fires, it completes `c`, and completing `c` completes the `Async[String]`. Note what has been gained — `async` is an ordinary value. You can return it, store it, or chain `map` and `flatMap` onto it, and the callback API is no longer visible to anything downstream.
 
 The bridge is also safe against a callback that fires more than once — see [`Completer`](#completer).
+
+When the callback API returns a cancel handle, use `Async.cancellable` instead of `Async.promise`. Its body still receives the `Completer` and runs at once, and it returns a `() => Unit` callback that a cancelled run calls once:
+
+```scala mdoc:compile-only
+import zio.blocks.async._
+
+def subscribe(onEvent: String => Unit): () => Unit = { () => () } // returns a cancel handle
+
+val events: Async[String] = Async.cancellable[String] { c ?=>
+  subscribe(event => c.succeed(event))
+}
+val running: Async.Running[String] = events.start
+running.cancel() // calls the cancel handle instead of leaving the source running
+```
+
+Cancelling the run signals the active leaf; if the bridge still observes the completer as pending when cancellation reaches it, the returned function runs at most once and no result is published to the cancelled run. Completion and cancellation can race, so the function may run for a source that completed concurrently, or a cancellation that races completion may skip it; make it tolerant of an already-completed or already-cancelled source and idempotent, non-blocking and thread-safe, per [`Pollable#cancel`](#the-pollable-protocol). If the body completes the completer synchronously, `cancellable` returns a ready value and never calls the cancel function. A late callback that completes the completer after cancellation is not delivered to the cancelled run (the completer still records its one-shot outcome for other observers). `Async.promise` itself still stops only the driver when cancelled, because a bare `Completer` carries no cancel handle.
 
 ### Direct Style
 
@@ -917,6 +934,8 @@ Handing a value out to `Future` or `CompletableFuture` needs an `ExecutionContex
 
 Failures survive the trip. That takes some care on the Java side: when a `CompletionStage` fails, Java wraps your exception in a `CompletionException` before handing it over (and a stage may also carry a producer's own `ExecutionException`). `fromCompletionStage` unwraps one such wrapper, whether the stage failed before or after the conversion, so the `Async` fails with the exception you actually threw rather than with Java's wrapper — which means `catchAll` sees what you expect.
 
+Cancellation also reaches `fromCompletionStage`'s source: cancelling a pending `Async` built from a stage calls `stage.toCompletableFuture.cancel(false)` when cancellation wins the race against completion, so a `CompletableFuture` is cancelled (`CancellationException`). It does not interrupt a task already running for the stage, and a custom `CompletionStage` whose `toCompletableFuture` returns a separate future may not cancel its source. `fromFuture` and `fromJsPromise` cannot cancel their source, because a `Future` and a `js.Promise` have no cancel operation; for callbacks that return a cancel handle, use `Async.cancellable`.
+
 Two further integration points are worth knowing about:
 
 **Cancelling with `Using`.** `Async.Running` is an `AutoCloseable` — `Cancelable` extends it — so `scala.util.Using` (or Java's try-with-resources) cancels the work automatically when the block ends, the same way it closes a file handle:
@@ -1096,9 +1115,12 @@ final class Completer[A] extends Pollable[A] {
 ```scala
 // The completer is a context parameter of the body
 inline def promise[A](inline body: Completer[A] ?=> Unit): Async[A]
+
+// The bridge returns a cancel callback for sources that have one
+inline def cancellable[A](inline body: Completer[A] ?=> (() => Unit)): Async[A]
 ```
 
-The `?=>` makes the `Completer` a given inside the body rather than a plain argument, which is why the body is written `{ c ?=> ... }`. (The two `inline` keywords are what splice the body into the call site instead of allocating a function object — the same technique behind the allocation-free ready path described under [Evaluation Model](#evaluation-model).)
+The `?=>` makes the `Completer` a given inside the body rather than a plain argument, which is why the body is written `{ c ?=> ... }`. (The two `inline` keywords are what splice the body into the call site instead of allocating a function object — the same technique behind the allocation-free ready path described under [Evaluation Model](#evaluation-model).) A `Completer` itself has the default no-op `cancel()`, so `Async.promise` stops only the driver when cancelled; use `Async.cancellable` when the callback source returns a cancel handle (see [Callback Bridge](#callback-bridge)).
 
 Being a given is not just bookkeeping: it buys you top-level `succeed` and `fail` helpers that find the completer themselves, so the bridge need not name it at all.
 
@@ -1295,8 +1317,8 @@ Be precise about what it stops. Cancellation does two things, and they reach dif
 
 The second point is the part to get right, because the default hook is a **no-op**. A leaf that does not override `cancel()` is not aborted by cancelling the run: its socket read stays outstanding, its timer still fires, its `js.Promise` still settles. Whether cancellation reaches the work is a property of the leaf, not of the handle you called `cancel()` on.
 
-:::warning[Bridges do not cancel their source]
-A known bug in 0.0.56: the built-in bridges, `Async.fromFuture`, `Async.fromCompletionStage`, `Async.fromJsPromise` and `Async.promise`, leave the default no-op `cancel()` in place. Cancelling an `Async` built on them stops the driver, but the `Future`, `CompletionStage` or callback keeps running. A `CompletableFuture` is not cancelled, and a callback API's cancel handle cannot be reached from the `Completer` that `Async.promise` passes in. To stop the underlying work, keep its own handle and cancel that yourself.
+:::warning[Which bridges cancel their source]
+`Async.cancellable` forwards cancellation to the callback API's cancel handle, and `Async.fromCompletionStage` cancels the stage (`toCompletableFuture.cancel(false)`). The other bridges cannot: `Async.promise` only hands the body a `Completer`, which has no cancel handle; `Async.fromFuture` and `Async.fromJsPromise` wrap types (`Future`, `js.Promise`) that have no cancel operation. Cancelling an `Async` built on those stops the driver and leaves the source running. To stop a callback's underlying work, use `Async.cancellable` or keep the source's own handle and cancel it yourself.
 :::
 
 Cancellation is also **cooperative**, never preemptive. It does not wait for an already-running `poll` invocation to return, and it interrupts no thread. Calling `cancel()` publishes the signal and returns; whatever teardown that triggers is driven afterwards, on whichever party wins the claim.
