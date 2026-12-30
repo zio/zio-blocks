@@ -227,14 +227,14 @@ The 32 bytes are the three records back to back, with no length and no separator
 println(codec.decode(bytes.take(10)))
 ```
 
-Extra bytes after a complete record are not an error. `AvroCodec#decode` returns the record and ignores the rest:
+Extra bytes after a complete record are an error when decoding a whole byte array, range or `ByteBuffer`. `AvroCodec#decode` returns a `SchemaError` naming the trailing bytes:
 
 ```scala mdoc
 println(codec.decode(bytes ++ Array[Byte](1, 2, 3)))
 ```
 
 :::warning
-Two records in one byte array decode as the first record, with no error. Give every message its own byte array, or frame the messages yourself, for example with a length prefix.
+`AvroCodec#decode` on an array, range or `ByteBuffer`, and `decodeFrom(ByteSource)`, requires exactly one value. To read several records, use `AvroCodec#decode(InputStream)`, which reads one record per call and leaves the rest of the stream unread, or pass each record as its own byte array or range.
 :::
 
 A collection whose length prefix is impossibly large fails before any element is read. The limit is `AvroCodec.maxCollectionSize`, 2147483639 elements. To build such a prefix with Apache Avro's encoder and decode it as a list:
@@ -428,7 +428,7 @@ println(codec.decode(javaBytes.toByteArray))
 
 ## What Avro Support Does Not Cover
 
-The module encodes and decodes one value with one schema, and several things that Avro users expect from other libraries are left to you. The codec writes the bytes of a single value. An Avro container file, the `.avro` file that Apache Avro's `DataFileWriter` writes with its schema embedded, is not supported, so a reader of a container file needs Apache Avro itself. There is also no registry framing: a schema registry stores your `.avsc` files under version ids and expects each message to start with the id of its schema, which you add yourself. [Build a Schema Registry](./build-a-schema-registry.md) shows how to store schemas as data in ZIO Blocks. The two cases below need more care, because the codec does not report them.
+The module encodes and decodes one value with one schema, and several things that Avro users expect from other libraries are left to you. The codec writes the bytes of a single value. An Avro container file, the `.avro` file that Apache Avro's `DataFileWriter` writes with its schema embedded, is not supported, so a reader of a container file needs Apache Avro itself. There is also no registry framing: a schema registry stores your `.avsc` files under version ids and expects each message to start with the id of its schema, which you add yourself. [Build a Schema Registry](./build-a-schema-registry.md) shows how to store schemas as data in ZIO Blocks. The two cases below need more care, because Avro binary carries no schema resolution or schema id.
 
 ### Old and New Versions of a Type
 
@@ -459,7 +459,7 @@ println(OrderV2.schema.derive(AvroFormat).decode(v1Bytes))
 println(OrderV1.schema.derive(AvroFormat).decode(v2Bytes))
 ```
 
-Old bytes fail with an error at the new field, and new bytes read by the old type lose the new field without an error. To change a type safely, convert between versions in Scala with `Into`, `As` or `Migration`, as shown in [Evolve Your Data](./evolve-your-data.md).
+Old bytes fail with an error at the new field, and new bytes read by the old type fail with `Trailing bytes after the Avro value` because the old type stops before the new field. To change a type safely, convert between versions in Scala with `Into`, `As` or `Migration`, as shown in [Evolve Your Data](./evolve-your-data.md).
 
 ### Bytes Written by a Different Type
 
@@ -469,7 +469,7 @@ Avro bytes carry no schema id and no fingerprint, so nothing stops a reader from
 println(OrderV1.schema.derive(AvroFormat).decode(codec.encode(shipped.head)))
 ```
 
-The decode succeeds and returns nonsense. The union index becomes the `orderId`, the real order id becomes the length of `customer`, and `customer` holds one byte of the date; the remaining bytes are ignored, as in the previous section. Keep track of which schema wrote the bytes, for example with one topic or file per event type, a version field, or a schema registry.
+In this example the decode fails with `Trailing bytes after the Avro value` because `OrderV1` stops before the shipped event's remaining bytes. That length check is not a schema check: bytes of one type can still decode without error as another type when both schemas consume the whole input, returning nonsense values. Keep track of which schema wrote the bytes, for example with one topic or file per event type, a version field, or a schema registry.
 
 <details>
   <summary>Runnable version, with the codec and events from the earlier sections: <code>Step8AvroLimitsExample.scala</code></summary>
