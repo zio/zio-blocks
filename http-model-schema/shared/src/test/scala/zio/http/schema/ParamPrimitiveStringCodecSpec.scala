@@ -235,17 +235,23 @@ object ParamPrimitiveStringCodecSpec extends ZIOSpecDefault {
           )
         )
       },
-      test("treats negative zero as zero for Float and Double validation") {
+      test("treats negative zero as zero and rejects NaN for Float and Double validation") {
         val doubleNegative    = doubleSchema(Validation.Numeric.Negative)
         val doubleNonNegative = doubleSchema(Validation.Numeric.NonNegative)
+        val doubleRange       = doubleSchema(Validation.Numeric.Range(Some(0.0d), None))
         val floatPositive     = floatSchema(Validation.Numeric.Positive)
         val floatNonNegative  = floatSchema(Validation.Numeric.NonNegative)
+        val floatRange        = floatSchema(Validation.Numeric.Range(Some(0.0f), None))
         assertTrue(
           QueryParams("v" -> "-0.0").query[Double]("v")(using doubleNegative).isLeft,
           QueryParams("v" -> "-0.0").query[Double]("v")(using doubleNonNegative).isRight,
+          QueryParams("v" -> "-0.0").query[Double]("v")(using doubleRange).isRight,
+          QueryParams("v" -> "NaN").query[Double]("v")(using doubleNonNegative).isLeft,
+          QueryParams("v" -> "NaN").query[Double]("v")(using doubleRange).isLeft,
           QueryParams("v" -> "-0.0").query[Float]("v")(using floatPositive).isLeft,
           QueryParams("v" -> "-0.0").query[Float]("v")(using floatNonNegative).isRight,
-          QueryParams("v" -> "NaN").query[Double]("v")(using doubleNonNegative).isLeft
+          QueryParams("v" -> "-0.0").query[Float]("v")(using floatRange).isRight,
+          QueryParams("v" -> "NaN").query[Float]("v")(using floatRange).isLeft
         )
       },
       test("truncates large numeric values in Validation error messages") {

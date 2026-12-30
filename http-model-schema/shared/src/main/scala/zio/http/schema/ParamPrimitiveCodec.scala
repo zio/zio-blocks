@@ -362,12 +362,14 @@ private[schema] object ParamPrimitiveCodec {
   }
 
   private def compareNumeric(left: Any, right: Any): Option[Int] = (left, right) match {
-    case (a: Byte, b: Byte)             => Some(java.lang.Byte.compare(a, b))
-    case (a: Short, b: Short)           => Some(java.lang.Short.compare(a, b))
-    case (a: Int, b: Int)               => Some(java.lang.Integer.compare(a, b))
-    case (a: Long, b: Long)             => Some(java.lang.Long.compare(a, b))
-    case (a: Float, b: Float)           => Some(java.lang.Float.compare(a, b))
-    case (a: Double, b: Double)         => Some(java.lang.Double.compare(a, b))
+    case (a: Byte, b: Byte)   => Some(java.lang.Byte.compare(a, b))
+    case (a: Short, b: Short) => Some(java.lang.Short.compare(a, b))
+    case (a: Int, b: Int)     => Some(java.lang.Integer.compare(a, b))
+    case (a: Long, b: Long)   => Some(java.lang.Long.compare(a, b))
+    case (a: Float, b: Float) =>
+      if (a.isNaN || b.isNaN) None else Some(if (a > b) 1 else if (a < b) -1 else 0)
+    case (a: Double, b: Double) =>
+      if (a.isNaN || b.isNaN) None else Some(if (a > b) 1 else if (a < b) -1 else 0)
     case (a: BigInt, b: BigInt)         => Some(a.compare(b))
     case (a: BigDecimal, b: BigDecimal) => Some(a.compare(b))
     case _                              => None
