@@ -93,6 +93,10 @@ object Parser {
   /** The deepest nesting of block quotes and list items the parser accepts. */
   private val MaxNestingDepth: Int = 100
 
+  private val NestingErrorMessage: String = s"Nesting too deep (max is $MaxNestingDepth)"
+
+  private def isNestingError(err: ParseError): Boolean = err.message == NestingErrorMessage
+
   /**
    * Parses a markdown string into a Doc.
    *
@@ -126,7 +130,7 @@ object Parser {
     private var lineIndex: Int       = 0
 
     private def nestingError(): ParseError =
-      ParseError(s"Nesting too deep (max is $MaxNestingDepth)", lineIndex + 1, 1, currentLine)
+      ParseError(NestingErrorMessage, lineIndex + 1, 1, currentLine)
 
     def parseDocument(): Either[ParseError, Doc] =
       for {
@@ -263,6 +267,8 @@ object Parser {
     }
 
     private def parseBlockQuote(): Either[ParseError, BlockQuote] = {
+      if (depth >= MaxNestingDepth) return Left(nestingError())
+
       val quoteLines = Chunk.newBuilder[String]
 
       while (lineIndex < lines.length && currentLine.startsWith(">")) {
@@ -271,8 +277,6 @@ object Parser {
         quoteLines += content
         lineIndex += 1
       }
-
-      if (depth >= MaxNestingDepth) return Left(nestingError())
 
       val innerInput = quoteLines.result().toList.mkString("\n")
       val innerState = new ParserState(innerInput, depth + 1)
@@ -297,6 +301,8 @@ object Parser {
     }
 
     private def parseBulletList(): Either[ParseError, BulletList] = {
+      if (depth >= MaxNestingDepth) return Left(nestingError())
+
       val items = Chunk.newBuilder[ListItem]
 
       while (lineIndex < lines.length && isBulletListItem(currentLine)) {
@@ -316,14 +322,12 @@ object Parser {
           lineIndex += 1
         }
 
-        if (depth >= MaxNestingDepth) return Left(nestingError())
-
         val itemText    = continuationLines.result().toList.mkString("\n")
         val innerState  = new ParserState(itemText, depth + 1)
         val innerBlocks = innerState.parseBlocks() match {
-          case Right(blocks)                                           => blocks
-          case Left(err) if err.message.startsWith("Nesting too deep") => return Left(err)
-          case Left(_)                                                 => Chunk.empty
+          case Right(blocks)                    => blocks
+          case Left(err) if isNestingError(err) => return Left(err)
+          case Left(_)                          => Chunk.empty
         }
 
         val finalBlocks =
@@ -354,6 +358,8 @@ object Parser {
     }
 
     private def parseOrderedList(): Either[ParseError, OrderedList] = {
+      if (depth >= MaxNestingDepth) return Left(nestingError())
+
       val items = Chunk.newBuilder[ListItem]
       var start = 1
 
@@ -383,14 +389,12 @@ object Parser {
           lineIndex += 1
         }
 
-        if (depth >= MaxNestingDepth) return Left(nestingError())
-
         val itemText    = continuationLines.result().toList.mkString("\n")
         val innerState  = new ParserState(itemText, depth + 1)
         val innerBlocks = innerState.parseBlocks() match {
-          case Right(blocks)                                           => blocks
-          case Left(err) if err.message.startsWith("Nesting too deep") => return Left(err)
-          case Left(_)                                                 => Chunk.empty
+          case Right(blocks)                    => blocks
+          case Left(err) if isNestingError(err) => return Left(err)
+          case Left(_)                          => Chunk.empty
         }
 
         val finalBlocks =

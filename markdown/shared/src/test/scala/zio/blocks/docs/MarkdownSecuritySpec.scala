@@ -29,9 +29,11 @@ object MarkdownSecuritySpec extends MarkdownBaseSpec {
         )
       },
       test("replaces U+0000 in headings and code blocks") {
-        val result = Parser.parse("# a\u0000b")
+        val heading = Parser.parse("# a\u0000b")
+        val code    = Parser.parse("```\na\u0000b\n```")
         assertTrue(
-          result == Right(Doc(Chunk(Heading(HeadingLevel.H1, Chunk(Text("a\uFFFDb"))))))
+          heading == Right(Doc(Chunk(Heading(HeadingLevel.H1, Chunk(Text("a\uFFFDb")))))),
+          code == Right(Doc(Chunk(CodeBlock(None, "a\uFFFDb"))))
         )
       },
       test("HTML output contains the replacement character, not NUL") {
@@ -71,6 +73,21 @@ object MarkdownSecuritySpec extends MarkdownBaseSpec {
             )
           )
         )
+      },
+      test("keeps a list item with an out-of-range marker as paragraph text") {
+        val result = Parser.parse("- 2147483648. x")
+        assertTrue(
+          result == Right(
+            Doc(
+              Chunk(
+                BulletList(
+                  Chunk(ListItem(Chunk(Paragraph(Chunk(Text("2147483648. x")))), None)),
+                  tight = true
+                )
+              )
+            )
+          )
+        )
       }
     ),
     suite("nesting depth limits")(
@@ -79,7 +96,9 @@ object MarkdownSecuritySpec extends MarkdownBaseSpec {
         val error  = result.swap.toOption.get
         assertTrue(
           result.isLeft,
-          error.message == "Nesting too deep (max is 100)"
+          error.message == "Nesting too deep (max is 100)",
+          error.line == 1,
+          error.input.nonEmpty
         )
       },
       test("returns Left instead of overflowing the stack on compact nested block quotes") {
@@ -107,6 +126,18 @@ object MarkdownSecuritySpec extends MarkdownBaseSpec {
         val quote = Parser.parse("> " * 10 + "x")
         val list  = Parser.parse("- " * 10 + "x")
         assertTrue(quote.isRight, list.isRight)
+      },
+      test("accepts exactly 100 levels and rejects 101") {
+        val quoteAtLimit   = Parser.parse("> " * 100 + "x")
+        val quoteOverLimit = Parser.parse("> " * 101 + "x")
+        val listAtLimit    = Parser.parse("- " * 100 + "x")
+        val listOverLimit  = Parser.parse("- " * 101 + "x")
+        assertTrue(
+          quoteAtLimit.isRight,
+          quoteOverLimit.isLeft,
+          listAtLimit.isRight,
+          listOverLimit.isLeft
+        )
       }
     ),
     suite("HTML escaping")(
@@ -148,7 +179,9 @@ object MarkdownSecuritySpec extends MarkdownBaseSpec {
         val html = Parser
           .parse("<div onclick=\"x\">raw</div>\n\nhello <b>world</b>")
           .map(HtmlRenderer.renderFragment)
-        assertTrue(html.isRight, html.toOption.get.contains("<div onclick=\"x\">raw</div>"))
+        assertTrue(
+          html == Right("<div onclick=\"x\">raw</div><p>hello <b>world</b></p>")
+        )
       },
       test("does not rewrite dangerous link protocols, as documented") {
         val rendered = HtmlRenderer.renderInline(Link(Chunk(Text("x")), "javascript:alert(1)", None))
@@ -163,7 +196,7 @@ object MarkdownSecuritySpec extends MarkdownBaseSpec {
           result == Right(Doc(Chunk(Paragraph(Chunk(Text(text))))))
         )
       },
-      test("parses a long repeated emphasis input in the expected shape") {
+      test("accepts a long repeated emphasis input") {
         val result = Parser.parse("*a " * 2000 + "b")
         assertTrue(result.isRight)
       }

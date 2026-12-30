@@ -168,6 +168,11 @@ object SmithySecuritySpec extends ZIOSpecDefault {
         val depth  = 20
         val result = parseModel(s"metadata deep = ${"[" * depth}1${"]" * depth}\nstring Foo")
         assertTrue(result.isRight)
+      },
+      test("accepts exactly 100 nested arrays and rejects 101") {
+        def nested(depth: Int): Either[SmithyError, SmithyModel] =
+          parseModel(s"metadata deep = ${"[" * depth}1${"]" * depth}\nstring Foo")
+        assertTrue(nested(100).isRight, nested(101).isLeft)
       }
     ),
     suite("printer escaping and validation")(
@@ -228,6 +233,46 @@ object SmithySecuritySpec extends ZIOSpecDefault {
         )
         assertTrue(
           Try(bad.prettyPrint).failed.toOption.exists(_.isInstanceOf[IllegalArgumentException])
+        )
+      },
+      test("writes documentation containing a carriage return as an escaped string trait") {
+        val model = SmithyModel(
+          "2",
+          "com.example",
+          Nil,
+          Map.empty,
+          List(
+            ShapeDefinition("Doc", StringShape("Doc", List(TraitApplication.documentation("a\rb"))))
+          )
+        )
+        val printed = model.prettyPrint
+        assertTrue(
+          printed == "$version: \"2\"\n\nnamespace com.example\n\n@documentation(\"a\\rb\")\nstring Doc\n",
+          SmithyModel.parse(printed) == Right(model)
+        )
+      },
+      test("quotes non-ASCII metadata keys and rejects non-ASCII identifiers") {
+        val model = SmithyModel(
+          "2",
+          "com.example",
+          Nil,
+          Map("\u00e9" -> NodeValue.String("v")),
+          Nil
+        )
+        val printed  = model.prettyPrint
+        val badShape = SmithyModel(
+          "2",
+          "com.example",
+          Nil,
+          Map.empty,
+          List(ShapeDefinition("U\u0308ser", StringShape("U\u0308ser")))
+        )
+        val badNamespace = SmithyModel("2", "com.ex\u00e4mple", Nil, Map.empty, Nil)
+        assertTrue(
+          printed == "$version: \"2\"\n\nnamespace com.example\n\nmetadata \"\u00e9\" = \"v\"\n",
+          SmithyModel.parse(printed) == Right(model),
+          Try(badShape.prettyPrint).failed.toOption.exists(_.isInstanceOf[IllegalArgumentException]),
+          Try(badNamespace.prettyPrint).failed.toOption.exists(_.isInstanceOf[IllegalArgumentException])
         )
       }
     )

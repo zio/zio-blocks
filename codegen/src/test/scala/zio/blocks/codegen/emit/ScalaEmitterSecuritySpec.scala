@@ -203,10 +203,36 @@ object ScalaEmitterSecuritySpec extends ZIOSpecDefault {
         )
       },
       test("rejects unsafe raw TypeRef names") {
+        val unsafe = List(
+          "java.lang.String\nobject Evil",
+          "String\nobject Evil",
+          "a.b`c",
+          "a.b; val pwned = 1",
+          "a.b // comment",
+          "a.b /* comment */",
+          "a.b { val x = 1 }",
+          "a.b\"quote",
+          "a.b\\backslash"
+        )
         assertTrue(
-          rejected(ScalaEmitter.emitTypeRef(TypeRef("java.lang.String\nobject Evil"))),
-          rejected(ScalaEmitter.emitTypeRef(TypeRef("String\nobject Evil"))),
-          rejected(ScalaEmitter.emitTypeRef(TypeRef("a.b`c")))
+          unsafe.forall(name => rejected(ScalaEmitter.emitTypeRef(TypeRef(name)))),
+          rejected(ScalaEmitter.emitTypeRef(TypeRef("String\nobject Evil")))
+        )
+      },
+      test("keeps valid hand-written raw TypeRef syntax") {
+        assertTrue(
+          ScalaEmitter.emitTypeRef(TypeRef("java.lang.String")) == "java.lang.String",
+          ScalaEmitter.emitTypeRef(TypeRef("(B, A) => B")) == "(B, A) => B",
+          ScalaEmitter.emitTypeRef(TypeRef("Show[A]")) == "Show[A]",
+          ScalaEmitter.emitTypeRef(TypeRef("pkg.Outer#Inner")) == "pkg.Outer#Inner"
+        )
+      },
+      test("rejects empty qualified names and import names") {
+        assertTrue(
+          rejected(ScalaEmitter.emitAnnotation(Annotation(""))),
+          rejected(ScalaEmitter.emitImport(Import.SingleImport("", "Foo"))),
+          rejected(ScalaEmitter.emitImport(Import.SingleImport("com.example", ""))),
+          rejected(ScalaEmitter.emitCaseClass(CaseClass("C", Nil, derives = List("")), EmitterConfig.default))
         )
       }
     ),

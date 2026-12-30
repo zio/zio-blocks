@@ -23,10 +23,13 @@ package zio.blocks.smithy
  * The printer writes the version statement, namespace, use statements, metadata
  * (sorted by key), shape definitions and apply statements, each group separated
  * by blank lines. A `@documentation` trait with a string value becomes `///`
- * comment lines, and every trait of an apply statement gets its own `apply`
- * line. Trait ids in `smithy.api` are written without their namespace, and so
- * are shape references in `smithy.api`, in the model's namespace or with an
- * empty namespace.
+ * comment lines (unless the text contains a carriage return, which is written
+ * as an escaped string trait instead), and every trait of an apply statement
+ * gets its own `apply` line. Invalid identifiers or namespaces throw
+ * `IllegalArgumentException` rather than emitting malformed or injected IDL.
+ * Trait ids in `smithy.api` are written without their namespace, and so are
+ * shape references in `smithy.api`, in the model's namespace or with an empty
+ * namespace.
  *
  * {{{
  * val model = SmithyModel("2.0", "com.example", Nil, Map.empty, List(
@@ -146,7 +149,7 @@ private[smithy] object SmithyPrinter {
     prefix: String
   ): Unit =
     t.value match {
-      case Some(NodeValue.String(text)) =>
+      case Some(NodeValue.String(text)) if !text.contains('\r') =>
         text.split("\n", -1).foreach { line =>
           sb.append(prefix).append("///")
           if (line.nonEmpty) sb.append(' ').append(line)
@@ -459,8 +462,12 @@ private[smithy] object SmithyPrinter {
       if (i < fields.length - 1) sb.append(", ")
     }
 
+  private def isAsciiLetter(c: Char): Boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  private def isAsciiDigit(c: Char): Boolean  = c >= '0' && c <= '9'
+
   private def isValidSmithyIdentifier(s: String): Boolean =
-    s.nonEmpty && (s.charAt(0).isLetter || s.charAt(0) == '_') && s.forall(c => c.isLetterOrDigit || c == '_')
+    s.nonEmpty && (isAsciiLetter(s.charAt(0)) || s.charAt(0) == '_') &&
+      s.forall(c => isAsciiLetter(c) || isAsciiDigit(c) || c == '_')
 
   private def checkedIdentifier(name: String, kind: String): String =
     if (isValidSmithyIdentifier(name)) name

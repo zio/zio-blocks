@@ -30,13 +30,14 @@ import zio.blocks.codegen.ir._
  * are Scala 2 or Scala 3 keywords or not plain identifiers; a name containing a
  * backquote or a line break is rejected with `IllegalArgumentException`. Enum
  * case names, package and import paths, annotation names and derived type names
- * escape each dot-separated segment the same way. Doc comments escape comment
- * openers and closers so comment text cannot break out of the comment. In Scala
- * 2 output, an extension block's implicit class name is derived from the
- * emitted parameter type with non-identifier characters removed. The output is
- * not checked by a compiler, and a few IR fields are accepted but never emitted
- * (known bugs, listed on `Enum`, `SealedTrait`, `Field`, `AbstractClass` and
- * `EnumCase.ParameterizedCase`).
+ * escape each dot-separated segment the same way; raw type references are
+ * checked to use only safe Scala type syntax characters. Doc comments escape
+ * comment openers and closers so comment text cannot break out of the comment.
+ * In Scala 2 output, an extension block's implicit class name is derived from
+ * the emitted parameter type with non-identifier characters removed. The output
+ * is not checked by a compiler, and a few IR fields are accepted but never
+ * emitted (known bugs, listed on `Enum`, `SealedTrait`, `Field`,
+ * `AbstractClass` and `EnumCase.ParameterizedCase`).
  *
  * {{{
  * import zio.blocks.codegen.ir._
@@ -81,13 +82,16 @@ object ScalaEmitter {
 
   /**
    * Emits a Scala type reference as a string. A name that contains a `.` or one
-   * of `()[]=>` is written as is; any other name that is a keyword or not a
-   * plain identifier is wrapped in backquotes.
+   * of `()[]=>` is written as is after checking that it only uses safe Scala
+   * type syntax characters; any other name that is a keyword or not a plain
+   * identifier is wrapped in backquotes.
    *
    * @param typeRef
    *   The type reference to emit
    * @return
    *   The Scala type string (e.g., "String", "List[Int]", "Map[String, Int]")
+   * @throws IllegalArgumentException
+   *   if a raw type name contains characters that could escape type position
    */
   def emitTypeRef(typeRef: TypeRef): String = typeRef.name match {
     case "|" => typeRef.typeArgs.map(emitTypeRef).mkString(" | ")
@@ -95,7 +99,7 @@ object ScalaEmitter {
     case _   =>
       val safeName =
         if (typeRef.name.contains('.') || typeRef.name.exists(c => "()[]=>".contains(c))) {
-          rejectUnsafeName(typeRef.name, "type reference")
+          rejectUnsafeTypeRefName(typeRef.name)
           typeRef.name
         } else escapeName(typeRef.name)
       if (typeRef.typeArgs.isEmpty) safeName
@@ -192,16 +196,17 @@ object ScalaEmitter {
    */
   def emitImport(imp: Import, config: EmitterConfig): String = imp match {
     case Import.SingleImport(path, name) =>
-      s"import ${emitQualifiedName(path, "import path")}.${escapeName(name)}"
+      s"import ${emitQualifiedName(path, "import path")}.${checkedName(name, "import name")}"
     case Import.WildcardImport(path) =>
       val wildcard = if (config.scala3Syntax) "*" else "_"
       s"import ${emitQualifiedName(path, "import path")}.$wildcard"
     case Import.RenameImport(path, from, to) =>
       val arrow = if (config.scala3Syntax) "as" else "=>"
-      s"import ${emitQualifiedName(path, "import path")}.{${escapeName(from)} $arrow ${escapeName(to)}}"
+      s"import ${emitQualifiedName(path, "import path")}.{${checkedName(from, "import name")} $arrow ${checkedName(to, "import alias")}}"
     case Import.GroupImport(path, names) =>
       if (names.isEmpty) ""
-      else s"import ${emitQualifiedName(path, "import path")}.{${names.map(escapeName).mkString(", ")}}"
+      else
+        s"import ${emitQualifiedName(path, "import path")}.{${names.map(n => checkedName(n, "import name")).mkString(", ")}}"
   }
 
   /**
@@ -966,6 +971,18 @@ object ScalaEmitter {
     if (name.exists(c => c == '`' || c == '\n' || c == '\r' || c == '\u0000'))
       throw new IllegalArgumentException(s"Invalid Scala $kind: $name")
 
+  private def rejectUnsafeTypeRefName(name: String): Unit = {
+    rejectUnsafeName(name, "type reference")
+    val allowedPunctuation = "._$()[], =>|&*?#<>:+@-"
+    if (!name.forall(c => c.isLetterOrDigit || allowedPunctuation.indexOf(c) >= 0))
+      throw new IllegalArgumentException(s"Invalid Scala type reference: $name")
+  }
+
+  private def checkedName(name: String, kind: String): String = {
+    if (name.isEmpty) throw new IllegalArgumentException(s"Invalid Scala $kind: empty name")
+    escapeName(name)
+  }
+
   private def escapeName(name: String): String = {
     rejectUnsafeName(name, "identifier")
     if (scalaKeywords.contains(name) || !name.matches("^[a-zA-Z_][a-zA-Z0-9_]*$"))
@@ -973,13 +990,12 @@ object ScalaEmitter {
     else name
   }
 
-  private def emitQualifiedName(path: String, kind: String): String =
-    if (path.isEmpty) ""
-    else {
-      val segments = path.split("\\.", -1)
-      if (segments.exists(_.isEmpty)) throw new IllegalArgumentException(s"Invalid Scala $kind: $path")
-      segments.map(escapeName).mkString(".")
-    }
+  private def emitQualifiedName(path: String, kind: String): String = {
+    if (path.isEmpty) throw new IllegalArgumentException(s"Invalid Scala $kind: empty name")
+    val segments = path.split("\\.", -1)
+    if (segments.exists(_.isEmpty)) throw new IllegalArgumentException(s"Invalid Scala $kind: $path")
+    segments.map(escapeName).mkString(".")
+  }
 
   private def escapeDocText(text: String): String = {
     val sb = new StringBuilder(text.length)
