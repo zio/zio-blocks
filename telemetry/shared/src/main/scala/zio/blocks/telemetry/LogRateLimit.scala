@@ -23,9 +23,11 @@ import java.util.concurrent.atomic.AtomicLong
  * Per-call-site counters and timestamps for the `*Every` and `*AtMost` log
  * methods.
  *
- * State is keyed by the full call-site identity, so unrelated call sites never
- * share a counter or timestamp. The macro passes the exact `path:line:column`
- * key; the `Int` overloads key by the full `siteId`.
+ * State is keyed by the full call-site identity. The macro passes the exact
+ * `path:line:column` string key, so distinct call sites do not share a counter
+ * or timestamp. The retained `Int` overloads are kept for binary compatibility:
+ * they key by the full 32-bit `siteId` (distinct `Int` values do not collide)
+ * and box the key for the map lookup.
  */
 private[telemetry] object LogRateLimit {
   private val counters   = new ConcurrentHashMap[AnyRef, AtomicLong]()
