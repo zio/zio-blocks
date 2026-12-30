@@ -92,13 +92,19 @@ private[async] trait AsyncCompanionVersionSpecific {
    * cancel function is never called; a throw from the body escapes at the call
    * site.
    *
-   * Cancelling a run of the result signals the active leaf. If cancellation
-   * wins the race against completion, the returned function runs, at most once;
-   * the request is not interrupted for you beyond whatever the function does. A
-   * late callback that completes the completer after cancellation is ignored.
-   * Per [[Pollable.cancel]], the cancel function should be idempotent,
-   * non-blocking and thread-safe; if it throws, the failure is reported as the
-   * run's cancellation-cleanup failure (see `Async.Running#cancel`).
+   * Cancelling a run of the result signals the active leaf. If the bridge still
+   * observes the completer as pending when cancellation reaches it, the
+   * returned function runs at most once; the request is not interrupted for you
+   * beyond whatever the function does. Completion and cancellation can race, so
+   * the function may run for a source that completed concurrently, or a
+   * cancellation that races completion may skip it; it must tolerate being
+   * called once on an already-completed or already-cancelled source. A late
+   * callback that completes the completer after cancellation is not delivered
+   * to the cancelled run (the completer itself still records its one-shot
+   * outcome for any other observer). Per [[Pollable.cancel]], the cancel
+   * function should be idempotent, non-blocking and thread-safe; if it throws,
+   * the failure is reported as the run's cancellation-cleanup failure (see
+   * `Async.Running#cancel`).
    *
    * {{{
    * def watch(onPrice: BigDecimal => Unit): () => Unit = { () => () } // returns cancel

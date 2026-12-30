@@ -288,9 +288,9 @@ stockOf(slowWarehouse, "Zionomicon").start.cancel()
 println(s"Open warehouse requests after cancel: ${slowWarehouse.openRequests}")
 ```
 
-You rarely need to extend `Pollable` directly. It is the low-level extension point for custom suspended computations, and `Async.promise` covers callbacks that cannot be cancelled. A callback with a cancel handle is the case for a custom `Pollable`: when a running `Async` is cancelled, the driver calls `Pollable#cancel` on the pending `Pollable` it is waiting on. The `Completer` that `Async.promise` waits on inherits the default `Pollable#cancel`, which does nothing.
+You rarely need to extend `Pollable` directly. It is the low-level extension point for custom suspended computations, and `Async.promise` covers callbacks that cannot be cancelled. A callback with a cancel handle needs a `Pollable` that overrides `Pollable#cancel`: when a running `Async` is cancelled, the driver calls `Pollable#cancel` on the pending `Pollable` it is waiting on. The `Completer` that `Async.promise` waits on inherits the default `Pollable#cancel`, which does nothing.
 
-ZIO Blocks ships this bridge as `Async.cancellable`: its body receives the `Completer` and returns the cancel function. The guide defines the same helper inline as `cancellable` because its runnable example targets the published artifacts; you can define it yourself in the same way or use `Async.cancellable` once available. To build it, keep a `Completer` for the result and forward cancellation to the handle:
+ZIO Blocks ships this bridge as `Async.cancellable`: its body receives the `Completer` and returns the cancel function. The guide defines the same helper inline as `cancellable` because its runnable example targets the published artifacts; you can use `Async.cancellable` directly or write the equivalent custom `Pollable` shown here. To build it yourself, keep a `Completer` for the result and forward cancellation to the handle:
 
 ```scala mdoc:silent
 def cancellable[A](register: Completer[A] => (() => Unit)): Async[A] =

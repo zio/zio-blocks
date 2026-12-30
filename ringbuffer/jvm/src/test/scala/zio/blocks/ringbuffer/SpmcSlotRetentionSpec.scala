@@ -18,8 +18,6 @@ package zio.blocks.ringbuffer
 
 import zio.test._
 
-import java.lang.ref.WeakReference
-
 /**
  * Documents and verifies the JVM `SpmcRingBuffer` slot-retention contract:
  * consumers do not clear slots, so a taken element stays strongly reachable
@@ -28,24 +26,37 @@ import java.lang.ref.WeakReference
 object SpmcSlotRetentionSpec extends ZIOSpecDefault {
 
   def spec = suite("SpmcSlotRetentionSpec")(
-    test("a taken element remains strongly reachable from the JVM SPMC buffer until overwritten") {
-      val rb                  = SpmcRingBuffer[AnyRef](4)
-      var payload: AnyRef     = new Array[Byte](1024)
-      val ref                 = new WeakReference(payload)
-      val offered             = rb.offer(payload)
-      val taken               = rb.take()
-      val takenSharedIdentity = taken eq payload
-      payload = null
-      // If the implementation cleared the slot on take, a GC would clear the
-      // weak reference; retaining the slot keeps the referent strongly
-      // reachable, so this check is deterministic for the documented contract.
-      var i = 0
-      while (i < 10 && ref.get() != null) {
-        System.gc()
-        Thread.sleep(10)
+    test("a taken element is retained in its slot until the producer overwrites it") {
+      val rb      = SpmcRingBuffer[AnyRef](4)
+      val payload = new Array[Byte](1024)
+      val field   = rb.getClass.getDeclaredField("buffer")
+      field.setAccessible(true)
+      val slots   = field.get(rb).asInstanceOf[Array[AnyRef]]
+      val offered = rb.offer(payload)
+      val taken   = rb.take()
+      // The JVM SPMC consumer deliberately leaves the slot intact, so the
+      // taken payload remains strongly reachable from the backing array.
+      val retainedAfterTake = slots.exists(_ eq payload)
+      val filler            = new AnyRef
+      var offeredAfter      = 0
+      var i                 = 0
+      while (i < 4) {
+        if (rb.offer(filler)) offeredAfter += 1
         i += 1
       }
-      assertTrue(offered, takenSharedIdentity, ref.get() != null)
+      // One full lap of offers wraps back to slot 0 and overwrites the stale
+      // reference, releasing it.
+      val retainedAfterOverwrite = slots.exists(_ eq payload)
+      val overwritten            = slots.forall(_ eq filler)
+      assertTrue(
+        offered,
+        taken eq payload,
+        retainedAfterTake,
+        offeredAfter == 4,
+        rb.isFull,
+        !retainedAfterOverwrite,
+        overwritten
+      )
     }
   )
 }

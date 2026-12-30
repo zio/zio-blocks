@@ -1869,6 +1869,10 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
     }
 
     override def cancel(): Unit = {
+      // Completion and cancellation can race across the completer's atomic
+      // state and this one-shot claim; the callback must tolerate an
+      // already-completed source, and may be skipped if completion was observed
+      // first. See Async.cancellable.
       val pending = completer.peek.asInstanceOf[AnyRef] eq completer.asInstanceOf[AnyRef]
       if (pending && cancelled.compareAndSet(false, true)) onCancel()
     }
@@ -2998,41 +3002,32 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
               }
             }
             if (descending && current.isInstanceOf[Pollable[?]] && !current.isInstanceOf[Failure]) {
-              try current = current.asInstanceOf[Pollable[Any]].poll(onComplete)
-              catch {
-                case cause: Throwable =>
-                  abortAll(scratch)
-                  throw cause
-              }
+              current = current.asInstanceOf[Pollable[Any]].poll(onComplete)
             }
             var i       = scratch.length - 1
             var resumed = false
-            try
-              while (i >= 0 && !resumed) {
-                val frame               = scratch.frames(i)
-                val source              = frame.continuationPollSource
-                val childResult         = current
-                val childRef            = childResult.asInstanceOf[AnyRef]
-                val distinctReplacement =
-                  (childRef ne null) &&
-                    childResult.isInstanceOf[Pollable[?]] &&
-                    !childResult.isInstanceOf[Failure] &&
-                    (childRef ne source.asInstanceOf[AnyRef])
-                current = frame.finishContinuationPoll(scratch.ownerships(i), childResult, onComplete)
-                if (distinctReplacement && (current.asInstanceOf[AnyRef] eq frame.asInstanceOf[AnyRef])) {
-                  // The frame absorbed a distinct pending replacement. The
-                  // frames above it still hold their open ownerships, so resume
-                  // the descent from this frame with its replacement instead of
-                  // restarting from the root; restarting would re-walk the
-                  // ancestor prefix on every pending step and make a chain of
-                  // pending-returning continuations quadratic.
-                  scratch.truncate(i)
-                  current = frame
-                  resumed = true
-                } else i -= 1
-              }
-            finally {
-              if (!resumed) abortAll(scratch)
+            while (i >= 0 && !resumed) {
+              val frame               = scratch.frames(i)
+              val source              = frame.continuationPollSource
+              val childResult         = current
+              val childRef            = childResult.asInstanceOf[AnyRef]
+              val distinctReplacement =
+                (childRef ne null) &&
+                  childResult.isInstanceOf[Pollable[?]] &&
+                  !childResult.isInstanceOf[Failure] &&
+                  (childRef ne source.asInstanceOf[AnyRef])
+              current = frame.finishContinuationPoll(scratch.ownerships(i), childResult, onComplete)
+              if (distinctReplacement && (current.asInstanceOf[AnyRef] eq frame.asInstanceOf[AnyRef])) {
+                // The frame absorbed a distinct pending replacement. The
+                // frames above it still hold their open ownerships, so resume
+                // the descent from this frame with its replacement instead of
+                // restarting from the root; restarting would re-walk the
+                // ancestor prefix on every pending step and make a chain of
+                // pending-returning continuations quadratic.
+                scratch.truncate(i)
+                current = frame
+                resumed = true
+              } else i -= 1
             }
             if (!resumed) {
               result = current

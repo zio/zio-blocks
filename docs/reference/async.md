@@ -364,7 +364,7 @@ object Async {
   def fail(cause: Throwable): Async[Nothing]
   def attempt[A](body: => A): Async[A]
   def promise[A](body: Completer[A] => Unit): Async[A]  // shape differs on Scala 3; see Completer
-  def cancellable[A](body: Completer[A] ?=> (() => Unit)): Async[A]
+  inline def cancellable[A](inline body: Completer[A] ?=> (() => Unit)): Async[A]
   def start[A](body: => A): Async.Running[A]
   val never: Async[Nothing]
   def collectAll[A](as: IterableOnce[Async[A]]): Async[List[A]]
@@ -642,7 +642,7 @@ val running: Async.Running[String] = events.start
 running.cancel() // calls the cancel handle instead of leaving the source running
 ```
 
-Cancelling the run signals the active leaf; if cancellation wins the race against completion, the returned function runs at most once and no result is published. The function should be idempotent, non-blocking and thread-safe, per [`Pollable#cancel`](#the-pollable-protocol). If the body completes the completer synchronously, `cancellable` returns a ready value and never calls the cancel function. `Async.promise` itself still stops only the driver when cancelled, because a bare `Completer` carries no cancel handle.
+Cancelling the run signals the active leaf; if the bridge still observes the completer as pending when cancellation reaches it, the returned function runs at most once and no result is published to the cancelled run. Completion and cancellation can race, so the function may run for a source that completed concurrently, or a cancellation that races completion may skip it; make it tolerant of an already-completed or already-cancelled source and idempotent, non-blocking and thread-safe, per [`Pollable#cancel`](#the-pollable-protocol). If the body completes the completer synchronously, `cancellable` returns a ready value and never calls the cancel function. A late callback that completes the completer after cancellation is not delivered to the cancelled run (the completer still records its one-shot outcome for other observers). `Async.promise` itself still stops only the driver when cancelled, because a bare `Completer` carries no cancel handle.
 
 ### Direct Style
 
