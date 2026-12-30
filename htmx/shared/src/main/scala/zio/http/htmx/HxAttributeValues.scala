@@ -193,6 +193,8 @@ object HxHeadersValue {
  * [[HxSwapOob.True]] swaps it into the page element with the same `id`, with
  * `outerHTML`. `HxSwapOob.using(swap)` picks the strategy, and
  * `HxSwapOob.using(swap, selector)` also picks the page element by selector.
+ * [[HxSwapOob.False]] leaves the attribute out, so the element stays in the
+ * main response.
  *
  * {{{
  * import zio.blocks.html._
@@ -216,42 +218,41 @@ object HxSwapOob {
   val True: HxSwapOob = HxSwapOob("true")
 
   /**
-   * Renders `false`. htmx 2 has no `false` value: it reads `false` as a swap
-   * style, falls back to its default swap and still swaps the element into the
-   * page element with the same `id`. This is a known bug; leave the attribute
-   * out to keep an element in the main response.
+   * Adds no attribute. htmx 2 has no `false` value for `hx-swap-oob`: a literal
+   * `false` is read as a swap style and the element is still swapped out of
+   * band, so the attribute key omits the attribute for [[False]] and the
+   * element stays in the main response. `rendered` is empty for this value.
    */
-  val False: HxSwapOob = HxSwapOob("false")
+  val False: HxSwapOob = HxSwapOob("")
 
   /**
    * Returns [[True]] for `true` and [[False]] for `false`; see [[False]] for
-   * how htmx 2 treats `false`.
+   * why `false` leaves the attribute out.
    */
   def apply(enabled: Boolean): HxSwapOob = if (enabled) True else False
 
   /**
-   * Swaps the element into the page element with the same `id`, using the given
-   * strategy, such as `innerHTML`.
-   *
-   * The whole [[HxSwap]] is rendered, modifiers included. htmx 2 accepts only a
-   * bare strategy here, so a swap with a modifier such as `swap(10.millis)`
-   * makes htmx drop the whole response; this is a known bug. Pass a swap
-   * without modifiers.
+   * Swaps the element into the page element with the same `id`, using the
+   * strategy of `swap`, such as `innerHTML`. Only the strategy is rendered:
+   * htmx 2 accepts no modifiers on `hx-swap-oob`, and modifiers on `swap` are
+   * omitted.
    */
-  def using(swap: HxSwap): HxSwapOob = HxSwapOob(swap.render)
+  def using(swap: HxSwap): HxSwapOob = HxSwapOob(swap.strategyName)
 
   /**
    * Swaps the element into the page elements that `selector` matches, using the
-   * given strategy, rendered as `<strategy>:<selector>`.
+   * strategy of `swap`, rendered as `<strategy>:<selector>`. Only the strategy
+   * of `swap` is rendered; modifiers are omitted as in the one-argument
+   * `using`.
    *
    * htmx 2 looks the selector up from the document, so pass a CSS target such
    * as `HxTarget.css("#toasts")`: a relative one such as
    * `HxTarget.closest("section")` finds nothing and htmx fires
-   * `htmx:oobErrorNoTarget`. Modifiers on `swap` break the response as in the
-   * one-argument `using`. Both are known bugs.
+   * `htmx:oobErrorNoTarget`. That remains a known limitation of passing any
+   * [[HxTarget]].
    */
   def using(swap: HxSwap, selector: HxTarget): HxSwapOob =
-    HxSwapOob(swap.render + ":" + selector.render)
+    HxSwapOob(swap.strategyName + ":" + selector.render)
 
   /** Renders the stored value. */
   implicit val toHtmxValue: ToHtmxValue[HxSwapOob] = new ToHtmxValue[HxSwapOob] {

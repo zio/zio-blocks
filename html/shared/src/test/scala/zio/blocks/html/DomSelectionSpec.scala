@@ -433,25 +433,26 @@ object DomSelectionSpec extends ZIOSpecDefault {
         assertTrue(result.length == 1) &&
         assertTrue(result.texts == Chunk("a"))
       },
-      test("Raw always returns false") {
-        val dom    = div(p("a"), span("b"))
+      test("Raw matches parsed class selectors") {
+        val dom    = div(p(className := "foo", "a"), span("b"))
         val result = dom.select(CssSelector.Raw(".foo"))
-        assertTrue(result.isEmpty)
+        assertTrue(result.length == 1) &&
+        assertTrue(result.texts == Chunk("a"))
       },
       test("PseudoClass matches inner selector") {
         val dom    = div(p("a"))
         val result = dom.select(CssSelector.PseudoClass(CssSelector.Element("p"), "hover"))
         assertTrue(result.length == 1)
       },
-      test("AdjacentSibling returns false from selectorMatches") {
+      test("AdjacentSibling matches the immediately following element") {
         val dom    = div(p("a"), span("b"))
         val result = dom.select(CssSelector.AdjacentSibling(CssSelector.Element("p"), CssSelector.Element("span")))
-        assertTrue(result.isEmpty)
+        assertTrue(result.texts == Chunk("b"))
       },
-      test("GeneralSibling returns false from selectorMatches") {
-        val dom    = div(p("a"), span("b"))
+      test("GeneralSibling matches following elements after the previous sibling") {
+        val dom    = div(p("a"), div("middle"), span("b"))
         val result = dom.select(CssSelector.GeneralSibling(CssSelector.Element("p"), CssSelector.Element("span")))
-        assertTrue(result.isEmpty)
+        assertTrue(result.texts == Chunk("b"))
       },
       test("Child selector returns false from selectorMatches for simple select") {
         val el = Dom.Element.Generic("div", Chunk.empty, Chunk.empty)

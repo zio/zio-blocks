@@ -93,7 +93,7 @@ object HtmxHeadersSpec extends ZIOSpecDefault {
         assertTrue(HxReswap.parse(rendered) == (header))
       },
       test("HxReswap surfaces HTMX swap parse failures") {
-        assertTrue(HxReswap.parse("innerHTML focusScroll:later") == ParseError("Invalid boolean value: later"))
+        assertTrue(HxReswap.parse("innerHTML focus-scroll:later") == ParseError("Invalid boolean value: later"))
       },
       test("HxRetarget and HxReselect render CSS selectors") {
         assertTrue(HxRetarget.render(HxRetarget(CssSelector.id("result"))) == "#result") &&

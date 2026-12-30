@@ -24,12 +24,15 @@ import _root_.zio.blocks.maybe.Maybe
  * form (`closest`, `find`, `next`, `previous`) or a plain CSS selector.
  *
  * `hxTarget` and `hxInclude` take an `HxTarget`, and it also names the element
- * in [[HxSync]], `HxTrigger#from`, `HxSwapOob.using` and the `target` of
- * [[zio.http.htmx.headers.HxLocation]]. htmx resolves the relative forms from
- * the element that carries the attribute. The `hx-swap-oob` selector and the
- * `HX-Location` target have no such element, so pass an `HxTarget.css` target
- * there: a relative form such as `closest` renders without complaint and then
- * fails in the browser (a known bug).
+ * in [[HxSync]], `HxTrigger#from`, [[HxSwap]]'s targeted `scroll` and `show`
+ * modifiers, `HxSwapOob.using` and the `target` of
+ * [[zio.http.htmx.headers.HxLocation]]. htmx resolves the relative forms of
+ * `hxTarget`, `hxInclude`, `hxSync` and `HxTrigger#from` from the element that
+ * carries the attribute, and the targeted `scroll`/`show` forms from the first
+ * swapped element (`show:window` is special-cased). The `hx-swap-oob` selector
+ * and the `HX-Location` target have no such element, so pass an `HxTarget.css`
+ * target there: a relative form such as `closest` renders without complaint and
+ * then fails in the browser (a known bug).
  *
  * {{{
  * import zio.blocks.html._

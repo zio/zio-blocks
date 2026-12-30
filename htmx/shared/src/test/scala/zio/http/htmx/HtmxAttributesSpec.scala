@@ -56,7 +56,7 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
     },
     test("hxSwap parses and renders all modifier variants") {
       val parsed = HxSwap.parse(
-        "outerHTML swap:2s settle:250ms transition:true scroll:bottom show:top ignoreTitle:true focusScroll:false"
+        "outerHTML swap:2s settle:250ms transition:true scroll:bottom show:top ignoreTitle:true focus-scroll:false"
       )
       assertTrue(
         parsed == Right(
@@ -69,16 +69,35 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
             .ignoreTitle
             .focusScroll(false)
         )
+      ) &&
+      assertTrue(
+        parsed.map(_.render) == Right(
+          "outerHTML swap:2s settle:250ms transition:true scroll:bottom show:top ignoreTitle:true focus-scroll:false"
+        )
       )
     },
     test("hxSwap parses remaining valid modifier branches") {
-      val parsed = HxSwap.parse("beforeend scroll:top show:bottom focusScroll:true")
+      val parsed = HxSwap.parse("beforeend scroll:top show:bottom focus-scroll:true")
       assertTrue(
         parsed == Right(
           HxSwap.BeforeEnd
             .scroll(HxSwap.ScrollPosition.Top)
             .show(HxSwap.ShowPosition.Bottom)
             .focusScroll(true)
+        )
+      ) &&
+      assertTrue(HxSwap.parse("innerHTML focusScroll:true") == Right(HxSwap.InnerHTML.focusScroll(true)))
+    },
+    test("hxSwap renders and parses targeted scroll and show modifiers") {
+      val swap = HxSwap.InnerHTML
+        .scroll(HxTarget.css("#panel"), HxSwap.ScrollPosition.Bottom)
+        .show(HxTarget.css("window"), HxSwap.ShowPosition.Top)
+      val rendered = swap.render
+      assertTrue(rendered == "innerHTML scroll:#panel:bottom show:window:top") &&
+      assertTrue(HxSwap.parse(rendered) == Right(swap)) &&
+      assertTrue(
+        HxSwap.parse("innerHTML scroll:closest(section):top") == Right(
+          HxSwap.InnerHTML.scroll(HxTarget.css("closest(section)"), HxSwap.ScrollPosition.Top)
         )
       )
     },
@@ -91,7 +110,8 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
       assertTrue(HxSwap.parse("innerHTML settle:10m") == Left("Unsupported HTMX duration: 10m")) &&
       assertTrue(HxSwap.parse("innerHTML scroll:middle") == Left("Invalid HTMX scroll position: middle")) &&
       assertTrue(HxSwap.parse("innerHTML show:center") == Left("Invalid HTMX show position: center")) &&
-      assertTrue(HxSwap.parse("innerHTML focusScroll:maybe") == Left("Invalid boolean value: maybe")) &&
+      assertTrue(HxSwap.parse("innerHTML scroll::top") == Left("HTMX target selector must be non-empty")) &&
+      assertTrue(HxSwap.parse("innerHTML focus-scroll:maybe") == Left("Invalid boolean value: maybe")) &&
       assertTrue(HxSwap.parse("innerHTML morph:true") == Left("Unsupported HTMX swap modifier: morph:true"))
     },
     test("hxSwap accepts bare millisecond durations") {
@@ -309,8 +329,28 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
     },
     test("hxSwapOob renders boolean and selector-free forms") {
       assertTrue(div(hxSwapOob := HxSwapOob(true)).render == """<div hx-swap-oob="true"></div>""") &&
-      assertTrue(div(hxSwapOob := HxSwapOob(false)).render == """<div hx-swap-oob="false"></div>""") &&
-      assertTrue(div(hxSwapOob := HxSwapOob.using(HxSwap.Delete)).render == """<div hx-swap-oob="delete"></div>""")
+      assertTrue(div(hxSwapOob := HxSwapOob.False).render == """<div></div>""") &&
+      assertTrue(div(hxSwapOob := HxSwapOob(false)).render == """<div></div>""") &&
+      assertTrue(HxSwapOob(false).rendered == "") &&
+      assertTrue(div(hxSwapOob := HxSwapOob.using(HxSwap.Delete)).render == """<div hx-swap-oob="delete"></div>""") &&
+      assertTrue(
+        div(hxSwapOob := HxSwapOob.True, hxSwapOob := HxSwapOob.False).render == """<div></div>"""
+      ) &&
+      assertTrue(
+        div(hxSwapOob := HxSwapOob.False, hxSwapOob := HxSwapOob.True).render ==
+          """<div hx-swap-oob="true"></div>"""
+      )
+    },
+    test("hxSwapOob.using renders only the strategy and drops swap modifiers") {
+      val withModifier = div(hxSwapOob := HxSwapOob.using(HxSwap.InnerHTML.swap(1.second).settle(250.millis))).render
+      val withSelector = div(
+        hxSwapOob := HxSwapOob.using(
+          HxSwap.InnerHTML.transition,
+          HxTarget.css("#badge")
+        )
+      ).render
+      assertTrue(withModifier == """<div hx-swap-oob="innerHTML"></div>""") &&
+      assertTrue(withSelector == """<div hx-swap-oob="innerHTML:#badge"></div>""")
     },
     test("hxExt and hxDisinherit render name lists") {
       val result = div(hxExt("sse", "morph"), hxDisinherit("hx-target", "hx-swap")).render

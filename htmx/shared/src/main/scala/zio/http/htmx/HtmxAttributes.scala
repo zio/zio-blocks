@@ -117,9 +117,12 @@ trait HtmxAttributes {
 
   /**
    * `hx-swap-oob`, set on an element of a response: htmx swaps that element
-   * into the page outside the target; see [[HxSwapOob]].
+   * into the page outside the target; see [[HxSwapOob]]. Assigning
+   * [[HxSwapOob.False]] (or `HxSwapOob(false)`) leaves the attribute out, so
+   * the element stays in the main response; htmx has no `false` value.
    */
-  lazy val hxSwapOob: HtmxAttrKey[HxSwapOob] = HtmxAttrKey.stringValue[HxSwapOob]("hx-swap-oob")
+  lazy val hxSwapOob: HtmxAttrKey[HxSwapOob] =
+    HtmxAttrKey.optionalValue[HxSwapOob]("hx-swap-oob")(_.rendered.nonEmpty)
 
   /**
    * `hx-confirm`: htmx asks the user to confirm this text before the request.

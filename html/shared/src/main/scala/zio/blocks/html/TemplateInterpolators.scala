@@ -110,9 +110,8 @@ trait TemplateInterpolators {
 
     /**
      * Builds a [[CssSelector.Raw]] from the template, converting each value
-     * with [[ToCss]]. The result renders as the text, but `Dom#select` never
-     * matches a [[CssSelector.Raw]], which is a known bug, so build selectors
-     * for querying from the [[CssSelector]] cases.
+     * with [[ToCss]]. The result renders as the text, and `Dom#select` parses
+     * it as a CSS selector; see [[CssSelector.Raw]] for the supported syntax.
      *
      * {{{
      * val section = "sale"
