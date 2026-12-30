@@ -112,7 +112,7 @@ The lifecycle has five steps:
 4. `LargeMigrator#drain` converts batches until a count finds the queue empty.
 5. `LargeMigrator#complete` swaps the shadow table in and finalizes the migration.
 
-The cutover is the last three steps. In 0.0.56, `LargeMigrator#complete` doesn't check the queue (a known bug; `SmallMigrator#complete` does), so we check `LargeMigrator#pendingCount` right before it:
+The cutover is the last three steps. `LargeMigrator#complete` refuses to run while keys are still queued, so checking `LargeMigrator#pendingCount` right before it gives a clear error if a writer raced the cutover:
 
 ```scala mdoc:silent
 def cutOver(migrator: LargeMigrator[UserV1, UserV2, Long, Long]): Unit = {
@@ -165,7 +165,7 @@ Converts batches until a `COUNT` of the queue table finds it empty, then returns
 
 ### `LargeMigrator#complete` (Completed)
 
-For `TargetStrategy.ShadowTable`, renames the source table to `<table>_old_<suffix>` and the shadow table to `<table>` in one transaction; for `TargetStrategy.InPlace`, it changes no table. In 0.0.56, `complete()` doesn't check the queue (a known bug), so a write that lands after `drain()` returns is missing from the new table: check `LargeMigrator#pendingCount` first. The migrator leaves the old table, the queue table and the trigger function behind; drop them after verifying the result.
+For `TargetStrategy.ShadowTable`, renames the source table to `<table>_old_<suffix>` and the shadow table to `<table>` in one transaction; for `TargetStrategy.InPlace`, it changes no table. `complete()` throws `IllegalArgumentException` if the queue still holds keys (for example a write that landed after `drain()` returned), so the cutover cannot silently lose a queued write; stop all writers and drain again before retrying. The migrator leaves the old table, the queue table and the trigger function behind; drop them after verifying the result.
 
 The protocol converts every key that is in the queue when `drain()` makes its final count. Rows that existed before `init()` are converted only if their keys were queued, and writes that land after `drain()` returns are not converted. The queue table survives a crash, so a restarted worker continues from the keys still queued. The cutover state does not: a new `LargeMigrator` starts in `Initialized` and needs its own `init()`, `fence()`, `drain()` and `complete()`. `init()` is safe to run again, because the shadow table's DDL uses `CREATE TABLE IF NOT EXISTS` and the triggers use `CREATE OR REPLACE TRIGGER`.
 
