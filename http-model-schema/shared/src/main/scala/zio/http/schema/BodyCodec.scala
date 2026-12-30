@@ -243,5 +243,5 @@ object BodyCodec {
       (expected.mainType.equalsIgnoreCase("application") &&
         expected.subType.equalsIgnoreCase("json") &&
         actual.mainType.equalsIgnoreCase("application") &&
-        actual.subType.toLowerCase.endsWith("+json"))
+        actual.subType.toLowerCase(java.util.Locale.ROOT).endsWith("+json"))
 }

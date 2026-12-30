@@ -241,6 +241,24 @@ object ServerSentEventSpec extends ZIOSpecDefault {
         Arrays.equals(sink.toArray, expected.getBytes(UTF_8))
       )
     },
+    test("custom encoder line breaks cannot inject SSE fields") {
+      final case class Raw(lines: Chunk[String])
+      implicit val encoder: SseDataEncoder[Raw] = new SseDataEncoder[Raw] {
+        def lines(value: Raw): Chunk[String] = value.lines
+      }
+      val event = ServerSentEvent(
+        Raw(Chunk("first\nevent: pwned", "id: 7\ndata: x\r\nretry: 1")),
+        "safe"
+      ).id("1").retry(100)
+      val expected =
+        "event: safe\nid: 1\nretry: 100\ndata: first\ndata: event: pwned\ndata: id: 7\ndata: data: x\ndata: retry: 1\n\n"
+      val sink = ByteSink.growing(1)
+      event.renderTo(sink)
+      assertTrue(
+        event.render == expected,
+        Arrays.equals(sink.toArray, expected.getBytes(UTF_8))
+      )
+    },
     test("custom encoder fallback keeps one empty data line when it returns no lines") {
       var calls                                 = 0
       implicit val encoder: SseDataEncoder[Int] = new SseDataEncoder[Int] {

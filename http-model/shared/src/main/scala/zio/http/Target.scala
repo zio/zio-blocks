@@ -146,6 +146,32 @@ object Target {
    */
   def fromURL(url: URL): Target = new Target(url.encode)
 
+  private def isValidScheme(s: String): Boolean = {
+    if (s.isEmpty) return false
+    val first = s.charAt(0)
+    if (!((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z'))) return false
+    var i = 1
+    while (i < s.length) {
+      val c = s.charAt(i)
+      if (
+        !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+          c == '+' || c == '-' || c == '.')
+      ) return false
+      i += 1
+    }
+    true
+  }
+
+  private def isDigits(s: String): Boolean = {
+    var i = 0
+    while (i < s.length) {
+      val c = s.charAt(i)
+      if (c < '0' || c > '9') return false
+      i += 1
+    }
+    true
+  }
+
   // Copies the parsing steps of URL.parse up to the path text, so parse accepts
   // exactly the same strings and segment access reads the same path. This is
   // checked against URL.parse by TargetSpec; keep the two in sync.
@@ -155,47 +181,50 @@ object Target {
     val len             = s.length
     var pos             = 0
     val colonSlashSlash = s.indexOf("://")
-    val hasScheme       = colonSlashSlash > 0
+    val hasScheme       = colonSlashSlash > 0 && isValidScheme(s.substring(0, colonSlashSlash))
     if (hasScheme) pos = colonSlashSlash + 3
 
     if (hasScheme && pos < len) {
-      val slashIdx = s.indexOf('/', pos)
-      val atIdx    = s.indexOf('@', pos)
-      if (atIdx >= 0 && (slashIdx < 0 || atIdx < slashIdx)) pos = atIdx + 1
+      var authorityEnd = len
+      val slashIdx     = s.indexOf('/', pos)
+      if (slashIdx >= 0 && slashIdx < authorityEnd) authorityEnd = slashIdx
+      val qIdx = s.indexOf('?', pos)
+      if (qIdx >= 0 && qIdx < authorityEnd) authorityEnd = qIdx
+      val hIdx = s.indexOf('#', pos)
+      if (hIdx >= 0 && hIdx < authorityEnd) authorityEnd = hIdx
 
-      val authorityEnd =
-        if (slashIdx >= 0) slashIdx
-        else {
-          val qIdx = s.indexOf('?', pos)
-          val hIdx = s.indexOf('#', pos)
-          if (qIdx >= 0 && hIdx >= 0) Math.min(qIdx, hIdx)
-          else if (qIdx >= 0) qIdx
-          else if (hIdx >= 0) hIdx
-          else len
-        }
+      val atIdx = s.lastIndexOf('@', authorityEnd - 1)
+      if (atIdx >= pos) pos = atIdx + 1
 
       val authority = s.substring(pos, authorityEnd)
       if (authority.nonEmpty) {
         if (authority.charAt(0) == '[') {
           val closeBracket = authority.indexOf(']')
-          if (closeBracket >= 0 && closeBracket + 1 < authority.length && authority.charAt(closeBracket + 1) == ':') {
+          if (closeBracket >= 0 && closeBracket + 1 < authority.length) {
+            if (authority.charAt(closeBracket + 1) != ':') return Left(s"Invalid host: $authority")
             val portStr = authority.substring(closeBracket + 2)
-            if (portStr.nonEmpty)
+            if (portStr.nonEmpty) {
+              if (!isDigits(portStr)) return Left(s"Invalid port: $portStr")
               try {
                 val p = portStr.toInt
                 if (p < 0 || p > 65535) return Left(s"Invalid port: $p")
               } catch { case _: NumberFormatException => return Left(s"Invalid port: $portStr") }
+            }
           }
         } else {
-          val colonIdx = authority.lastIndexOf(':')
+          val colonIdx = authority.indexOf(':')
           if (colonIdx >= 0) {
             if (colonIdx == 0) return Left("Invalid host: cannot be empty")
+            if (colonIdx != authority.lastIndexOf(':'))
+              return Left(s"Invalid host: ${authority.substring(0, colonIdx)}")
             val portStr = authority.substring(colonIdx + 1)
-            if (portStr.nonEmpty)
+            if (portStr.nonEmpty) {
+              if (!isDigits(portStr)) return Left(s"Invalid port: $portStr")
               try {
                 val p = portStr.toInt
                 if (p < 0 || p > 65535) return Left(s"Invalid port: $p")
               } catch { case _: NumberFormatException => return Left(s"Invalid port: $portStr") }
+            }
           }
         }
       }

@@ -535,11 +535,37 @@ object HeadersSpec extends HttpModelBaseSpec {
           Headers.validateValue("") == Right(())
         )
       },
+      test("accepts horizontal tab, leading whitespace and non-ASCII text") {
+        assertTrue(
+          Headers.validateValue("a\tb") == Right(()),
+          Headers.validateValue("  padded  ") == Right(()),
+          Headers.validateValue("café") == Right(())
+        )
+      },
       test("rejects a value containing CR or LF") {
         assertTrue(
           Headers.validateValue("ok\r\nSet-Cookie: admin=true") == Left("Header value cannot contain CR or LF"),
           Headers.validateValue("a\rb") == Left("Header value cannot contain CR or LF"),
           Headers.validateValue("a\nb") == Left("Header value cannot contain CR or LF")
+        )
+      },
+      test("rejects NUL, other C0 controls and DEL") {
+        assertTrue(
+          Headers.validateValue("a\u0000b") == Left("Header value cannot contain control characters"),
+          Headers.validateValue("a\u0001b") == Left("Header value cannot contain control characters"),
+          Headers.validateValue("a\u001fb") == Left("Header value cannot contain control characters"),
+          Headers.validateValue("a\u007fb") == Left("Header value cannot contain control characters")
+        )
+      },
+      test("mutators reject control characters in values") {
+        assertTrue(
+          scala.util.Try(Headers("x-test" -> "a\u0000b")).isFailure,
+          scala.util.Try(Headers.empty.add("x-test", "a\u0001b")).isFailure,
+          scala.util.Try(Headers.empty.set("x-test", "a\u007fb")).isFailure,
+          scala.util.Try {
+            val builder = HeadersBuilder.make()
+            builder.add("x-test", "a\u0000b")
+          }.isFailure
         )
       }
     ),
@@ -609,6 +635,17 @@ object HeadersSpec extends HttpModelBaseSpec {
           scala.util.Try(Headers.empty.add("x-test", "ok\rInjected: yes")).isFailure,
           scala.util.Try(Headers.empty.set("x-test", "ok\nInjected: yes")).isFailure,
           scala.util.Try(Headers.empty.set("x-test", "ok\rInjected: yes")).isFailure
+        )
+      }
+    ),
+    suite("HeadersBuilder trusted names")(
+      test("addTrustedName appends valid entries and still rejects control characters") {
+        val builder = HeadersBuilder.make()
+        builder.addTrustedName("x-trusted", "value")
+        val h = builder.build()
+        assertTrue(
+          h.rawGet("x-trusted") == Maybe.present("value"),
+          scala.util.Try(builder.addTrustedName("x-trusted", "a\u0000b")).isFailure
         )
       }
     ),

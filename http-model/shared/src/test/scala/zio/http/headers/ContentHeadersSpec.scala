@@ -189,6 +189,43 @@ object ContentHeadersSpec extends ZIOSpecDefault {
             Maybe.present("doc.pdf")
           )
         )
+      },
+      test("does not capture trailing attributes in a quoted filename") {
+        val result = ContentDisposition.parse("""attachment; filename="a.pdf"; size="3"""")
+        assertTrue(result == ContentDisposition.Attachment(Maybe.present("a.pdf")))
+      },
+      test("parses an unquoted filename and an RFC 5987 filename*") {
+        assertTrue(
+          ContentDisposition.parse("attachment; filename=report.pdf") ==
+            ContentDisposition.Attachment(Maybe.present("report.pdf")),
+          ContentDisposition.parse("""form-data; name="file"; filename*=utf-8''n%C3%A4me.txt""") ==
+            ContentDisposition.FormData("file", Maybe.present("näme.txt"))
+        )
+      },
+      test("round-trips quoted values containing quotes and backslashes") {
+        val h        = ContentDisposition.Attachment(Maybe.present("a\"b\\c.txt"))
+        val rendered = ContentDisposition.render(h)
+        assertTrue(
+          rendered == "attachment; filename=\"a\\\"b\\\\c.txt\"",
+          ContentDisposition.parse(rendered) == h
+        )
+      },
+      test("rejects a type that only starts with attachment") {
+        assertTrue(ContentDisposition.parse("attachmentevil; filename=\"x\"").isLeft)
+      },
+      test("does not treat an escaped quote as ending the filename") {
+        val result = ContentDisposition.parse("attachment; filename=\"a\\\"b;c.txt\"")
+        assertTrue(result == ContentDisposition.Attachment(Maybe.present("a\"b;c.txt")))
+      },
+      test("rejects empty and malformed quoted values") {
+        assertTrue(
+          ContentDisposition.parse("").isLeft,
+          ContentDisposition.parse("attachment; filename=\"").isLeft,
+          ContentDisposition.parse("inline; filename*=bad") == ContentDisposition.Inline(Maybe.absent),
+          ContentDisposition.parse("inline; filename*=UTF-8") == ContentDisposition.Inline(Maybe.absent),
+          ContentDisposition.parse("inline; filename*=iso-8859-1''x") == ContentDisposition.Inline(Maybe.absent),
+          ContentDisposition.parse("inline; filename::=x") == ContentDisposition.Inline(Maybe.absent)
+        )
       }
     ),
     suite("ContentLanguage")(

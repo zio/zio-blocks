@@ -51,9 +51,10 @@ final case class RequestCookie(name: String, value: String)
  * // session=abc123; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Lax
  * }}}
  *
- * Rendering checks the name and the value and rejects `SameSite=None` without
- * `Secure` (see [[Cookie.renderResponseEither]]). The other attributes are
- * written as given and not checked.
+ * Rendering checks the name and the value, rejects `SameSite=None` without
+ * `Secure`, and rejects `expires`, `domain` or `path` that contain `;` or a
+ * control character (see [[Cookie.renderResponseEither]]). `priority` is not
+ * checked.
  *
  * @param expires
  *   the `Expires` attribute, written as given, so pass an HTTP date such as
@@ -343,12 +344,9 @@ object Cookie {
    * non-ASCII character, or one of `()<>@,;:\"/[]?={}`; when the value contains
    * a character RFC 6265 does not allow in a cookie value (a space, `"`, `,`,
    * `;`, `\`, a control or non-ASCII character; so a value in double quotes is
-   * rejected too); or when `SameSite=None` is set without `Secure`.
-   *
-   * `expires`, `domain` and `path` are written without any check, so a `;` in
-   * them adds attributes:
-   * `domain = Maybe.present("shop.example.com; HttpOnly")` writes an `HttpOnly`
-   * attribute. This is a known bug; do not pass untrusted text in them.
+   * rejected too); when `expires`, `domain` or the rendered `path` contains `;`
+   * or a control character, which would add or split attributes; or when
+   * `SameSite=None` is set without `Secure`.
    *
    * {{{
    * import zio.blocks.maybe.Maybe
@@ -357,6 +355,10 @@ object Cookie {
    * // Left(Invalid cookie value)
    * Cookie.renderResponseEither(ResponseCookie("session", "abc123", sameSite = Maybe.present(SameSite.None_)))
    * // Left(SameSite=None cookies must also be Secure)
+   * Cookie.renderResponseEither(
+   *   ResponseCookie("session", "abc123", domain = Maybe.present("shop.example.com; HttpOnly"))
+   * )
+   * // Left(Invalid cookie domain)
    * }}}
    */
   def renderResponseEither(cookie: ResponseCookie): Either[String, String] = {
@@ -365,6 +367,20 @@ object Cookie {
       case Right(()) => ()
     }
     validateCookieValue(cookie.value) match {
+      case Left(err) => return Left(err)
+      case Right(()) => ()
+    }
+    val attributeError =
+      cookie.expires.fold[Either[String, Unit]](Right(()))(e => validateCookieAttribute(e, "expires")) match {
+        case Left(err) => Left(err)
+        case Right(()) =>
+          cookie.domain.fold[Either[String, Unit]](Right(()))(d => validateCookieAttribute(d, "domain")) match {
+            case Left(err) => Left(err)
+            case Right(()) =>
+              cookie.path.fold[Either[String, Unit]](Right(()))(p => validateCookieAttribute(p.render, "path"))
+          }
+      }
+    attributeError match {
       case Left(err) => return Left(err)
       case Right(()) => ()
     }
@@ -430,6 +446,17 @@ object Cookie {
     while (i < value.length) {
       val c = value.charAt(i)
       if (!isCookieOctet(c)) return Left("Invalid cookie value")
+      i += 1
+    }
+    Right(())
+  }
+
+  /** Checks a cookie attribute value for semicolons and control characters. */
+  private def validateCookieAttribute(value: String, attribute: String): Either[String, Unit] = {
+    var i = 0
+    while (i < value.length) {
+      val c = value.charAt(i)
+      if (c == ';' || c < 0x20 || c == 0x7f) return Left(s"Invalid cookie $attribute")
       i += 1
     }
     Right(())

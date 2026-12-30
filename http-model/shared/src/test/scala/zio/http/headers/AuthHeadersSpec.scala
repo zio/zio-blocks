@@ -217,6 +217,41 @@ object AuthHeadersSpec extends ZIOSpecDefault {
         val rendered = ProxyAuthenticate.render(original)
         assertTrue(ProxyAuthenticate.parse(rendered) == (original))
       }
+    ),
+    suite("quoted parameter strings")(
+      test("parse a comma and escapes inside quoted WWW-Authenticate values") {
+        val input    = "Bearer realm=\"bookstore\", error_description=\"token \\\"abc\\\", retry \\\\ later\""
+        val expected = "token \"abc\", retry \\ later"
+        val result   = WWWAuthenticate.parse(input)
+        assertTrue(
+          result == WWWAuthenticate("Bearer", Map("realm" -> "bookstore", "error_description" -> expected))
+        )
+      },
+      test("render escapes quotes and backslashes and round-trips all four headers") {
+        val params = Map("error_description" -> "token \"a\", path C:\\tmp")
+        val auth   = Authorization.Digest(params)
+        val proxy  = ProxyAuthorization.Digest(params)
+        val www    = WWWAuthenticate("Bearer", params)
+        val pa     = ProxyAuthenticate("Bearer", params)
+        assertTrue(
+          Authorization.parse(Authorization.render(auth)) == auth,
+          ProxyAuthorization.parse(ProxyAuthorization.render(proxy)) == proxy,
+          WWWAuthenticate.parse(WWWAuthenticate.render(www)) == www,
+          ProxyAuthenticate.parse(ProxyAuthenticate.render(pa)) == pa,
+          !WWWAuthenticate.render(www).contains("token \"a\"")
+        )
+      },
+      test("a lone double quote returns ParseError instead of throwing") {
+        val attempts = List(
+          scala.util.Try(Authorization.parse("Digest nonce=\"")),
+          scala.util.Try(ProxyAuthorization.parse("Digest nonce=\"")),
+          scala.util.Try(WWWAuthenticate.parse("Bearer realm=\"")),
+          scala.util.Try(ProxyAuthenticate.parse("Bearer realm=\""))
+        )
+        assertTrue(
+          attempts.forall(t => t.isSuccess && t.get.isInstanceOf[ParseError])
+        )
+      }
     )
   )
 }

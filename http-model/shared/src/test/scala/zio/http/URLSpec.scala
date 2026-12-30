@@ -266,6 +266,75 @@ object URLSpec extends HttpModelBaseSpec {
         )
       }
     ),
+    suite("parse delimiter and authority edge cases")(
+      test("relative target with :// in the query keeps its path and query") {
+        val url = URL.parse("/login?next=https://shop.example.com/cart").toOption.get
+        assertTrue(
+          url.scheme.isAbsent,
+          url.host.isAbsent,
+          url.path.segments == Chunk("login"),
+          url.queryParams.getFirst("next").contains("https://shop.example.com/cart")
+        )
+      },
+      test("absolute URL with a slash in the query keeps the host intact") {
+        val url = URL.parse("http://shop.example.com?back=/cart").toOption.get
+        assertTrue(
+          url.scheme.contains(Scheme.HTTP),
+          url.host.contains("shop.example.com"),
+          url.path == Path.root,
+          url.queryParams.getFirst("back").contains("/cart")
+        )
+      },
+      test("absolute URL with @ in the query keeps the host intact") {
+        val url = URL.parse("http://shop.example.com?to=a@b.com").toOption.get
+        assertTrue(
+          url.scheme.contains(Scheme.HTTP),
+          url.host.contains("shop.example.com"),
+          url.queryParams.getFirst("to").contains("a@b.com")
+        )
+      },
+      test("unescaped @ inside userinfo does not confuse the host") {
+        val url = URL.parse("http://j@ne:password@google.com/p@th?q=@go").toOption.get
+        assertTrue(
+          url.host.contains("google.com"),
+          url.path.segments == Chunk("p@th"),
+          url.queryParams.getFirst("q").contains("@go")
+        )
+      },
+      test("a scheme must start at the beginning and match RFC 3986 syntax") {
+        val url    = URL.parse("1http://foo.com").toOption.get
+        val spaced = URL.parse("ht tp://foo.com").toOption.get
+        val custom = URL.parse("a+b-c.d://host/path").toOption.get
+        assertTrue(
+          url.scheme.isAbsent,
+          url.host.isAbsent,
+          spaced.scheme.isAbsent,
+          custom.scheme.contains(Scheme.Custom("a+b-c.d")),
+          custom.host.contains("host")
+        )
+      },
+      test("rejects trailing text after an IPv6 literal") {
+        assertTrue(URL.parse("http://[::1]junk/").isLeft)
+      },
+      test("rejects a leading plus in a port and more than one host colon") {
+        assertTrue(
+          URL.parse("http://example.com:+80/").isLeft,
+          URL.parse("http://example.com:80:90/").isLeft,
+          URL.parse("http://example.com: 80/path").isLeft
+        )
+      },
+      test("accepts decimal ports with leading zeros") {
+        assertTrue(URL.parse("http://example.com:00080/").toOption.get.port.contains(80))
+      },
+      test("query plus signs decode as spaces and re-encode as %20") {
+        val url = URL.parse("http://example.com/search?q=a+b+c+d&math=1%2B1").toOption.get
+        assertTrue(
+          url.queryParams.getFirst("q").contains("a b c d"),
+          url.queryParams.getFirst("math").contains("1+1"),
+          url.queryParams.encode == "q=a%20b%20c%20d&math=1%2B1"
+        )
+      }
+    ),
     suite("encode")(
       test("encodes absolute URL") {
         val url = URL(

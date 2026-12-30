@@ -283,6 +283,14 @@ object HeadersRepresentationsSpec extends HttpModelBaseSpec {
           slicedEitherOf("x-test", "ok\nInjected: yes") == Left("Header value cannot contain CR or LF")
         )
       },
+      test("rejects NUL and other control characters in values") {
+        assertTrue(
+          slicedEitherOf("x-test", "ok\u0000hidden") == Left("Header value cannot contain control characters"),
+          slicedEitherOf("x-test", "ok\u0001hidden") == Left("Header value cannot contain control characters"),
+          slicedEitherOf("x-test", "ok\u007fhidden") == Left("Header value cannot contain control characters"),
+          slicedEitherOf("x-test", "ok\thidden").isRight
+        )
+      },
       test("rejects mismatched offset arrays") {
         val bytes = IArray.unsafeFromArray("a".getBytes("UTF-8"))
         assertTrue(

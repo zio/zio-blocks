@@ -95,7 +95,8 @@ final case class Request(
    * }}}
    *
    * @throws java.lang.IllegalArgumentException
-   *   if `name` is not a valid header name or `value` contains CR or LF
+   *   if `name` is not a valid header name or `value` contains a disallowed
+   *   control character
    */
   def addHeader(name: String, value: String): Request = copy(headers = headers.add(name, value))
 
@@ -145,7 +146,8 @@ final case class Request(
    * `Headers#set`).
    *
    * @throws java.lang.IllegalArgumentException
-   *   if `name` is not a valid header name or `value` contains CR or LF
+   *   if `name` is not a valid header name or `value` contains a disallowed
+   *   control character
    */
   def setHeader(name: String, value: String): Request = copy(headers = headers.set(name, value))
 

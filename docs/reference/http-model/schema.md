@@ -7,7 +7,7 @@ title: "Schema-Based Typed Access"
 
 Core features are built on **extension methods** — `QueryParamsSchemaOps`, `HeadersSchemaOps`, `RequestSchemaOps`, `ResponseSchemaOps` — which add typed, schema-based extraction to query parameters and headers. Complemented by error types `QueryParamError` and `HeaderError`, the module provides automatic decoding for 12 primitive types (see [Supported Types](#supported-types)).
 
-This page covers extraction one field at a time. The module also derives whole-value codecs — a `QueryCodec[A]` or `HeaderCodec[A]` that encodes and decodes an entire case class in one call — which are documented in [Codecs](./schema-codecs.md). A known bug in 0.0.56: a derived codec ignores field default values, so a field such as `limit: Int = 20` is still required. Model optional parameters with `Option` instead.
+This page covers extraction one field at a time. The module also derives whole-value codecs — a `QueryCodec[A]` or `HeaderCodec[A]` that encodes and decodes an entire case class in one call — which are documented in [Codecs](./schema-codecs.md). An absent field with a declared default, such as `limit: Int = 20`, takes that default when decoding.
 
 ## Motivation
 

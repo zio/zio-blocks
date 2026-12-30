@@ -114,9 +114,10 @@ final class ServerSentEvent[+A] private (
    * At least one `data:` line is always written, even when the encoder returns
    * no lines, so an event with an empty payload reaches the browser as a
    * message with empty data; this is a known bug, and there is no way to write
-   * a comment line or a field-only frame such as a heartbeat. The encoder's
-   * lines are written as they are, so a custom encoder must not return a line
-   * that contains a line break.
+   * a comment line or a field-only frame such as a heartbeat. A line returned
+   * by a custom encoder is split at CR, LF and CRLF like string data, so a line
+   * break inside it cannot add `event:`, `id:` or `retry:` fields or end the
+   * event early.
    *
    * {{{
    * ServerSentEvent("line one\nline two").render // "data: line one\ndata: line two\n\n"
@@ -171,9 +172,7 @@ final class ServerSentEvent[+A] private (
       } else {
         val iterator = lines.iterator
         while (iterator.hasNext) {
-          sink.writeUtf8("data: ")
-          sink.writeUtf8(iterator.next())
-          sink.writeByte('\n'.toByte)
+          writeStringData(sink, iterator.next())
         }
       }
     }
@@ -193,7 +192,7 @@ final class ServerSentEvent[+A] private (
       else {
         val iterator = lines.iterator
         while (iterator.hasNext) {
-          sb.append("data: ").append(iterator.next()).append('\n')
+          appendStringData(sb, iterator.next())
         }
       }
     }
@@ -415,8 +414,9 @@ object ServerSentEvent {
 trait SseDataEncoder[-A] {
 
   /**
-   * Returns the `data:` lines for `value`. Each line is written as it is after
-   * `data: `, so it must not contain CR or LF.
+   * Returns the lines for `value`. Each line is written after `data: `; a line
+   * that contains CR or LF is split into separate `data:` lines, so it cannot
+   * inject another SSE field.
    */
   def lines(value: A): Chunk[String]
 }

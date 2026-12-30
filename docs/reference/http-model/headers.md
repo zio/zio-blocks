@@ -204,8 +204,8 @@ Header.AcceptEncoding.parse("gzip")
 Header.AcceptEncoding.parse("!!!")
 ```
 
-:::warning[`AcceptEncoding` falls back to `GZip` on unknown values]
-`Header.AcceptEncoding` matches a fixed set of encoding names and returns `GZip` for anything it does not recognize, rather than reporting a parse failure. A request with `accept-encoding: bogus` — or a typo like `identityy` — reads as if the client asked for gzip. `Header.AcceptEncoding.parse` rejects only values with no non-empty comma-separated part, so almost any string succeeds. A server choosing a response encoding from this header should read the raw value instead of trusting the parsed variant. Tracked as [zio/zio-blocks#1618](https://github.com/zio/zio-blocks/issues/1618).
+:::note[Unknown encodings are ignored]
+`Header.AcceptEncoding` matches `gzip`, `deflate`, `br`, `compress`, `identity` and `*` with a locale-invariant case mapping. Other coding names, such as `zstd`, are ignored, and `parse` returns `ParseError` only when no recognized coding remains. Weights accept optional whitespace around `;` and `=` (`gzip; q=0`) and must be between `0.0` and `1.0`; a malformed or out-of-range weight is dropped.
 :::
 
 ### `Headers#getLast` — last parseable match
@@ -458,13 +458,14 @@ Both report a message rather than throwing:
 import zio.http.Headers
 ```
 
-A structurally invalid name and a CR/LF-bearing value are each rejected with a reason:
+A structurally invalid name and a CR/LF-bearing or control-bearing value are each rejected with a reason:
 
 ```scala mdoc
 Headers.validateName("x-trace")
 Headers.validateName("x trace")
 Headers.validateValue("ok")
 Headers.validateValue("evil\r\nSet-Cookie: admin=true")
+Headers.validateValue("nul\u0000byte")
 ```
 
 :::danger[The mutating methods throw]

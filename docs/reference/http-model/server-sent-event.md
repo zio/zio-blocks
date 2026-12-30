@@ -283,8 +283,8 @@ With the instance in implicit scope, the payload type flows through the envelope
 print(ServerSentEvent(Progress(3, 10, "compiling"), "progress").render)
 ```
 
-:::warning[Split lines yourself, or don't produce them]
-`ServerSentEvent#render` prefixes each line the encoder returns with `data: ` and does not inspect it. An encoder that returns a string containing `\n` therefore emits a malformed event. Either split within `SseDataEncoder#lines`, or delegate to `SseDataEncoder.string` for the parts that might contain breaks.
+:::note[Line breaks stay inside data]
+`ServerSentEvent#render` prefixes each line the encoder returns with `data: `. If a custom `SseDataEncoder` returns a string containing `\n`, `\r` or `\r\n`, it is split into separate `data:` lines just like `SseDataEncoder.string`, so it cannot add an `event:`, `id:` or `retry:` field or end the event early.
 :::
 
 For a JSON payload, encode to a `String` with the JSON codec and reuse `SseDataEncoder.string`, which handles any newlines the rendered document contains.
