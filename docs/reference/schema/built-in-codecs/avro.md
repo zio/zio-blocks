@@ -325,6 +325,8 @@ Avro binary carries no field names and no type name, so `AvroCodec#decode` reads
 
 A known bug in 0.0.56: `AvroCodec#decode` decodes one value and returns `Right` without checking that the input is used up. A message with extra bytes at the end decodes as the first record, and the extra bytes are ignored. Until the bug is fixed, the codec cannot reject such input, so check the message length in your own code when a message must be exact.
 
+Collections and maps decode standard Avro block sequences, including negative-count blocks followed by their byte size. The decoder enforces `AvroCodec.maxCollectionSize`, rejects malformed negative block sizes and `Long.MinValue` block counts, and turns recursion overflow into a `Left` error instead of a `StackOverflowError`.
+
 The how-to guide [Encode and Decode Records with Avro](../../../guides/encode-and-decode-records-with-avro.md) shows the full round trip with another Avro library.
 
 ---

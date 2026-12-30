@@ -504,6 +504,10 @@ result match {
 }
 ```
 
+### Malformed Input and Resource Limits
+
+The decoder checks string and binary lengths against the bytes that remain, rejects negative `array32`/`map32` counts, and rejects duplicate record keys instead of decoding them into zero values. Derived codecs, `DynamicValue` and `skipValue` bound container decoding to 512 nested containers, matching msgpack-java's default; heavier nesting, malformed UTF-8 in a `Char` (except the three-byte form of a lone surrogate, which `Char` round-trips), and out-of-range `uint8` values for `Byte` fail with a `Left`. Hand-written codecs are responsible for their own nesting bounds. Collection builders pre-allocate at most 16 elements, as msgpack-java does, and grow as values are actually read.
+
 ### Zero-Overhead Error Handling
 
 Errors use zero-overhead exceptions (no stack traces) for efficient error reporting in streaming scenarios where errors are expected and handled inline.

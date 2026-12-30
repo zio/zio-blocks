@@ -274,16 +274,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               def decodeValue(decoder: BinaryDecoder): Col[Boolean] = {
                 val builder = constructor.newBuilder[Boolean]()(using ClassTag.Boolean)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addBoolean(builder, elementCodec.decodeValue(decoder))
@@ -294,7 +290,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -319,16 +314,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               def decodeValue(decoder: BinaryDecoder): Col[Byte] = {
                 val builder = constructor.newBuilder[Byte]()(using ClassTag.Byte)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addByte(builder, elementCodec.decodeValue(decoder))
@@ -339,7 +330,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -364,16 +354,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               def decodeValue(decoder: BinaryDecoder): Col[Char] = {
                 val builder = constructor.newBuilder[Char]()(using ClassTag.Char)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addChar(builder, elementCodec.decodeValue(decoder))
@@ -384,7 +370,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -409,16 +394,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               def decodeValue(decoder: BinaryDecoder): Col[Short] = {
                 val builder = constructor.newBuilder[Short]()(using ClassTag.Short)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addShort(builder, elementCodec.decodeValue(decoder))
@@ -429,7 +410,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -454,16 +434,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               def decodeValue(decoder: BinaryDecoder): Col[Float] = {
                 val builder = constructor.newBuilder[Float]()(using ClassTag.Float)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addFloat(builder, elementCodec.decodeValue(decoder))
@@ -474,7 +450,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -499,16 +474,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               def decodeValue(decoder: BinaryDecoder): Col[Int] = {
                 val builder = constructor.newBuilder[Int]()(using ClassTag.Int)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addInt(builder, elementCodec.decodeValue(decoder))
@@ -519,7 +490,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -544,16 +514,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               def decodeValue(decoder: BinaryDecoder): Col[Double] = {
                 val builder = constructor.newBuilder[Double]()(using ClassTag.Double)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addDouble(builder, elementCodec.decodeValue(decoder))
@@ -564,7 +530,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -589,16 +554,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               def decodeValue(decoder: BinaryDecoder): Col[Long] = {
                 val builder = constructor.newBuilder[Long]()(using ClassTag.Long)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addLong(builder, elementCodec.decodeValue(decoder))
@@ -609,7 +570,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -635,16 +595,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               def decodeValue(decoder: BinaryDecoder): Col[Elem] = {
                 val builder = constructor.newBuilder[Elem]()(using elemClassTag)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.add(builder, elementCodec.decodeValue(decoder))
@@ -655,7 +611,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -707,14 +662,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
           def decodeValue(decoder: BinaryDecoder): Map[Key, Value] = {
             val builder = constructor.newObjectBuilder[Key, Value]()
             var count   = 0L
-            var size    = 0
+            var size    = 0L
             while ({
-              size = decoder.readInt()
+              size = AvroCodec.readBlockCount(decoder)
               size > 0
             }) {
-              if (count + size > AvroCodec.maxCollectionSize) {
-                error(s"Expected map size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}")
-              }
+              AvroCodec.checkCollectionSize(count, size, "map")
               while (size > 0) {
                 val k =
                   try keyCodec.decodeValue(decoder)
@@ -732,7 +685,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                 size -= 1
               }
             }
-            if (size < 0) error(s"Expected positive map part size, got $size")
             constructor.resultObject[Key, Value](builder)
           }
 
@@ -1004,16 +956,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         try {
           val builder = ChunkBuilder.make[(String, DynamicValue)]()
           var count   = 0L
-          var size    = 0
+          var size    = 0L
           while ({
-            size = decoder.readInt()
+            size = AvroCodec.readBlockCount(decoder)
             size > 0
           }) {
-            if (count + size > AvroCodec.maxCollectionSize) {
-              error(
-                s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-              )
-            }
+            AvroCodec.checkCollectionSize(count, size, "collection")
             while (size > 0) {
               val k =
                 try decoder.readString()
@@ -1030,7 +978,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               size -= 1
             }
           }
-          if (size < 0) error(s"Expected positive collection part size, got $size")
           new DynamicValue.Record(builder.result())
         } catch {
           case err if NonFatal(err) => error(spanRecord, spanFields, err)
@@ -1051,16 +998,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         try {
           val builder = ChunkBuilder.make[DynamicValue]()
           var count   = 0L
-          var size    = 0
+          var size    = 0L
           while ({
-            size = decoder.readInt()
+            size = AvroCodec.readBlockCount(decoder)
             size > 0
           }) {
-            if (count + size > AvroCodec.maxCollectionSize) {
-              error(
-                s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-              )
-            }
+            AvroCodec.checkCollectionSize(count, size, "collection")
             try {
               while (size > 0) {
                 builder.addOne(decodeValue(decoder))
@@ -1071,7 +1014,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
             }
           }
-          if (size < 0) error(s"Expected positive collection part size, got $size")
           new DynamicValue.Sequence(builder.result())
         } catch {
           case err if NonFatal(err) => error(spanSequence, spanElements, err)
@@ -1080,16 +1022,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         try {
           val builder = ChunkBuilder.make[(DynamicValue, DynamicValue)]()
           var count   = 0L
-          var size    = 0
+          var size    = 0L
           while ({
-            size = decoder.readInt()
+            size = AvroCodec.readBlockCount(decoder)
             size > 0
           }) {
-            if (count + size > AvroCodec.maxCollectionSize) {
-              error(
-                s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-              )
-            }
+            AvroCodec.checkCollectionSize(count, size, "collection")
             while (size > 0) {
               val k =
                 try decodeValue(decoder)
@@ -1106,7 +1044,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               size -= 1
             }
           }
-          if (size < 0) error(s"Expected positive collection part size, got $size")
           new DynamicValue.Map(builder.result())
         } catch {
           case err if NonFatal(err) => error(spanMap, spanEntries, err)

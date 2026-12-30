@@ -214,6 +214,7 @@ abstract class AvroCodec[A] extends Codec[A] {
     try new Right(decodeValue(DecoderFactory.get().binaryDecoder(input, from, to - from, null)))
     catch {
       case error if NonFatal(error) => new Left(toError(error))
+      case _: StackOverflowError    => new Left(recursionError)
     }
 
   /**
@@ -290,6 +291,7 @@ abstract class AvroCodec[A] extends Codec[A] {
     try new Right(decodeValue(DecoderFactory.get().directBinaryDecoder(input, null)))
     catch {
       case error if NonFatal(error) => new Left(toError(error))
+      case _: StackOverflowError    => new Left(recursionError)
     }
 
   /**
@@ -297,6 +299,10 @@ abstract class AvroCodec[A] extends Codec[A] {
    * nor closes the stream.
    */
   def encode(value: A, output: java.io.OutputStream): Unit = encodeValue(value, new DirectBinaryEncoder(output) {})
+
+  private def recursionError: SchemaError = new SchemaError(
+    new ::(ExpectationMismatch(DynamicOptic.root, "Maximum recursion depth exceeded"): SchemaError.Single, Nil)
+  )
 
   private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
@@ -342,6 +348,31 @@ object AvroCodec {
    * `Expected map size ...` for a map.
    */
   val maxCollectionSize: Int = Integer.MAX_VALUE - 8
+
+  /**
+   * Reads one Avro collection or map block count. A non-negative count is
+   * returned as is; a negative count is followed by the block's byte size (a
+   * long), which is consumed and validated, and the count is normalized to a
+   * positive value. `Long.MinValue` cannot be negated and is rejected.
+   */
+  private[avro] def readBlockCount(decoder: BinaryDecoder): Long = {
+    val raw = decoder.readLong()
+    if (raw == Long.MinValue) throw new AvroCodecError(Nil, "Invalid collection block count: " + raw)
+    if (raw < 0) {
+      val blockBytes = decoder.readLong()
+      if (blockBytes < 0) throw new AvroCodecError(Nil, "Invalid collection block byte size: " + blockBytes)
+      -raw
+    } else raw
+  }
+
+  private[avro] def checkCollectionSize(count: Long, size: Long, kind: String): Unit =
+    if (size > maxCollectionSize.toLong - count) {
+      val got = if (size > Long.MaxValue - count) Long.MaxValue else count + size
+      throw new AvroCodecError(
+        Nil,
+        s"Expected $kind size not greater than $maxCollectionSize, got $got"
+      )
+    }
 
   /** Writes `Unit` as Avro `null`, which takes no bytes. */
   val unitCodec: AvroCodec[Unit] = new AvroCodec[Unit] {

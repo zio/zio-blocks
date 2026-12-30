@@ -407,7 +407,7 @@ val codec = Sensor.schema.derive(ThriftFormat)
 
 ## Error Handling
 
-Thrift decoding errors include location traces showing the path through nested structures where the error occurred.
+Thrift decoding errors include location traces showing the path through nested structures where the error occurred. Decoding is bounded by libthrift's message-size limit (100 MB by default), its container-size validation, and its recursion limit (64 struct levels by default); values nested deeper, negative or oversized container counts, and truncated payloads return a `Left`. To raise the limits, call `decodeValue` with a protocol over a custom `org.apache.thrift.TConfiguration`.
 
 ### Understanding Error Traces
 

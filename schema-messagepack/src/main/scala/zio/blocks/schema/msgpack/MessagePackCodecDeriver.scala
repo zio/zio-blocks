@@ -38,10 +38,10 @@ import scala.util.control.NonFatal
  *   - A record: a map from field names to field values, in the order of the
  *     fields. Decoding takes the entries in any order but needs exactly one per
  *     field: a missing key (an `Option` field's included) or an extra one fails
- *     with a message such as `Expected 2 fields, got: 1`, and an unknown name
- *     with `Unknown field: ...`. Default values are not used. A known bug: a
- *     repeated key passes the count check, and the field it pushes out gets the
- *     zero value of its type, such as `0` or `null`.
+ *     with a message such as `Expected 2 fields, got: 1`, a repeated key with
+ *     `Duplicate field: ...`, and an unknown name with `Unknown field: ...`.
+ *     Default values are not used. Decoding fails when nesting exceeds 512
+ *     levels.
  *   - An `Option`: an array of no element for `None` and of one element for
  *     `Some`. Nil fails with `Expected array header, got: 192`.
  *   - An `Either`: a map of one entry whose key is `left` or `right`.
@@ -179,35 +179,41 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
         private val usedRegisters = constructor.usedRegisters
 
         def decodeValue(in: MessagePackReader): A = {
-          val fieldLen = fieldInfos.length
-          val regs     = Registers(usedRegisters)
-          val mapSize  = in.readMapHeader()
-          if (mapSize != fieldLen) error(s"Expected $fieldLen fields, got: $mapSize")
-          var idx = 0
-          while (idx < mapSize) {
-            val fieldName = in.readString()
-            val fieldIdx  = if (fieldLookup != null) {
-              val mapIdx = fieldLookup.get(fieldName)
-              if (mapIdx == null) error(s"Unknown field: $fieldName")
-              mapIdx.intValue()
-            } else {
-              var i     = 0
-              var found = -1
-              while (i < fieldLen && found < 0) {
-                if (fieldInfos(i).name == fieldName) found = i
-                i += 1
+          in.enterNested()
+          try {
+            val fieldLen = fieldInfos.length
+            val regs     = Registers(usedRegisters)
+            val mapSize  = in.readMapHeader()
+            if (mapSize != fieldLen) error(s"Expected $fieldLen fields, got: $mapSize")
+            val seen = new Array[Boolean](fieldLen)
+            var idx  = 0
+            while (idx < mapSize) {
+              val fieldName = in.readString()
+              val fieldIdx  = if (fieldLookup != null) {
+                val mapIdx = fieldLookup.get(fieldName)
+                if (mapIdx == null) error(s"Unknown field: $fieldName")
+                mapIdx.intValue()
+              } else {
+                var i     = 0
+                var found = -1
+                while (i < fieldLen && found < 0) {
+                  if (fieldInfos(i).name == fieldName) found = i
+                  i += 1
+                }
+                if (found < 0) error(s"Unknown field: $fieldName")
+                found
               }
-              if (found < 0) error(s"Unknown field: $fieldName")
-              found
+              if (seen(fieldIdx)) error(s"Duplicate field: $fieldName")
+              seen(fieldIdx) = true
+              val fieldInfo = fieldInfos(fieldIdx)
+              try fieldInfo.readValue(in, regs, 0)
+              catch {
+                case err if NonFatal(err) => error(fieldInfo.span, err)
+              }
+              idx += 1
             }
-            val fieldInfo = fieldInfos(fieldIdx)
-            try fieldInfo.readValue(in, regs, 0)
-            catch {
-              case err if NonFatal(err) => error(fieldInfo.span, err)
-            }
-            idx += 1
-          }
-          constructor.construct(regs, 0)
+            constructor.construct(regs, 0)
+          } finally in.exitNested()
         }
 
         def encodeValue(value: A, out: MessagePackWriter): Unit = {
@@ -255,29 +261,32 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
             private val usedRegisters = constructor.usedRegisters
 
             def decodeValue(in: MessagePackReader): A = {
-              val arrLen = in.readArrayHeader()
-              if (arrLen == 0) None
-              else if (arrLen == 1) {
-                val regs = Registers(usedRegisters)
-                try {
-                  val innerValue = codec.decodeValue(in)
-                  (typeTag: @switch) match {
-                    case 0 => regs.setObject(0, innerValue.asInstanceOf[AnyRef])
-                    case 1 => regs.setInt(0, innerValue.asInstanceOf[Int])
-                    case 2 => regs.setLong(0, innerValue.asInstanceOf[Long])
-                    case 3 => regs.setFloat(0, innerValue.asInstanceOf[Float])
-                    case 4 => regs.setDouble(0, innerValue.asInstanceOf[Double])
-                    case 5 => regs.setBoolean(0, innerValue.asInstanceOf[Boolean])
-                    case 6 => regs.setByte(0, innerValue.asInstanceOf[Byte])
-                    case 7 => regs.setChar(0, innerValue.asInstanceOf[Char])
-                    case 8 => regs.setShort(0, innerValue.asInstanceOf[Short])
-                    case _ =>
+              in.enterNested()
+              try {
+                val arrLen = in.readArrayHeader()
+                if (arrLen == 0) None
+                else if (arrLen == 1) {
+                  val regs = Registers(usedRegisters)
+                  try {
+                    val innerValue = codec.decodeValue(in)
+                    (typeTag: @switch) match {
+                      case 0 => regs.setObject(0, innerValue.asInstanceOf[AnyRef])
+                      case 1 => regs.setInt(0, innerValue.asInstanceOf[Int])
+                      case 2 => regs.setLong(0, innerValue.asInstanceOf[Long])
+                      case 3 => regs.setFloat(0, innerValue.asInstanceOf[Float])
+                      case 4 => regs.setDouble(0, innerValue.asInstanceOf[Double])
+                      case 5 => regs.setBoolean(0, innerValue.asInstanceOf[Boolean])
+                      case 6 => regs.setByte(0, innerValue.asInstanceOf[Byte])
+                      case 7 => regs.setChar(0, innerValue.asInstanceOf[Char])
+                      case 8 => regs.setShort(0, innerValue.asInstanceOf[Short])
+                      case _ =>
+                    }
+                    constructor.construct(regs, 0)
+                  } catch {
+                    case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Some"), err)
                   }
-                  constructor.construct(regs, 0)
-                } catch {
-                  case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Some"), err)
-                }
-              } else error(s"Expected Option array of 0 or 1, got: $arrLen")
+                } else error(s"Expected Option array of 0 or 1, got: $arrLen")
+              } finally in.exitNested()
             }.asInstanceOf[A]
 
             def encodeValue(value: A, out: MessagePackWriter): Unit = {
@@ -314,20 +323,23 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
               private val rightCodec    = rightValueCodec.asInstanceOf[MessagePackCodec[Any]]
 
               def decodeValue(in: MessagePackReader): A = {
-                val mapSize = in.readMapHeader()
-                if (mapSize != 1) error(s"Expected Either map of 1, got: $mapSize")
-                val key = in.readString()
-                if (key == "left") {
-                  try new Left(leftCodec.decodeValue(in)).asInstanceOf[A]
-                  catch {
-                    case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Left"), err)
-                  }
-                } else if (key == "right") {
-                  try new Right(rightCodec.decodeValue(in)).asInstanceOf[A]
-                  catch {
-                    case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Right"), err)
-                  }
-                } else error(s"Expected 'left' or 'right', got: $key")
+                in.enterNested()
+                try {
+                  val mapSize = in.readMapHeader()
+                  if (mapSize != 1) error(s"Expected Either map of 1, got: $mapSize")
+                  val key = in.readString()
+                  if (key == "left") {
+                    try new Left(leftCodec.decodeValue(in)).asInstanceOf[A]
+                    catch {
+                      case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Left"), err)
+                    }
+                  } else if (key == "right") {
+                    try new Right(rightCodec.decodeValue(in)).asInstanceOf[A]
+                    catch {
+                      case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Right"), err)
+                    }
+                  } else error(s"Expected 'left' or 'right', got: $key")
+                } finally in.exitNested()
               }
 
               def encodeValue(value: A, out: MessagePackWriter): Unit = {
@@ -357,13 +369,16 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
             private val caseCodecs    = codecs
 
             def decodeValue(in: MessagePackReader): A = {
-              val idx = in.readIntValue()
-              if (idx >= 0 && idx < caseCodecs.length) {
-                try caseCodecs(idx).asInstanceOf[MessagePackCodec[A]].decodeValue(in)
-                catch {
-                  case err if NonFatal(err) => error(new DynamicOptic.Node.Case(cases(idx).name), err)
-                }
-              } else error(s"Expected variant index from 0 to ${caseCodecs.length - 1}, got $idx")
+              in.enterNested()
+              try {
+                val idx = in.readIntValue()
+                if (idx >= 0 && idx < caseCodecs.length) {
+                  try caseCodecs(idx).asInstanceOf[MessagePackCodec[A]].decodeValue(in)
+                  catch {
+                    case err if NonFatal(err) => error(new DynamicOptic.Node.Case(cases(idx).name), err)
+                  }
+                } else error(s"Expected variant index from 0 to ${caseCodecs.length - 1}, got $idx")
+              } finally in.exitNested()
             }
 
             def encodeValue(value: A, out: MessagePackWriter): Unit = {
@@ -395,17 +410,20 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
           private implicit val classTag: ClassTag[Elem] = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
           def decodeValue(in: MessagePackReader): Col[Elem] = {
-            val size    = in.readArrayHeader()
-            val builder = constructor.newBuilder[Elem](size)
-            var idx     = 0
-            while (idx < size) {
-              try constructor.add(builder, elementCodec.decodeValue(in))
-              catch {
-                case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(idx), err)
+            in.enterNested()
+            try {
+              val size    = in.readArrayHeader()
+              val builder = constructor.newBuilder[Elem](Math.min(size, InitialContainerCapacity))
+              var idx     = 0
+              while (idx < size) {
+                try constructor.add(builder, elementCodec.decodeValue(in))
+                catch {
+                  case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(idx), err)
+                }
+                idx += 1
               }
-              idx += 1
-            }
-            constructor.result[Elem](builder)
+              constructor.result[Elem](builder)
+            } finally in.exitNested()
           }
 
           def encodeValue(value: Col[Elem], out: MessagePackWriter): Unit = {
@@ -440,25 +458,28 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
           private val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
 
           def decodeValue(in: MessagePackReader): Map[Key, Value] = {
-            val size    = in.readMapHeader()
-            val builder = constructor.newObjectBuilder[Key, Value](Math.min(size, 4))
-            var idx     = 0
-            while (idx < size) {
-              val k =
-                try keyCodec.decodeValue(in)
-                catch {
-                  case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(idx), err)
-                }
-              val v =
-                try valueCodec.decodeValue(in)
-                catch {
-                  case err if NonFatal(err) =>
-                    error(new DynamicOptic.Node.AtMapKey(keyReflect.toDynamicValue(k)), err)
-                }
-              constructor.addObject(builder, k, v)
-              idx += 1
-            }
-            constructor.resultObject[Key, Value](builder)
+            in.enterNested()
+            try {
+              val size    = in.readMapHeader()
+              val builder = constructor.newObjectBuilder[Key, Value](Math.min(size, InitialContainerCapacity))
+              var idx     = 0
+              while (idx < size) {
+                val k =
+                  try keyCodec.decodeValue(in)
+                  catch {
+                    case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(idx), err)
+                  }
+                val v =
+                  try valueCodec.decodeValue(in)
+                  catch {
+                    case err if NonFatal(err) =>
+                      error(new DynamicOptic.Node.AtMapKey(keyReflect.toDynamicValue(k)), err)
+                  }
+                constructor.addObject(builder, k, v)
+                idx += 1
+              }
+              constructor.resultObject[Key, Value](builder)
+            } finally in.exitNested()
           }
 
           def encodeValue(value: Map[Key, Value], out: MessagePackWriter): Unit = {
@@ -560,6 +581,8 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
    */
   type TC[_]
 
+  private val InitialContainerCapacity = 16
+
   private val recursiveRecordCache =
     new ThreadLocal[java.util.HashMap[TypeId[?], Array[FieldInfo]]] {
       override def initialValue: java.util.HashMap[TypeId[?], Array[FieldInfo]] = new java.util.HashMap
@@ -579,42 +602,49 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
           new DynamicValue.Primitive(PrimitiveValue.String(in.readString()))
         } else if ((b & 0xf0) == 0x90 || b == 0xdc || b == 0xdd) {
           val len = in.readArrayHeader()
-          if (len < 0) error("Array length exceeds maximum (2GB)")
-          val result = new Array[DynamicValue](len)
-          var idx    = 0
-          while (idx < len) {
-            result(idx) = decodeDynamic(in)
-            idx += 1
-          }
-          new DynamicValue.Sequence(Chunk.fromArray(result))
-        } else if ((b & 0xf0) == 0x80 || b == 0xde || b == 0xdf) {
-          val len = in.readMapHeader()
-          if (len < 0) error("Map length exceeds maximum (2GB)")
-          val entries       = new Array[(DynamicValue, DynamicValue)](len)
-          var idx           = 0
-          var allStringKeys = true
-          while (idx < len) {
-            val key   = decodeDynamic(in)
-            val value = decodeDynamic(in)
-            entries(idx) = (key, value)
-            if (allStringKeys) {
-              key match {
-                case DynamicValue.Primitive(_: PrimitiveValue.String) =>
-                case _                                                => allStringKeys = false
-              }
-            }
-            idx += 1
-          }
-          if (allStringKeys) {
-            val fields = new Array[(String, DynamicValue)](len)
-            idx = 0
+          if (len > in.remaining) error("Array length " + len + " exceeds remaining bytes " + in.remaining)
+          in.enterNested()
+          try {
+            val result = new Array[DynamicValue](len)
+            var idx    = 0
             while (idx < len) {
-              val (k, v) = entries(idx)
-              fields(idx) = (k.asInstanceOf[DynamicValue.Primitive].value.asInstanceOf[PrimitiveValue.String].value, v)
+              result(idx) = decodeDynamic(in)
               idx += 1
             }
-            new DynamicValue.Record(Chunk.from(fields))
-          } else new DynamicValue.Map(Chunk.from(entries))
+            new DynamicValue.Sequence(Chunk.fromArray(result))
+          } finally in.exitNested()
+        } else if ((b & 0xf0) == 0x80 || b == 0xde || b == 0xdf) {
+          val len = in.readMapHeader()
+          if (len > in.remaining / 2) error("Map length " + len + " exceeds remaining bytes " + in.remaining)
+          in.enterNested()
+          try {
+            val entries       = new Array[(DynamicValue, DynamicValue)](len)
+            var idx           = 0
+            var allStringKeys = true
+            while (idx < len) {
+              val key   = decodeDynamic(in)
+              val value = decodeDynamic(in)
+              entries(idx) = (key, value)
+              if (allStringKeys) {
+                key match {
+                  case DynamicValue.Primitive(_: PrimitiveValue.String) =>
+                  case _                                                => allStringKeys = false
+                }
+              }
+              idx += 1
+            }
+            if (allStringKeys) {
+              val fields = new Array[(String, DynamicValue)](len)
+              idx = 0
+              while (idx < len) {
+                val (k, v) = entries(idx)
+                fields(idx) =
+                  (k.asInstanceOf[DynamicValue.Primitive].value.asInstanceOf[PrimitiveValue.String].value, v)
+                idx += 1
+              }
+              new DynamicValue.Record(Chunk.from(fields))
+            } else new DynamicValue.Map(Chunk.from(entries))
+          } finally in.exitNested()
         } else {
           b match {
             case 0xc0 =>

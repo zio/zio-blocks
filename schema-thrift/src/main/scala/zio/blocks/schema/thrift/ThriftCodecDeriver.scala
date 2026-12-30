@@ -16,6 +16,7 @@
 
 package zio.blocks.schema.thrift
 
+import org.apache.thrift.TBaseHelper
 import org.apache.thrift.protocol._
 import scala.reflect.ClassTag
 import zio.blocks.docs.Doc
@@ -155,65 +156,71 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         private val usedRegisters = constructor.usedRegisters
 
         def decodeValue(protocol: TProtocol): A = {
-          val regs  = Registers(usedRegisters)
-          var field = protocol.readFieldBegin()
-          while (field.`type` != TType.STOP) {
-            val fieldIdx = field.id - 1
-            val len      = fields.length
-            if (fieldIdx >= 0 && fieldIdx < len) {
-              val fieldInfo = fields(fieldIdx)
-              try {
-                val codec  = fieldInfo.codec
-                val offset = fieldInfo.offset
-                fieldInfo.typeTag match {
-                  case 0 => regs.setObject(offset, codec.asInstanceOf[ThriftCodec[AnyRef]].decodeValue(protocol))
-                  case 1 => regs.setInt(offset, codec.asInstanceOf[ThriftCodec[Int]].decodeValue(protocol))
-                  case 2 => regs.setLong(offset, codec.asInstanceOf[ThriftCodec[Long]].decodeValue(protocol))
-                  case 3 => regs.setFloat(offset, codec.asInstanceOf[ThriftCodec[Float]].decodeValue(protocol))
-                  case 4 => regs.setDouble(offset, codec.asInstanceOf[ThriftCodec[Double]].decodeValue(protocol))
-                  case 5 => regs.setBoolean(offset, codec.asInstanceOf[ThriftCodec[Boolean]].decodeValue(protocol))
-                  case 6 => regs.setByte(offset, codec.asInstanceOf[ThriftCodec[Byte]].decodeValue(protocol))
-                  case 7 => regs.setChar(offset, codec.asInstanceOf[ThriftCodec[Char]].decodeValue(protocol))
-                  case 8 => regs.setShort(offset, codec.asInstanceOf[ThriftCodec[Short]].decodeValue(protocol))
-                  case _ => codec.asInstanceOf[ThriftCodec[Unit]].decodeValue(protocol)
+          protocol.incrementRecursionDepth()
+          try {
+            val regs  = Registers(usedRegisters)
+            var field = protocol.readFieldBegin()
+            while (field.`type` != TType.STOP) {
+              val fieldIdx = field.id - 1
+              val len      = fields.length
+              if (fieldIdx >= 0 && fieldIdx < len) {
+                val fieldInfo = fields(fieldIdx)
+                try {
+                  val codec  = fieldInfo.codec
+                  val offset = fieldInfo.offset
+                  fieldInfo.typeTag match {
+                    case 0 => regs.setObject(offset, codec.asInstanceOf[ThriftCodec[AnyRef]].decodeValue(protocol))
+                    case 1 => regs.setInt(offset, codec.asInstanceOf[ThriftCodec[Int]].decodeValue(protocol))
+                    case 2 => regs.setLong(offset, codec.asInstanceOf[ThriftCodec[Long]].decodeValue(protocol))
+                    case 3 => regs.setFloat(offset, codec.asInstanceOf[ThriftCodec[Float]].decodeValue(protocol))
+                    case 4 => regs.setDouble(offset, codec.asInstanceOf[ThriftCodec[Double]].decodeValue(protocol))
+                    case 5 => regs.setBoolean(offset, codec.asInstanceOf[ThriftCodec[Boolean]].decodeValue(protocol))
+                    case 6 => regs.setByte(offset, codec.asInstanceOf[ThriftCodec[Byte]].decodeValue(protocol))
+                    case 7 => regs.setChar(offset, codec.asInstanceOf[ThriftCodec[Char]].decodeValue(protocol))
+                    case 8 => regs.setShort(offset, codec.asInstanceOf[ThriftCodec[Short]].decodeValue(protocol))
+                    case _ => codec.asInstanceOf[ThriftCodec[Unit]].decodeValue(protocol)
+                  }
+                } catch {
+                  case err if NonFatal(err) => error(new DynamicOptic.Node.Field(fieldInfo.name), err)
                 }
-              } catch {
-                case err if NonFatal(err) => error(new DynamicOptic.Node.Field(fieldInfo.name), err)
+              } else { // Unknown field - skip it to support schema evolution
+                TProtocolUtil.skip(protocol, field.`type`)
               }
-            } else { // Unknown field - skip it to support schema evolution
-              TProtocolUtil.skip(protocol, field.`type`)
+              protocol.readFieldEnd()
+              field = protocol.readFieldBegin()
             }
-            protocol.readFieldEnd()
-            field = protocol.readFieldBegin()
-          }
-          constructor.construct(regs, 0)
+            constructor.construct(regs, 0)
+          } finally protocol.decrementRecursionDepth()
         }
 
         def encodeValue(value: A, protocol: TProtocol): Unit = {
-          val regs = Registers(usedRegisters)
-          deconstruct.deconstruct(regs, 0, value)
-          val len = fields.length
-          var idx = 0
-          while (idx < len) {
-            val field = fields(idx)
-            protocol.writeFieldBegin(new TField(field.name, field.tType, (idx + 1).toShort))
-            val codec  = field.codec
-            val offset = field.offset
-            field.typeTag match {
-              case 0 => codec.asInstanceOf[ThriftCodec[AnyRef]].encodeValue(regs.getObject(offset), protocol)
-              case 1 => codec.asInstanceOf[ThriftCodec[Int]].encodeValue(regs.getInt(offset), protocol)
-              case 2 => codec.asInstanceOf[ThriftCodec[Long]].encodeValue(regs.getLong(offset), protocol)
-              case 3 => codec.asInstanceOf[ThriftCodec[Float]].encodeValue(regs.getFloat(offset), protocol)
-              case 4 => codec.asInstanceOf[ThriftCodec[Double]].encodeValue(regs.getDouble(offset), protocol)
-              case 5 => codec.asInstanceOf[ThriftCodec[Boolean]].encodeValue(regs.getBoolean(offset), protocol)
-              case 6 => codec.asInstanceOf[ThriftCodec[Byte]].encodeValue(regs.getByte(offset), protocol)
-              case 7 => codec.asInstanceOf[ThriftCodec[Char]].encodeValue(regs.getChar(offset), protocol)
-              case 8 => codec.asInstanceOf[ThriftCodec[Short]].encodeValue(regs.getShort(offset), protocol)
-              case _ => codec.asInstanceOf[ThriftCodec[Unit]].encodeValue((), protocol)
+          protocol.incrementRecursionDepth()
+          try {
+            val regs = Registers(usedRegisters)
+            deconstruct.deconstruct(regs, 0, value)
+            val len = fields.length
+            var idx = 0
+            while (idx < len) {
+              val field = fields(idx)
+              protocol.writeFieldBegin(new TField(field.name, field.tType, (idx + 1).toShort))
+              val codec  = field.codec
+              val offset = field.offset
+              field.typeTag match {
+                case 0 => codec.asInstanceOf[ThriftCodec[AnyRef]].encodeValue(regs.getObject(offset), protocol)
+                case 1 => codec.asInstanceOf[ThriftCodec[Int]].encodeValue(regs.getInt(offset), protocol)
+                case 2 => codec.asInstanceOf[ThriftCodec[Long]].encodeValue(regs.getLong(offset), protocol)
+                case 3 => codec.asInstanceOf[ThriftCodec[Float]].encodeValue(regs.getFloat(offset), protocol)
+                case 4 => codec.asInstanceOf[ThriftCodec[Double]].encodeValue(regs.getDouble(offset), protocol)
+                case 5 => codec.asInstanceOf[ThriftCodec[Boolean]].encodeValue(regs.getBoolean(offset), protocol)
+                case 6 => codec.asInstanceOf[ThriftCodec[Byte]].encodeValue(regs.getByte(offset), protocol)
+                case 7 => codec.asInstanceOf[ThriftCodec[Char]].encodeValue(regs.getChar(offset), protocol)
+                case 8 => codec.asInstanceOf[ThriftCodec[Short]].encodeValue(regs.getShort(offset), protocol)
+                case _ => codec.asInstanceOf[ThriftCodec[Unit]].encodeValue((), protocol)
+              }
+              idx += 1
             }
-            idx += 1
-          }
-          protocol.writeFieldStop()
+            protocol.writeFieldStop()
+          } finally protocol.decrementRecursionDepth()
         }
       }
     }
@@ -244,37 +251,43 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         private val tTypes        = cases.map(c => getThriftType(c.value)).toArray
 
         def decodeValue(protocol: TProtocol): A = {
-          val field   = protocol.readFieldBegin()
-          val caseIdx = field.id - 1
-          if (caseIdx >= 0 && caseIdx < caseCodecs.length) {
-            try {
-              val result = caseCodecs(caseIdx).asInstanceOf[ThriftCodec[A]].decodeValue(protocol)
-              protocol.readFieldEnd()
-              // Read the STOP field
-              val stopField = protocol.readFieldBegin()
-              if (stopField.`type` != TType.STOP) {
-                // Skip one extra field for forward compatibility; a second extra field is not skipped
-                TProtocolUtil.skip(protocol, stopField.`type`)
+          protocol.incrementRecursionDepth()
+          try {
+            val field   = protocol.readFieldBegin()
+            val caseIdx = field.id - 1
+            if (caseIdx >= 0 && caseIdx < caseCodecs.length) {
+              try {
+                val result = caseCodecs(caseIdx).asInstanceOf[ThriftCodec[A]].decodeValue(protocol)
                 protocol.readFieldEnd()
-                protocol.readFieldBegin() // Expected to be STOP; not checked
+                // Read the STOP field
+                val stopField = protocol.readFieldBegin()
+                if (stopField.`type` != TType.STOP) {
+                  // Skip one extra field for forward compatibility; a second extra field is not skipped
+                  TProtocolUtil.skip(protocol, stopField.`type`)
+                  protocol.readFieldEnd()
+                  protocol.readFieldBegin() // Expected to be STOP; not checked
+                }
+                result
+              } catch {
+                case err if NonFatal(err) => error(new DynamicOptic.Node.Case(cases(caseIdx).name), err)
               }
-              result
-            } catch {
-              case err if NonFatal(err) => error(new DynamicOptic.Node.Case(cases(caseIdx).name), err)
+            } else {
+              // Unknown case - skip the field
+              TProtocolUtil.skip(protocol, field.`type`)
+              protocol.readFieldEnd()
+              error(s"Unknown variant case index: ${caseIdx + 1}")
             }
-          } else {
-            // Unknown case - skip the field
-            TProtocolUtil.skip(protocol, field.`type`)
-            protocol.readFieldEnd()
-            error(s"Unknown variant case index: ${caseIdx + 1}")
-          }
+          } finally protocol.decrementRecursionDepth()
         }
 
         def encodeValue(value: A, protocol: TProtocol): Unit = {
-          val idx = discriminator.discriminate(value)
-          protocol.writeFieldBegin(new TField("", tTypes(idx), (idx + 1).toShort))
-          caseCodecs(idx).asInstanceOf[ThriftCodec[A]].encodeValue(value, protocol)
-          protocol.writeFieldStop()
+          protocol.incrementRecursionDepth()
+          try {
+            val idx = discriminator.discriminate(value)
+            protocol.writeFieldBegin(new TField("", tTypes(idx), (idx + 1).toShort))
+            caseCodecs(idx).asInstanceOf[ThriftCodec[A]].encodeValue(value, protocol)
+            protocol.writeFieldStop()
+          } finally protocol.decrementRecursionDepth()
         }
       }
     }
@@ -303,8 +316,9 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
 
           def decodeValue(protocol: TProtocol): Col[Elem] = {
             val size    = protocol.readListBegin().size
-            val builder = constructor.newBuilder[Elem](size)(using elementClassTag)
-            var idx     = 0
+            val builder =
+              constructor.newBuilder[Elem](Math.min(size, TBaseHelper.MAX_PREALLOC_SIZE))(using elementClassTag)
+            var idx = 0
             try {
               while (idx < size) {
                 constructor.add(builder, elementCodec.decodeValue(protocol))
@@ -354,7 +368,7 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
 
           def decodeValue(protocol: TProtocol): Map[Key, Value] = {
             val size    = protocol.readMapBegin().size
-            val builder = constructor.newObjectBuilder[Key, Value](size)
+            val builder = constructor.newObjectBuilder[Key, Value](Math.min(size, TBaseHelper.MAX_PREALLOC_SIZE))
             var idx     = 0
             var k: Key  = null.asInstanceOf[Key]
             try {
