@@ -539,14 +539,23 @@ object Frag {
         // the stream must not inherit a stale duration.
         val start                   = System.nanoTime()
         var ps: DbPreparedStatement = null
+        var rs: DbResultSet         = null
         try {
           ps = con.connection.prepareStatement(sqlStr)
           writeParams(ps.paramWriter, frag.queryParams)
-          val rs = ps.executeQuery()
-          (ps, rs, FinishMark(start))
+          rs = ps.executeQuery()
+          // Resolve the row decoder during acquisition so a column-count
+          // mismatch fails through the acquire error channel without adding
+          // another stream stage.
+          val reader = rs.reader
+          val decode = rowDecoder(reader, codec)
+          (ps, rs, FinishMark(start), reader, decode)
         } catch {
           case e: Throwable =>
             // release does not run when acquire fails.
+            if (rs ne null)
+              try rs.close()
+              catch { case _: Throwable => () }
             if (ps ne null)
               try ps.close()
               catch { case _: Throwable => () }
@@ -557,7 +566,7 @@ object Frag {
       }.flatMap { resource =>
         Stream.fromAcquireRelease(
           acquire = resource,
-          release = { case (ps, rs, mark) =>
+          release = { case (ps, rs, mark, _, _) =>
             try rs.close()
             finally ps.close()
             // A consumer that closes early must still produce exactly one
@@ -568,49 +577,38 @@ object Frag {
               con.logger.onSuccess(SqlLogger.SuccessEvent(sqlStr, frag.queryParams, duration, mark.count.get))
             }
           }
-        ) { case (_, rs, mark) =>
-          Stream.attempt {
-            val reader = rs.reader
-            (reader, rowDecoder(reader, codec))
-          }.mapError { e =>
-            if (mark.logged.compareAndSet(false, true)) {
-              val duration = java.time.Duration.ofNanos(System.nanoTime() - mark.start)
-              con.logger.onError(SqlLogger.ErrorEvent(sqlStr, frag.queryParams, duration, e))
-            }
-            e
-          }.flatMap { case (reader, decode) =>
-            Stream
-              .fromReader[Throwable, A](new Reader.SyncReader[A] {
-                private var done                    = false
-                def isClosed: Boolean               = done
-                def read[A1 >: A](sentinel: A1): A1 =
-                  if (done) sentinel
-                  else
-                    try {
-                      if (rs.next()) { mark.count.incrementAndGet(); decode(reader).asInstanceOf[A1] }
-                      else {
-                        done = true
-                        if (mark.logged.compareAndSet(false, true)) {
-                          val duration = java.time.Duration.ofNanos(System.nanoTime() - mark.start)
-                          con.logger.onSuccess(
-                            SqlLogger.SuccessEvent(sqlStr, frag.queryParams, duration, mark.count.get)
-                          )
-                        }
-                        sentinel
+        ) { case (_, rs, mark, reader, decode) =>
+          Stream
+            .fromReader[Throwable, A](new Reader.SyncReader[A] {
+              private var done                    = false
+              def isClosed: Boolean               = done
+              def read[A1 >: A](sentinel: A1): A1 =
+                if (done) sentinel
+                else
+                  try {
+                    if (rs.next()) { mark.count.incrementAndGet(); decode(reader).asInstanceOf[A1] }
+                    else {
+                      done = true
+                      if (mark.logged.compareAndSet(false, true)) {
+                        val duration = java.time.Duration.ofNanos(System.nanoTime() - mark.start)
+                        con.logger.onSuccess(
+                          SqlLogger.SuccessEvent(sqlStr, frag.queryParams, duration, mark.count.get)
+                        )
                       }
-                    } catch {
-                      case e: Throwable =>
-                        done = true
-                        if (mark.logged.compareAndSet(false, true)) {
-                          val duration = java.time.Duration.ofNanos(System.nanoTime() - mark.start)
-                          con.logger.onError(SqlLogger.ErrorEvent(sqlStr, frag.queryParams, duration, e))
-                        }
-                        failSource(e)
+                      sentinel
                     }
-                def close(): Unit = done = true
-              })
-              .chunked(chunkSize)
-          }
+                  } catch {
+                    case e: Throwable =>
+                      done = true
+                      if (mark.logged.compareAndSet(false, true)) {
+                        val duration = java.time.Duration.ofNanos(System.nanoTime() - mark.start)
+                        con.logger.onError(SqlLogger.ErrorEvent(sqlStr, frag.queryParams, duration, e))
+                      }
+                      failSource(e)
+                  }
+              def close(): Unit = done = true
+            })
+            .chunked(chunkSize)
         }
       }
     }
