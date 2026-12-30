@@ -374,7 +374,7 @@ object MediaType {
 }
 ```
 
-When the parsed type matches a predefined instance, that instance is returned (preserving reference equality and all metadata). Parameters from the input string are merged into the result:
+When the parsed type matches a predefined instance and has no parameters, that instance itself is returned (preserving reference equality and all metadata); when parameters are present, a copy of the predefined instance is returned with the parsed parameters merged in:
 
 ```scala mdoc:compile-only
 import zio.blocks.mediatype.{MediaType, MediaTypes}

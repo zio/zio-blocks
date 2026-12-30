@@ -153,9 +153,11 @@ sealed trait TypeId[A <: AnyKind] extends TypeIdPlatformSpecific {
    * are built directly: `List`, `Vector`, `Set`, `Seq`, `IndexedSeq`, `Map`
    * (keys and values interleaved), `Option` (no argument for `None`), `Some`,
    * `None`, `Either` (a `java.lang.Boolean` that is `true` for `Right`, then
-   * the value), `Tuple2`, `Tuple3` and several `java.time` types. Any other
-   * type is built by reflection, with the first public constructor whose
-   * parameter count and types fit `args`; pass primitive values boxed.
+   * the value), `Tuple2`, `Tuple3`, `Array` (from a single `TypeRepr.Ref`
+   * element type; applied element types and nested raw arrays give `Left`) and
+   * several `java.time` types. Any other type is built by reflection, with the
+   * first public constructor whose parameter count and types fit `args`; pass
+   * primitive values boxed.
    *
    * Returns `Left` with a message when no class or constructor fits, or when
    * the constructor throws. On Scala.js it returns `Left` for every type.

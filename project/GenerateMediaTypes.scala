@@ -180,7 +180,7 @@ object GenerateMediaTypes {
     s"""package zio.blocks.mediatype
        |
        |// AUTO-GENERATED - DO NOT EDIT
-       |// Generated from https://github.com/jshttp/mime-db
+       |// Generated from https://github.com/jshttp/mime-db (commit $mimeDbCommit)
        |// Run: sbt generateMediaTypes
        |
        |object MediaTypes {
