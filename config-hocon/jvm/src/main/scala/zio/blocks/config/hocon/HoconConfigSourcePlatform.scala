@@ -118,6 +118,9 @@ private[hocon] object HoconConfigSourcePlatform {
             if (nextDepth > maxIncludeDepth)
               throw HoconError(s"Include depth exceeded ($maxIncludeDepth)", 0, 0)
 
+            val resourceFile = new java.io.File(resource)
+            if (resourceFile.isAbsolute)
+              throw HoconError(s"Absolute include paths are not allowed: $resource", 0, 0)
             val includeFile =
               try new java.io.File(baseDir, resource).getCanonicalFile
               catch { case NonFatal(e) => throw toHoconError(e, "Failed to resolve include") }
