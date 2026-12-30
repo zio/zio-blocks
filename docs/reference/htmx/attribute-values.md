@@ -119,7 +119,7 @@ div(
 
 `HxSwapOob` represents the `hx-swap-oob` attribute, enabling out-of-bounds swaps that update content outside the primary request target. This allows a single response to update multiple DOM regions simultaneously.
 
-Use `HxSwapOob(true)` for the boolean flag. `HxSwapOob(false)` does not turn the out-of-band swap off: htmx still swaps out of band (a known bug in 0.0.56):
+Use `HxSwapOob(true)` for the boolean flag. `HxSwapOob(false)` and `HxSwapOob.False` leave the attribute out, so the element stays in the main response: htmx 2 has no `false` value for `hx-swap-oob`, and writing `false` would still swap the element out of band:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -132,7 +132,7 @@ div(
 )
 ```
 
-Or use `HxSwapOob.using(swap)` to specify a swap strategy:
+Or use `HxSwapOob.using(swap)` to specify a swap strategy. Only the strategy is rendered; modifiers on the `HxSwap`, such as `swap(...)` or `settle(...)`, are omitted because htmx 2 does not accept them on `hx-swap-oob`:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -159,6 +159,8 @@ div(
   "Updated Status"
 )
 ```
+
+htmx resolves the `hx-swap-oob` selector from the document, so pass a CSS target such as `HxTarget.css("#status")` rather than a relative form such as `HxTarget.closest("section")`, which fires `htmx:oobErrorNoTarget`.
 
 ### HxExtensions — HTMX Extensions
 

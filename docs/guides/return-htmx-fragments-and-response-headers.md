@@ -314,8 +314,8 @@ In a browser, the button changes to "In cart (1)" and the header's badge changes
 
 `HxSwapOob.True` replaces the whole element with the same `id`. `HxSwapOob.using(HxSwap.InnerHTML)` swaps only its content, and `HxSwapOob.using(HxSwap.InnerHTML, HxTarget.css("#cart-count"))` names the target explicitly, so the element in the response can have another `id` or none.
 
-:::warning
-Keep the `HxSwap` you pass to `HxSwapOob.using` bare, without modifiers such as `swap(...)` or `settle(...)`. In 0.0.56, `HxSwapOob.using(HxSwap.InnerHTML.swap(10.millis))` renders `hx-swap-oob="innerHTML swap:10ms"`, which htmx 2 reads as the strategy `innerHTML swap` and the selector `10ms`. In the browser this raised `htmx:swapError`, and htmx swapped nothing from that response, not even the main fragment.
+:::note
+`HxSwapOob.using` renders only the `HxSwap` strategy. Modifiers on the `HxSwap`, such as `swap(...)` or `settle(...)`, are omitted, because htmx 2 reads `hx-swap-oob` as a bare strategy or `strategy:selector` and would reject a modifier there.
 :::
 
 ## Tell the Page Something Happened

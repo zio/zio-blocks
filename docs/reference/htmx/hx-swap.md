@@ -121,7 +121,16 @@ div(hxSwap := HxSwap.InnerHTML.scroll(HxSwap.ScrollPosition.Top))
 div(hxSwap := HxSwap.BeforeEnd.scroll(HxSwap.ScrollPosition.Bottom))
 ```
 
-**`show(position: HxSwap.ShowPosition)`** adds a `show:` modifier to control where newly swapped content becomes visible. Valid positions are `HxSwap.ShowPosition.Top` and `HxSwap.ShowPosition.Bottom`:
+**`scroll(target: HxTarget, position: HxSwap.ScrollPosition)`** adds the extended form `scroll:<selector>:top` or `scroll:<selector>:bottom`, which scrolls the element the target selects instead of the swapped content:
+
+```scala mdoc:compile-only
+import zio.blocks.html._
+import zio.http.htmx._
+
+div(hxSwap := HxSwap.InnerHTML.scroll(HxTarget.css("#panel"), HxSwap.ScrollPosition.Bottom))
+```
+
+**`show(position: HxSwap.ShowPosition)`** adds a `show:` modifier to control where newly swapped content becomes visible. Valid positions are `HxSwap.ShowPosition.Top` and `HxSwap.ShowPosition.Bottom`, and the two-argument overload **`show(target: HxTarget, position: HxSwap.ShowPosition)`** adds `show:<selector>:top` or `show:<selector>:bottom`; `HxTarget.css("window")` scrolls the viewport as `show:window:top` or `show:window:bottom`:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -129,20 +138,24 @@ import zio.http.htmx._
 
 // Show the top of the newly swapped content
 div(hxSwap := HxSwap.InnerHTML.show(HxSwap.ShowPosition.Top))
+
+// Show another element, or the window
+div(hxSwap := HxSwap.InnerHTML.show(HxTarget.css("#another-div"), HxSwap.ShowPosition.Top))
+div(hxSwap := HxSwap.InnerHTML.show(HxTarget.css("window"), HxSwap.ShowPosition.Bottom))
 ```
 
 ## Focus & Title Management
 
-**`focusScroll(enabled: Boolean)`** adds `focusScroll:true` or `focusScroll:false`, which is meant to control whether the browser scrolls to a focused input after the swap. It does not control whether focus moves. htmx 2 spells the modifier `focus-scroll:` and ignores the `focusScroll:` token this method renders (a known bug in 0.0.56):
+**`focusScroll(enabled: Boolean)`** adds `focus-scroll:true` or `focus-scroll:false`, which controls whether the browser scrolls to a focused input after the swap. It does not control whether focus moves. `HxSwap.parse` also accepts the older `focusScroll:` spelling for compatibility, but `render` emits htmx's `focus-scroll:` token:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
 import zio.http.htmx._
 
-// Enable focus scroll (default HTMX behavior)
+// Enable focus scrolling
 div(hxSwap := HxSwap.InnerHTML.focusScroll(true))
 
-// Disable automatic focus movement
+// Disable automatic focus scrolling
 div(hxSwap := HxSwap.InnerHTML.focusScroll(false))
 ```
 
@@ -168,13 +181,17 @@ val swap = HxSwap.InnerHTML.swap(1.second).settle(500.millis).transition
 swap.render  // "innerHTML swap:1s settle:500ms transition:true"
 ```
 
-**`HxSwap.parse(value: String): Either[String, HxSwap]`** decodes a rendered HTMX swap string into a typed `HxSwap` value. The parser accepts the same format that `render` produces:
+**`HxSwap.parse(value: String): Either[String, HxSwap]`** decodes a rendered HTMX swap string into a typed `HxSwap` value. The parser accepts the same format that `render` produces, including targeted `scroll:<selector>:top` and `show:<selector>:top` forms and htmx's `focus-scroll:true`/`focus-scroll:false` token (the legacy `focusScroll:` token is also accepted):
 
 ```scala mdoc:compile-only
+import zio.blocks.html._
 import zio.http.htmx._
 
 val parsed = HxSwap.parse("outerHTML swap:2s settle:250ms transition:true scroll:bottom")
 // Right(HxSwap.OuterHTML.swap(2 seconds).settle(250 millis).transition.scroll(ScrollPosition.Bottom))
+
+val targeted = HxSwap.parse("innerHTML scroll:#panel:bottom show:window:top")
+// Right(HxSwap.InnerHTML.scroll(HxTarget.css("#panel"), Bottom).show(HxTarget.css("window"), Top))
 ```
 
 Parse failures return a descriptive `Left` with the error reason:
@@ -224,9 +241,9 @@ div(
 )
 ```
 
-### Replace and Focus
+### Replace and Focus Scroll
 
-Use `InnerHTML` or `OuterHTML` with `HxSwap#focusScroll` to replace content and move focus:
+Use `InnerHTML` or `OuterHTML` with `HxSwap#focusScroll` to replace content and control whether the browser scrolls to a focused input:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._

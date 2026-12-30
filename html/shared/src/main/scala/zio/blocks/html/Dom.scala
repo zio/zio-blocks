@@ -176,7 +176,7 @@ sealed trait Dom extends Product with Serializable {
   /**
    * Returns the elements below this node that match `selector`, in document
    * order. This node is not a candidate itself, except as the left side of `>`
-   * or `>>`. [[DomSelection#select]] lists what matches and the known bugs.
+   * or `>>`. [[DomSelection#select]] describes matching.
    *
    * {{{
    * val menu = div(h2("Drinks"), ul(li("Tea"), li(strong("Coffee"))))
@@ -840,10 +840,12 @@ object Dom {
      * [[Dom]] directly, not [[Dom.Element]], so it has no `children` and no
      * `apply(DomModifier*)`.
      *
-     * `Dom#select` never returns a `Dom.Element.Void`, because matching only
-     * looks at [[Dom.Element]] nodes, which is a known bug.
-     * `DomSelection#children` and `DomSelection#descendants` do include void
-     * elements.
+     * `Dom#select` and the filtering methods of [[DomSelection]] treat a void
+     * element as an element node: it matches tag, class, id and attribute
+     * selectors, appears in `elements`, and exposes its attributes to `attrs`.
+     * `DomSelection#children` and `DomSelection#descendants` include void
+     * elements too. `DomSelection#modifyAll` still leaves them unchanged
+     * because its function takes and returns [[Dom.Element]].
      *
      * {{{
      * img(src := "/tea.png")(alt := "Tea").render
@@ -1171,7 +1173,7 @@ object Dom {
     }
   }
 
-  private def resolveAttributes(attrs: Chunk[Attribute]): Chunk[Attribute] = {
+  private[html] def resolveAttributes(attrs: Chunk[Attribute]): Chunk[Attribute] = {
     val needsResolve = {
       var hasAppend   = false
       var hasDupNames = false
