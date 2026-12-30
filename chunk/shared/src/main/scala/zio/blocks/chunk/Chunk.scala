@@ -318,7 +318,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SByte] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Byte"
 
@@ -373,7 +373,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SChar] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Char"
 
@@ -429,7 +429,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SDouble] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Double"
 
@@ -484,7 +484,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SFloat] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Float"
 
@@ -539,7 +539,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SInt] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Int"
 
@@ -594,7 +594,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SLong] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Long"
 
@@ -649,7 +649,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SShort] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Short"
 

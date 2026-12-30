@@ -155,9 +155,11 @@ sealed trait TypeId[A] extends TypeIdPlatformSpecific {
    * are built directly: `List`, `Vector`, `Set`, `Seq`, `IndexedSeq`, `Map`
    * (keys and values interleaved), `Option` (no argument for `None`), `Some`,
    * `None`, `Either` (a `java.lang.Boolean` that is `true` for `Right`, then
-   * the value), `Tuple2`, `Tuple3` and several `java.time` types. Any other
-   * type is built by reflection, with the first public constructor whose
-   * parameter count and types fit `args`; pass primitive values boxed.
+   * the value), `Tuple2`, `Tuple3`, `Array` (from a single `TypeRepr.Ref`
+   * element type; applied element types and nested raw arrays give `Left`) and
+   * several `java.time` types. Any other type is built by reflection, with the
+   * first public constructor whose parameter count and types fit `args`; pass
+   * primitive values boxed.
    *
    * Returns `Left` with a message when no class or constructor fits, or when
    * the constructor throws. On Scala.js it returns `Left` for every type.
@@ -517,18 +519,7 @@ trait TypeIdLowPriority {
    * Supplies an implicit `TypeId[A]` for any `A` that has no predefined
    * instance, derived by a macro like [[TypeId.of]]. Ask for one with an
    * implicit parameter (`def describe[A](implicit id: TypeId[A])`) or, on Scala
-   * 3, a `using` clause.
-   *
-   * Called directly, `TypeId.derived[Int]` reads the definition of `Int`
-   * instead of returning [[TypeId.int]]: [[TypeId.of]] has a shortcut for
-   * primitive types that this macro lacks. The two ids are equal.
-   *
-   * On Scala 2, for an applied type written with an alias from the `scala`
-   * package or `Predef`, such as `List[Int]` or `Map[String, Int]`, it derives
-   * the alias itself (`scala.package.List`), with the type arguments only
-   * inside [[TypeId#aliasedTo]] (a known bug). That id equals
-   * `TypeId.of[List[Int]]`, but its `fullName`, `typeArgs` and `toString`
-   * differ; call [[TypeId.of]] to get the id of the class.
+   * 3, a `using` clause. On Scala 2 this delegates to [[TypeId.of]].
    */
   implicit def derived[A]: TypeId[A] = macro TypeIdMacros.derivedImpl[A]
 }

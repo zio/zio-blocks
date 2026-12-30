@@ -1326,7 +1326,7 @@ On Scala.js, `clazz` always returns `None`. Use `classTag` instead when you need
 
 #### `construct` — Reflective Construction
 
-Creates a value of this type on the JVM from a `Chunk[AnyRef]` of arguments. `List`, `Vector`, `Set`, `Seq`, `IndexedSeq`, `Map`, `Option`, `Some`, `None`, `Either`, `Tuple2`, `Tuple3`, and several `java.time` types are built directly; any other type is built by reflection with the first public constructor whose parameter count and types fit the arguments. Returns `Left` with an error message on Scala.js or when construction fails (no constructor fits, the constructor throws, or the type is abstract). Primitive values must be explicitly boxed since the argument type is `AnyRef`:
+Creates a value of this type on the JVM from a `Chunk[AnyRef]` of arguments. `List`, `Vector`, `Set`, `Seq`, `IndexedSeq`, `Map`, `Option`, `Some`, `None`, `Either`, `Tuple2`, `Tuple3`, `Array`, and several `java.time` types are built directly; any other type is built by reflection with the first public constructor whose parameter count and types fit the arguments. Returns `Left` with an error message on Scala.js or when construction fails (no constructor fits, the constructor throws, or the type is abstract). Primitive values must be explicitly boxed since the argument type is `AnyRef`:
 
 ```scala
 sealed trait TypeId[A <: AnyKind] {
@@ -1364,7 +1364,7 @@ TypeId.of[Vector[Int]].construct(Chunk(1: Integer, 2: Integer, 3: Integer))
 TypeId.of[Set[String]].construct(Chunk("x", "y", "z"))
 ```
 
-`Array` is built from its type argument: boxed arguments are stored in an array of the element type, and mismatched or nested raw array element types give `Left`. `ArraySeq` and `Chunk` are not among the types `construct` knows, so they fall back to reflection and give `Left`:
+`Array` is built from its type argument when that argument is a simple `TypeRepr.Ref` with a known class: boxed arguments are stored in an array of the element type, while mismatched argument types, applied element types (such as `Array[List[Int]]`), and nested raw arrays give `Left`. `ArraySeq` and `Chunk` are not among the types `construct` knows, so they fall back to reflection and give `Left`:
 
 ```scala mdoc
 TypeId.of[Chunk[Int]].construct(Chunk(1: Integer, 2: Integer))
