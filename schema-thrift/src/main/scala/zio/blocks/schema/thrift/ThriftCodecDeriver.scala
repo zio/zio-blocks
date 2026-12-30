@@ -18,6 +18,7 @@ package zio.blocks.schema.thrift
 
 import org.apache.thrift.TBaseHelper
 import org.apache.thrift.protocol._
+import scala.annotation.switch
 import scala.reflect.ClassTag
 import zio.blocks.docs.Doc
 import zio.blocks.schema._
@@ -40,9 +41,9 @@ import scala.util.control.NonFatal
  * type is not a struct, so a reader that skips it, or another Thrift library,
  * can misread it; a `Unit` field is labelled `void`, which libthrift cannot
  * skip. `DynamicValue` encodes, but decoding it always fails with
- * `Cannot decode DynamicValue without schema`. Known bugs: a record field
- * missing from the input decodes as `null`, `0` or `false`, and decoding does
- * not check the Thrift type written before each field.
+ * `Cannot decode DynamicValue without schema`. A field whose wire type does not
+ * match its schema type is skipped, so a missing field uses its default value
+ * (or `None` for an `Option`) and a missing required field fails.
  */
 object ThriftCodecDeriver extends Deriver[ThriftCodec] {
   // Existential type aliases for internal use
@@ -143,7 +144,9 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
             D.instance(fieldReflect.metadata).force,
             offset,
             Reflect.typeTag(fieldReflect),
-            getThriftType(fieldReflect)
+            getThriftType(fieldReflect),
+            fieldReflect.getDefaultValue,
+            fieldReflect.isOption
           )
           offset = RegisterOffset.add(Reflect.registerOffset(fieldReflect), offset)
           idx += 1
@@ -159,35 +162,55 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
           protocol.incrementRecursionDepth()
           try {
             val regs  = Registers(usedRegisters)
+            val len   = fields.length
+            val seen  = new Array[Boolean](len)
             var field = protocol.readFieldBegin()
             while (field.`type` != TType.STOP) {
               val fieldIdx = field.id - 1
-              val len      = fields.length
               if (fieldIdx >= 0 && fieldIdx < len) {
                 val fieldInfo = fields(fieldIdx)
-                try {
-                  val codec  = fieldInfo.codec
-                  val offset = fieldInfo.offset
-                  fieldInfo.typeTag match {
-                    case 0 => regs.setObject(offset, codec.asInstanceOf[ThriftCodec[AnyRef]].decodeValue(protocol))
-                    case 1 => regs.setInt(offset, codec.asInstanceOf[ThriftCodec[Int]].decodeValue(protocol))
-                    case 2 => regs.setLong(offset, codec.asInstanceOf[ThriftCodec[Long]].decodeValue(protocol))
-                    case 3 => regs.setFloat(offset, codec.asInstanceOf[ThriftCodec[Float]].decodeValue(protocol))
-                    case 4 => regs.setDouble(offset, codec.asInstanceOf[ThriftCodec[Double]].decodeValue(protocol))
-                    case 5 => regs.setBoolean(offset, codec.asInstanceOf[ThriftCodec[Boolean]].decodeValue(protocol))
-                    case 6 => regs.setByte(offset, codec.asInstanceOf[ThriftCodec[Byte]].decodeValue(protocol))
-                    case 7 => regs.setChar(offset, codec.asInstanceOf[ThriftCodec[Char]].decodeValue(protocol))
-                    case 8 => regs.setShort(offset, codec.asInstanceOf[ThriftCodec[Short]].decodeValue(protocol))
-                    case _ => codec.asInstanceOf[ThriftCodec[Unit]].decodeValue(protocol)
+                if (field.`type` == fieldInfo.tType) {
+                  seen(fieldIdx) = true
+                  try {
+                    val codec  = fieldInfo.codec
+                    val offset = fieldInfo.offset
+                    fieldInfo.typeTag match {
+                      case 0 => regs.setObject(offset, codec.asInstanceOf[ThriftCodec[AnyRef]].decodeValue(protocol))
+                      case 1 => regs.setInt(offset, codec.asInstanceOf[ThriftCodec[Int]].decodeValue(protocol))
+                      case 2 => regs.setLong(offset, codec.asInstanceOf[ThriftCodec[Long]].decodeValue(protocol))
+                      case 3 => regs.setFloat(offset, codec.asInstanceOf[ThriftCodec[Float]].decodeValue(protocol))
+                      case 4 => regs.setDouble(offset, codec.asInstanceOf[ThriftCodec[Double]].decodeValue(protocol))
+                      case 5 => regs.setBoolean(offset, codec.asInstanceOf[ThriftCodec[Boolean]].decodeValue(protocol))
+                      case 6 => regs.setByte(offset, codec.asInstanceOf[ThriftCodec[Byte]].decodeValue(protocol))
+                      case 7 => regs.setChar(offset, codec.asInstanceOf[ThriftCodec[Char]].decodeValue(protocol))
+                      case 8 => regs.setShort(offset, codec.asInstanceOf[ThriftCodec[Short]].decodeValue(protocol))
+                      case _ => codec.asInstanceOf[ThriftCodec[Unit]].decodeValue(protocol)
+                    }
+                  } catch {
+                    case err if NonFatal(err) => error(new DynamicOptic.Node.Field(fieldInfo.name), err)
                   }
-                } catch {
-                  case err if NonFatal(err) => error(new DynamicOptic.Node.Field(fieldInfo.name), err)
+                } else {
+                  TProtocolUtil.skip(protocol, field.`type`)
                 }
               } else { // Unknown field - skip it to support schema evolution
                 TProtocolUtil.skip(protocol, field.`type`)
               }
               protocol.readFieldEnd()
               field = protocol.readFieldBegin()
+            }
+            var checkIdx = 0
+            while (checkIdx < len) {
+              if (!seen(checkIdx)) {
+                val fieldInfo = fields(checkIdx)
+                if (fieldInfo.hasDefault) fieldInfo.setDefault(regs)
+                else if (fieldInfo.isOption) regs.setObject(fieldInfo.offset, None)
+                else
+                  error(
+                    new DynamicOptic.Node.Field(fieldInfo.name),
+                    new RuntimeException("Missing field: " + fieldInfo.name)
+                  )
+              }
+              checkIdx += 1
             }
             constructor.construct(regs, 0)
           } finally protocol.decrementRecursionDepth()
@@ -256,6 +279,14 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
             val field   = protocol.readFieldBegin()
             val caseIdx = field.id - 1
             if (caseIdx >= 0 && caseIdx < caseCodecs.length) {
+              if (field.`type` != tTypes(caseIdx)) {
+                TProtocolUtil.skip(protocol, field.`type`)
+                protocol.readFieldEnd()
+                error(
+                  new DynamicOptic.Node.Case(cases(caseIdx).name),
+                  new RuntimeException(s"Expected Thrift type ${tTypes(caseIdx)}, got ${field.`type`}")
+                )
+              }
               try {
                 val result = caseCodecs(caseIdx).asInstanceOf[ThriftCodec[A]].decodeValue(protocol)
                 protocol.readFieldEnd()
@@ -559,5 +590,25 @@ private class FieldInfo(
   val codec: ThriftCodec[?],
   val offset: RegisterOffset.RegisterOffset,
   val typeTag: Int,
-  val tType: Byte
-)
+  val tType: Byte,
+  defaultValue: Option[?],
+  val isOption: Boolean
+) {
+  def hasDefault: Boolean = defaultValue ne None
+
+  def setDefault(regs: Registers): Unit = {
+    val dv = defaultValue.get
+    (typeTag: @switch) match {
+      case 0 => regs.setObject(offset, dv.asInstanceOf[AnyRef])
+      case 1 => regs.setInt(offset, dv.asInstanceOf[Int])
+      case 2 => regs.setLong(offset, dv.asInstanceOf[Long])
+      case 3 => regs.setFloat(offset, dv.asInstanceOf[Float])
+      case 4 => regs.setDouble(offset, dv.asInstanceOf[Double])
+      case 5 => regs.setBoolean(offset, dv.asInstanceOf[Boolean])
+      case 6 => regs.setByte(offset, dv.asInstanceOf[Byte])
+      case 7 => regs.setChar(offset, dv.asInstanceOf[Char])
+      case 8 => regs.setShort(offset, dv.asInstanceOf[Short])
+      case _ =>
+    }
+  }
+}

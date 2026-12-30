@@ -483,6 +483,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
         implicit val arrayOfUnitSchema: Schema[Array[Unit]]         = Schema.derived
         implicit val arrayOfBooleanSchema: Schema[Array[Boolean]]   = Schema.derived
         implicit val arrayOfByteSchema: Schema[Array[Byte]]         = Schema.derived
+        implicit val chunkOfByteSchema: Schema[Chunk[Byte]]         = Schema.derived
         implicit val arrayOfShortSchema: Schema[Array[Short]]       = Schema.derived
         implicit val arrayOfCharSchema: Schema[Array[Char]]         = Schema.derived
         implicit val arrayOfFloatSchema: Schema[Array[Float]]       = Schema.derived
@@ -490,13 +491,16 @@ object AvroFormatSpec extends SchemaBaseSpec {
         implicit val arrayOfDoubleSchema: Schema[Array[Double]]     = Schema.derived
         implicit val arrayOfLongSchema: Schema[Array[Long]]         = Schema.derived
         implicit val arraySeqOfFloatSchema: Schema[ArraySeq[Float]] = Schema.derived
+        implicit val arraySeqOfByteSchema: Schema[ArraySeq[Byte]]   = Schema.derived
 
         avroSchema[Array[Unit]]("{\"type\":\"array\",\"items\":\"null\"}") &&
         roundTrip(Array[Unit]((), (), ()), 2) &&
         avroSchema[Array[Boolean]]("{\"type\":\"array\",\"items\":\"boolean\"}") &&
         roundTrip(Array[Boolean](true, false, true), 5) &&
-        avroSchema[Array[Byte]]("{\"type\":\"array\",\"items\":\"int\"}") &&
-        roundTrip(Array[Byte](1: Byte, 2: Byte, 3: Byte), 5) &&
+        avroSchema[Array[Byte]]("\"bytes\"") &&
+        roundTrip(Array[Byte](1: Byte, 2: Byte, 3: Byte), 4) &&
+        avroSchema[Chunk[Byte]]("\"bytes\"") &&
+        roundTrip(Chunk[Byte](1: Byte, 2: Byte, 3: Byte), 4) &&
         avroSchema[Array[Short]]("{\"type\":\"array\",\"items\":\"int\"}") &&
         roundTrip(Array[Short](1: Short, 2: Short, 3: Short), 5) &&
         avroSchema[Array[Char]]("{\"type\":\"array\",\"items\":\"int\"}") &&
@@ -515,6 +519,8 @@ object AvroFormatSpec extends SchemaBaseSpec {
         roundTrip(Set(1L, 2L, 3L), 5) &&
         avroSchema[ArraySeq[Float]]("{\"type\":\"array\",\"items\":\"float\"}") &&
         roundTrip(ArraySeq(1.0f, 2.0f, 3.0f), 14) &&
+        avroSchema[ArraySeq[Byte]]("{\"type\":\"array\",\"items\":\"int\"}") &&
+        roundTrip(ArraySeq[Byte](1: Byte, 2: Byte, 3: Byte), 5) &&
         avroSchema[Vector[Double]]("{\"type\":\"array\",\"items\":\"double\"}") &&
         roundTrip(Vector(1.0, 2.0, 3.0), 26) &&
         avroSchema[List[String]]("{\"type\":\"array\",\"items\":\"string\"}") &&
@@ -541,6 +547,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
           "Expected collection size not greater than 2147483639, got 2147483647 at: ."
         ) &&
         roundTrip(List.empty[Boolean], 1) &&
+        roundTrip(List(1: Byte, 2: Byte, 3: Byte), 5) &&
         roundTrip(List.empty[Byte], 1) &&
         roundTrip(List.empty[Short], 1) &&
         roundTrip(List.empty[Char], 1) &&
@@ -556,7 +563,8 @@ object AvroFormatSpec extends SchemaBaseSpec {
         decodeError[List[Float]](Array(0x01.toByte), "Unexpected end of input at: .") &&
         decodeError[List[Double]](Array(0x01.toByte), "Unexpected end of input at: .") &&
         decodeError[Array[Boolean]](Array(0x01.toByte), "Unexpected end of input at: .") &&
-        decodeError[Array[Byte]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[Array[Byte]](Array.emptyByteArray, "Unexpected end of input at: .") &&
+        decodeError[Chunk[Byte]](Array(0x06.toByte, 1, 2), "Unexpected end of input at: .") &&
         decodeError[Array[Short]](Array(0x01.toByte), "Unexpected end of input at: .") &&
         decodeError[Array[Char]](Array(0x01.toByte), "Unexpected end of input at: .") &&
         decodeError[Array[Int]](Array(0x01.toByte), "Unexpected end of input at: .") &&
@@ -564,10 +572,6 @@ object AvroFormatSpec extends SchemaBaseSpec {
         decodeError[Array[Float]](Array(0x01.toByte), "Unexpected end of input at: .") &&
         decodeError[Array[Double]](Array(0x01.toByte), "Unexpected end of input at: .") &&
         decodeError[Array[Boolean]](
-          Array(0xfe.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0x0f.toByte),
-          "Expected collection size not greater than 2147483639, got 2147483647 at: ."
-        ) &&
-        decodeError[Array[Byte]](
           Array(0xfe.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0x0f.toByte),
           "Expected collection size not greater than 2147483639, got 2147483647 at: ."
         ) &&
@@ -597,12 +601,30 @@ object AvroFormatSpec extends SchemaBaseSpec {
         ) &&
         roundTrip(Array.empty[Boolean], 1) &&
         roundTrip(Array.empty[Byte], 1) &&
+        assertTrue(Schema[Array[Byte]].derive(AvroFormat).decode(Array[Byte](1)).isLeft) &&
+        roundTrip(Chunk.empty[Byte], 1) &&
         roundTrip(Array.empty[Short], 1) &&
         roundTrip(Array.empty[Char], 1) &&
         roundTrip(Array.empty[Int], 1) &&
         roundTrip(Array.empty[Long], 1) &&
         roundTrip(Array.empty[Float], 1) &&
         roundTrip(Array.empty[Double], 1)
+      },
+      test("byte arrays and chunks use the Avro bytes layout") {
+        implicit val arrayOfByteSchema: Schema[Array[Byte]] = Schema.derived
+        implicit val chunkOfByteSchema: Schema[Chunk[Byte]] = Schema.derived
+        val arrayCodec                                      = Schema[Array[Byte]].derive(AvroFormat)
+        val chunkCodec                                      = Schema[Chunk[Byte]].derive(AvroFormat)
+        val bytes                                           = Array[Byte](1, 2, 3)
+        val avroBytes                                       = Array[Byte](6, 1, 2, 3)
+        assertTrue(
+          arrayCodec.avroSchema.toString == "\"bytes\"",
+          chunkCodec.avroSchema.toString == "\"bytes\"",
+          java.util.Arrays.equals(arrayCodec.encode(bytes), avroBytes),
+          java.util.Arrays.equals(chunkCodec.encode(Chunk.fromArray(bytes)), avroBytes),
+          arrayCodec.decode(avroBytes).exists(_.sameElements(bytes)),
+          chunkCodec.decode(avroBytes) == Right(Chunk.fromArray(bytes))
+        )
       },
       test("complex values") {
         avroSchema[List[Record1]](

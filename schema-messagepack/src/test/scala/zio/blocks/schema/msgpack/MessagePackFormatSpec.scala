@@ -740,16 +740,24 @@ object MessagePackFormatSpec extends SchemaBaseSpec {
       test("truncated double - only 4 bytes after marker") {
         decodeError[Double]("cb00000000", "Unexpected end of input")
       },
-      test("variant with invalid format - array instead of int") {
-        // 0x91 is fixarray with 1 element, but variant expects int index first
-        decodeError[OneOf]("9100", "Expected int value, got: 145")
+      test("variant with invalid layout - array of one element") {
+        // 0x91 is fixarray with 1 element, but a variant is an array of two: index and value
+        decodeError[OneOf]("9100", "Expected variant array of 2, got: 1")
       },
       test("variant with out of range index") {
-        // 0x0a = index 10 (out of range for OneOf which has 3 cases), followed by fixstr "hello"
-        decodeError[OneOf]("0aa568656c6c6f", "Expected variant index from 0 to")
+        // [10, "hello"]: index 10 is out of range for OneOf which has 3 cases
+        decodeError[OneOf]("920aa568656c6c6f", "Expected variant index from 0 to")
       },
-      test("record with wrong field count") {
-        decodeError[BasicInt]("80", "Expected 1 fields, got: 0")
+      test("variant encodes as one two-element array value") {
+        encode[OneOf](StringValue("hello"), "920081a576616c7565a568656c6c6f") &&
+        roundTrip[OneOf](StringValue("hello"))
+      },
+      test("missing required field fails with the field name") {
+        decodeError[BasicInt]("80", "Missing field: value")
+      },
+      test("missing record fields decode from defaults and missing Option fields decode as None") {
+        decode[HighArity]("81a2663105", HighArity(f1 = 5)) &&
+        decode[ClassWithOption]("81a66e756d62657201", ClassWithOption(1, None))
       },
       test("record with wrong field name") {
         // Map with "wrong" instead of expected "value": {wrong: 1}

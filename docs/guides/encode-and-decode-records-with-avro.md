@@ -332,7 +332,7 @@ The table sums up the output and what a reader in another language should know a
 | `Unit`                                | `null`                                                    |                                                                                               |
 | `BigInt`                              | `bytes`                                                   | Two's-complement big-endian bytes                                                             |
 | `BigDecimal`                          | record `scala.BigDecimal`                                 | `mantissa` bytes plus `scale`, `precision` and `roundingMode`; not the `decimal` logical type |
-| `Array[Byte]`, `Chunk[Byte]`          | array of `int`                                            | One number per byte, not `bytes`                                                              |
+| `Array[Byte]`, `Chunk[Byte]`          | `bytes`                                                   | A length then the raw bytes; other byte sequences stay an array of `int`                       |
 | `List[A]`                             | array of `A`                                              |                                                                                               |
 | `Map[String, A]`                      | map of `A`                                                |                                                                                               |
 | `Instant`                             | record `java.time.Instant`                                | `epochSecond` and `nano`; not the `timestamp-millis` logical type                             |
@@ -344,7 +344,7 @@ The table sums up the output and what a reader in another language should know a
 | Case class                            | record named after the class, namespace from its package  | A one-field class such as `CustomerId` stays a record                                         |
 | Newtype built with `Schema#transform` | the wrapped type                                          | `Sku` is a plain `string`                                                                     |
 
-Four rows surprise readers in other languages. `Option` is a union of two records, not the `["null", T]` union that most Avro libraries write for an optional field, so a reader that expects `null` for a missing value does not find one. `Array[Byte]` is an array of `int` rather than `bytes`, so a byte payload comes out as a list of numbers. `BigDecimal`, `Instant` and `LocalDate` are records and `UUID` is a 16-byte `fixed`, not the `decimal`, `timestamp-millis`, `date` and `uuid` logical types. And `Char` is a number, not a one-letter string. zio-blocks does not write those other forms, so if another team expects them, agree on the layout with them using the `.avsc` file.
+Four rows surprise readers in other languages. `Option` is a union of two records, not the `["null", T]` union that most Avro libraries write for an optional field, so a reader that expects `null` for a missing value does not find one. `BigDecimal`, `Instant` and `LocalDate` are records and `UUID` is a 16-byte `fixed`, not the `decimal`, `timestamp-millis`, `date` and `uuid` logical types. And `Char` is a number, not a one-letter string. zio-blocks does not write those other forms, so if another team expects them, agree on the layout with them using the `.avsc` file.
 
 <details>
   <summary>Runnable version, as one program: <code>Step5TypeMappingExample.scala</code></summary>

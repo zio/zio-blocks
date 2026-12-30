@@ -353,11 +353,11 @@ object Address {
 val codec = Address.schema.derive(ThriftFormat)
 ```
 
-Known bugs in 0.0.56 that matter when you read data you did not write yourself:
+When you read data you did not write yourself:
 
-- A record field missing from the input decodes as `null`, `0` or `false` instead of failing, so a missing `Option` field comes back as `null`, not `None`.
-- The decoder does not check the Thrift type written before a field, so a field of another type can decode without an error as a wrong value.
-- `decode` ignores any bytes after the first value.
+- A record field missing from the input uses its schema default value, an `Option` field decodes as `None`, and any other missing field fails with `Missing field: <name>` and the field's path.
+- A field whose Thrift type on the wire differs from the schema's field type is skipped like an unknown field, so it falls back to its default (or fails if required).
+- Whole-message `decode` rejects bytes after the first value with `Trailing bytes after the Thrift value`.
 
 ### Variant Type Support
 
@@ -407,7 +407,7 @@ val codec = Sensor.schema.derive(ThriftFormat)
 
 ## Error Handling
 
-Thrift decoding errors include location traces showing the path through nested structures where the error occurred. Decoding is bounded by libthrift's message-size limit (100 MB by default), its container-size validation, and its recursion limit (64 struct levels by default); values nested deeper, negative or oversized container counts, and truncated payloads return a `Left`. To raise the limits, call `decodeValue` with a protocol over a custom `org.apache.thrift.TConfiguration`.
+Thrift decoding errors include location traces showing the path through nested structures where the error occurred. Decoding is bounded by libthrift's message-size limit (100 MB by default), its container-size validation, and its recursion limit (64 struct levels by default); values nested deeper, negative or oversized container counts, truncated payloads, missing required fields, mismatched field types and trailing bytes return a `Left`. To raise the limits, call `decodeValue` with a protocol over a custom `org.apache.thrift.TConfiguration`.
 
 ### Understanding Error Traces
 

@@ -327,7 +327,7 @@ Avro binary carries no field names and no type name, so `AvroCodec#decode` reads
 
 Whole-message decoding (`decode(Array[Byte])`, `decode(input, from, to)`, `decode(ByteBuffer)` and `decodeFrom(ByteSource)`) requires the input to hold exactly one value. Extra bytes after a complete record return a `Left` with a `SchemaError` whose message is `Trailing bytes after the Avro value at: .`. `decode(InputStream)` is the streaming path: it reads one value and leaves any following bytes unread in the stream, so concatenated values can be read one per call. To pass a single record from a larger buffer, use a range or slice that ends at the record boundary.
 
-Collections and maps decode standard Avro block sequences, including negative-count blocks followed by their byte size. The decoder enforces `AvroCodec.maxCollectionSize`, rejects malformed negative block sizes and `Long.MinValue` block counts, and turns recursion overflow into a `Left` error instead of a `StackOverflowError`.
+Collections and maps decode standard Avro block sequences, including negative-count blocks followed by their byte size. The decoder enforces `AvroCodec.maxCollectionSize`, rejects malformed negative block sizes and `Long.MinValue` block counts, and bounds nesting at `AvroCodec.maxNestingDepth` (512 levels), returning a `Left` with `Maximum recursion depth exceeded` for deeper input instead of overflowing the stack.
 
 The how-to guide [Encode and Decode Records with Avro](../../../guides/encode-and-decode-records-with-avro.md) shows the full round trip with another Avro library.
 
@@ -426,7 +426,7 @@ The table below sums up the Avro shape of each type and what a reader in another
 | `Unit`                                | `null`                                                    |                                                                                               |
 | `BigInt`                              | `bytes`                                                   | Two's-complement big-endian bytes                                                             |
 | `BigDecimal`                          | record `scala.BigDecimal`                                 | `mantissa` bytes plus `scale`, `precision` and `roundingMode`; not the `decimal` logical type |
-| `Array[Byte]`, `Chunk[Byte]`          | array of `int`                                            | One number per byte, not `bytes`                                                              |
+| `Array[Byte]`, `Chunk[Byte]`          | `bytes`                                                   | A length then the raw bytes; other byte sequences stay an array of `int`                       |
 | `List[A]`                             | array of `A`                                              |                                                                                               |
 | `Map[String, A]`                      | map of `A`                                                |                                                                                               |
 | `Instant`                             | record `java.time.Instant`                                | `epochSecond` and `nano`; not the `timestamp-millis` logical type                             |
@@ -440,9 +440,7 @@ The table below sums up the Avro shape of each type and what a reader in another
 
 Four rows surprise readers in other languages. `Option` is a union of two records, not the `["null", T]` union that most Avro libraries write for an optional field, so a reader that expects `null` for a missing value does not find one. `Char` is an `int`, so a reader expecting a string gets a number. The temporal types are records and `UUID` is a `fixed` of 16 bytes, not the Avro logical types, so a reader that expects `timestamp-millis` or `uuid` needs a custom mapping.
 
-A known bug in 0.0.56: `Array[Byte]` and `Chunk[Byte]` encode as an Avro array of `int` instead of `bytes`, as the table shows. Each byte becomes its own array item, so the output is larger than the payload, and a reader in another language sees a list of numbers instead of a byte buffer.
-
-The how-to guide [Encode and Decode Records with Avro](../../../guides/encode-and-decode-records-with-avro.md) walks through reading these schemas with another Avro library.
+ [Encode and Decode Records with Avro](../../../guides/encode-and-decode-records-with-avro.md) walks through reading these schemas with another Avro library.
 
 ### Record Type Support
 

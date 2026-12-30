@@ -152,6 +152,29 @@ object AvroSecurityConformanceSpec extends SchemaBaseSpec {
         def hasRecursionError(e: Either[SchemaError, Recursive]): Boolean =
           e.isLeft && e.left.toOption.exists(_.getMessage.contains("Maximum recursion depth exceeded"))
         assertTrue(hasRecursionError(result), hasRecursionError(bufferResult), hasRecursionError(streamResult))
+      },
+      test("accepts bounded recursion and rejects a fixed depth deterministically") {
+        val codec                     = Schema[Recursive].derive(AvroFormat)
+        def nested(n: Int): Recursive = {
+          var value = Recursive(0, Nil)
+          var i     = 0
+          while (i < n) {
+            value = Recursive(0, List(value))
+            i += 1
+          }
+          value
+        }
+        val shallow = nested(10)
+        val deeper  = nested(AvroCodec.maxNestingDepth)
+        assertTrue(
+          codec.decode(codec.encode(shallow)) == Right(shallow),
+          codec.decode(codec.encode(deeper)).isLeft &&
+            codec
+              .decode(codec.encode(deeper))
+              .left
+              .toOption
+              .exists(_.getMessage.contains("Maximum recursion depth exceeded"))
+        )
       }
     )
   )
