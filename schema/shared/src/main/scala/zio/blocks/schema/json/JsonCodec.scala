@@ -42,6 +42,12 @@ import scala.util.control.NonFatal
  * `missing required field "year" at: .`. The `encode` methods throw a
  * [[JsonCodecError]] for a value they cannot write, such as NaN.
  *
+ * `ReaderConfig#maxDepth` bounds the recursion of the built-in codecs and of
+ * codecs derived from a `Schema`, including recursive types. A hand-written
+ * codec that decodes a recursive type by calling its own `decodeValue` is
+ * responsible for bounding its own recursion, for example with a depth counter
+ * that calls `error` before the stack can overflow.
+ *
  * {{{
  * import zio.blocks.schema.json._
  *
@@ -61,6 +67,14 @@ import scala.util.control.NonFatal
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/json/ JSON]]
  */
 abstract class JsonCodec[A] extends Codec[A] {
+
+  /**
+   * Whether decoding errors of this codec append the reader's byte offset and,
+   * when available, line and column to the error message. Only `Json.jsonCodec`
+   * enables it, so `Json.parse` reports positions while derived codecs keep the
+   * bare messages.
+   */
+  protected def includeErrorPosition: Boolean = false
 
   /**
    * Attempts to decode a value of type `A` from the specified `JsonReader`, but
@@ -624,7 +638,16 @@ abstract class JsonCodec[A] extends Codec[A] {
           var msg = error.getMessage
           if (msg eq null) msg = s"${error.getClass.getName}: (no message)"
           msg
-        }
+        },
+        if (includeErrorPosition) {
+          error match {
+            case e: JsonCodecError if e.offset >= 0L =>
+              if (e.line > 0 && e.column > 0)
+                s" (line ${e.line}, column ${e.column}, byte offset ${e.offset})"
+              else s" (byte offset ${e.offset})"
+            case _ => ""
+          }
+        } else ""
       ),
       Nil
     )
