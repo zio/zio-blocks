@@ -161,27 +161,28 @@ private[telemetry] object LogMacros {
 
     val classified: Seq[EnrichmentKind] = enrichmentExprs.zipWithIndex.map { case (enrichmentExpr, idx) =>
       val tpe = enrichmentExpr.asTerm.tpe.widen
-      tpe.asType match {
-        case '[(String, String)]                    => StringStringKV(idx)
-        case '[(String, Long)]                      => StringLongKV(idx)
-        case '[(String, Int)]                       => StringIntKV(idx)
-        case '[(String, Double)]                    => StringDoubleKV(idx)
-        case '[(String, Boolean)]                   => StringBooleanKV(idx)
-        case '[_] if tpe <:< TypeRepr.of[Throwable] => ThrowableKind(idx)
-        case '[Severity]                            => SeverityKind(idx)
-        case '[Attributes]                          => AttributesKind(idx)
-        case '[String]                              => StringBodyKind(idx)
-        case '[t]                                   =>
-          Expr.summon[LogEnrichment[t]] match {
-            case Some(_) => FallbackKind(idx)
-            case None    =>
-              report.errorAndAbort(
-                s"No LogEnrichment instance found for type ${Type.show[t]}. " +
-                  s"Provide an implicit LogEnrichment[${Type.show[t]}] instance.",
-                enrichmentExpr.asTerm.pos
-              )
-          }
-      }
+      if (tpe <:< TypeRepr.of[Throwable]) ThrowableKind(idx)
+      else
+        tpe.asType match {
+          case '[(String, String)]  => StringStringKV(idx)
+          case '[(String, Long)]    => StringLongKV(idx)
+          case '[(String, Int)]     => StringIntKV(idx)
+          case '[(String, Double)]  => StringDoubleKV(idx)
+          case '[(String, Boolean)] => StringBooleanKV(idx)
+          case '[Severity]          => SeverityKind(idx)
+          case '[Attributes]        => AttributesKind(idx)
+          case '[String]            => StringBodyKind(idx)
+          case '[t]                 =>
+            Expr.summon[LogEnrichment[t]] match {
+              case Some(_) => FallbackKind(idx)
+              case None    =>
+                report.errorAndAbort(
+                  s"No LogEnrichment instance found for type ${Type.show[t]}. " +
+                    s"Provide an implicit LogEnrichment[${Type.show[t]}] instance.",
+                  enrichmentExpr.asTerm.pos
+                )
+            }
+        }
     }
 
     val hasFallbacks = classified.exists(_.isInstanceOf[FallbackKind])
