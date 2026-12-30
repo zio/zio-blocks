@@ -684,15 +684,12 @@ encodeBoth(ArrayFormat.Inline)
 
 ### Tabular Format
 
-`ArrayFormat.Tabular` writes an array of records as a table: a header with the field names, then one row per record. An array of primitive values is written in list form:
+`ArrayFormat.Tabular` writes an array of records as a table: a header with the field names, then one row per record. An array of primitive values is written in list form, and so is a record array with a field that is not tabular-eligible, such as a list or a nested record:
 
 ```scala mdoc
 encodeBoth(ArrayFormat.Tabular)
 ```
 
-:::caution[Known bugs in 0.0.56]
-One known bug affects tables in 0.0.56. A record with a non-primitive field, such as `tags: List[String]`, is not written in list form as the `ArrayFormat.Tabular` Scaladoc says; the codec writes a row that it cannot decode ([#1778](https://github.com/zio/zio-blocks/issues/1778)).
-:::
 
 ### List Format
 

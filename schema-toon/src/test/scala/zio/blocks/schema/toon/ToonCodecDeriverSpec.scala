@@ -1131,6 +1131,39 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
           deriveCodec[List[Int]](_.withDelimiter(Delimiter.Tab))
         )
       },
+      test("ArrayFormat.Tabular quotes optional string cells containing the delimiter") {
+        roundTrip(
+          ItemsOptionalRow(List(OptionalRow(1, Some("a|b")))),
+          """items[1|]{id|value}:
+            |  1|"a|b"""".stripMargin,
+          deriveCodec[ItemsOptionalRow](_.withArrayFormat(ArrayFormat.Tabular).withDelimiter(Delimiter.Pipe))
+        )
+      },
+      test("ArrayFormat.Tabular encodes enum and wrapper fields") {
+        roundTrip(
+          ItemsWithLight(List(LightRow(1, TrafficLight.Green), LightRow(2, TrafficLight.Red))),
+          """items[2]{id,light}:
+            |  1,Green
+            |  2,Red""".stripMargin,
+          deriveCodec[ItemsWithLight](_.withArrayFormat(ArrayFormat.Tabular))
+        ) &&
+        roundTrip(
+          ItemsWithEmail(List(EmailRow(1, Email("a@b.com")), EmailRow(2, Email("c@d.com")))),
+          """items[2]{id,email}:
+            |  1,a@b.com
+            |  2,c@d.com""".stripMargin,
+          deriveCodec[ItemsWithEmail](_.withArrayFormat(ArrayFormat.Tabular))
+        )
+      },
+      test("ArrayFormat.Tabular falls back to list when enum string values are off") {
+        val codec   = deriveCodec[ItemsWithLight](_.withArrayFormat(ArrayFormat.Tabular).withEnumValuesAsStrings(false))
+        val value   = ItemsWithLight(List(LightRow(1, TrafficLight.Green), LightRow(2, TrafficLight.Red)))
+        val encoded = codec.encodeToString(value)
+        assertTrue(
+          !encoded.contains("items[2]{"),
+          codec.decode(encoded) == Right(value)
+        )
+      },
       test("ArrayFormat.List forces list format even for primitives") {
         roundTrip(
           IntList(List(1, 2, 3)),
@@ -1565,5 +1598,41 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
         },
         _.value
       )
+  }
+
+  case class LightRow(id: Int, light: TrafficLight)
+
+  object LightRow {
+    implicit val schema: Schema[LightRow] = Schema.derived
+  }
+
+  case class ItemsWithLight(items: List[LightRow])
+
+  object ItemsWithLight {
+    implicit val schema: Schema[ItemsWithLight] = Schema.derived
+  }
+
+  case class EmailRow(id: Int, email: Email)
+
+  object EmailRow {
+    implicit val schema: Schema[EmailRow] = Schema.derived
+  }
+
+  case class ItemsWithEmail(items: List[EmailRow])
+
+  object ItemsWithEmail {
+    implicit val schema: Schema[ItemsWithEmail] = Schema.derived
+  }
+
+  case class OptionalRow(id: Int, value: Option[String])
+
+  object OptionalRow {
+    implicit val schema: Schema[OptionalRow] = Schema.derived
+  }
+
+  case class ItemsOptionalRow(items: List[OptionalRow])
+
+  object ItemsOptionalRow {
+    implicit val schema: Schema[ItemsOptionalRow] = Schema.derived
   }
 }
