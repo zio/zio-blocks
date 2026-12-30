@@ -21,11 +21,13 @@ package zio.blocks.schema
  * "positive" or "matches a pattern". It is stored in the [[PrimitiveType]] of a
  * primitive schema.
  *
- * Only `DynamicSchema` enforces it: `check`, `conforms`, and the decoding of
- * the schema that `toSchema` returns. The JSON codec, `Schema#fromDynamicValue`
- * and `Schema#toJsonSchema` ignore it, and `Schema.derived` never adds one. To
- * reject values while decoding, check them in the `to` function of
- * `Schema#transform` instead.
+ * Only `DynamicSchema` and the `http-model-schema` query/header codecs enforce
+ * it: `DynamicSchema` checks it in `check`, `conforms`, and the decoding of the
+ * schema that `toSchema` returns, while `http-model-schema` checks it on query
+ * parameters and headers. The JSON codec, `Schema#fromDynamicValue` and
+ * `Schema#toJsonSchema` ignore it, and `Schema.derived` never adds one. To
+ * reject values while decoding with those codecs, check them in the `to`
+ * function of `Schema#transform` instead.
  *
  * {{{
  * import zio.blocks.schema.binding.Binding

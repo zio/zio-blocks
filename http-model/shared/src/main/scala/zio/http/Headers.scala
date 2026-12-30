@@ -48,11 +48,10 @@ import zio.blocks.maybe.Maybe
  * headers.get(Header.ContentLength) // Maybe.present(ContentLength(512))
  * }}}
  *
- * `toString` masks the values of sensitive headers (`authorization`,
- * `proxy-authorization`, `cookie` and `set-cookie`) as `<redacted>`, so a
- * `Headers` value can be logged without exposing credentials. Every other value
- * is printed in full. Use `toList`, `rawGet` or `rawGetAll` to read the real
- * values.
+ * `toString` masks the values of `authorization`, `proxy-authorization`,
+ * `cookie` and `set-cookie` as `<redacted>`, so those header values do not leak
+ * into logs. Every other value is printed in full. Use `toList`, `rawGet` or
+ * `rawGetAll` to read the real values.
  *
  * @see
  *   [[https://zioblocks.com/reference/http-model/headers/ Header]]

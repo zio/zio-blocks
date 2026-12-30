@@ -592,8 +592,10 @@ object Reference {
  * `description` decodes as a `Ref`, and any other value as a `Value`; a schema
  * object that has `\$ref` next to other JSON Schema keywords (such as
  * `examples`) decodes as `Value(SchemaObject)` and keeps them, as OpenAPI 3.1
- * follows JSON Schema 2020-12. For any other `ReferenceOr[A]`, an object with
- * `\$ref` decodes as a `Ref`, keeping only `\$ref`, `summary` and
+ * follows JSON Schema 2020-12. `ReferenceOr[PathItem]` follows the same rule: a
+ * `PathItem` whose `\$ref` sits beside fields such as `get` decodes as
+ * `Value(PathItem)` and keeps them. For any other `ReferenceOr[A]`, an object
+ * with `\$ref` decodes as a `Ref`, keeping only `\$ref`, `summary` and
  * `description`, and any other value decodes as a `Value`.
  *
  * {{{

@@ -436,7 +436,7 @@ val info = Info(
 - **`get`, `post`, `put`, `delete`, `patch`, `head`, `options`, `trace`**: `Operation` instances
 - **`parameters`**: Path-level parameters shared by all methods on this path
 - **`servers`**: Optional server overrides for this path
-- **`$ref`**: An optional OpenAPI 3.1 Path Item reference, such as `#/components/pathItems/Pet`, written and read as `"$ref"` under `paths`; other fields of the `PathItem` are kept alongside it
+- **`$ref`**: An optional OpenAPI 3.1 Path Item reference, such as `#/components/pathItems/Pet`, written and read as `"$ref"` under `paths`; other fields of the `PathItem` are kept alongside it. Inside `ReferenceOr[PathItem]` positions such as `components.pathItems`, a `$ref` with sibling operations decodes as `ReferenceOr.Value(PathItem)` and keeps them, while a pure reference decodes as `ReferenceOr.Ref`.
 
 A top-level path item can be a reference without changing the rest of your document:
 

@@ -382,6 +382,61 @@ object OpenAPIValidationAndSecuritySpec extends SchemaBaseSpec {
           "paths"   -> Json.Object("/pets" -> Json.Object("$ref" -> Json.Number(1)))
         )
         assertTrue(openAPICodec.decode(malformed).isLeft)
+      },
+      test("a component path item with $ref and sibling operations survives as a Value") {
+        val api = OpenAPI(
+          openapi = "3.1.0",
+          info = Info(title = "Component Ref Paths", version = "1.0.0"),
+          components = Some(
+            Components(
+              pathItems = ChunkMap(
+                "Pet" -> ReferenceOr.Value(
+                  PathItem(
+                    `$ref` = Some("#/components/pathItems/PetBase"),
+                    get = Some(Operation(operationId = Some("getPet")))
+                  )
+                ),
+                "Pure" -> ReferenceOr.Ref(Reference(`$ref` = "#/components/pathItems/Pet"))
+              )
+            )
+          )
+        )
+        val decoded = openAPICodec.decode(openAPICodec.encodeValue(api))
+        val items   = decoded.toOption.flatMap(_.components).map(_.pathItems)
+        assertTrue(
+          decoded == Right(api),
+          items.flatMap(_.get("Pet")).exists {
+            case ReferenceOr.Value(pathItem) =>
+              pathItem.`$ref`.contains("#/components/pathItems/PetBase") &&
+              pathItem.get.exists(_.operationId.contains("getPet"))
+            case _ => false
+          },
+          items.flatMap(_.get("Pure")).exists(_.isInstanceOf[ReferenceOr.Ref])
+        )
+      },
+      test("raw component path item JSON with $ref siblings decodes as a PathItem value") {
+        val document = Json.Object(
+          "openapi"    -> Json.String("3.1.0"),
+          "info"       -> Json.Object("title" -> Json.String("API"), "version" -> Json.String("1.0.0")),
+          "components" -> Json.Object(
+            "pathItems" -> Json.Object(
+              "Pet" -> Json.Object(
+                "$ref" -> Json.String("#/components/pathItems/PetBase"),
+                "get"  -> Json.Object("operationId" -> Json.String("getPet"))
+              )
+            )
+          )
+        )
+        val decoded = openAPICodec.decode(document)
+        val item    = decoded.toOption.flatMap(_.components).flatMap(_.pathItems.get("Pet"))
+        assertTrue(
+          item.exists {
+            case ReferenceOr.Value(pathItem) =>
+              pathItem.`$ref`.contains("#/components/pathItems/PetBase") &&
+              pathItem.get.exists(_.operationId.contains("getPet"))
+            case _ => false
+          }
+        )
       }
     ),
     suite("JsonCodec text and byte methods")(
@@ -398,6 +453,23 @@ object OpenAPIValidationAndSecuritySpec extends SchemaBaseSpec {
         val api   = OpenAPI(openapi = "3.1.0", info = Info(title = "Bytes API", version = "1.0.0"))
         val bytes = openAPICodec.encode(api)
         assertTrue(openAPICodec.decode(bytes) == Right(api))
+      },
+      test("encode ByteBuffer and streams and decode ByteBuffer and InputStream") {
+        val api    = OpenAPI(openapi = "3.1.0", info = Info(title = "Buffer API", version = "1.0.0"))
+        val buffer = java.nio.ByteBuffer.allocate(4096)
+        openAPICodec.encode(api, buffer)
+        buffer.flip()
+        val fromBuffer = openAPICodec.decode(buffer)
+        val out        = new java.io.ByteArrayOutputStream()
+        openAPICodec.encode(api, out)
+        val in         = new java.io.ByteArrayInputStream(out.toByteArray)
+        val fromStream = openAPICodec.decode(in)
+        assertTrue(fromBuffer == Right(api), fromStream == Right(api))
+      },
+      test("decode(String) reports malformed JSON and invalid documents as Left") {
+        val malformed   = openAPICodec.decode("{not json")
+        val missingInfo = openAPICodec.decode("""{"openapi":"3.1.0"}""")
+        assertTrue(malformed.isLeft, missingInfo.isLeft)
       }
     ),
     suite("bounded large payloads")(

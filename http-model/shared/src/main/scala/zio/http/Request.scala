@@ -35,14 +35,15 @@ import zio.blocks.maybe.Maybe
  * request.method                       // GET
  * request.path                         // /api/orders
  * request.queryParams.getFirst("page") // Some(2)
- * request.header(Header.Authorization) // Maybe.present(Bearer(abc123))
+ * request.header(Header.Authorization) // Maybe.present(Bearer(<redacted>))
  * request.cookies                      // Chunk(RequestCookie(session,<redacted>),RequestCookie(theme,<redacted>))
  * }}}
  *
- * `toString` masks the values of sensitive headers such as `authorization`,
- * `proxy-authorization`, `cookie` and `set-cookie` as `<redacted>` (see
- * [[Headers#toString]]), so a request can be logged without exposing
- * credentials.
+ * `toString` masks the values of `authorization`, `proxy-authorization`,
+ * `cookie` and `set-cookie` as `<redacted>` (see [[Headers#toString]]), so
+ * those header values do not leak into logs. The URL (including its query
+ * parameters), the body and every other header are still printed, so do not log
+ * a request whose other fields may be sensitive.
  *
  * @see
  *   [[https://zioblocks.com/reference/http-model/model/#request Request]]

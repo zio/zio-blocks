@@ -486,7 +486,7 @@ import zio.http.Headers
 val withAuth = Headers("authorization" -> "Bearer sk-live-1234567890")
 ```
 
-The `authorization`, `proxy-authorization`, `cookie` and `set-cookie` values appear as `<redacted>`, so a `Headers` value, a `Request` or a `Response` can be logged without exposing credentials. Other values still appear in full:
+The `authorization`, `proxy-authorization`, `cookie` and `set-cookie` values appear as `<redacted>`, so those header values do not leak when a `Headers`, `Request` or `Response` is logged. Other headers still appear in full, and a `Request`'s URL (including query parameters) and body are not masked:
 
 ```scala mdoc
 withAuth.toString

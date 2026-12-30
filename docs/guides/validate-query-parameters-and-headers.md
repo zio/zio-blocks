@@ -360,9 +360,9 @@ JdkHttp.withServer(listPage) { port =>
 }
 ```
 
-## Checking Ranges After Decoding
+## Checking Ranges
 
-`?limit=500` and `?offset=-1` decode fine as `Int`s, but neither makes sense. The decoders in this module only parse: they don't check the `Validation` constraints a `Schema` can carry, such as `Validation.Numeric.Range` from the [validation reference](../reference/schema/validation.md). A schema for `Int` with a range of 1 to 100 still decodes `?limit=500` to `Right(500)`. Range checks are therefore your own code, run after decoding. `check` turns a predicate into a `Checked` value with a reason the client can read:
+`?limit=500` and `?offset=-1` decode fine as `Int`s, but neither makes sense. A `Schema[Int]` can carry a `Validation` constraint, such as `Validation.Numeric.Range` from the [validation reference](../reference/schema/validation.md), and the query and header decoders check it: a schema with a range of 1 to 100 turns `?limit=500` into `Malformed(limit,500,Validation failed: value 500 not in range)` instead of `Right(500)`. The plain `Schema[Int]` used above carries `Validation.None`, and the page size limit is application policy anyway, so `check` still turns a predicate into a `Checked` value with a reason the client can read:
 
 ```scala mdoc:silent
 def check[A](name: String, reason: String)(ok: A => Boolean)(value: A): Checked[A] =

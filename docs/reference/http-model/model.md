@@ -1187,7 +1187,7 @@ val withAuth = req.addHeader("authorization", "Bearer token")  // Add header
 val transformed = req.updateHeaders(_.add("x-custom", "value")) // Transform headers
 ```
 
-`Request#cookies` reads every `cookie` header, not only the first, so cookies split across headers as HTTP/2 clients may send them are all returned in order. `Request#toString`, `Response#toString` and `Headers#toString` mask `authorization`, `proxy-authorization`, `cookie` and `set-cookie` values as `<redacted>`.
+`Request#cookies` reads every `cookie` header, not only the first, so cookies split across headers as HTTP/2 clients may send them are all returned in order. `Request#toString`, `Response#toString` and `Headers#toString` mask `authorization`, `proxy-authorization`, `cookie` and `set-cookie` values as `<redacted>`; other headers, the URL (including query parameters) and other request fields are not masked.
 
 ---
 

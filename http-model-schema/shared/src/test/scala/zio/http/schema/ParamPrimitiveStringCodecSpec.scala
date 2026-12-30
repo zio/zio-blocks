@@ -58,6 +58,24 @@ object ParamPrimitiveStringCodecSpec extends ZIOSpecDefault {
       )
     )
 
+  private def doubleSchema(validation: Validation[Double]): Schema[Double] =
+    new Schema(
+      Reflect.Primitive[Binding, Double](
+        PrimitiveType.Double(validation),
+        TypeId.double,
+        Binding.Primitive()
+      )
+    )
+
+  private def floatSchema(validation: Validation[Float]): Schema[Float] =
+    new Schema(
+      Reflect.Primitive[Binding, Float](
+        PrimitiveType.Float(validation),
+        TypeId.float,
+        Binding.Primitive()
+      )
+    )
+
   private def stringPattern(regex: String): Schema[String] =
     stringSchema(Validation.String.Pattern(regex))
 
@@ -215,6 +233,44 @@ object ParamPrimitiveStringCodecSpec extends ZIOSpecDefault {
           Headers("v" -> "abcde").header[String]("v")(using length) == Left(
             HeaderError.Malformed("v", "abcde", "Validation failed: string length 5 not in range [2, 4]")
           )
+        )
+      },
+      test("treats negative zero as zero for Float and Double validation") {
+        val doubleNegative    = doubleSchema(Validation.Numeric.Negative)
+        val doubleNonNegative = doubleSchema(Validation.Numeric.NonNegative)
+        val floatPositive     = floatSchema(Validation.Numeric.Positive)
+        val floatNonNegative  = floatSchema(Validation.Numeric.NonNegative)
+        assertTrue(
+          QueryParams("v" -> "-0.0").query[Double]("v")(using doubleNegative).isLeft,
+          QueryParams("v" -> "-0.0").query[Double]("v")(using doubleNonNegative).isRight,
+          QueryParams("v" -> "-0.0").query[Float]("v")(using floatPositive).isLeft,
+          QueryParams("v" -> "-0.0").query[Float]("v")(using floatNonNegative).isRight,
+          QueryParams("v" -> "NaN").query[Double]("v")(using doubleNonNegative).isLeft
+        )
+      },
+      test("truncates large numeric values in Validation error messages") {
+        val bigIntRange = new Schema(
+          Reflect.Primitive[Binding, BigInt](
+            PrimitiveType.BigInt(Validation.Numeric.Range(Some(BigInt(1)), Some(BigInt(10)))),
+            TypeId.bigInt,
+            Binding.Primitive()
+          )
+        )
+        val longRaw = "9" * 1000
+        val error   = QueryParams("v" -> longRaw).query[BigInt]("v")(using bigIntRange).left.toOption.collect {
+          case e: QueryParamError.Malformed => e
+        }
+        assertTrue(
+          error.exists(e => !e.message.contains(longRaw)),
+          error.exists(e => !e.cause.contains(longRaw)),
+          error.exists(_.cause.contains("(1000 chars)"))
+        )
+      },
+      test("reports an invalid Pattern as a Validation error rather than a parse failure") {
+        val invalid = stringSchema(Validation.String.Pattern("["))
+        val result  = QueryParams("v" -> "abc").query[String]("v")(using invalid)
+        assertTrue(
+          result == Left(QueryParamError.Malformed("v", "abc", "Validation failed: invalid pattern '['"))
         )
       },
       test("derived codecs enforce Validation on top-level primitives and record fields") {

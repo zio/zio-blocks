@@ -26,8 +26,9 @@ import zio.blocks.typeid.{TypeId, TypeRepr}
  * `java.util.Currency` and `java.util.UUID`. Each case converts its type to and
  * from [[DynamicValue]] and carries a [[Validation]] of its values.
  *
- * Only `DynamicSchema#check` checks the validation: `fromDynamicValue` and
- * `Reflect#fromDynamicValue` accept values that break it.
+ * `DynamicSchema#check` and the `http-model-schema` query/header codecs check
+ * the validation; `fromDynamicValue` and `Reflect#fromDynamicValue` accept
+ * values that break it, as do the other schema codecs.
  *
  * @see
  *   [[https://zioblocks.com/reference/schema/reflect/ Reflect]]

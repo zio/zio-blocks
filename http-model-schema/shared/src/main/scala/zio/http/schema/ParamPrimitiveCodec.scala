@@ -85,58 +85,62 @@ private[schema] object ParamPrimitiveCodec {
         Left("Unsupported schema type for string decoding")
     }
 
-  private[schema] def decodePrimitiveString[A](raw: String, primitiveType: PrimitiveType[A]): Either[String, A] =
-    try {
-      val parsed: A = primitiveType match {
-        case _: PrimitiveType.String     => raw.asInstanceOf[A]
-        case _: PrimitiveType.Int        => raw.toInt.asInstanceOf[A]
-        case _: PrimitiveType.Long       => raw.toLong.asInstanceOf[A]
-        case _: PrimitiveType.Boolean    => raw.toBoolean.asInstanceOf[A]
-        case _: PrimitiveType.Double     => raw.toDouble.asInstanceOf[A]
-        case _: PrimitiveType.Float      => raw.toFloat.asInstanceOf[A]
-        case _: PrimitiveType.Short      => raw.toShort.asInstanceOf[A]
-        case _: PrimitiveType.Byte       => raw.toByte.asInstanceOf[A]
-        case _: PrimitiveType.BigInt     => scala.BigInt(raw).asInstanceOf[A]
-        case _: PrimitiveType.BigDecimal => scala.BigDecimal(raw).asInstanceOf[A]
-        case _: PrimitiveType.UUID       => UUID.fromString(raw).asInstanceOf[A]
-        case _: PrimitiveType.Char       =>
-          if (raw.length == 1) raw.charAt(0).asInstanceOf[A]
-          else return Left(s"Expected single character but got '${truncateEcho(raw)}'")
-        case PrimitiveType.Unit =>
-          if (raw == "()") ().asInstanceOf[A]
-          else throw cannotParse(raw, "Unit")
-        case _: PrimitiveType.DayOfWeek      => DayOfWeek.valueOf(raw).asInstanceOf[A]
-        case _: PrimitiveType.Duration       => Duration.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.Instant        => Instant.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.LocalDate      => LocalDate.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.LocalDateTime  => LocalDateTime.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.LocalTime      => LocalTime.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.Month          => Month.valueOf(raw).asInstanceOf[A]
-        case _: PrimitiveType.MonthDay       => MonthDay.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.OffsetDateTime => OffsetDateTime.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.OffsetTime     => OffsetTime.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.Period         => Period.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.Year           => Year.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.YearMonth      => YearMonth.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.ZoneId         => ZoneId.of(raw).asInstanceOf[A]
-        case _: PrimitiveType.ZoneOffset     => ZoneOffset.of(raw).asInstanceOf[A]
-        case _: PrimitiveType.ZonedDateTime  => ZonedDateTime.parse(raw).asInstanceOf[A]
-        case _: PrimitiveType.Currency       => Currency.getInstance(raw).asInstanceOf[A]
+  private[schema] def decodePrimitiveString[A](raw: String, primitiveType: PrimitiveType[A]): Either[String, A] = {
+    val parsed: Either[String, A] =
+      try {
+        Right(primitiveType match {
+          case _: PrimitiveType.String     => raw.asInstanceOf[A]
+          case _: PrimitiveType.Int        => raw.toInt.asInstanceOf[A]
+          case _: PrimitiveType.Long       => raw.toLong.asInstanceOf[A]
+          case _: PrimitiveType.Boolean    => raw.toBoolean.asInstanceOf[A]
+          case _: PrimitiveType.Double     => raw.toDouble.asInstanceOf[A]
+          case _: PrimitiveType.Float      => raw.toFloat.asInstanceOf[A]
+          case _: PrimitiveType.Short      => raw.toShort.asInstanceOf[A]
+          case _: PrimitiveType.Byte       => raw.toByte.asInstanceOf[A]
+          case _: PrimitiveType.BigInt     => scala.BigInt(raw).asInstanceOf[A]
+          case _: PrimitiveType.BigDecimal => scala.BigDecimal(raw).asInstanceOf[A]
+          case _: PrimitiveType.UUID       => UUID.fromString(raw).asInstanceOf[A]
+          case _: PrimitiveType.Char       =>
+            if (raw.length == 1) raw.charAt(0).asInstanceOf[A]
+            else return Left(s"Expected single character but got '${truncateEcho(raw)}'")
+          case PrimitiveType.Unit =>
+            if (raw == "()") ().asInstanceOf[A]
+            else throw cannotParse(raw, "Unit")
+          case _: PrimitiveType.DayOfWeek      => DayOfWeek.valueOf(raw).asInstanceOf[A]
+          case _: PrimitiveType.Duration       => Duration.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.Instant        => Instant.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.LocalDate      => LocalDate.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.LocalDateTime  => LocalDateTime.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.LocalTime      => LocalTime.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.Month          => Month.valueOf(raw).asInstanceOf[A]
+          case _: PrimitiveType.MonthDay       => MonthDay.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.OffsetDateTime => OffsetDateTime.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.OffsetTime     => OffsetTime.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.Period         => Period.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.Year           => Year.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.YearMonth      => YearMonth.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.ZoneId         => ZoneId.of(raw).asInstanceOf[A]
+          case _: PrimitiveType.ZoneOffset     => ZoneOffset.of(raw).asInstanceOf[A]
+          case _: PrimitiveType.ZonedDateTime  => ZonedDateTime.parse(raw).asInstanceOf[A]
+          case _: PrimitiveType.Currency       => Currency.getInstance(raw).asInstanceOf[A]
+        })
+      } catch {
+        case _: DateTimeException =>
+          Left(cannotParseMessage(raw, typeName(primitiveType)))
+        case _: NumberFormatException =>
+          Left(cannotParseMessage(raw, typeName(primitiveType)))
+        case _: IllegalArgumentException =>
+          Left(cannotParseMessage(raw, typeName(primitiveType)))
+        case _: NoSuchElementException =>
+          Left(cannotParseMessage(raw, typeName(primitiveType)))
       }
-      validateParsed(parsed, primitiveType.validation) match {
+    parsed.flatMap { value =>
+      validateParsed(value, primitiveType.validation) match {
         case Some(reason) => Left(s"Validation failed: $reason")
-        case None         => Right(parsed)
+        case None         => Right(value)
       }
-    } catch {
-      case _: DateTimeException =>
-        Left(cannotParseMessage(raw, typeName(primitiveType)))
-      case _: NumberFormatException =>
-        Left(cannotParseMessage(raw, typeName(primitiveType)))
-      case _: IllegalArgumentException =>
-        Left(cannotParseMessage(raw, typeName(primitiveType)))
-      case _: NoSuchElementException =>
-        Left(cannotParseMessage(raw, typeName(primitiveType)))
     }
+  }
 
   private[schema] def renderPrimitive[A](value: A, primitiveType: PrimitiveType[A]): String = primitiveType match {
     case _: PrimitiveType.String         => value.asInstanceOf[String]
@@ -287,16 +291,17 @@ private[schema] object ParamPrimitiveCodec {
       case r: Validation.Numeric.Range[_] =>
         if (!isNumeric(value)) Some("Range validation only applies to numeric types")
         else {
-          val min   = r.min.asInstanceOf[Option[Any]]
-          val max   = r.max.asInstanceOf[Option[Any]]
-          val minOk = min.forall(bound => compareNumeric(value, bound).exists(_ >= 0))
-          val maxOk = max.forall(bound => compareNumeric(value, bound).exists(_ <= 0))
-          if (minOk && maxOk) None else Some(s"value $value not in range")
+          val min      = r.min.asInstanceOf[Option[Any]]
+          val max      = r.max.asInstanceOf[Option[Any]]
+          val minOk    = min.forall(bound => compareNumeric(value, bound).exists(_ >= 0))
+          val maxOk    = max.forall(bound => compareNumeric(value, bound).exists(_ <= 0))
+          val rendered = truncateEcho(value.toString)
+          if (minOk && maxOk) None else Some(s"value $rendered not in range")
         }
       case s: Validation.Numeric.Set[_] =>
         if (!isNumeric(value)) Some("Set validation only applies to numeric types")
         else if (s.values.asInstanceOf[Set[Any]].contains(value)) None
-        else Some(s"value $value not in allowed set")
+        else Some(s"value ${truncateEcho(value.toString)} not in allowed set")
       case _: Validation.String.NonEmpty.type =>
         value match {
           case str: String if str.nonEmpty => None
@@ -329,9 +334,13 @@ private[schema] object ParamPrimitiveCodec {
         }
       case p: Validation.String.Pattern =>
         value match {
-          case str: String if str.matches(p.regex) => None
-          case _: String                           => Some(s"string does not match pattern '${p.regex}'")
-          case _                                   => Some("expected string for Pattern validation")
+          case str: String =>
+            try {
+              if (str.matches(p.regex)) None else Some(s"string does not match pattern '${p.regex}'")
+            } catch {
+              case _: java.util.regex.PatternSyntaxException => Some(s"invalid pattern '${p.regex}'")
+            }
+          case _ => Some("expected string for Pattern validation")
         }
     }
 
@@ -345,8 +354,8 @@ private[schema] object ParamPrimitiveCodec {
     case v: Short      => Some(java.lang.Short.compare(v, 0.toShort))
     case v: Int        => Some(java.lang.Integer.compare(v, 0))
     case v: Long       => Some(java.lang.Long.compare(v, 0L))
-    case v: Float      => if (v.isNaN) None else Some(java.lang.Float.compare(v, 0f))
-    case v: Double     => if (v.isNaN) None else Some(java.lang.Double.compare(v, 0d))
+    case v: Float      => if (v.isNaN) None else Some(if (v > 0f) 1 else if (v < 0f) -1 else 0)
+    case v: Double     => if (v.isNaN) None else Some(if (v > 0d) 1 else if (v < 0d) -1 else 0)
     case v: BigInt     => Some(v.compare(BigInt(0)))
     case v: BigDecimal => Some(v.compare(BigDecimal(0)))
     case _             => None
