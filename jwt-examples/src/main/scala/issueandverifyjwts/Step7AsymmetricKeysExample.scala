@@ -64,8 +64,20 @@ object Step7AsymmetricKeysExample extends App {
   report(Jwt.decode(rsaToken, publicKeyDer, Algorithm.RS256, catalogOptions))
   report(Jwt.decode(rsaToken, strangerKeys.getPublic.getEncoded, Algorithm.RS256, catalogOptions))
 
+  val confusedSign: Either[JwtError, String] =
+    Jwt.sign(claims.copy(sub = Some("reader-0007")), publicKeyDer, Algorithm.HS256)
+
+  confusedSign match {
+    case Left(error) => println(s"rejected: ${error.getClass.getSimpleName}: ${error.message}")
+    case Right(_)    => println("accepted")
+  }
+
   val confusedToken: String =
-    Jwt.sign(claims.copy(sub = Some("reader-0007")), publicKeyDer, Algorithm.HS256).fold(e => throw e, t => t)
+    Jwt.sign(
+      claims.copy(sub = Some("reader-0007")),
+      "sample-bookstore-secret-32-bytes".getBytes(UTF_8),
+      Algorithm.HS256
+    ).fold(e => throw e, t => t)
 
   report(Jwt.decode(confusedToken, publicKeyDer, Algorithm.RS256, catalogOptions))
 
