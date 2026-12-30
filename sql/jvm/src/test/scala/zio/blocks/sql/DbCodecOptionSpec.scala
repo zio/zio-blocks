@@ -34,9 +34,60 @@ object DbCodecOptionSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Profile] = Schema.derived
   }
 
+  enum Status {
+    case Active, Inactive
+  }
+  object Status {
+    implicit val schema: Schema[Status] = Schema.derived
+  }
+
+  case class WrappedCount(value: Int)
+  object WrappedCount {
+    implicit val schema: Schema[WrappedCount] = Schema[Int].transform(WrappedCount(_), _.value)
+  }
+
   private val profileTable       = Table.derived[Profile]
   private given DbCodec[Profile] = Profile.schema.deriving(DbCodecDeriver).derive
   private val profileRepo        = Repo(profileTable, "id", summon[DbCodec[Int]], (_: Profile).id)
+
+  private final class DefaultIsNullNullReader extends DbResultReader {
+    private def unsupported[A](name: String): A                  = throw new UnsupportedOperationException(name)
+    def getInt(index: Int): Int                                  = 0
+    def getInt(label: String): Int                               = 0
+    def getLong(index: Int): Long                                = 0L
+    def getLong(label: String): Long                             = 0L
+    def getDouble(index: Int): Double                            = 0d
+    def getDouble(label: String): Double                         = 0d
+    def getFloat(index: Int): Float                              = 0f
+    def getFloat(label: String): Float                           = 0f
+    def getBoolean(index: Int): Boolean                          = false
+    def getBoolean(label: String): Boolean                       = false
+    def getString(index: Int): String                            = null
+    def getString(label: String): String                         = null
+    def getBigDecimal(index: Int): java.math.BigDecimal          = null
+    def getBigDecimal(label: String): java.math.BigDecimal       = null
+    def getBytes(index: Int): Array[Byte]                        = null
+    def getBytes(label: String): Array[Byte]                     = null
+    def getShort(index: Int): Short                              = 0
+    def getShort(label: String): Short                           = 0
+    def getByte(index: Int): Byte                                = 0
+    def getByte(label: String): Byte                             = 0
+    def getLocalDate(index: Int): java.time.LocalDate            = null
+    def getLocalDate(label: String): java.time.LocalDate         = null
+    def getLocalDateTime(index: Int): java.time.LocalDateTime    = null
+    def getLocalDateTime(label: String): java.time.LocalDateTime = null
+    def getLocalTime(index: Int): java.time.LocalTime            = null
+    def getLocalTime(label: String): java.time.LocalTime         = null
+    def getInstant(index: Int): java.time.Instant                = null
+    def getInstant(label: String): java.time.Instant             = null
+    def getDuration(index: Int): java.time.Duration              = null
+    def getDuration(label: String): java.time.Duration           = null
+    def getUUID(index: Int): java.util.UUID                      = null
+    def getUUID(label: String): java.util.UUID                   = null
+    def columnLabel(index: Int): String                          = "value"
+    def hasColumn(label: String): Boolean                        = label == "value"
+    def wasNull: Boolean                                         = true
+  }
 
   private def withFreshDb[A](f: JdbcTransactor => A): A = {
     val conn = DriverManager.getConnection("jdbc:sqlite::memory:")
@@ -122,6 +173,75 @@ object DbCodecOptionSpec extends ZIOSpecDefault {
           )
         }
       }
+    },
+    test("Option and Maybe decode SQL NULL for decimal, char, enum and transformed types") {
+      withFreshDb { tx =>
+        tx.connect {
+          Frag
+            .literal(
+              "CREATE TABLE opt_types (id INTEGER NOT NULL, price NUMERIC, letter TEXT, status TEXT, count INTEGER)"
+            )
+            .update
+          sql"INSERT INTO opt_types (id) VALUES (1)".update
+          sql"INSERT INTO opt_types (id, price, letter, status, count) VALUES (2, 49.99, 'A', 'Active', 7)".update
+
+          val prices  = sql"SELECT price FROM opt_types ORDER BY id".query[Option[BigDecimal]]
+          val letters = sql"SELECT letter FROM opt_types ORDER BY id".query[Option[Char]]
+          val status  = sql"SELECT status FROM opt_types ORDER BY id".query[Option[Status]]
+          val counts  = sql"SELECT count FROM opt_types ORDER BY id".query[Option[WrappedCount]]
+          val maybe   = sql"SELECT price FROM opt_types ORDER BY id".query[Maybe[BigDecimal]]
+
+          assertTrue(
+            prices == List(None, Some(BigDecimal("49.99"))),
+            letters == List(None, Some('A')),
+            status == List(None, Some(Status.Active)),
+            counts == List(None, Some(WrappedCount(7))),
+            maybe.length == 2 && maybe.head.isAbsent && maybe(1) == Maybe.present(BigDecimal("49.99"))
+          )
+        }
+      }
+    },
+    test("non-optional primitive and standard codecs throw IllegalStateException on SQL NULL") {
+      withFreshDb { tx =>
+        tx.connect {
+          val attempts = List(
+            scala.util.Try(sql"SELECT NULL AS value".query[Int]),
+            scala.util.Try(sql"SELECT NULL AS value".query[Long]),
+            scala.util.Try(sql"SELECT NULL AS value".query[Double]),
+            scala.util.Try(sql"SELECT NULL AS value".query[Float]),
+            scala.util.Try(sql"SELECT NULL AS value".query[Short]),
+            scala.util.Try(sql"SELECT NULL AS value".query[Byte]),
+            scala.util.Try(sql"SELECT NULL AS value".query[Boolean]),
+            scala.util.Try(sql"SELECT NULL AS value".query[String]),
+            scala.util.Try(sql"SELECT NULL AS value".query[BigDecimal]),
+            scala.util.Try(sql"SELECT NULL AS value".query[Char]),
+            scala.util.Try(sql"SELECT NULL AS value".query[Status]),
+            scala.util.Try(sql"SELECT NULL AS value".query[java.time.Instant]),
+            scala.util.Try(sql"SELECT NULL AS value".query[java.time.Duration]),
+            scala.util.Try(sql"SELECT NULL AS value".query[java.time.LocalDate]),
+            scala.util.Try(sql"SELECT NULL AS value".query[java.time.LocalDateTime]),
+            scala.util.Try(sql"SELECT NULL AS value".query[java.time.LocalTime]),
+            scala.util.Try(sql"SELECT NULL AS value".query[java.util.UUID])
+          )
+          assertTrue(
+            attempts.forall(_.isFailure),
+            attempts.forall(_.failed.toOption.exists(_.isInstanceOf[IllegalStateException])),
+            attempts.forall(_.failed.toOption.exists(_.getMessage.contains("non-optional")))
+          )
+        }
+      }
+    },
+    test("Option and Maybe decode NULL through a reader that leaves isNull at its default") {
+      val reader = new DefaultIsNullNullReader
+      assertTrue(
+        DbCodec[Option[String]].readValue(reader, IndexedSeq("value")).isEmpty,
+        DbCodec[Option[Int]].readValue(reader, IndexedSeq("value")).isEmpty,
+        DbCodec[Option[BigDecimal]].readValue(reader, IndexedSeq("value")).isEmpty,
+        DbCodec[Option[Status]].readValue(reader, IndexedSeq("value")).isEmpty,
+        DbCodec[Option[Int]].readValue(reader, 1).isEmpty,
+        DbCodec[Maybe[String]].readValue(reader, IndexedSeq("value")).isAbsent,
+        DbCodec[Maybe[Int]].readValue(reader, 1).isAbsent
+      )
     },
     test("tuple codec auto-derives for Option fields") {
       withFreshDb { tx =>

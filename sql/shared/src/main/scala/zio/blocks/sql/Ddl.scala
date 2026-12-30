@@ -20,7 +20,8 @@ package zio.blocks.sql
  * One column of a `CREATE TABLE` statement built by [[Ddl.createTable]].
  *
  * @param name
- *   the column name, written into the SQL without quotes
+ *   the column name, validated as a SQL identifier and double-quoted in the
+ *   generated SQL
  * @param sqlType
  *   the SQL type, such as `"INTEGER"`, `"TEXT"` or `"NUMERIC(10, 2)"`;
  *   validated as a type name with optional precision/scale and `[]` suffix,
@@ -37,9 +38,8 @@ final case class ColumnDef(name: String, sqlType: String, nullable: Boolean)
  * parameters. [[Table#createTable]] and [[Table#dropTable]] call it.
  *
  * Names are checked as SQL identifiers (`IllegalArgumentException` otherwise)
- * but not quoted, unlike the statements [[Repo]] and [[Upsert]] build, so a
- * table or column named by an SQL keyword, such as `order`, gives invalid SQL,
- * a known bug in 0.0.56.
+ * and double-quoted in the generated SQL, matching the statements [[Repo]] and
+ * [[Upsert]] build, so SQL keywords and mixed-case names are safe.
  *
  * {{{
  * val ddl = Ddl.createTable(
@@ -50,9 +50,9 @@ final case class ColumnDef(name: String, sqlType: String, nullable: Boolean)
  *   )
  * )
  * val sqlText = ddl.sql(SqlDialect.SQLite)
- * // CREATE TABLE IF NOT EXISTS coupon (
- * //   code TEXT NOT NULL,
- * //   percent_off INTEGER
+ * // CREATE TABLE IF NOT EXISTS "coupon" (
+ * //   "code" TEXT NOT NULL,
+ * //   "percent_off" INTEGER
  * // )
  * }}}
  *
@@ -62,9 +62,9 @@ final case class ColumnDef(name: String, sqlType: String, nullable: Boolean)
 object Ddl {
 
   /**
-   * Returns `CREATE TABLE IF NOT EXISTS <tableName> (...)`, one line per column
-   * rendered as `name sqlType`, followed by `NOT NULL` unless the column is
-   * nullable. It declares no key or other constraint.
+   * Returns `CREATE TABLE IF NOT EXISTS "<tableName>" (...)`, one line per
+   * column rendered as `"name" sqlType`, followed by `NOT NULL` unless the
+   * column is nullable. It declares no key or other constraint.
    */
   def createTable(tableName: String, columns: IndexedSeq[ColumnDef]): Frag = {
     val validatedTable = SqlIdentifier.validate("table", tableName)
@@ -72,12 +72,12 @@ object Ddl {
       val validatedColumn = SqlIdentifier.validate("column", col.name)
       val validatedType   = SqlIdentifier.validateSqlType("column type", col.sqlType)
       val nullStr         = if (col.nullable) "" else " NOT NULL"
-      s"  $validatedColumn $validatedType$nullStr"
+      s"  ${SqlIdentifier.quote(validatedColumn)} $validatedType$nullStr"
     }
-    Frag.literal(s"CREATE TABLE IF NOT EXISTS $validatedTable (\n${colDefs.mkString(",\n")}\n)")
+    Frag.literal(s"CREATE TABLE IF NOT EXISTS ${SqlIdentifier.quote(validatedTable)} (\n${colDefs.mkString(",\n")}\n)")
   }
 
-  /** Returns `DROP TABLE IF EXISTS <tableName>`. */
+  /** Returns `DROP TABLE IF EXISTS "<tableName>"`. */
   def dropTable(tableName: String): Frag =
-    Frag.literal(s"DROP TABLE IF EXISTS ${SqlIdentifier.validate("table", tableName)}")
+    Frag.literal(s"DROP TABLE IF EXISTS ${SqlIdentifier.quote(SqlIdentifier.validate("table", tableName))}")
 }

@@ -737,6 +737,7 @@ object Coverage80Spec extends ZIOSpecDefault {
             tmp   <- ZIO.attempt(java.nio.file.Files.createTempFile("cov80-mig", ".db"))
             path   = tmp.toAbsolutePath.toString
             store <- SQLiteProjectionStore.make[User](path, cache)
+            _     <- store.updateSchemaHash(SchemaHash.compute[UserWithoutAge])
             mig    = Migration.newBuilder[UserWithoutAge, User].addField(_.age, literal(0L)).build
             cur    = SchemaHash.compute[User]
             ok    <- SchemaEvolution.tryMigrationShortcut[User](store, Some(mig), cur)

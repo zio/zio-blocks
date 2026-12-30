@@ -21,7 +21,7 @@ import zio.test.*
 object DdlSpec extends ZIOSpecDefault {
   def spec = suite("DdlSpec")(
     suite("createTable")(
-      test("generates CREATE TABLE IF NOT EXISTS with columns") {
+      test("generates CREATE TABLE IF NOT EXISTS with quoted columns") {
         val columns = IndexedSeq(
           ColumnDef("id", "INTEGER", false),
           ColumnDef("name", "TEXT", false),
@@ -30,21 +30,21 @@ object DdlSpec extends ZIOSpecDefault {
         val frag = Ddl.createTable("users", columns)
         assertTrue(
           frag.sql(SqlDialect.PostgreSQL) ==
-            "CREATE TABLE IF NOT EXISTS users (\n  id INTEGER NOT NULL,\n  name TEXT NOT NULL,\n  email TEXT\n)"
+            "CREATE TABLE IF NOT EXISTS \"users\" (\n  \"id\" INTEGER NOT NULL,\n  \"name\" TEXT NOT NULL,\n  \"email\" TEXT\n)"
         )
       },
       test("nullable columns omit NOT NULL") {
         val columns = IndexedSeq(ColumnDef("bio", "TEXT", true))
         assertTrue(
           Ddl.createTable("profiles", columns).sql(SqlDialect.PostgreSQL) ==
-            "CREATE TABLE IF NOT EXISTS profiles (\n  bio TEXT\n)"
+            "CREATE TABLE IF NOT EXISTS \"profiles\" (\n  \"bio\" TEXT\n)"
         )
       },
       test("non-nullable columns include NOT NULL") {
         val columns = IndexedSeq(ColumnDef("id", "INTEGER", false))
         assertTrue(
           Ddl.createTable("items", columns).sql(SqlDialect.PostgreSQL) ==
-            "CREATE TABLE IF NOT EXISTS items (\n  id INTEGER NOT NULL\n)"
+            "CREATE TABLE IF NOT EXISTS \"items\" (\n  \"id\" INTEGER NOT NULL\n)"
         )
       },
       test("multiple columns are comma-separated") {
@@ -55,7 +55,17 @@ object DdlSpec extends ZIOSpecDefault {
         )
         assertTrue(
           Ddl.createTable("t", columns).sql(SqlDialect.PostgreSQL) ==
-            "CREATE TABLE IF NOT EXISTS t (\n  a INTEGER NOT NULL,\n  b TEXT NOT NULL,\n  c REAL\n)"
+            "CREATE TABLE IF NOT EXISTS \"t\" (\n  \"a\" INTEGER NOT NULL,\n  \"b\" TEXT NOT NULL,\n  \"c\" REAL\n)"
+        )
+      },
+      test("quotes reserved-word and mixed-case table and column names") {
+        val columns = IndexedSeq(
+          ColumnDef("order", "INTEGER", false),
+          ColumnDef("Group", "TEXT", true)
+        )
+        assertTrue(
+          Ddl.createTable("select", columns).sql(SqlDialect.PostgreSQL) ==
+            "CREATE TABLE IF NOT EXISTS \"select\" (\n  \"order\" INTEGER NOT NULL,\n  \"Group\" TEXT\n)"
         )
       },
       test("PostgreSQL type names in column definitions") {
@@ -66,7 +76,7 @@ object DdlSpec extends ZIOSpecDefault {
         )
         assertTrue(
           Ddl.createTable("pg_table", columns).sql(SqlDialect.PostgreSQL) ==
-            "CREATE TABLE IF NOT EXISTS pg_table (\n  active BOOLEAN NOT NULL,\n  data BYTEA NOT NULL,\n  id UUID NOT NULL\n)"
+            "CREATE TABLE IF NOT EXISTS \"pg_table\" (\n  \"active\" BOOLEAN NOT NULL,\n  \"data\" BYTEA NOT NULL,\n  \"id\" UUID NOT NULL\n)"
         )
       },
       test("SQLite type names in column definitions") {
@@ -77,7 +87,7 @@ object DdlSpec extends ZIOSpecDefault {
         )
         assertTrue(
           Ddl.createTable("sqlite_table", columns).sql(SqlDialect.SQLite) ==
-            "CREATE TABLE IF NOT EXISTS sqlite_table (\n  active INTEGER NOT NULL,\n  data BLOB NOT NULL,\n  id TEXT NOT NULL\n)"
+            "CREATE TABLE IF NOT EXISTS \"sqlite_table\" (\n  \"active\" INTEGER NOT NULL,\n  \"data\" BLOB NOT NULL,\n  \"id\" TEXT NOT NULL\n)"
         )
       },
       test("result is a parameterless Frag") {
@@ -104,6 +114,17 @@ object DdlSpec extends ZIOSpecDefault {
         }
         assertTrue(error.getMessage.contains("Invalid SQL column identifier"))
       },
+      test("rejects identifiers with embedded quotes or SQL fragments") {
+        val badTable  = scala.util.Try(Ddl.createTable("users\" --", IndexedSeq(ColumnDef("id", "INTEGER", false))))
+        val badColumn =
+          scala.util.Try(Ddl.createTable("users", IndexedSeq(ColumnDef("id\"; DROP TABLE users", "INTEGER", false))))
+        assertTrue(
+          badTable.isFailure,
+          badTable.failed.get.isInstanceOf[IllegalArgumentException],
+          badColumn.isFailure,
+          badColumn.failed.get.isInstanceOf[IllegalArgumentException]
+        )
+      },
       test("accepts SQL type names with precision, spaces and array suffix") {
         val columns = IndexedSeq(
           ColumnDef("tags", "TEXT[]", false),
@@ -115,12 +136,12 @@ object DdlSpec extends ZIOSpecDefault {
         val sql = Ddl.createTable("types_table", columns).sql(SqlDialect.PostgreSQL)
         assertTrue(
           sql ==
-            "CREATE TABLE IF NOT EXISTS types_table (\n" +
-            "  tags TEXT[] NOT NULL,\n" +
-            "  price NUMERIC(10, 2) NOT NULL,\n" +
-            "  name character varying(255) NOT NULL,\n" +
-            "  ts timestamp(6) with time zone,\n" +
-            "  loc geography(Point,4326)\n" +
+            "CREATE TABLE IF NOT EXISTS \"types_table\" (\n" +
+            "  \"tags\" TEXT[] NOT NULL,\n" +
+            "  \"price\" NUMERIC(10, 2) NOT NULL,\n" +
+            "  \"name\" character varying(255) NOT NULL,\n" +
+            "  \"ts\" timestamp(6) with time zone,\n" +
+            "  \"loc\" geography(Point,4326)\n" +
             ")"
         )
       },
@@ -147,13 +168,13 @@ object DdlSpec extends ZIOSpecDefault {
       }
     ),
     suite("dropTable")(
-      test("generates DROP TABLE IF EXISTS") {
+      test("generates DROP TABLE IF EXISTS with quoted table name") {
         val frag = Ddl.dropTable("users")
-        assertTrue(frag.sql(SqlDialect.PostgreSQL) == "DROP TABLE IF EXISTS users")
+        assertTrue(frag.sql(SqlDialect.PostgreSQL) == "DROP TABLE IF EXISTS \"users\"")
       },
-      test("works with any table name") {
+      test("quotes reserved-word table names") {
         assertTrue(
-          Ddl.dropTable("orders").sql(SqlDialect.SQLite) == "DROP TABLE IF EXISTS orders"
+          Ddl.dropTable("order").sql(SqlDialect.SQLite) == "DROP TABLE IF EXISTS \"order\""
         )
       },
       test("result is a parameterless Frag") {

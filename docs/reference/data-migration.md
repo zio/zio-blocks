@@ -107,7 +107,7 @@ While an in-place backfill runs, the application queues the key of every row it 
 The lifecycle has five steps:
 
 1. `LargeMigrator#init` prepares the target table and, with `captureTriggers = true`, installs the capture triggers.
-2. `LargeMigrator#run` converts batches while the application keeps writing, until a batch writes no rows.
+2. `LargeMigrator#run` converts batches while the application keeps writing, until a claim finds no keys to convert.
 3. `LargeMigrator#fence` moves the migrator into its cutover state. It doesn't block writes: the application stops writing to the source table before calling it.
 4. `LargeMigrator#drain` converts batches until a count finds the queue empty.
 5. `LargeMigrator#complete` swaps the shadow table in and finalizes the migration.
@@ -132,7 +132,7 @@ def cutOver(migrator: LargeMigrator[UserV1, UserV2, Long, Long]): Unit = {
 
 `TargetStrategy.InPlace` updates rows in the table that both repositories name. The table needs the new columns before the first batch, for example from a `TinyMigrator`, so it suits changes where the old and new columns can live side by side for a while.
 
-`TargetStrategy.ShadowTable(suffix)` writes migrated rows into `<table>_<suffix>`, where `<table>` is the V2 repository's table, and at completion renames `<table>` to `<table>_old_<suffix>` and the shadow table to `<table>`. `init()` creates the shadow table with `CREATE TABLE IF NOT EXISTS <table>_<suffix> (LIKE <table> INCLUDING ALL)`, a copy of the table's current columns, not of the V2 columns. When the migration changes columns, create the shadow table yourself with the new columns before `init()`; `IF NOT EXISTS` then leaves it alone. Shadow tables need PostgreSQL.
+`TargetStrategy.ShadowTable(suffix)` writes migrated rows into `<table>_<suffix>`, where `<table>` is the V2 repository's table, and at completion renames `<table>` to `<table>_old_<suffix>` and the shadow table to `<table>`. `init()` creates the shadow table with `CREATE TABLE IF NOT EXISTS "<table>_<suffix>" (LIKE "<table>" INCLUDING ALL)`, a copy of the table's current columns, not of the V2 columns. When the migration changes columns, create the shadow table yourself with the new columns before `init()`; `IF NOT EXISTS` then leaves it alone. Shadow tables need PostgreSQL.
 
 With `usersV2` as the V2 repository, the two strategies look like this:
 

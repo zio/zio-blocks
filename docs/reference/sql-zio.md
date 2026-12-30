@@ -115,9 +115,7 @@ runDemo {
 
 The second transaction inserted a book, then failed, so `TransactorZIO#transactZIO` rolled the insert back and the table holds three books.
 
-:::danger[Two ways `TransactorZIO#transactZIO` commits instead of rolling back]
-In 0.0.56, a known bug makes `TransactorZIO#transactZIO` commit, not roll back, in two cases. A statement written directly in the body, outside `ZIO.attemptBlocking`, runs while the body's effect is being built; if it throws, the statements before it are committed. And interrupting a running `TransactorZIO#transactZIO` from outside, for example with `ZIO#timeout` or `ZIO#race`, commits the statements that already ran. Wrap every statement in `ZIO.attemptBlocking`, and put time limits inside the body with `ZIO#timeoutFail` instead of around the transaction, as [How to Use the sql Module from a ZIO Application](../guides/sql-from-zio.md#mix-database-writes-with-other-effects-in-one-transaction) shows.
-:::
+`TransactorZIO#transactZIO` also rolls back when a statement in the body throws while the effect is being built, and when the transaction is interrupted from outside, for example with `ZIO#timeout` or `ZIO#race`. Wrap statements in `ZIO.attemptBlocking` so the JDBC calls run on the blocking pool, as [How to Use the sql Module from a ZIO Application](../guides/sql-from-zio.md#mix-database-writes-with-other-effects-in-one-transaction) shows.
 
 ## Providing a Transactor as a ZLayer
 

@@ -22,6 +22,15 @@ import zio.blocks.schema.derive.DerivationBuilder
 import zio.blocks.schema.json.JsonCodec
 
 /**
+ * Raised when a non-optional codec reads SQL NULL; optional wrappers map it to
+ * empty.
+ */
+private[sql] final class SqlNullDecodeException(val typeName: String)
+    extends IllegalStateException(
+      s"Encountered SQL NULL while decoding non-optional $typeName. Use Option[$typeName] or Maybe[$typeName] for nullable columns."
+    )
+
+/**
  * Maps a Scala value of type `A` to one or more database columns and back. A
  * `DbCodec` reads a value from a result row ([[DbResultReader]]), binds a value
  * to statement parameters ([[DbParamWriter]]), and turns a value into the
@@ -49,10 +58,8 @@ import zio.blocks.schema.json.JsonCodec
  * // List(Customer(2,Alan Turing,None))
  * }}}
  *
- * A non-optional column that holds `NULL` reads as whatever the JDBC getter
- * returns, a known bug in 0.0.56: `0` for an `Int`, `false` for a `Boolean`,
- * `null` for a `String`. `BigDecimal` and a derived `Char` throw instead, and
- * so do `Option[BigDecimal]` and `Option[Char]`, another known bug.
+ * A non-optional column that holds `NULL` throws `IllegalStateException` while
+ * decoding; use a nullable column mapped to `Option` or `Maybe` instead.
  *
  * The positional `readValue` and `writeValue` take a 1-based `startIndex` (the
  * JDBC convention): the column at `startIndex` holds `columns(0)`. `Frag#query`
@@ -278,10 +285,14 @@ object DbCodec extends DbCodecOpaquePriority {
   private[sql] def encodeViaAs[A, B](conv: As[A, B], value: B): Either[SchemaError, A] =
     conv.from(value)
 
-  private def unexpectedNull(typeName: String): Nothing =
-    throw new IllegalStateException(
-      s"Encountered SQL NULL while decoding non-optional $typeName. Use Option[$typeName] or Maybe[$typeName] for nullable columns."
-    )
+  private[sql] def unexpectedNull(typeName: String): Nothing =
+    throw new SqlNullDecodeException(typeName)
+
+  private def checkedNotNull[A](reader: DbResultReader, value: A, typeName: String): A =
+    if (value == null || reader.wasNull) unexpectedNull(typeName) else value
+
+  private def checkedNotWasNull[A](reader: DbResultReader, value: A, typeName: String): A =
+    if (reader.wasNull) unexpectedNull(typeName) else value
 
   private def requireSingleColumnNullable[A](wrapperType: String, inner: DbCodec[A]): Unit =
     if (inner.columnCount != 1)
@@ -793,11 +804,6 @@ object DbCodec extends DbCodecOpaquePriority {
    * Reads SQL `NULL` as `None` and writes `None` as `NULL`; otherwise defers to
    * `inner`. Throws `UnsupportedOperationException` when `inner` does not have
    * exactly one column.
-   *
-   * With the JDBC backend, `inner` reads the column before the `NULL` is seen,
-   * so an inner codec that rejects `NULL` throws: `Option[BigDecimal]`, and an
-   * `Option` of an enum or of a `Schema#transform` newtype, fail on `NULL`, a
-   * known bug in 0.0.56.
    */
   given optionCodec[A](using inner: DbCodec[A]): DbCodec[Option[A]] = new DbCodec[Option[A]] {
     requireSingleColumnNullable("Option[A]", inner)
@@ -807,17 +813,25 @@ object DbCodec extends DbCodecOpaquePriority {
     def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Option[A] =
       if (reader.isNull(columnLabels.head)) None
       else {
-        val value = inner.readValue(reader, columnLabels)
-        // Post-read fallback: readers without a null bitmap (default isNull)
-        // preserve the historical decode-then-wasNull behavior.
-        if (reader.wasNull) None else Some(value)
+        try {
+          val value = inner.readValue(reader, columnLabels)
+          // Post-read fallback: readers without a null bitmap (default isNull)
+          // preserve decode-then-wasNull behavior.
+          if (reader.wasNull) None else Some(value)
+        } catch {
+          case _: SqlNullDecodeException if reader.wasNull => None
+        }
       }
 
     override def readValue(reader: DbResultReader, startIndex: Int): Option[A] =
       if (reader.isNull(startIndex)) None
       else {
-        val value = inner.readValue(reader, startIndex)
-        if (reader.wasNull) None else Some(value)
+        try {
+          val value = inner.readValue(reader, startIndex)
+          if (reader.wasNull) None else Some(value)
+        } catch {
+          case _: SqlNullDecodeException if reader.wasNull => None
+        }
       }
 
     def writeValue(writer: DbParamWriter, startIndex: Int, value: Option[A]): Unit =
@@ -838,7 +852,7 @@ object DbCodec extends DbCodecOpaquePriority {
 
   /**
    * Reads SQL `NULL` as `Maybe.absent` and writes it as `NULL`, like
-   * [[optionCodec]], with the same single-column rule and the same known bug.
+   * [[optionCodec]], with the same single-column rule.
    */
   given maybeCodec[A](using inner: DbCodec[A]): DbCodec[Maybe[A]] = new DbCodec[Maybe[A]] {
     requireSingleColumnNullable("Maybe[A]", inner)
@@ -848,15 +862,23 @@ object DbCodec extends DbCodecOpaquePriority {
     def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Maybe[A] =
       if (reader.isNull(columnLabels.head)) Maybe.absent
       else {
-        val value = inner.readValue(reader, columnLabels)
-        if (reader.wasNull) Maybe.absent else Maybe.unsafeWrap(value)
+        try {
+          val value = inner.readValue(reader, columnLabels)
+          if (reader.wasNull) Maybe.absent else Maybe.unsafeWrap(value)
+        } catch {
+          case _: SqlNullDecodeException if reader.wasNull => Maybe.absent
+        }
       }
 
     override def readValue(reader: DbResultReader, startIndex: Int): Maybe[A] =
       if (reader.isNull(startIndex)) Maybe.absent
       else {
-        val value = inner.readValue(reader, startIndex)
-        if (reader.wasNull) Maybe.absent else Maybe.unsafeWrap(value)
+        try {
+          val value = inner.readValue(reader, startIndex)
+          if (reader.wasNull) Maybe.absent else Maybe.unsafeWrap(value)
+        } catch {
+          case _: SqlNullDecodeException if reader.wasNull => Maybe.absent
+        }
       }
 
     def writeValue(writer: DbParamWriter, startIndex: Int, value: Maybe[A]): Unit = {
@@ -875,133 +897,140 @@ object DbCodec extends DbCodecOpaquePriority {
     override def columnNullability: IndexedSeq[Boolean]             = inner.columnNullability.map(_ => true)
   }
 
-  /** The codec for `Int`: one column named `value`. SQL `NULL` reads as `0`. */
+  /**
+   * The codec for `Int`: one column named `value`. Reading SQL `NULL` throws.
+   */
   given intCodec: DbCodec[Int] = new DbCodec[Int] {
     val columns: IndexedSeq[String]                                              = IndexedSeq("value")
-    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Int = reader.getInt(columnLabels.head)
-    override def readValue(reader: DbResultReader, startIndex: Int): Int         = reader.getInt(startIndex)
-    def writeValue(writer: DbParamWriter, startIndex: Int, value: Int): Unit     = writer.setInt(startIndex, value)
-    def toDbValues(value: Int): IndexedSeq[DbValue]                              = IndexedSeq(DbValue.DbInt(value))
+    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Int =
+      checkedNotWasNull(reader, reader.getInt(columnLabels.head), "Int")
+    override def readValue(reader: DbResultReader, startIndex: Int): Int =
+      checkedNotWasNull(reader, reader.getInt(startIndex), "Int")
+    def writeValue(writer: DbParamWriter, startIndex: Int, value: Int): Unit = writer.setInt(startIndex, value)
+    def toDbValues(value: Int): IndexedSeq[DbValue]                          = IndexedSeq(DbValue.DbInt(value))
   }
 
   /**
-   * The codec for `Long`: one column named `value`. SQL `NULL` reads as `0`.
+   * The codec for `Long`: one column named `value`. Reading SQL `NULL` throws.
    */
   given longCodec: DbCodec[Long] = new DbCodec[Long] {
     val columns: IndexedSeq[String]                                               = IndexedSeq("value")
-    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Long = reader.getLong(columnLabels.head)
-    override def readValue(reader: DbResultReader, startIndex: Int): Long         = reader.getLong(startIndex)
-    def writeValue(writer: DbParamWriter, startIndex: Int, value: Long): Unit     = writer.setLong(startIndex, value)
-    def toDbValues(value: Long): IndexedSeq[DbValue]                              = IndexedSeq(DbValue.DbLong(value))
+    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Long =
+      checkedNotWasNull(reader, reader.getLong(columnLabels.head), "Long")
+    override def readValue(reader: DbResultReader, startIndex: Int): Long =
+      checkedNotWasNull(reader, reader.getLong(startIndex), "Long")
+    def writeValue(writer: DbParamWriter, startIndex: Int, value: Long): Unit = writer.setLong(startIndex, value)
+    def toDbValues(value: Long): IndexedSeq[DbValue]                          = IndexedSeq(DbValue.DbLong(value))
   }
 
   /**
-   * The codec for `String`: one column named `value`. SQL `NULL` reads as
-   * `null`.
+   * The codec for `String`: one column named `value`. Reading SQL `NULL`
+   * throws.
    */
   given stringCodec: DbCodec[String] = new DbCodec[String] {
     val columns: IndexedSeq[String]                                                 = IndexedSeq("value")
     def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): String =
-      reader.getString(columnLabels.head)
+      checkedNotNull(reader, reader.getString(columnLabels.head), "String")
     override def readValue(reader: DbResultReader, startIndex: Int): String =
-      reader.getString(startIndex)
+      checkedNotNull(reader, reader.getString(startIndex), "String")
     def writeValue(writer: DbParamWriter, startIndex: Int, value: String): Unit = writer.setString(startIndex, value)
     def toDbValues(value: String): IndexedSeq[DbValue]                          = IndexedSeq(DbValue.DbString(value))
   }
 
   /**
-   * The codec for `Boolean`: one column named `value`. SQL `NULL` reads as
-   * `false`.
+   * The codec for `Boolean`: one column named `value`. Reading SQL `NULL`
+   * throws.
    */
   given booleanCodec: DbCodec[Boolean] = new DbCodec[Boolean] {
     val columns: IndexedSeq[String]                                                  = IndexedSeq("value")
     def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Boolean =
-      reader.getBoolean(columnLabels.head)
+      checkedNotWasNull(reader, reader.getBoolean(columnLabels.head), "Boolean")
     override def readValue(reader: DbResultReader, startIndex: Int): Boolean =
-      reader.getBoolean(startIndex)
+      checkedNotWasNull(reader, reader.getBoolean(startIndex), "Boolean")
     def writeValue(writer: DbParamWriter, startIndex: Int, value: Boolean): Unit = writer.setBoolean(startIndex, value)
     def toDbValues(value: Boolean): IndexedSeq[DbValue]                          = IndexedSeq(DbValue.DbBoolean(value))
   }
 
   /**
-   * The codec for `Double`: one column named `value`. SQL `NULL` reads as
-   * `0.0`.
+   * The codec for `Double`: one column named `value`. Reading SQL `NULL`
+   * throws.
    */
   given doubleCodec: DbCodec[Double] = new DbCodec[Double] {
     val columns: IndexedSeq[String]                                                 = IndexedSeq("value")
     def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Double =
-      reader.getDouble(columnLabels.head)
+      checkedNotWasNull(reader, reader.getDouble(columnLabels.head), "Double")
     override def readValue(reader: DbResultReader, startIndex: Int): Double =
-      reader.getDouble(startIndex)
+      checkedNotWasNull(reader, reader.getDouble(startIndex), "Double")
     def writeValue(writer: DbParamWriter, startIndex: Int, value: Double): Unit = writer.setDouble(startIndex, value)
     def toDbValues(value: Double): IndexedSeq[DbValue]                          = IndexedSeq(DbValue.DbDouble(value))
   }
 
   /**
-   * The codec for `Float`: one column named `value`. SQL `NULL` reads as `0.0`.
+   * The codec for `Float`: one column named `value`. Reading SQL `NULL` throws.
    */
   given floatCodec: DbCodec[Float] = new DbCodec[Float] {
     val columns: IndexedSeq[String]                                                = IndexedSeq("value")
-    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Float = reader.getFloat(columnLabels.head)
-    override def readValue(reader: DbResultReader, startIndex: Int): Float         = reader.getFloat(startIndex)
-    def writeValue(writer: DbParamWriter, startIndex: Int, value: Float): Unit     = writer.setFloat(startIndex, value)
-    def toDbValues(value: Float): IndexedSeq[DbValue]                              = IndexedSeq(DbValue.DbFloat(value))
+    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Float =
+      checkedNotWasNull(reader, reader.getFloat(columnLabels.head), "Float")
+    override def readValue(reader: DbResultReader, startIndex: Int): Float =
+      checkedNotWasNull(reader, reader.getFloat(startIndex), "Float")
+    def writeValue(writer: DbParamWriter, startIndex: Int, value: Float): Unit = writer.setFloat(startIndex, value)
+    def toDbValues(value: Float): IndexedSeq[DbValue]                          = IndexedSeq(DbValue.DbFloat(value))
   }
 
   /**
-   * The codec for `Short`: one column named `value`. SQL `NULL` reads as `0`.
+   * The codec for `Short`: one column named `value`. Reading SQL `NULL` throws.
    */
   given shortCodec: DbCodec[Short] = new DbCodec[Short] {
     val columns: IndexedSeq[String]                                                = IndexedSeq("value")
-    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Short = reader.getShort(columnLabels.head)
-    override def readValue(reader: DbResultReader, startIndex: Int): Short         = reader.getShort(startIndex)
-    def writeValue(writer: DbParamWriter, startIndex: Int, value: Short): Unit     = writer.setShort(startIndex, value)
-    def toDbValues(value: Short): IndexedSeq[DbValue]                              = IndexedSeq(DbValue.DbShort(value))
+    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Short =
+      checkedNotWasNull(reader, reader.getShort(columnLabels.head), "Short")
+    override def readValue(reader: DbResultReader, startIndex: Int): Short =
+      checkedNotWasNull(reader, reader.getShort(startIndex), "Short")
+    def writeValue(writer: DbParamWriter, startIndex: Int, value: Short): Unit = writer.setShort(startIndex, value)
+    def toDbValues(value: Short): IndexedSeq[DbValue]                          = IndexedSeq(DbValue.DbShort(value))
   }
 
   /**
-   * The codec for `Byte`: one column named `value`. SQL `NULL` reads as `0`.
+   * The codec for `Byte`: one column named `value`. Reading SQL `NULL` throws.
    */
   given byteCodec: DbCodec[Byte] = new DbCodec[Byte] {
     val columns: IndexedSeq[String]                                               = IndexedSeq("value")
-    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Byte = reader.getByte(columnLabels.head)
-    override def readValue(reader: DbResultReader, startIndex: Int): Byte         = reader.getByte(startIndex)
-    def writeValue(writer: DbParamWriter, startIndex: Int, value: Byte): Unit     = writer.setByte(startIndex, value)
-    def toDbValues(value: Byte): IndexedSeq[DbValue]                              = IndexedSeq(DbValue.DbByte(value))
+    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Byte =
+      checkedNotWasNull(reader, reader.getByte(columnLabels.head), "Byte")
+    override def readValue(reader: DbResultReader, startIndex: Int): Byte =
+      checkedNotWasNull(reader, reader.getByte(startIndex), "Byte")
+    def writeValue(writer: DbParamWriter, startIndex: Int, value: Byte): Unit = writer.setByte(startIndex, value)
+    def toDbValues(value: Byte): IndexedSeq[DbValue]                          = IndexedSeq(DbValue.DbByte(value))
   }
 
   /**
    * The codec for `BigDecimal`: one column named `value`. Reading SQL `NULL`
-   * throws, and so does reading it into `Option[BigDecimal]`, a known bug in
-   * 0.0.56.
+   * throws.
    */
   given bigDecimalCodec: DbCodec[BigDecimal] = new DbCodec[BigDecimal] {
     val columns: IndexedSeq[String]                                                     = IndexedSeq("value")
-    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): BigDecimal = {
-      val jbd = reader.getBigDecimal(columnLabels.head)
-      if (jbd != null) scala.BigDecimal(jbd) else unexpectedNull("BigDecimal")
-    }
-    override def readValue(reader: DbResultReader, startIndex: Int): BigDecimal = {
-      val jbd = reader.getBigDecimal(startIndex)
-      if (jbd != null) scala.BigDecimal(jbd) else unexpectedNull("BigDecimal")
-    }
+    def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): BigDecimal =
+      scala.BigDecimal(checkedNotNull(reader, reader.getBigDecimal(columnLabels.head), "BigDecimal"))
+    override def readValue(reader: DbResultReader, startIndex: Int): BigDecimal =
+      scala.BigDecimal(checkedNotNull(reader, reader.getBigDecimal(startIndex), "BigDecimal"))
     def writeValue(writer: DbParamWriter, startIndex: Int, value: BigDecimal): Unit =
       writer.setBigDecimal(startIndex, value.bigDecimal)
     def toDbValues(value: BigDecimal): IndexedSeq[DbValue] = IndexedSeq(DbValue.DbBigDecimal(value))
   }
 
   /**
-   * The codec for `java.time.Instant`: one column named `value`. The JDBC
-   * backend binds it as a UTC timestamp. On SQLite, a `TEXT` column, which
-   * `Table#createTable` declares for an `Instant`, can't be read back, a known
-   * bug in 0.0.56.
+   * The codec for `java.time.Instant`: one column named `value`. Reading SQL
+   * `NULL` throws. The JDBC backend binds it as a UTC timestamp. On SQLite, a
+   * `TEXT` column, which `Table#createTable` declares for an `Instant`, can't
+   * be read back, a known bug in 0.0.56.
    */
   given instantCodec: DbCodec[java.time.Instant] = new DbCodec[java.time.Instant] {
     val columns: IndexedSeq[String]                                                            = IndexedSeq("value")
     def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): java.time.Instant =
-      reader.getInstant(columnLabels.head)
+      checkedNotNull(reader, reader.getInstant(columnLabels.head), "Instant")
     override def readValue(reader: DbResultReader, startIndex: Int): java.time.Instant =
-      reader.getInstant(startIndex)
+      checkedNotNull(reader, reader.getInstant(startIndex), "Instant")
     def writeValue(writer: DbParamWriter, startIndex: Int, value: java.time.Instant): Unit =
       writer.setInstant(startIndex, value)
     def toDbValues(value: java.time.Instant): IndexedSeq[DbValue] =
@@ -1261,22 +1290,21 @@ trait DbResultReader {
 
   /**
    * Returns `true` if the column at the given 1-based `index` contains SQL NULL
-   * in the current row.
+   * in the current row, or `false` when the default implementation cannot tell
+   * before the column is read.
    *
-   * Only backends that carry an out-of-band null bitmap can answer reliably
-   * before the column is decoded (a wire-protocol backend reads NULL flags from
-   * the row header). The JDBC backend records `wasNull` as each getter runs, so
-   * its answer is only meaningful after that column has been read; before the
-   * first read it reports `false`. The default reports `false`, which preserves
-   * the historical behavior: Option/Maybe codecs then fall back to the
-   * post-read `wasNull` check and decode the inner value as before.
+   * The JDBC backend answers from the per-row null record for a column already
+   * read and probes the column with `getObject` and `wasNull` otherwise, so
+   * Option/Maybe codecs can return empty before an inner codec sees `NULL`. A
+   * wire-protocol backend reads NULL flags from the row header. The default
+   * reports `false`; Option/Maybe codecs then fall back to the post-read
+   * `wasNull` check.
    *
    * @param index
    *   the 1-based column position
    * @return
-   *   `true` if the backend knows the column is NULL; `false` when it is
-   *   non-null or not yet known — callers must treat `false` as "unknown",
-   *   never as a confirmed non-null
+   *   `true` if the column is NULL; `false` when it is non-null or not known
+   *   before decoding
    */
   def isNull(index: Int): Boolean = false
 
@@ -1286,9 +1314,8 @@ trait DbResultReader {
    * @param label
    *   the result-set column label
    * @return
-   *   `true` if the backend knows the named column is NULL; `false` when it is
-   *   non-null or not yet known (see [[isNull(index:Int)]] for the per-backend
-   *   reliability contract)
+   *   `true` if the named column is NULL; `false` when it is non-null or not
+   *   known before decoding (see [[isNull(index:Int)]])
    */
   def isNull(label: String): Boolean = false
 }

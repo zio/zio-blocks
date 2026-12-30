@@ -373,6 +373,60 @@ object MigrationIntegrationSpec extends ZIOSpecDefault {
         )
       }
     },
+    test("capture triggers quote reserved-word queue and source table identifiers") {
+      withFreshDb { tx =>
+        given dialect: Dialect = Dialect.SQLite
+        val qname              = "order"
+        tx.connect {
+          Frag.literal("CREATE TABLE \"select\" (\"id\" INTEGER PRIMARY KEY)").update
+        }
+        QueueTable.create[Int](qname, tx)
+        tx.transact {
+          QueueTable.installTriggers[Int](qname, "select", "id")
+        }
+        tx.connect {
+          Frag.literal("INSERT INTO \"select\" (\"id\") VALUES (7)").update
+        }
+        val pending = tx.connect(QueueTable.pending(qname))
+        val opAfter = tx.connect(Frag.literal("SELECT op FROM \"order\"").queryOne[String])
+        tx.connect {
+          Frag.literal("DELETE FROM \"select\"").update
+        }
+        val opAfterDelete = tx.connect(Frag.literal("SELECT op FROM \"order\"").queryOne[String])
+        assertTrue(
+          pending == 1L,
+          opAfter.toOption.contains("I"),
+          opAfterDelete.toOption.contains("D")
+        )
+      }
+    },
+    test("LargeMigrator run() continues past a batch of deleted keys that writes nothing") {
+      withFreshDb { tx =>
+        given dialect: Dialect = Dialect.SQLite
+        val qname              = "q_large_deleted_then_live"
+        tx.connect {
+          QueueTable.create[Int](qname, tx)
+          Frag.literal("INSERT INTO v1 (id, name) VALUES (2, 'kept')").update
+          Frag.literal("INSERT INTO v2 (id, name, age) VALUES (2, 'kept', 9)").update
+          QueueTable.enqueue(qname, List(1, 2))
+        }
+
+        val migrator = LargeMigrator[V1, V2, Int, Int](
+          repoV1 = v1Repo,
+          repoV2 = v2Repo,
+          migration = identityMigration,
+          queueTable = qname,
+          batchSize = 1,
+          target = TargetStrategy.InPlace
+        )(using tx, summon[DbCodec[Int]])
+        val processed = migrator.run()
+        val pending   = tx.connect(QueueTable.pending(qname))
+        val v2Rows    = tx.connect {
+          Frag.literal("SELECT id || ':' || age FROM v2 ORDER BY id").query[String]
+        }
+        assertTrue(processed == 1, pending == 0L, v2Rows == List("2:0"))
+      }
+    },
     test("TinyMigrator rolls back earlier DDL when a later statement throws") {
       withFreshDb { tx =>
         val failing = new TinyMigrator(tx) {
