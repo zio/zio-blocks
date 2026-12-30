@@ -17,7 +17,7 @@
 package zio.blocks.schema.thrift
 
 import org.apache.thrift.protocol._
-import org.apache.thrift.transport.TMemoryTransport
+import org.apache.thrift.transport.{TMemoryInputTransport, TMemoryTransport}
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{DynamicOptic, SchemaError}
 import zio.blocks.schema.SchemaError.ExpectationMismatch
@@ -36,19 +36,19 @@ import java.math.{BigInteger, MathContext, RoundingMode}
  * tools that read Thrift binary data, without writing a `.thrift` file. A
  * record is a Thrift struct whose fields have the ids 1, 2, 3 and so on, in
  * declaration order; the decoder reads the fields in any order and skips field
- * ids that it does not know, so a reader can be older than the writer. A known
- * bug breaks this for a field of type `Unit`, or of a wrapper type (such as one
- * built with `Schema#transform`) over a type that is not a struct: the field's
- * header names the wrong Thrift type, so a reader that does not know the field
- * can fail or misread it.
+ * ids that it does not know, so a reader can be older than the writer. A field
+ * whose Thrift type on the wire differs from this type's field type is skipped
+ * like an unknown field, so a missing field with a default value or an `Option`
+ * field falls back to its default and a missing required field fails with
+ * `Missing field: <name>`. A known bug breaks skipping for a field of type
+ * `Unit`, or of a wrapper type (such as one built with `Schema#transform`) over
+ * a type that is not a struct: the field's header names the wrong Thrift type,
+ * so a reader that does not know the field can fail or misread it.
  *
  * Decoding returns `Left` with a `SchemaError` whose message ends with the path
  * of the part that failed; errors that come from the Thrift library start with
- * `Thrift protocol error:`. Known bugs: a field missing from the input decodes
- * as `null`, `0` or `false` instead of failing, so a missing `Option` field
- * comes back as `null`, not `None`; the decoder does not check the Thrift type
- * written before a field, so a field of another type can decode without an
- * error as a wrong value; and `decode` ignores any bytes after the first value.
+ * `Thrift protocol error:`. Whole-message decoding rejects bytes after the
+ * first value with `Trailing bytes after the Thrift value`.
  *
  * {{{
  * import java.time.Instant
@@ -150,7 +150,7 @@ abstract class ThriftCodec[A] extends Codec[A] {
    * and limit. The position of a buffer with an accessible backing array
    * (`hasArray`) does not move; the position of any other buffer, such as a
    * direct or read-only one, moves to its limit. Bytes after the first value
-   * are ignored, a known bug shared with the byte-array `decode`.
+   * fail with `Trailing bytes after the Thrift value`.
    */
   def decode(input: ByteBuffer): Either[SchemaError, A] = {
     val pos = input.position()
@@ -172,10 +172,11 @@ abstract class ThriftCodec[A] extends Codec[A] {
   def encode(value: A, output: ByteBuffer): Unit = output.put(encode(value))
 
   /**
-   * Decodes one value from `input`. Returns `Left` when the bytes run out or
-   * hold a value that the type does not accept. Known bugs: bytes after the
-   * first value are ignored, and a record field missing from the input decodes
-   * as `null`, `0` or `false`:
+   * Decodes one value from `input`. Returns `Left` when the bytes run out, hold
+   * a value that the type does not accept, leave bytes after the value, or omit
+   * a required field (with `Missing field: <name>`); a missing field with a
+   * default value uses the default, and a missing `Option` field decodes as
+   * `None`:
    *
    * {{{
    * import zio.blocks.schema._
@@ -190,7 +191,8 @@ abstract class ThriftCodec[A] extends Codec[A] {
    * val decoded   = codec.decode(bytes) // Right(AuditEntry(milad,login))
    * val truncated = codec.decode(bytes.take(8)).left.map(_.getMessage)
    * // Left(Thrift protocol error: There's only 1bytes, but it asks for 5 at: .actor)
-   * val noFields = codec.decode(Array[Byte](0)) // Right(AuditEntry(null,null)), a known bug
+   * val noFields  = codec.decode(Array[Byte](0)).left.map(_.getMessage)
+   * // Left(Missing field: actor at: .actor)
    * }}}
    */
   def decode(input: Array[Byte]): Either[SchemaError, A] =
@@ -206,9 +208,11 @@ abstract class ThriftCodec[A] extends Codec[A] {
 
   private def decodeInput(input: Array[Byte]): Either[SchemaError, A] =
     try {
-      val transport = new TMemoryTransport(input)
+      val transport = new TMemoryInputTransport(input)
       val protocol  = new TBinaryProtocol(transport)
-      new Right(decodeValue(protocol))
+      val value     = decodeValue(protocol)
+      if (transport.getBytesRemainingInBuffer > 0) error("Trailing bytes after the Thrift value")
+      new Right(value)
     } catch {
       case error if NonFatal(error) => new Left(toError(error))
     }

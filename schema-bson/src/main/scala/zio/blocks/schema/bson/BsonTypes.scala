@@ -164,8 +164,9 @@ object BsonEncoder {
  * [[BsonCodec]] holds one; adapt one with `map` or `mapOrFail`.
  *
  * A [[BsonDecoder.Error]], a failed parser (`UUID`, `Currency`, `ZoneId`, or a
- * `java.time` value), a wrong BSON type, and an over-deep recursive value all
- * become a `Left`; the safe methods never throw a decoding exception.
+ * `java.time` value), a wrong BSON type, and a recursive value nested deeper
+ * than [[BsonDecoder.MaxNestingDepth]] all become a `Left`; the safe methods
+ * never throw a decoding exception.
  *
  * {{{
  * import org.bson.BsonDocument
@@ -195,7 +196,7 @@ trait BsonDecoder[A] { self =>
    * reader, wrong-type and recursion failures are also returned as a `Left`.
    */
   def decode(reader: BsonReader): Either[BsonDecoder.Error, A] =
-    try Right(decodeUnsafe(reader, Nil, BsonDecoder.BsonDecoderContext.default))
+    try Right(BsonDecoder.nested(Nil)(decodeUnsafe(reader, Nil, BsonDecoder.BsonDecoderContext.default)))
     catch {
       case e: BsonDecoder.Error  => Left(e)
       case e if NonFatal(e)      => Left(BsonDecoder.Error(Nil, BsonDecoder.errorMessage(e)))
@@ -209,7 +210,7 @@ trait BsonDecoder[A] { self =>
    * value all return a `Left`.
    */
   def fromBsonValue(value: BsonValue): Either[BsonDecoder.Error, A] =
-    try Right(fromBsonValueUnsafe(value, Nil, BsonDecoder.BsonDecoderContext.default))
+    try Right(BsonDecoder.nested(Nil)(fromBsonValueUnsafe(value, Nil, BsonDecoder.BsonDecoderContext.default)))
     catch {
       case e: BsonDecoder.Error  => Left(e)
       case e if NonFatal(e)      => Left(BsonDecoder.Error(Nil, BsonDecoder.errorMessage(e)))
@@ -305,6 +306,25 @@ object BsonDecoder {
     val default: BsonDecoderContext = BsonDecoderContext()
   }
 
+  /**
+   * The maximum number of nested documents, arrays and variants that a derived
+   * decoder enters, matching MongoDB's maximum BSON nesting depth. Deeper input
+   * fails with `Maximum recursion depth exceeded`.
+   */
+  final val MaxNestingDepth: Int = 100
+
+  private val nestingDepth = new ThreadLocal[Integer] {
+    override def initialValue(): Integer = Integer.valueOf(0)
+  }
+
+  private[bson] def nested[A](trace: List[BsonTrace])(body: => A): A = {
+    val depth = nestingDepth.get.intValue()
+    if (depth >= MaxNestingDepth) throw Error(trace, "Maximum recursion depth exceeded")
+    nestingDepth.set(Integer.valueOf(depth + 1))
+    try body
+    finally nestingDepth.set(Integer.valueOf(depth))
+  }
+
   private[bson] def errorMessage(error: Throwable): String = {
     val msg = error.getMessage
     if (msg eq null) s"${error.getClass.getName}: (no message)" else msg
@@ -361,14 +381,13 @@ object BsonDecoder {
  * class field, in declaration order, named after its `Modifier.rename`, or else
  * after the field name as the case class's `Modifier.fieldNaming` maps it, if
  * it has one. It leaves out `Modifier.transient` fields, and on decode fills a
- * missing field with its default value or fails with
- * `Missing required field: <name>`. A collection becomes an array and a map
- * with `String` keys a document. A sealed trait is stored as
- * [[BsonSchemaCodec.SumTypeHandling]] says, and so is `Option`: with the
- * default setting, as a `{"Some": {"value": ...}}` or `{"None": {}}`
- * sub-document rather than the value or `null` (a known bug). The companion's
- * codecs list the BSON type of each primitive; `java.time` values, `UUID`,
- * `BigInt` and `Char` are strings.
+ * missing field with its default value (or `None` for an `Option` field) or
+ * fails with `Missing required field: <name>`. A collection becomes an array
+ * and a map with `String` keys a document. A sealed trait is stored as
+ * [[BsonSchemaCodec.SumTypeHandling]] says; `Option` is not affected, storing
+ * `None` as BSON `null` and `Some(x)` as `x`. The companion's codecs list the
+ * BSON type of each primitive; `java.time` values, `UUID`, `BigInt` and `Char`
+ * are strings.
  *
  * {{{
  * import org.bson.types.ObjectId

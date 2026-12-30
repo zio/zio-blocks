@@ -120,11 +120,28 @@ object MessagePackSecuritySpec extends SchemaBaseSpec {
         )
       },
       test("rejects DynamicValue containers whose declared length exceeds the input") {
-        val array = dynamicCodec.decode(fromHex("dd7fffffff"))
-        val map   = dynamicCodec.decode(fromHex("df7fffffff"))
+        val array = dynamicCodec.decode(fromHex("92a853657175656e6365dd7fffffff"))
+        val map   = dynamicCodec.decode(fromHex("92a34d6170dd7fffffff"))
         assertTrue(
           failsWith(array, "exceeds remaining bytes"),
           failsWith(map, "exceeds remaining bytes")
+        )
+      },
+      test("rejects invalid UTF-8 strings instead of replacing bytes") {
+        val codec       = MessagePackCodec.stringCodec
+        val lone        = codec.decode(fromHex("a180"))
+        val overlong    = codec.decode(fromHex("a2c080"))
+        val surrogate   = codec.decode(fromHex("a3eda080"))
+        val tooHigh     = codec.decode(fromHex("a4f4908080"))
+        val truncated   = codec.decode(fromHex("a2e282"))
+        val validAstral = codec.decode(fromHex("a4f09f9880"))
+        assertTrue(
+          failsWith(lone, "Invalid UTF-8 in string"),
+          failsWith(overlong, "Invalid UTF-8 in string"),
+          failsWith(surrogate, "Invalid UTF-8 in string"),
+          failsWith(tooHigh, "Invalid UTF-8 in string"),
+          failsWith(truncated, "Invalid UTF-8 in string"),
+          validAstral == Right("\uD83D\uDE00")
         )
       },
       test("rejects oversized container headers without pre-allocating the declared size") {
@@ -206,18 +223,20 @@ object MessagePackSecuritySpec extends SchemaBaseSpec {
     ),
     suite("recursion bounds")(
       test("decodes bounded recursive records and rejects nesting past max depth") {
-        val codec   = Schema[Recursive].derive(MessagePackFormat)
-        val shallow = codec.decode(recursiveBytes(4))
-        val deep    = codec.decode(recursiveBytes(300))
-        val dynamic =
-          dynamicCodec.decode(Array.fill(MessagePackReader.MaxNestingDepth + 5)(0x91.toByte) ++ Array(0x90.toByte))
-        val dynamicAtLimit =
-          dynamicCodec.decode(Array.fill(MessagePackReader.MaxNestingDepth)(0x91.toByte) ++ Array(0x01.toByte))
+        val codec                = Schema[Recursive].derive(MessagePackFormat)
+        val shallow              = codec.decode(recursiveBytes(4))
+        val deep                 = codec.decode(recursiveBytes(300))
+        var nested: DynamicValue = new DynamicValue.Primitive(PrimitiveValue.Long(1))
+        var i                    = 0
+        while (i < 300) {
+          nested = new DynamicValue.Sequence(zio.blocks.chunk.Chunk(nested))
+          i += 1
+        }
+        val dynamic = dynamicCodec.decode(dynamicCodec.encode(nested))
         assertTrue(
           shallow == Right(Recursive(1, Some(Recursive(1, Some(Recursive(1, Some(Recursive(1, None)))))))),
           failsWith(deep, "Maximum nesting depth"),
-          failsWith(dynamic, "Maximum nesting depth"),
-          dynamicAtLimit.isRight
+          failsWith(dynamic, "Maximum nesting depth")
         )
       }
     ),

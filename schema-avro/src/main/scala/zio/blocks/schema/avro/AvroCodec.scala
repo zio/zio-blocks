@@ -399,6 +399,25 @@ object AvroCodec {
       )
     }
 
+  /**
+   * The maximum number of nested records, variants, sequences, maps and dynamic
+   * values that decoding enters. The next level fails with
+   * `Maximum recursion depth exceeded`.
+   */
+  val maxNestingDepth: Int = 512
+
+  private val nestingDepth = new ThreadLocal[Integer] {
+    override def initialValue(): Integer = Integer.valueOf(0)
+  }
+
+  private[avro] def nested[A](body: => A): A = {
+    val depth = nestingDepth.get.intValue()
+    if (depth >= maxNestingDepth) throw new AvroCodecError(Nil, "Maximum recursion depth exceeded")
+    nestingDepth.set(Integer.valueOf(depth + 1))
+    try body
+    finally nestingDepth.set(Integer.valueOf(depth))
+  }
+
   /** Writes `Unit` as Avro `null`, which takes no bytes. */
   val unitCodec: AvroCodec[Unit] = new AvroCodec[Unit] {
     val avroSchema: AvroSchema = AvroSchema.create(AvroSchema.Type.NULL)

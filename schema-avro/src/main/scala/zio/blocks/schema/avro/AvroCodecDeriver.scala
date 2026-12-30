@@ -24,7 +24,7 @@ import zio.blocks.schema.binding.SeqDeconstructor._
 import zio.blocks.schema._
 import zio.blocks.chunk.ChunkBuilder
 import zio.blocks.schema.derive.{BindingInstance, Deriver, InstanceOverride}
-import zio.blocks.typeid.TypeId
+import zio.blocks.typeid.{Owner, TypeId}
 import scala.annotation.switch
 import scala.reflect.ClassTag
 import scala.util.control.NonFatal
@@ -46,8 +46,10 @@ import scala.util.control.NonFatal
  * Avro record, and when a name and namespace come up again in one derivation,
  * the later records get a numeric suffix: `case class Line(a: Point, b: Point)`
  * gives the records `Point` and `Point_1`, and two maps with non-`String` keys
- * give `Tuple2` and `Tuple2_1`. A known bug: `Array[Byte]` and `Chunk[Byte]`
- * become an Avro array of `int`, not Avro `bytes`.
+ * give `Tuple2` and `Tuple2_1`. `Array[Byte]` and `Chunk[Byte]` become Avro
+ * `bytes`, while other byte sequences become an Avro array of `int`. Decoding
+ * bounds nesting depth at 512 levels and reports deeper input as
+ * `Maximum recursion depth exceeded`.
  */
 object AvroCodecDeriver extends Deriver[AvroCodec] {
   override def derivePrimitive[A](
@@ -139,7 +141,7 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
 
         val avroSchema: AvroSchema = fieldInfosWithAvroSchema._2
 
-        def decodeValue(decoder: BinaryDecoder): A = {
+        def decodeValue(decoder: BinaryDecoder): A = AvroCodec.nested {
           val regs = Registers(usedRegisters)
           val len  = fieldInfos.length
           var idx  = 0
@@ -230,7 +232,7 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
           AvroSchema.createUnion(caseAvroSchemas)
         }
 
-        def decodeValue(decoder: BinaryDecoder): A = {
+        def decodeValue(decoder: BinaryDecoder): A = AvroCodec.nested {
           val idx = decoder.readInt()
           if (idx >= 0 && idx < caseCodecs.length) {
             try caseCodecs(idx).asInstanceOf[AvroCodec[A]].decodeValue(decoder)
@@ -263,6 +265,37 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { codec =>
         Reflect.typeTag(element) match {
+          case 6 if isByteCollection(typeId) =>
+            new AvroCodec[Col[Byte]]() {
+              private val deconstructor = seqBinding.deconstructor
+              private val constructor   = seqBinding.constructor
+
+              val avroSchema: AvroSchema = AvroSchema.create(AvroSchema.Type.BYTES)
+
+              def decodeValue(decoder: BinaryDecoder): Col[Byte] = {
+                val bytes   = decoder.readBytes(null)
+                val size    = bytes.remaining()
+                val builder = constructor.newBuilder[Byte](size)(using ClassTag.Byte)
+                var idx     = 0
+                while (idx < size) {
+                  constructor.addByte(builder, bytes.get())
+                  idx += 1
+                }
+                constructor.result(builder)
+              }
+
+              def encodeValue(value: Col[Byte], encoder: BinaryEncoder): Unit = {
+                val size = deconstructor.size(value)
+                val arr  = new Array[Byte](size)
+                val it   = deconstructor.deconstruct(value)
+                var idx  = 0
+                while (it.hasNext) {
+                  arr(idx) = it.next()
+                  idx += 1
+                }
+                encoder.writeBytes(arr)
+              }
+            }
           case 5 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Boolean]]() {
               private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
@@ -592,7 +625,7 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
-              def decodeValue(decoder: BinaryDecoder): Col[Elem] = {
+              def decodeValue(decoder: BinaryDecoder): Col[Elem] = AvroCodec.nested {
                 val builder = constructor.newBuilder[Elem]()(using elemClassTag)
                 var count   = 0L
                 var size    = 0L
@@ -659,7 +692,7 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               AvroSchema.createArray(createAvroRecord("scala", "Tuple2", fields))
           }
 
-          def decodeValue(decoder: BinaryDecoder): Map[Key, Value] = {
+          def decodeValue(decoder: BinaryDecoder): Map[Key, Value] = AvroCodec.nested {
             val builder = constructor.newObjectBuilder[Key, Value]()
             var count   = 0L
             var size    = 0L
@@ -908,7 +941,9 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
       dynamicValue
     }
 
-    def decodeValue(decoder: BinaryDecoder): DynamicValue = decoder.readInt() match {
+    def decodeValue(decoder: BinaryDecoder): DynamicValue = AvroCodec.nested(decodeDynamicValue(decoder))
+
+    private def decodeDynamicValue(decoder: BinaryDecoder): DynamicValue = decoder.readInt() match {
       case 0 =>
         try {
           val idx = decoder.readInt()
@@ -1202,6 +1237,10 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
       createAvroRecord("zio.blocks.schema.PrimitiveValue", name, fields)
     }
   }
+
+  private def isByteCollection(typeId: TypeId[?]): Boolean =
+    (typeId.name == "Array" && typeId.owner == Owner.fromPackagePath("scala")) ||
+      (typeId.name == "Chunk" && typeId.owner == Owner.fromPackagePath("zio.blocks.chunk"))
 
   private def createAvroRecord(
     namespace: String,

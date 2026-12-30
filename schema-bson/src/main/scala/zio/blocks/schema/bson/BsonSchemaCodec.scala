@@ -59,9 +59,8 @@ object BsonSchemaCodec {
 
   /**
    * How a codec stores a value of a sealed trait. `Option` is a sealed trait
-   * too, so the setting applies to `Option` fields as well, which are stored as
-   * a sub-document (or, for `None` under [[SumTypeHandling.NoDiscriminator]],
-   * the string `"None"`) rather than as the value or `null` (a known bug).
+   * too, but it is not affected: `None` is stored as BSON `null` and `Some(x)`
+   * as the encoded `x`, and a missing or `null` field decodes as `None`.
    * `Modifier.discriminator` on a trait overrides the setting for that trait.
    */
   sealed trait SumTypeHandling

@@ -426,6 +426,10 @@ Record-level `Modifier.fieldNaming` and `Modifier.noExtraFields` annotations ove
 
 `zio.blocks.schema.json.Json` objects, arrays, scalars, and nulls map directly to their semantic BSON equivalents. Finite BSON doubles other than signed zero retain their exact value when converted through `Json`; BSON signed zero is normalized to JSON zero because `Json.Number` does not retain its sign. Duplicate `Json.Object` field names are rejected because `BsonDocument` cannot represent them without data loss.
 
+### Language Mapping Notes
+
+`Option` follows MongoDB conventions: `None` is stored as BSON `null`, `Some(x)` as the encoded `x`, and a missing or `null` field decodes as `None`. `BsonSchemaCodec.SumTypeHandling` applies to other sealed traits only. The decoder rejects values nested deeper than `BsonDecoder.MaxNestingDepth` (100 levels, MongoDB's limit) with `Maximum recursion depth exceeded`.
+
 ---
 
 ## BsonTrace

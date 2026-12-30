@@ -198,7 +198,7 @@ All 30 ZIO Blocks Schema primitive types are supported; the common ones map as f
 -   `BigInt` (String), `BigDecimal` (Decimal128)
 -   `UUID` (String)
 -   `Instant`, `LocalDate`, `LocalDateTime` (String, in ISO-8601 form)
--   `Option`, stored as a sub-document: `Some("x")` is `{"Some": {"value": "x"}}` and `None` is `{"None": {}}`. A known bug in 0.0.56: a field that holds BSON `null`, a plain value or no value does not decode as an `Option`.
+-   `Option`: `None` is stored as BSON `null` and `Some("x")` as the plain value `"x"`; a missing field, a `null` field and a plain value decode as `None` or `Some` respectively. The sum-type configuration does not apply to `Option`.
 -   `Collections` (BSON Arrays)
 -   `Maps` (BSON Documents)
 -   `zio.blocks.schema.json.Json` (semantic BSON documents, arrays, and scalar values)

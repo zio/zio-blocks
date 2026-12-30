@@ -24,8 +24,11 @@ import java.nio.charset.StandardCharsets.UTF_8
  * private to the module. Each `read...` method except `readFieldNameEquals`
  * consumes one value, or one header, and fails by throwing the module's codec
  * error, which `decode` turns into a `Left`, when the next bytes have another
- * format or the input ends. Container decoding is bounded to 512 nested
- * containers, matching msgpack-java's default maximum nesting depth.
+ * format or the input ends. Strings must be valid UTF-8; malformed sequences,
+ * overlong encodings, surrogates and code points above U+10FFFF fail with
+ * `Invalid UTF-8 in string` instead of being replaced. Container decoding is
+ * bounded to 512 nested containers, matching msgpack-java's default maximum
+ * nesting depth.
  */
 final class MessagePackReader private[msgpack] (
   private var buf: Array[Byte] = null,
@@ -212,16 +215,49 @@ final class MessagePackReader private[msgpack] (
    * UTF-8. Any other format, `bin` included, fails with
    * `Expected string header, got: ...`, and a string longer than the rest of
    * the input with `String length 5 exceeds remaining bytes 1` (for those
-   * numbers).
+   * numbers). Invalid UTF-8 (truncated sequences, overlong encodings,
+   * surrogates and code points above U+10FFFF) fails with
+   * `Invalid UTF-8 in string`.
    */
   def readString(): String = {
     val len = readStringHeader()
     if ((len | (limit - pos - len)) < 0)
       decodeError("String length " + len + " exceeds remaining bytes " + (limit - pos))
+    validateUtf8(pos, len)
     val str = new String(buf, pos, len, UTF_8)
     pos += len
     str
   }
+
+  private def validateUtf8(start: Int, length: Int): Unit = {
+    val end = start + length
+    var i   = start
+    while (i < end) {
+      val b1 = buf(i) & 0xff
+      if (b1 < 0x80) i += 1
+      else if (b1 >= 0xc2 && b1 <= 0xdf) {
+        if (i + 1 >= end || (buf(i + 1) & 0xc0) != 0x80) invalidUtf8()
+        i += 2
+      } else if (b1 >= 0xe0 && b1 <= 0xef) {
+        if (i + 2 >= end) invalidUtf8()
+        val b2 = buf(i + 1) & 0xff
+        val b3 = buf(i + 2) & 0xff
+        if ((b2 & 0xc0) != 0x80 || (b3 & 0xc0) != 0x80) invalidUtf8()
+        if ((b1 == 0xe0 && b2 < 0xa0) || (b1 == 0xed && b2 > 0x9f)) invalidUtf8()
+        i += 3
+      } else if (b1 >= 0xf0 && b1 <= 0xf4) {
+        if (i + 3 >= end) invalidUtf8()
+        val b2 = buf(i + 1) & 0xff
+        val b3 = buf(i + 2) & 0xff
+        val b4 = buf(i + 3) & 0xff
+        if ((b2 & 0xc0) != 0x80 || (b3 & 0xc0) != 0x80 || (b4 & 0xc0) != 0x80) invalidUtf8()
+        if ((b1 == 0xf0 && b2 < 0x90) || (b1 == 0xf4 && b2 > 0x8f)) invalidUtf8()
+        i += 4
+      } else invalidUtf8()
+    }
+  }
+
+  private def invalidUtf8(): Nothing = decodeError("Invalid UTF-8 in string")
 
   /**
    * Returns `true` and consumes the next value when it is a string whose UTF-8
