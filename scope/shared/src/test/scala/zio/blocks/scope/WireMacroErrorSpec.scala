@@ -192,6 +192,40 @@ object WireMacroErrorSpec extends ZIOSpecDefault {
             )
           )
         }
+      },
+      test("reports E10 for a cycle whose dependency uses an aliased wire type") {
+        typeCheck("""
+          import zio.blocks.scope._
+
+          trait Service
+          class ServiceImpl(self: Service) extends Service
+
+          Resource.from[Service](Wire.shared[ServiceImpl])
+        """).map { result =>
+          assertTrue(
+            result.isLeft,
+            result.left.exists(msg =>
+              msg.contains("Dependency cycle detected") &&
+                msg.contains("Service") &&
+                !msg.contains("NoSuchElementException")
+            )
+          )
+        }
+      },
+      test("accepts a valid shared diamond through a subtype wire") {
+        typeCheck("""
+          import zio.blocks.scope._
+
+          trait Store
+          class StoreImpl extends Store
+          class Prices(store: Store)
+          class Inventory(store: Store, prices: Prices)
+          class Catalog(inventory: Inventory, prices: Prices)
+
+          Resource.from[Catalog](Wire.shared[StoreImpl])
+        """).map { result =>
+          assertTrue(result.isRight)
+        }
       }
     ),
 
