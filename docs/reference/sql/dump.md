@@ -82,15 +82,15 @@ SELECT t0."invoice_id", t0."buyer_id", t0."year", t0."total_cents", t1."customer
 Each table's file, such as `target/sql-dumps/invoice-postgresql.sql`, holds its `CREATE TABLE` statement:
 
 ```sql
-CREATE TABLE IF NOT EXISTS invoice (
-  invoice_id INTEGER NOT NULL,
-  buyer_id INTEGER NOT NULL,
-  year INTEGER NOT NULL,
-  total_cents BIGINT NOT NULL
+CREATE TABLE IF NOT EXISTS "invoice" (
+  "invoice_id" INTEGER NOT NULL,
+  "buyer_id" INTEGER NOT NULL,
+  "year" INTEGER NOT NULL,
+  "total_cents" BIGINT NOT NULL
 )
 ```
 
-The `.sql` listings on this page are copied from the files that compiling this code against `zio-blocks-sql` 0.0.56 writes.
+The `.sql` listings on this page are copied from the files that compiling this code writes.
 
 ## Turning Dumps On
 
@@ -158,11 +158,11 @@ object Dump {
 Like the statement from `Table#createTable`, the dumped statement declares no `PRIMARY KEY`. The SQLite file for the `customer` table from [Usage](#usage) is:
 
 ```sql
-CREATE TABLE IF NOT EXISTS customer (
-  customer_id INTEGER NOT NULL,
-  name TEXT NOT NULL,
-  city TEXT NOT NULL,
-  referrer_id INTEGER
+CREATE TABLE IF NOT EXISTS "customer" (
+  "customer_id" INTEGER NOT NULL,
+  "name" TEXT NOT NULL,
+  "city" TEXT NOT NULL,
+  "referrer_id" INTEGER
 )
 ```
 

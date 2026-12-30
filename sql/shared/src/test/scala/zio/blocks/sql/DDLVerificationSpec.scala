@@ -146,7 +146,7 @@ object DDLVerificationSpec extends ZIOSpecDefault {
         val table = Table.derived[OptionHeavy]
         val sql   = table.createTable(SqlDialect.SQLite).sql(SqlDialect.SQLite)
         // nullable cols should NOT have NOT NULL
-        assertTrue(sql.contains("a TEXT,"), sql.contains("b INTEGER,"))
+        assertTrue(sql.contains("\"a\" TEXT,"), sql.contains("\"b\" INTEGER,"))
       },
       test("ddlString helper produces expected for Primitives") {
         val cols = TableMetadata.columnsFor(summon[Schema[Primitives]])

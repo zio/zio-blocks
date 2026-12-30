@@ -16,7 +16,7 @@
 
 package zio.blocks.sql
 
-/** Checks names that are written into SQL without quotes. */
+/** Validates and quotes SQL identifiers for generated statements. */
 private[blocks] object SqlIdentifier {
   private val Identifier = raw"[A-Za-z_][A-Za-z0-9_]*".r
 
@@ -33,6 +33,9 @@ private[blocks] object SqlIdentifier {
           s"Invalid SQL $kind identifier '$value'. Only ASCII letters, digits, and underscores are supported, and the first character must be a letter or underscore."
         )
     }
+
+  /** Returns a validated identifier wrapped in double quotes for SQL output. */
+  def quote(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
 
   private val SqlTypePattern =
     raw"""[A-Za-z_][A-Za-z0-9_]*(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*)*(?:\([ \t]*[A-Za-z0-9_]+(?:[ \t]*,[ \t]*[A-Za-z0-9_]+)*[ \t]*\))?(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*)*(?:\[\])?""".r

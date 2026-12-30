@@ -21,8 +21,10 @@ import java.util.UUID
 
 /**
  * The [[DbResultReader]] over a `java.sql.ResultSet`. Each getter records
- * whether the column it read was SQL `NULL`, so `isNull` answers for any column
- * read in the current row.
+ * whether the column it read was SQL `NULL`; `isNull` answers from that record
+ * for a column already read in the current row, and otherwise probes the column
+ * with `getObject` and `wasNull` before decoding so that optional codecs can
+ * detect `NULL` before an inner codec throws on it.
  */
 private[sql] class JdbcResultReader(val underlying: ResultSet) extends DbResultReader {
 
@@ -53,21 +55,41 @@ private[sql] class JdbcResultReader(val underlying: ResultSet) extends DbResultR
    */
   private val nullBitmap: java.util.BitSet          = new java.util.BitSet
   private val nullLabels: java.util.HashSet[String] = new java.util.HashSet[String]
+  private val readColumns: java.util.BitSet         = new java.util.BitSet
+  private val readLabels: java.util.HashSet[String] = new java.util.HashSet[String]
 
   /**
-   * Resets the per-row null bitmap. Called by `JdbcResultSet.next()` when the
-   * result set advances to a new row.
+   * Resets the per-row null bitmap and read-column tracking. Called by
+   * `JdbcResultSet.next()` when the result set advances to a new row.
    */
   private[sql] def beginRow(): Unit = {
     nullBitmap.clear()
     nullLabels.clear()
+    readColumns.clear()
+    readLabels.clear()
   }
 
-  @inline private def recordWasNull(index: Int): Unit =
+  @inline private def recordWasNull(index: Int): Unit = {
+    readColumns.set(index)
     if (underlying.wasNull()) nullBitmap.set(index)
+    else nullBitmap.clear(index)
+  }
 
-  @inline private def recordLabelWasNull(label: String): Unit =
+  @inline private def recordLabelWasNull(label: String): Unit = {
+    readLabels.add(label)
     if (underlying.wasNull()) nullLabels.add(label)
+    else nullLabels.remove(label)
+  }
+
+  @inline private def recordNull(index: Int): Unit = {
+    readColumns.set(index)
+    nullBitmap.set(index)
+  }
+
+  @inline private def recordLabelNull(label: String): Unit = {
+    readLabels.add(label)
+    nullLabels.add(label)
+  }
 
   def getInt(index: Int): Int = {
     val v = underlying.getInt(index)
@@ -143,13 +165,15 @@ private[sql] class JdbcResultReader(val underlying: ResultSet) extends DbResultR
 
   def getBigDecimal(index: Int): java.math.BigDecimal = {
     val v = underlying.getBigDecimal(index)
-    recordWasNull(index)
+    // sqlite-jdbc throws from wasNull() after getBigDecimal returned null for
+    // the first column read in a row, so a null value itself records the NULL.
+    if (v == null) recordNull(index) else recordWasNull(index)
     v
   }
 
   def getBigDecimal(label: String): java.math.BigDecimal = {
     val v = underlying.getBigDecimal(label)
-    recordLabelWasNull(label)
+    if (v == null) recordLabelNull(label) else recordLabelWasNull(label)
     v
   }
 
@@ -321,7 +345,23 @@ private[sql] class JdbcResultReader(val underlying: ResultSet) extends DbResultR
 
   def wasNull: Boolean = underlying.wasNull()
 
-  override def isNull(index: Int): Boolean = nullBitmap.get(index)
+  override def isNull(index: Int): Boolean =
+    if (readColumns.get(index)) nullBitmap.get(index)
+    else {
+      underlying.getObject(index)
+      val isNull = underlying.wasNull()
+      readColumns.set(index)
+      if (isNull) nullBitmap.set(index)
+      isNull
+    }
 
-  override def isNull(label: String): Boolean = nullLabels.contains(label)
+  override def isNull(label: String): Boolean =
+    if (readLabels.contains(label)) nullLabels.contains(label)
+    else {
+      underlying.getObject(label)
+      val isNull = underlying.wasNull()
+      readLabels.add(label)
+      if (isNull) nullLabels.add(label)
+      isNull
+    }
 }

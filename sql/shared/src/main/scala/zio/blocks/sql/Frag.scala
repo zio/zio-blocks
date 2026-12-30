@@ -209,8 +209,9 @@ object Frag {
 
   /**
    * Returns the clause that fetches the page after `lastValue` in keyset
-   * pagination: ` WHERE <orderCol> > ? ORDER BY <orderCol> ASC LIMIT <limit>`,
-   * with `lastValue` bound to the `?` and a leading space, ready to append to a
+   * pagination:
+   * ` WHERE "<orderCol>" > ? ORDER BY "<orderCol>" ASC LIMIT <limit>`, with
+   * `lastValue` bound to the `?` and a leading space, ready to append to a
    * `SELECT`. This overload also checks that `orderCol` is one of
    * `table.columns`.
    *
@@ -223,12 +224,11 @@ object Frag {
    * val products = Table.derived[Product]
    * val page     = sql"SELECT id, name FROM product" ++ Frag.keysetAfter(products, "id", DbValue.DbInt(40), 20)
    *
-   * page.sql(SqlDialect.SQLite) // SELECT id, name FROM product WHERE id > ? ORDER BY id ASC LIMIT 20
+   * page.sql(SqlDialect.SQLite) // SELECT id, name FROM product WHERE "id" > ? ORDER BY "id" ASC LIMIT 20
    * }}}
    *
-   * The column is written without quotes, so a column whose name is an SQL
-   * keyword, such as `order`, passes the checks and then fails when the
-   * statement runs: a known bug in 0.0.56. It orders by one column only.
+   * The column is double-quoted, so keyword columns such as `order` and
+   * mixed-case columns work. It orders by one column only.
    *
    * @throws java.lang.IllegalArgumentException
    *   if `orderCol` is not made of ASCII letters, digits and underscores
@@ -242,15 +242,16 @@ object Frag {
       throw new IllegalArgumentException(
         s"Column '$validated' not found in table '${table.name}' columns: ${table.columns.mkString(", ")}"
       )
+    val quoted = SqlIdentifier.quote(validated)
     Frag(
-      IndexedSeq(s" WHERE $validated > ", s" ORDER BY $validated ASC LIMIT $limit"),
+      IndexedSeq(s" WHERE $quoted > ", s" ORDER BY $quoted ASC LIMIT $limit"),
       IndexedSeq(lastValue)
     )
   }
 
   /**
    * Returns the keyset-pagination clause
-   * ` WHERE <orderCol> > ? ORDER BY <orderCol> ASC LIMIT <limit>`, with
+   * ` WHERE "<orderCol>" > ? ORDER BY "<orderCol>" ASC LIMIT <limit>`, with
    * `lastValue` bound to the `?`. Unlike the overload that takes a [[Table]],
    * it does not check that the column exists.
    *
@@ -258,12 +259,11 @@ object Frag {
    * val lastSeen = DbValue.DbInt(40)
    * val page     = sql"SELECT id, name FROM product" ++ Frag.keysetAfter("id", lastSeen, 20)
    *
-   * page.sql(SqlDialect.SQLite) // SELECT id, name FROM product WHERE id > ? ORDER BY id ASC LIMIT 20
+   * page.sql(SqlDialect.SQLite) // SELECT id, name FROM product WHERE "id" > ? ORDER BY "id" ASC LIMIT 20
    * page.params                 // Vector(DbInt(40))
    * }}}
    *
-   * The column is written without quotes, so a keyword column such as `order`
-   * fails when the statement runs: a known bug in 0.0.56.
+   * The column is double-quoted, so a keyword column such as `order` works.
    *
    * @throws java.lang.IllegalArgumentException
    *   if `orderCol` is not made of ASCII letters, digits and underscores
@@ -272,8 +272,9 @@ object Frag {
   def keysetAfter(orderCol: String, lastValue: DbValue, limit: Int): Frag = {
     require(limit > 0, s"Frag.keysetAfter: limit must be > 0, got $limit")
     val validated = SqlIdentifier.validate("column", orderCol)
+    val quoted    = SqlIdentifier.quote(validated)
     Frag(
-      IndexedSeq(s" WHERE $validated > ", s" ORDER BY $validated ASC LIMIT $limit"),
+      IndexedSeq(s" WHERE $quoted > ", s" ORDER BY $quoted ASC LIMIT $limit"),
       IndexedSeq(lastValue)
     )
   }

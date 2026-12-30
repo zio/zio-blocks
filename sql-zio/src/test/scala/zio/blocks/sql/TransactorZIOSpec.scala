@@ -21,6 +21,7 @@ import _root_.zio.test.*
 
 import java.lang.reflect.{InvocationHandler, Method, Proxy}
 import java.sql.Connection
+import java.util.concurrent.CountDownLatch
 import scala.collection.mutable.ListBuffer
 
 import org.sqlite.SQLiteConnection
@@ -39,7 +40,9 @@ object TransactorZIOSpec extends ZIOSpecDefault {
     var readOnly: Boolean = true,
     var setTransactionIsolationCalls: Int = 0,
     var setReadOnlyCalls: Int = 0,
-    var failSetTransactionIsolation: Boolean = false
+    var failSetTransactionIsolation: Boolean = false,
+    var commitStarted: CountDownLatch = null,
+    var commitRelease: CountDownLatch = null
   )
 
   private def connection(state: ConnectionState): Connection = {
@@ -65,6 +68,10 @@ object TransactorZIOSpec extends ZIOSpecDefault {
             null
           case "commit" =>
             state.commitCalls += 1
+            if (state.commitStarted != null) {
+              state.commitStarted.countDown()
+              state.commitRelease.await()
+            }
             if (state.failCommit) throw new java.sql.SQLException("commit failed")
             null
           case "rollback" =>
@@ -195,6 +202,100 @@ object TransactorZIOSpec extends ZIOSpecDefault {
         state.setTransactionIsolationCalls == 1,
         failedWith(exit, "isolation not supported")
       )
+    },
+    test("transactZIO rolls back and restores settings when the body throws while being built") {
+      val state                                               = ConnectionState()
+      val transactor                                          = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      val program: DbTx ?=> _root_.zio.ZIO[Any, Nothing, Int] =
+        throw new IllegalStateException("thrown while building the body")
+
+      for {
+        exit <- transactor.transactZIO(program).exit
+      } yield assertTrue(
+        exit.isFailure,
+        exit.causeOption.exists(_.isDie),
+        state.commitCalls == 0,
+        state.rollbackCalls == 1,
+        state.closed,
+        state.autoCommit,
+        state.autoCommitValues.toList == List(false, true)
+      )
+    },
+    test("transactZIO rolls back and restores settings when interrupted") {
+      val state      = ConnectionState()
+      val transactor = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+
+      for {
+        started <- Promise.make[Nothing, Unit]
+        fiber   <- transactor.transactZIO {
+                   started.succeed(()) *> ZIO.never
+                 }.fork
+        _ <- started.await
+        _ <- fiber.interrupt
+      } yield assertTrue(
+        state.commitCalls == 0,
+        state.rollbackCalls == 1,
+        state.closed,
+        state.autoCommit,
+        state.autoCommitValues.toList == List(false, true)
+      )
+    },
+    test("transactZIO rolls back when interrupted after the body succeeds while commit is running") {
+      val started    = new CountDownLatch(1)
+      val release    = new CountDownLatch(1)
+      val state      = ConnectionState(commitStarted = started, commitRelease = release)
+      val transactor = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+
+      for {
+        fiber <- transactor.transactZIO(ZIO.succeed(42)).fork
+        _     <- ZIO.attemptBlocking(started.await())
+        _     <- fiber.interruptFork
+        _     <- ZIO.succeed(release.countDown())
+        _     <- fiber.await
+      } yield assertTrue(
+        state.commitCalls == 1,
+        state.rollbackCalls == 1,
+        state.closed,
+        state.autoCommit,
+        state.autoCommitValues.toList == List(false, true)
+      )
+    },
+    test("transactZIO rolls back rows when a statement throws while building the body") {
+      ZIO.attempt(Class.forName("org.sqlite.JDBC")) *>
+        withTempSqlite { path =>
+          val tx = TransactorZIO.fromUrl(s"jdbc:sqlite:$path", SqlDialect.SQLite)
+          for {
+            _ <- tx.transactZIO {
+                   ZIO.attemptBlocking(sql"CREATE TABLE tx_eager (x INTEGER NOT NULL)".update)
+                 }
+            exit <- tx.transactZIO {
+                      sql"INSERT INTO tx_eager VALUES (1)".update
+                      sql"INSERT INTO tx_eager VALUES (NULL)".update
+                      ZIO.unit
+                    }.exit
+            rows <- tx.connect(sql"SELECT x FROM tx_eager ORDER BY x".query[Int])
+          } yield assertTrue(exit.isFailure, rows.isEmpty)
+        }
+    },
+    test("transactZIO rolls back rows when interrupted") {
+      ZIO.attempt(Class.forName("org.sqlite.JDBC")) *>
+        withTempSqlite { path =>
+          val tx = TransactorZIO.fromUrl(s"jdbc:sqlite:$path", SqlDialect.SQLite)
+          for {
+            _ <- tx.transactZIO {
+                   ZIO.attemptBlocking(sql"CREATE TABLE tx_interrupt (x INTEGER NOT NULL)".update)
+                 }
+            started <- Promise.make[Nothing, Unit]
+            fiber   <- tx.transactZIO {
+                       ZIO.attemptBlocking(sql"INSERT INTO tx_interrupt VALUES (1)".update) *>
+                         started.succeed(()) *>
+                         ZIO.never
+                     }.fork
+            _    <- started.await
+            _    <- fiber.interrupt
+            rows <- tx.connect(sql"SELECT x FROM tx_interrupt ORDER BY x".query[Int])
+          } yield assertTrue(rows.isEmpty)
+        }
     },
     test("connectZIO configures SQLite busy_timeout and IMMEDIATE transaction mode") {
       ZIO.attempt(Class.forName("org.sqlite.JDBC")) *>

@@ -31,8 +31,7 @@ import zio.blocks.sql.*
  * lifecycle methods from one thread; [[pause]] and [[resume]] may come from
  * another thread while `run()` or `drain()` is working.
  *
- * One known bug affects the cutover: `run()` can return with keys still queued
- * (see [[run]]). `complete()` refuses to run while keys remain in the queue.
+ * `complete()` refuses to run while keys remain in the queue.
  *
  * {{{
  * // Every writer to the source table has stopped before this point
@@ -136,14 +135,16 @@ final class LargeMigrator[A, B, ID1, ID2](
   /**
    * Converts batches until [[pendingCount]] finds the queue empty, then moves
    * the migrator to the drained state that [[complete]] requires, and returns
-   * the number of rows written or deleted. After a [[pause]] it returns early
-   * and the migrator stays fenced, so `drain()` can run again.
+   * the number of rows written or deleted. A batch whose keys all belong to
+   * rows deleted in the meantime writes nothing, but its keys are still
+   * claimed, so it counts as progress. After a [[pause]] it returns early and
+   * the migrator stays fenced, so `drain()` can run again.
    *
    * @throws java.lang.IllegalArgumentException
    *   if the migrator is not fenced, or `batchSize` is `0` or less
    * @throws java.lang.IllegalStateException
-   *   if 100 batches in a row convert nothing while keys stay queued, for
-   *   example because another worker holds their rows locked
+   *   if 100 claims in a row find no keys while keys stay queued, for example
+   *   because another worker holds their rows locked
    */
   def drain(): Int = {
     require(state == State.Fenced, s"must fence() before drain(); current state: $state")
@@ -151,14 +152,14 @@ final class LargeMigrator[A, B, ID1, ID2](
     var emptyRounds = 0
     var drained     = false
     while (!drained && !_paused) {
-      val batch = transactor.transact { (tx: DbTx) ?=>
+      val (claimed, batch) = transactor.transact { (tx: DbTx) ?=>
         val ids = QueueTable.dequeue[ID1](queueTable, batchSize)(using tx, codecId, dialect)
-        if (ids.isEmpty) 0
-        else processBatch(ids)(using tx)
+        if (ids.isEmpty) (0, 0)
+        else (ids.size, processBatch(ids)(using tx))
       }
       total += batch
       if (pendingCount == 0) drained = true
-      else if (batch == 0) {
+      else if (claimed == 0) {
         emptyRounds += 1
         if (emptyRounds >= MaxEmptyDrainRounds)
           throw new IllegalStateException(
@@ -219,13 +220,13 @@ final class LargeMigrator[A, B, ID1, ID2](
     transactor.connect((tx: DbCon) ?=> QueueTable.pending(queueTable)(using tx))
 
   /**
-   * Calls [[init]], then converts batches until a batch writes nothing or the
+   * Calls [[init]], then converts batches until a claim finds no keys or the
    * migrator is paused, and returns the number of rows written or deleted. It
    * does not cut over; use [[fence]], [[drain]] and [[complete]] for that.
    *
    * A batch whose keys all belong to rows deleted after they were queued writes
-   * nothing, so `run()` returns while later keys are still queued; this is a
-   * known bug. [[drain]] counts the queue instead.
+   * nothing but still claims those keys, so `run()` keeps going until the queue
+   * has no keys left to claim.
    *
    * @throws java.lang.IllegalArgumentException
    *   if `batchSize` is `0` or less, or [[complete]] has run
@@ -238,13 +239,13 @@ final class LargeMigrator[A, B, ID1, ID2](
     var keepGoing = true
     while (keepGoing) {
       if (_paused) return total
-      val batch = transactor.transact { (tx: DbTx) ?=>
+      val (claimed, written) = transactor.transact { (tx: DbTx) ?=>
         val ids = QueueTable.dequeue[ID1](queueTable, batchSize)(using tx, codecId, dialect)
-        if (ids.isEmpty) 0
-        else processBatch(ids)(using tx)
+        if (ids.isEmpty) (0, 0)
+        else (ids.size, processBatch(ids)(using tx))
       }
-      total += batch
-      if (batch == 0) keepGoing = false
+      total += written
+      if (claimed == 0) keepGoing = false
     }
     total
   }

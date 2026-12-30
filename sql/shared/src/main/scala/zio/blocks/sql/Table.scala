@@ -55,7 +55,7 @@ import zio.blocks.schema._
  * `UnsupportedOperationException`.
  *
  * @param name
- *   the table name, used as is in generated SQL
+ *   the table name, double-quoted in generated SQL
  * @param codec
  *   the [[DbCodec]] that reads and writes rows of type `A`
  * @param columnsMeta
@@ -97,18 +97,17 @@ final case class Table[A](name: String, codec: DbCodec[A], columnsMeta: IndexedS
    * object Product { implicit val schema: Schema[Product] = Schema.derived }
    *
    * val ddl = Table.derived[Product].createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL)
-   * // CREATE TABLE IF NOT EXISTS product (
-   * //   sku TEXT NOT NULL,
-   * //   price_cents BIGINT NOT NULL,
-   * //   stock INTEGER
+   * // CREATE TABLE IF NOT EXISTS "product" (
+   * //   "sku" TEXT NOT NULL,
+   * //   "price_cents" BIGINT NOT NULL,
+   * //   "stock" INTEGER
    * // )
    * }}}
    *
-   * Three known bugs in 0.0.56: the statement declares no `PRIMARY KEY`, so
-   * [[Repo#insertOrUpdate]] fails on the table; the names are not quoted, so a
-   * table or column named by an SQL keyword, such as `order`, gives invalid
-   * SQL; and on SQLite an `Instant` column is declared `TEXT`, which the codec
-   * can't read back.
+   * The table and column names are double-quoted, so SQL keywords and
+   * mixed-case names work. Two known bugs in 0.0.56: the statement declares no
+   * `PRIMARY KEY`, so [[Repo#insertOrUpdate]] fails on the table; and on SQLite
+   * an `Instant` column is declared `TEXT`, which the codec can't read back.
    */
   def createTable(dialect: SqlDialect): Frag = {
     val columnDefs = validatedColumnsMeta.map { column =>
@@ -119,7 +118,7 @@ final case class Table[A](name: String, codec: DbCodec[A], columnsMeta: IndexedS
 
   /**
    * Returns a `DROP TABLE IF EXISTS` statement for this table, the same for
-   * every dialect. The name is not quoted, a known bug in 0.0.56.
+   * every dialect. The name is double-quoted.
    */
   def dropTable: Frag = Ddl.dropTable(validatedName)
 }

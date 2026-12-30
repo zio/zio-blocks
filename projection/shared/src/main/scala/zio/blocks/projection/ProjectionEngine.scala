@@ -214,9 +214,9 @@ final class ProjectionEngine private[projection] (
    * get `NULL` in the new columns, whatever default the migration gives. For
    * any other migration, it rebuilds the rows from the events as usual.
    *
-   * The engine does not check that the migration describes the change it finds:
-   * while an add-field migration is registered, any change of the schema hash
-   * takes the shortcut, even when other fields changed too.
+   * The engine takes the shortcut only when the migration's source schema
+   * matches the schema hash saved with the rows and its target schema matches
+   * the current row type; otherwise it rebuilds the rows from the events.
    *
    * Register it before `start`, which is when the schema is checked. That holds
    * with `lazyRebuild` too: `start` ends by forking a background rebuild, which
