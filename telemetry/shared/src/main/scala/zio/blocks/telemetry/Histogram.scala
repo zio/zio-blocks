@@ -58,12 +58,34 @@ final class Histogram private[telemetry] (
   val name: String,
   val description: String,
   val unit: String,
-  val boundaries: Array[Double]
+  boundariesInput: Array[Double]
 ) {
+
+  /**
+   * The bucket boundaries, copied at construction. Boundaries must be finite
+   * and strictly increasing; the constructor throws `IllegalArgumentException`
+   * otherwise.
+   */
+  val boundaries: Array[Double] = {
+    val copy = boundariesInput.clone()
+    var i    = 0
+    while (i < copy.length) {
+      val bound = copy(i)
+      require(!bound.isNaN && !bound.isInfinite, "histogram boundaries must be finite")
+      if (i > 0) require(copy(i - 1) < bound, "histogram boundaries must be strictly increasing")
+      i += 1
+    }
+    copy
+  }
+
   private val states = new ConcurrentHashMap[Attributes, Histogram.State]()
 
-  /** Adds `value` to the series of `attributes`. */
+  /**
+   * Adds `value` to the series of `attributes`. `NaN` and infinite values are
+   * ignored; they do not change the count, sum, extrema or buckets.
+   */
   def record(value: Double, attributes: Attributes): Unit = {
+    if (value.isNaN || value.isInfinite) return
     var state = states.get(attributes)
     if (state == null) {
       state = new Histogram.State(boundaries.length + 1)
@@ -105,6 +127,7 @@ final class Histogram private[telemetry] (
   }
 
   private[telemetry] def recordInternal(value: Double, state: Histogram.State): Unit = {
+    if (value.isNaN || value.isInfinite) return
     state.lock.lock()
     try {
       state.count += 1
@@ -185,9 +208,9 @@ object Histogram {
 
   /**
    * Creates a histogram with the bucket boundaries `boundaries` that no meter
-   * registers, so read it with `collect()`. List the boundaries in increasing
-   * order: they are neither sorted nor checked, and the array is kept, not
-   * copied.
+   * registers, so read it with `collect()`. The boundaries must be finite and
+   * strictly increasing; the array is copied. An invalid boundary array throws
+   * `IllegalArgumentException`.
    */
   def apply(name: String, description: String, unit: String, boundaries: Array[Double]): Histogram =
     new Histogram(name, description, unit, boundaries)

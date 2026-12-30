@@ -84,7 +84,7 @@ import java.time.Duration
 val sender = HttpSender.jdk(Duration.ofSeconds(10))
 ```
 
-`send` reports a rejected export as an `HttpResponse` with a non-`2xx` status rather than as an exception, so an exporter can decide whether a failure is worth retrying. A connection that never completes still throws — `HttpSender.jdk` lets `IOException` out — and the batching layer treats such a throw as a retryable failure. Its `firstHeader(name)` looks a header up case-insensitively, which is what you need for a `Retry-After` on a `429` or `503`.
+`send` reports a rejected export as an `HttpResponse` with a non-`2xx` status rather than as an exception, so an exporter can decide whether a failure is worth retrying. A connection that never completes still throws — `HttpSender.jdk` lets `IOException` out — and the batching layer treats such a throw as a retryable failure. Its `firstHeader(name)` looks a header up case-insensitively, which is what you need for a `Retry-After` on a `429` or `503`. Before opening a connection, `HttpSender.jdk` validates that the URL is an absolute `http` or `https` URL and that header names and values contain no control characters (including CR and LF); an invalid URL or header throws `IllegalArgumentException` without echoing configured header values in the message.
 
 To write your own, implement the two methods: return a `2xx` status for a send the exporter should treat as delivered, anything else to mark it failed. Most custom senders are wrappers rather than replacements — sign the request, pick a proxy, count attempts, then delegate to `HttpSender.jdk(...)` and pass its response back.
 
@@ -106,7 +106,7 @@ trait Propagator {
 
 The carrier is whatever holds your headers — a `Map`, your framework's request type — and you supply the accessor, so no HTTP library is assumed. `fields` names the headers a propagator touches, which is what you pass to a CORS or header-allowlist configuration.
 
-Use `W3CTraceContextPropagator` unless something upstream requires otherwise: it implements the W3C `traceparent` standard, which is what OpenTelemetry emits by default and what most backends expect. `B3Propagator` covers Zipkin's format in two shapes — `B3Propagator.single` puts everything in one `b3` header, `B3Propagator.multi` splits it across `X-B3-TraceId`, `X-B3-SpanId`, and `X-B3-Sampled`, and also reads `X-B3-Flags`, where `1` marks a debug trace that is always sampled.
+Use `W3CTraceContextPropagator` unless something upstream requires otherwise: it implements the W3C `traceparent` standard, which is what OpenTelemetry emits by default and what most backends expect. It accepts versions `00` through `fe` (rejecting `ff`), requires lowercase hex ids and flags, rejects over-long headers (over 512 characters), and validates and normalizes `tracestate` (32 members, 512 characters, W3C key/value grammar, duplicate keys collapsed); an invalid `tracestate` is dropped without losing `traceparent`, and `inject` omits invalid `tracestate`. `B3Propagator` covers Zipkin's format in two shapes — `B3Propagator.single` puts everything in one `b3` header, `B3Propagator.multi` splits it across `X-B3-TraceId`, `X-B3-SpanId`, and `X-B3-Sampled`, and also reads `X-B3-Flags`, where `1` marks a debug trace that is always sampled.
 
 On the way out, take the active span's context and write it into a header map:
 
