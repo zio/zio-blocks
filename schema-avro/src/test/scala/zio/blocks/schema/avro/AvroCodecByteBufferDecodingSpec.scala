@@ -23,6 +23,7 @@ import zio.blocks.chunk.Chunk
 import zio.blocks.schema._
 import zio.test._
 
+import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import java.util.Arrays
 
@@ -52,6 +53,9 @@ object AvroCodecByteBufferDecodingSpec extends SchemaBaseSpec {
     out.toByteArray
   }
 
+  private def failsWithTrailing[A](result: Either[SchemaError, A]): Boolean =
+    result.isLeft && result.left.toOption.exists(_.getMessage == "Trailing bytes after the Avro value at: .")
+
   def spec: Spec[TestEnvironment, Any] = suite("AvroCodecByteBufferDecodingSpec")(
     suite("sliced heap ByteBuffer")(
       test("encodes into a reusable sink and decodes segmented chunks") {
@@ -59,12 +63,14 @@ object AvroCodecByteBufferDecodingSpec extends SchemaBaseSpec {
         codec.encodeTo(payload, sink)
         val bytes          = sink.toArray
         val chunks         = bytes.grouped(1).map(Chunk.fromArray).toList
-        val trailingChunks = (bytes ++ Array[Byte](1, 2, 3)).grouped(1).map(Chunk.fromArray).toList
+        val withTrailing   = bytes ++ Array[Byte](1, 2, 3)
+        val trailingChunks = withTrailing.grouped(1).map(Chunk.fromArray).toList
         assertTrue(
           Arrays.equals(bytes, encoded),
           codec.decodeFrom(ByteSource(bytes)) == Right(payload),
           codec.decodeFrom(ByteSource.fromChunks(chunks.iterator)) == Right(payload),
-          codec.decodeFrom(ByteSource.fromChunks(trailingChunks.iterator)) == Right(payload)
+          failsWithTrailing(codec.decodeFrom(ByteSource(withTrailing))),
+          failsWithTrailing(codec.decodeFrom(ByteSource.fromChunks(trailingChunks.iterator)))
         )
       },
       test("encodeTo writes through fixed, chunked, and flushing sinks") {
@@ -162,6 +168,72 @@ object AvroCodecByteBufferDecodingSpec extends SchemaBaseSpec {
           codec.decode(readOnly) == Right(payload),
           codec.decode(readOnlySlice) == Right(payload),
           codec.decode(padded, from, to) == Right(payload)
+        )
+      }
+    ),
+    suite("exact-message decoding")(
+      test("rejects trailing bytes for arrays, ranges and ByteBuffers") {
+        val withTrailing = encoded ++ Array[Byte](1, 2, 3)
+        val heap         = ByteBuffer.wrap(withTrailing)
+        val direct       = ByteBuffer.allocateDirect(withTrailing.length)
+        direct.put(withTrailing)
+        direct.flip()
+        val readOnly = ByteBuffer.wrap(withTrailing).asReadOnlyBuffer()
+        assertTrue(
+          failsWithTrailing(codec.decode(withTrailing)),
+          failsWithTrailing(codec.decode(withTrailing, 0, withTrailing.length)),
+          codec.decode(padded, from, to) == Right(payload),
+          failsWithTrailing(codec.decode(padded, from, to + 1)),
+          failsWithTrailing(codec.decode(heap)),
+          failsWithTrailing(codec.decode(direct)),
+          failsWithTrailing(codec.decode(readOnly)),
+          heap.position() == 0,
+          direct.position() == withTrailing.length,
+          readOnly.position() == withTrailing.length
+        )
+      },
+      test("rejects trailing bytes for zero-byte values without rejecting empty input") {
+        val unitCodec = Schema[Unit].derive(AvroFormat)
+        assertTrue(
+          unitCodec.decode(Array.emptyByteArray) == Right(()),
+          failsWithTrailing(unitCodec.decode(Array[Byte](0)))
+        )
+      },
+      test("decodeFrom requires exact input for single-region and multi-region sources") {
+        val singleExact              = ByteSource(encoded)
+        val singleTrailing           = ByteSource(encoded ++ Array[Byte](1))
+        val exactChunks              = encoded.grouped(1).map(Chunk.fromArray).toList
+        val trailingChunks           = (encoded ++ Array[Byte](1)).grouped(1).map(Chunk.fromArray).toList
+        val sameRegionTrailingSource = ByteSource.fromChunks(
+          Iterator(
+            Chunk.fromArray(encoded ++ Array[Byte](1, 2)),
+            Chunk.empty,
+            Chunk.fromArray(Array[Byte](3))
+          )
+        )
+        assertTrue(
+          codec.decodeFrom(singleExact) == Right(payload),
+          singleExact.position == 0,
+          failsWithTrailing(codec.decodeFrom(singleTrailing)),
+          codec.decodeFrom(ByteSource.fromChunks(exactChunks.iterator)) == Right(payload),
+          failsWithTrailing(codec.decodeFrom(ByteSource.fromChunks(trailingChunks.iterator))),
+          sameRegionTrailingSource.isLast == false,
+          failsWithTrailing(codec.decodeFrom(sameRegionTrailingSource))
+        )
+      },
+      test("decode(InputStream) keeps streaming semantics and leaves trailing bytes unread") {
+        val second      = Payload(67890, "second-record")
+        val secondBytes = codec.encode(second)
+        val trailing    = Array[Byte](9, 8, 7)
+        val input       = new ByteArrayInputStream(encoded ++ secondBytes ++ trailing)
+        val firstValue  = codec.decode(input)
+        val afterFirst  = input.available()
+        val secondValue = codec.decode(input)
+        assertTrue(
+          firstValue == Right(payload),
+          afterFirst == secondBytes.length + trailing.length,
+          secondValue == Right(second),
+          input.available() == trailing.length
         )
       }
     ),

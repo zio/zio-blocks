@@ -40,11 +40,13 @@ import scala.util.control.NonFatal
  * The bytes carry no field names, type name or schema, so the reader needs the
  * writer's schema. Decoding returns `Left` with a `SchemaError` whose message
  * ends with the path of the part that failed, as in
- * `Unexpected end of input at: .celsius`. A known bug: `decode` returns the
- * first value and ignores any bytes after it. Because the bytes carry no type
- * information, bytes written for one type can also decode without an error as a
- * different type whose fields have a similar layout; this is a limitation of
- * Avro binary, which the codec cannot detect.
+ * `Unexpected end of input at: .celsius`. Whole-message decoding from an
+ * `Array[Byte]`, a range or a `ByteBuffer` requires the input to hold exactly
+ * one value and rejects trailing bytes; `decode(InputStream)` is the streaming
+ * path that reads one value and leaves any following bytes in the stream.
+ * Because the bytes carry no type information, bytes written for one type can
+ * also decode without an error as a different type whose fields have a similar
+ * layout; this is a limitation of Avro binary, which the codec cannot detect.
  *
  * {{{
  * import zio.blocks.schema._
@@ -149,9 +151,9 @@ abstract class AvroCodec[A] extends Codec[A] {
    * Decodes one value from the bytes between the buffer's position and limit. A
    * buffer with an accessible backing array (`hasArray`) is read in place and
    * its position does not move; any other buffer, such as a direct or read-only
-   * one, is copied first, which moves its position to its limit. Bytes after
-   * the first value are ignored, a known bug shared with the byte-array
-   * `decode`.
+   * one, is copied first, which moves its position to its limit. The buffer's
+   * remaining bytes must hold exactly one value: trailing bytes fail with
+   * `Trailing bytes after the Avro value`.
    */
   def decode(input: ByteBuffer): Either[SchemaError, A] = {
     var pos             = input.position
@@ -185,9 +187,10 @@ abstract class AvroCodec[A] extends Codec[A] {
 
   /**
    * Decodes one value from `input`. Returns `Left` when the bytes run out, with
-   * the message `Unexpected end of input` and the path, or when they hold a
-   * value that the type does not accept. A known bug: bytes after the first
-   * value are ignored, so input that is too long still decodes to `Right`.
+   * the message `Unexpected end of input` and the path, when they hold a value
+   * that the type does not accept, or when bytes remain after the value, with
+   * `Trailing bytes after the Avro value`. Use `decode(InputStream)` to read
+   * several concatenated values.
    *
    * {{{
    * import zio.blocks.schema._
@@ -208,11 +211,17 @@ abstract class AvroCodec[A] extends Codec[A] {
 
   /**
    * Decodes one value from the bytes of `input` between `from` (inclusive) and
-   * `to` (exclusive), ignoring bytes outside the range.
+   * `to` (exclusive), ignoring bytes outside the range. The slice must contain
+   * exactly one value; trailing bytes inside the slice fail with
+   * `Trailing bytes after the Avro value`.
    */
   protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
-    try new Right(decodeValue(DecoderFactory.get().binaryDecoder(input, from, to - from, null)))
-    catch {
+    try {
+      val decoder = DecoderFactory.get().binaryDecoder(input, from, to - from, null)
+      val value   = decodeValue(decoder)
+      if (decoder.isEnd()) new Right(value)
+      else new Left(trailingBytesError)
+    } catch {
       case error if NonFatal(error) => new Left(toError(error))
       case _: StackOverflowError    => new Left(recursionError)
     }
@@ -254,17 +263,26 @@ abstract class AvroCodec[A] extends Codec[A] {
    * stream adapter when it spans multiple regions. A single-region source is
    * decoded in place and its position is not advanced. A multi-region source is
    * read through `source.asInputStream`, which advances the source as bytes are
-   * consumed; trailing bytes after the value do not affect decoding.
+   * consumed. In both cases the remaining input must hold exactly one value:
+   * trailing bytes fail with `Trailing bytes after the Avro value`. When a
+   * multi-region source has trailing bytes, checking for them may advance the
+   * source into the first non-empty trailing region before returning the error.
+   * To read several concatenated values from one source, use
+   * `decode(InputStream)`.
    */
   override def decodeFrom(source: ByteSource): Either[SchemaError, A] =
     if (source.isLast) decode(source.unsafeArray, source.position, source.limit)
-    else decode(source.asInputStream)
+    else
+      decode(source.asInputStream).flatMap { value =>
+        if (hasRemaining(source)) new Left(trailingBytesError) else new Right(value)
+      }
 
   /**
    * Reads one value from `input` and leaves the stream after its last byte, so
-   * values written one after another come back one per call. Returns `Left`
-   * with the message `Unexpected end of input` and the path when the stream
-   * ends first. It does not close the stream.
+   * values written one after another come back one per call. This is the
+   * streaming path: bytes after the value remain unread in `input` and are not
+   * an error. Returns `Left` with the message `Unexpected end of input` and the
+   * path when the stream ends first. It does not close the stream.
    *
    * {{{
    * import java.io.{ByteArrayInputStream, ByteArrayOutputStream}
@@ -303,6 +321,13 @@ abstract class AvroCodec[A] extends Codec[A] {
   private def recursionError: SchemaError = new SchemaError(
     new ::(ExpectationMismatch(DynamicOptic.root, "Maximum recursion depth exceeded"): SchemaError.Single, Nil)
   )
+
+  private def trailingBytesError: SchemaError =
+    SchemaError.expectationMismatch(Nil, "Trailing bytes after the Avro value")
+
+  private def hasRemaining(source: ByteSource): Boolean =
+    if (source.position < source.limit) true
+    else !source.isLast && source.advance()
 
   private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
