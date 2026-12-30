@@ -31,6 +31,12 @@ object LogSpec extends ZIOSpecDefault {
 
   private final class CustomLogException(message: String) extends RuntimeException(message)
 
+  private final class RecordingProcessor(override val minimumLevel: Int) extends LogRecordProcessor {
+    val received: ArrayBuffer[Severity]    = ArrayBuffer.empty
+    def onEmit(logRecord: LogRecord): Unit = { received += logRecord.severity; () }
+    def shutdown(): Unit                   = ()
+    def forceFlush(): Unit                 = ()
+  }
   private def withLogger(
     minSeverity: Severity = Severity.Trace,
     resource: Resource = Resource.empty
@@ -365,6 +371,30 @@ object LogSpec extends ZIOSpecDefault {
         assertTrue(
           aLevel == Severity.Info.number,
           bLevel == Severity.Info.number
+        )
+      }
+    ) @@ TestAspect.sequential,
+    suite("per-processor minimumLevel")(
+      test("each processor receives only records at or above its own minimumLevel") {
+        val verbose   = new RecordingProcessor(Severity.Trace.number)
+        val errorOnly = new RecordingProcessor(Severity.Error.number)
+        val logger    = LoggerProvider.builder
+          .addLogRecordProcessor(verbose)
+          .addLogRecordProcessor(errorOnly)
+          .build()
+          .get("test")
+        log.install(logger, Severity.Trace)
+        try {
+          log.debug("debug line")
+          log.warn("warn line")
+          log.error("error line")
+        } finally {
+          log.clearAllOverrides()
+          log.removeAll()
+        }
+        assertTrue(
+          verbose.received.toList == List(Severity.Debug, Severity.Warn, Severity.Error),
+          errorOnly.received.toList == List(Severity.Error)
         )
       }
     ) @@ TestAspect.sequential,
