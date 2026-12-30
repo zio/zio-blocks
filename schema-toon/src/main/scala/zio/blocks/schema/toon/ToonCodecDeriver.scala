@@ -204,9 +204,8 @@ class ToonCodecDeriver private (
    * Returns a deriver that separates inline array values, table rows and table
    * header fields with `delimiter`, and records it in each array header when it
    * is not the comma, as in `codes[2|]: 3|7`. The default is `Delimiter.Comma`.
-   * Decoding takes the delimiter from each header, so a record field reads any
-   * of them whatever the setting. A known bug: a top-level sequence written
-   * with `Delimiter.Tab` cannot be decoded, even by the codec that wrote it.
+   * Decoding takes the delimiter from each header, so a record field or a
+   * top-level sequence reads any of them whatever the setting.
    */
   def withDelimiter(delimiter: Delimiter): ToonCodecDeriver = copy(delimiter = delimiter)
 
@@ -1042,68 +1041,18 @@ class ToonCodecDeriver private (
               in.advanceLine()
               return constructor.empty(using elemClassTag)
             }
-            val header = in.parseArrayHeader(useInlineFormat)
+            val header = in.parseArrayHeader(true)
             val length = header.length
-            if (useInlineFormat) decodeInlineArray(in, in.readInlineArray(), length)
-            else {
-              val builder     = constructor.newBuilder[Elem]()(using elemClassTag)
-              var actualCount = 0
-              if (header.fields != null && header.fields.nonEmpty) {
-                var idx = 0
-                while (idx < length && in.hasMoreLines) {
-                  in.skipBlankLinesInArray(idx == 0)
-                  val values = in.readInlineArray()
-                  if (values.nonEmpty) {
-                    val firstValue =
-                      if (values(0).startsWith("\"")) in.unescapeQuoted(values(0))
-                      else values(0)
-                    try {
-                      constructor.add(builder, elementCodec.decodeValue(createReaderForValue(firstValue)))
-                      actualCount += 1
-                    } catch {
-                      case err if NonFatal(err) => error(DynamicOptic.Node.AtIndex(idx), err)
-                    }
-                  }
-                  idx += 1
-                }
-              } else {
-                var idx = 0
-                while (idx < length && in.hasMoreLines) {
-                  in.skipBlankLinesInArray(idx == 0)
-                  if (in.isListItem) {
-                    in.consumeListItemMarker()
-                    try {
-                      constructor.add(builder, elementCodec.decodeValue(in))
-                      actualCount += 1
-                    } catch {
-                      case err if NonFatal(err) => error(DynamicOptic.Node.AtIndex(idx), err)
-                    }
-                  } else if (in.hasMoreContent) {
-                    val values = in.readInlineArray()
-                    values.foreach { v =>
-                      val wasQuoted = v.startsWith("\"") && v.endsWith("\"")
-                      val value     =
-                        if (wasQuoted) in.unescapeQuoted(v)
-                        else v
-                      try {
-                        constructor.add(
-                          builder,
-                          if (wasQuoted && (elementCodec eq stringCodec)) value.asInstanceOf[Elem]
-                          else elementCodec.decodeValue(createReaderForValue(value))
-                        )
-                        actualCount += 1
-                      } catch {
-                        case err if NonFatal(err) => error(DynamicOptic.Node.AtIndex(idx), err)
-                      }
-                      idx += 1
-                    }
-                    idx -= 1
-                  }
-                  idx += 1
-                }
-              }
-              if (actualCount != length) error(s"Array count mismatch: expected $length items but got $actualCount")
-              constructor.result[Elem](builder)
+            if (header.fields != null && header.fields.nonEmpty) {
+              in.advanceLine()
+              in.skipBlankLines()
+              decodeTabularArray(in, header.fields, length, header.delimiter)
+            } else if (in.peekTrimmedContent.nonEmpty) {
+              decodeInlineArray(in, in.readInlineArray(), length)
+            } else {
+              in.advanceLine()
+              in.skipBlankLines()
+              decodeListArray(in, length)
             }
           }
 
