@@ -119,12 +119,13 @@ object SmithyModel {
 
 ## Shape Catalog
 
-`Shape` is a sealed trait with 20 subtypes, covering the shape categories the Smithy specification defines. Every shape carries a `Shape#name` and a list of applied `Shape#traits`; the families differ in what else they hold:
+`Shape` is a sealed trait with 22 subtypes, covering the shape categories the Smithy specification defines. Every shape carries a `Shape#name`, a list of applied `Shape#traits` and the `Shape#mixins` listed in a `with [...]` clause (empty when none); the families differ in what else they hold:
 
 ```scala
 sealed trait Shape {
   def name: String
   def traits: List[TraitApplication]
+  def mixins: List[ShapeId]
 }
 ```
 
@@ -308,6 +309,10 @@ userModel.shapes
 `ListShape` and `MapShape` declare their `Shape#traits` parameter with a default *before* the parameters that have none, so positional construction does not work — `ListShape("TagList", member = m)` compiles while `ListShape("TagList", m)` does not. `StructureShape` and `UnionShape` default their member lists, so both forms work there.
 :::
 
+### Mixins, Defaults and Target Elision
+
+A shape can list mixins with `with [Mixin]`; the parser stores them on `Shape#mixins` as `ShapeId`s and does not copy mixin members into the shape. A structure member written `$name` (target elision) resolves its target from the identifiers of the resource named in `for Resource`, or from a member with the same name on one of the shape's mixins; an unresolved `$member` is a parse error. A member default value (`count: Integer = 1`) is desugared to a `@default` trait on the member.
+
 ### Service Shapes
 
 `ServiceShape`, `OperationShape`, and `ResourceShape` describe an API rather than a value, and all of their cross-references are `ShapeId`s:
@@ -438,7 +443,7 @@ userModel.shapes.collect { case ShapeDefinition(_, s: ListShape) => s.member.tar
 resourceModel.shapes.collect { case ShapeDefinition(_, s: ResourceShape) => s.identifiers }
 ```
 
-Trait identifiers are the exception: the parser resolves those against the prelude, so `@required` arrives fully qualified:
+Trait identifiers are the exception: a bare trait name resolves through the model's `use` statements first, then a shape in the model's own namespace, then the prelude, so `@required` arrives as `smithy.api#required` and a `use`-imported trait keeps its imported namespace:
 
 ```scala mdoc
 userModel.shapes
@@ -466,6 +471,10 @@ Because unprefixed targets carry an empty namespace, comparing `ShapeId#namespac
 ## Parsing
 
 Parse Smithy IDL text into structured models using `SmithyModel.parse`, handle errors, and validate round-trips.
+
+### Supported IDL Constructs
+
+The parser reads Smithy 2.0 IDL: version, metadata, namespace, `use` and `apply` statements; simple, `enum`, `intEnum`, `structure`, `union`, `list`, `map`, `service`, `operation` and `resource` shapes; traits and `///` documentation comments; mixins (`with`); member defaults (`= value`); resource and mixin target elision (`for` / `$`); inline operation input and output (`:=`) with optional `$operationInputSuffix` and `$operationOutputSuffix` control statements; and text blocks. Unknown string escapes are rejected. `set` shapes are rejected with a message pointing to `list` with `uniqueItems`. Mixins are recorded on `Shape#mixins` but are not merged into their users, and Smithy 2.1 inline collection declarations and tagged string literals are not read.
 
 ### Basic Parsing
 

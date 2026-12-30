@@ -51,10 +51,9 @@ sealed trait TypeDefinition {
   def annotations: List[Annotation]
 
   /**
-   * Text that the emitter writes as a Scaladoc comment above the type. The text
-   * is not escaped: a comment closer in it ends the comment early, and a
-   * comment opener starts a nested comment that never closes; either breaks the
-   * generated file (a known bug).
+   * Text that the emitter writes as a Scaladoc comment above the type. Comment
+   * openers and closers in the text are escaped so the text cannot break out of
+   * the comment.
    */
   def doc: Option[String]
 }
@@ -124,10 +123,16 @@ final case class CaseClass(
  * A Scala sealed trait and its cases in the IR. The emitter writes the trait,
  * then a companion object that holds the cases followed by the members of
  * `companion`. A case class case gets the trait added to its `extends` list
- * unless it already extends a type with the trait's name. A case object case
- * extends the trait applied to the trait's own type parameter names, so for a
- * generic trait it refers to a type parameter it does not declare (`case object
- * Err extends Result[A]`) and the output does not compile (a known bug).
+ * unless it already extends a type with the trait's name. When the case class
+ * has no type parameters of its own it takes the trait's type parameters so
+ * `extends Result[A]` refers to declared parameters; a case class with its own
+ * type parameters uses the parameter's lower bound or `Nothing` (upper bound or
+ * `Any` for a contravariant parameter) for trait parameters it does not
+ * declare. A case object case extends the trait applied to each type
+ * parameter's lower bound or `Nothing` for a covariant or invariant parameter
+ * (`Result[Nothing]`), and to its upper bound or `Any` for a contravariant one;
+ * bounds that refer to other trait parameters are substituted (a matching case
+ * class type parameter is preferred when the case declares it).
  *
  * {{{
  * import zio.blocks.codegen.ir._
@@ -161,7 +166,8 @@ final case class CaseClass(
  *   The cases (subtypes) of the sealed trait (defaults to empty list)
  * @param derives
  *   Type classes for a `derives` clause (defaults to empty list). The emitter
- *   never writes it, in either dialect (a known bug).
+ *   writes the clause in Scala 3 syntax and drops it under
+ *   `EmitterConfig.scala2`, which has no `derives`.
  * @param annotations
  *   Annotations on the sealed trait (defaults to empty list)
  * @param companion
@@ -250,8 +256,8 @@ final case class Trait(
  * @param doc
  *   Optional documentation (defaults to None)
  * @param isSealed
- *   Whether the class is meant to be `sealed` (defaults to false). The emitter
- *   ignores it and always writes `abstract class` (a known bug).
+ *   Whether the class is `sealed` (defaults to false); the emitter writes
+ *   `sealed abstract class` when true.
  *
  * @example
  *   {{{
@@ -339,25 +345,30 @@ object SealedTraitCase {
 /**
  * An enum in the IR. With `EmitterConfig.scala3Syntax` the emitter writes a
  * Scala 3 `enum`; otherwise it writes a sealed trait whose companion holds a
- * case object per simple case and a case class per parameterized case. The
- * emitter drops `typeParams`, `derives` and `companion` in both dialects (a
- * known bug). Case names are escaped like other identifiers.
+ * case object per simple case and a case class per parameterized case. Type
+ * parameters, annotations and `doc` are written in both dialects; `derives` is
+ * written only in Scala 3 syntax, and a companion object is written after the
+ * enum (or merged with the case members in the Scala 2 sealed-trait form). A
+ * simple case of a generic enum extends the enum applied to each type
+ * parameter's lower bound or `Nothing` for covariant or invariant parameters,
+ * and to its upper bound or `Any` for contravariant ones. Case names are
+ * escaped like other identifiers.
  *
  * @param name
  *   The name of the enum
  * @param cases
  *   The enum cases
  * @param typeParams
- *   Type parameters (defaults to empty list); never emitted (a known bug)
+ *   Type parameters (defaults to empty list)
  * @param extendsTypes
  *   Types that this enum extends (defaults to empty list)
  * @param derives
- *   Type classes for a `derives` clause (defaults to empty list); never emitted
- *   (a known bug)
+ *   Type classes for a `derives` clause (defaults to empty list); written only
+ *   in Scala 3 syntax
  * @param annotations
  *   Annotations on the enum (defaults to empty list)
  * @param companion
- *   Optional companion object (defaults to None); never emitted (a known bug)
+ *   Optional companion object (defaults to None); written after the enum
  * @param doc
  *   Optional documentation (defaults to None)
  *
@@ -411,8 +422,10 @@ object EnumCase {
    * @param fields
    *   The fields of the parameterized case
    * @param extendsTypes
-   *   Types the case extends (defaults to empty list). The emitter ignores them
-   *   in both dialects (a known bug).
+   *   Types the case extends (defaults to empty list). In Scala 3 syntax these
+   *   are added after the enum itself (`case Foo(...) extends Enum with
+   *   Trait`); in Scala 2 syntax they are added to the case class's `extends`
+   *   list.
    */
   final case class ParameterizedCase(name: String, fields: List[Field], extendsTypes: List[TypeRef] = Nil)
       extends EnumCase
@@ -482,8 +495,9 @@ object ObjectMember {
    *   Whether this val overrides a parent member (defaults to false)
    * @param isImplicit
    *   Whether this val is implicit (defaults to false). `EmitterConfig.scala2`
-   *   writes `implicit val`. With `scala3Syntax` the emitter writes
-   *   `given val`, which Scala 3 rejects (a known bug).
+   *   writes `implicit val`. With `scala3Syntax` the emitter writes a named
+   *   `given name: Type = value` (or `given` alias); `isLazy` is ignored there
+   *   because a given alias is already evaluated on demand.
    */
   final case class ValMember(
     name: String,
