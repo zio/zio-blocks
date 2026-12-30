@@ -112,6 +112,15 @@ final class JsonReader private[json] (
 ) {
   private[this] var magnitude: Array[Int] = null
   private[this] var zoneIdKey: Key        = null
+  private[this] var nestingDepth: Int     = 0
+
+  private[json] def nested[A](f: => A): A = {
+    val depth = nestingDepth
+    if (depth >= config.maxDepth) decodeError("nesting depth exceeded 'maxDepth'")
+    nestingDepth = depth + 1
+    try f
+    finally nestingDepth = depth
+  }
 
   /**
    * Throws a [[JsonCodecError]] with the message
@@ -1847,6 +1856,7 @@ final class JsonReader private[json] (
   ): A = {
     top = 0
     maxTop = 0
+    nestingDepth = 0
     totalRead = 0
     markNum = 0
     val currBuf = this.buf
@@ -1889,6 +1899,7 @@ final class JsonReader private[json] (
     try {
       top = 0
       maxTop = 0
+      nestingDepth = 0
       head = 0
       tail = 0
       totalRead = 0
@@ -1929,6 +1940,7 @@ final class JsonReader private[json] (
   private[json] def read[A](codec: JsonCodec[A], bbuf: ByteBuffer, config: ReaderConfig): A = {
     top = 0
     maxTop = 0
+    nestingDepth = 0
     markNum = 0
     totalRead = 0
     if (bbuf.hasArray) {
@@ -2450,8 +2462,10 @@ final class JsonReader private[json] (
     }
     if (b < '0' || b > '9') numberError()
     var x = b - '0'
-    if (isToken && x == 0) ensureNotLeadingZero()
-    else {
+    if (isToken && x == 0) {
+      ensureNotLeadingZero()
+      ensureIntegerZeroSuffix()
+    } else {
       var pos = head
       var buf = this.buf
       while (
@@ -2488,8 +2502,10 @@ final class JsonReader private[json] (
     }
     if (b < '0' || b > '9') numberError()
     var x = b - '0'
-    if (isToken && x == 0) ensureNotLeadingZero()
-    else {
+    if (isToken && x == 0) {
+      ensureNotLeadingZero()
+      ensureIntegerZeroSuffix()
+    } else {
       var pos = head
       var buf = this.buf
       while (
@@ -2526,8 +2542,10 @@ final class JsonReader private[json] (
     }
     if (b < '0' || b > '9') numberError()
     var x = '0' - b
-    if (isToken && x == 0) ensureNotLeadingZero()
-    else {
+    if (isToken && x == 0) {
+      ensureNotLeadingZero()
+      ensureIntegerZeroSuffix()
+    } else {
       var pos = head
       var buf = this.buf
       while (
@@ -2570,6 +2588,7 @@ final class JsonReader private[json] (
     var x1 = '0' - b
     if (isToken && x1 == 0) {
       ensureNotLeadingZero()
+      ensureIntegerZeroSuffix()
       0L
     } else {
       var pos = head
@@ -2627,6 +2646,19 @@ final class JsonReader private[json] (
         b >= '0' && b <= '9'
       }
     ) leadingZeroError()
+  }
+
+  private[this] def ensureIntegerZeroSuffix(): Unit = {
+    var pos = head
+    if (
+      (pos < tail || {
+        pos = loadMore(pos)
+        pos < tail
+      }) && {
+        val b = buf(pos)
+        (b | 0x20) == 'e' || b == '.'
+      }
+    ) numberError()
   }
 
   private[this] def readDouble(isToken: Boolean): Double = {
@@ -2964,6 +2996,7 @@ final class JsonReader private[json] (
     if (b < '0' || b > '9') numberError()
     if (isToken && b == '0') {
       ensureNotLeadingZero()
+      ensureIntegerZeroSuffix()
       BigInt(0)
     } else {
       var pos = head

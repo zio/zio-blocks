@@ -1659,28 +1659,32 @@ object JsonCodec {
           } else new PrimitiveValue.BigDecimal(n)
         })
       } else if (b == '[') {
-        if (in.isNextToken(']')) emptyArrayValue
-        else {
-          in.rollbackToken()
-          val builder = ChunkBuilder.make[DynamicValue]()
-          while ({
-            builder.addOne(decodeValue(in))
-            in.isNextToken(',')
-          }) ()
-          if (in.isCurrentToken(']')) new DynamicValue.Sequence(builder.result())
-          else in.arrayEndOrCommaError()
+        in.nested[DynamicValue] {
+          if (in.isNextToken(']')) emptyArrayValue
+          else {
+            in.rollbackToken()
+            val builder = ChunkBuilder.make[DynamicValue]()
+            while ({
+              builder.addOne(decodeValue(in))
+              in.isNextToken(',')
+            }) ()
+            if (in.isCurrentToken(']')) new DynamicValue.Sequence(builder.result())
+            else in.arrayEndOrCommaError()
+          }
         }
       } else if (b == '{') {
-        if (in.isNextToken('}')) emptyObjectValue
-        else {
-          in.rollbackToken()
-          val builder = ChunkBuilder.make[(String, DynamicValue)]()
-          while ({
-            builder.addOne((in.readKeyAsString(), decodeValue(in)))
-            in.isNextToken(',')
-          }) ()
-          if (in.isCurrentToken('}')) new DynamicValue.Record(builder.result())
-          else in.objectEndOrCommaError()
+        in.nested[DynamicValue] {
+          if (in.isNextToken('}')) emptyObjectValue
+          else {
+            in.rollbackToken()
+            val builder = ChunkBuilder.make[(String, DynamicValue)]()
+            while ({
+              builder.addOne((in.readKeyAsString(), decodeValue(in)))
+              in.isNextToken(',')
+            }) ()
+            if (in.isCurrentToken('}')) new DynamicValue.Record(builder.result())
+            else in.objectEndOrCommaError()
+          }
         }
       } else {
         in.rollbackToken()

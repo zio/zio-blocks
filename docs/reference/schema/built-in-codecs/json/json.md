@@ -69,6 +69,8 @@ val parsed: Either[SchemaError, Json] = Json.parse("""{"name": "Alice", "age": 3
 val json = Json.parseUnsafe("""{"items": [1, 2, 3]}""")
 ```
 
+`Json.parse` bounds recursion: input nested deeper than `ReaderConfig#maxDepth` (1000 by default) fails with a `SchemaError` (`nesting depth exceeded 'maxDepth'`) instead of overflowing the stack. Other limits, such as the maximum string length and buffer size, are also in `ReaderConfig`.
+
 ### String Interpolators
 
 ZIO Blocks provides compile-time validated string interpolators for JSON:
@@ -700,6 +702,7 @@ val custom = WriterConfig
 | `preferredCharBufSize` | `4096` | Preferred char buffer size for strings |
 | `maxBufSize` | `33554432` | Maximum byte buffer size (32MB) |
 | `maxCharBufSize` | `4194304` | Maximum char buffer size (4MB) |
+| `maxDepth` | `1000` | Maximum nesting depth of arrays, objects and derived containers |
 | `checkForEndOfInput` | `true` | Error on trailing non-whitespace |
 
 `ReaderConfig` has the same kind of `with` methods, for example to allow trailing content or to enlarge the buffers:
