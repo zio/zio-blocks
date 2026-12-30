@@ -180,7 +180,7 @@ requests.add(1, "method" -> "GET", "status" -> "200")
 
 val snapshots = metric.reader.collectAllMetrics()
 snapshots.foreach {
-  case MetricData.SumData(points)       => points.foreach(p => println(p.value))
+  case MetricData.SumData(points, _, _) => points.foreach(p => println(p.value))
   case MetricData.HistogramData(points) => points.foreach(p => println(p.count))
   case MetricData.GaugeData(points)     => points.foreach(p => println(p.value))
 }

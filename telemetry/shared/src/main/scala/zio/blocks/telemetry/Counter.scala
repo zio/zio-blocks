@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.LongAdder
  * requests.add(-1L, "method" -> "GET", "status" -> "200")
  *
  * val totals = requests.collect() match {
- *   case MetricData.SumData(points) => points.map(_.value)
+ *   case MetricData.SumData(points, _, _) => points.map(_.value)
  *   case _                          => Nil
  * }
  * totals.headOption // Some(3)
@@ -100,9 +100,9 @@ final class Counter private[telemetry] (
   }
 
   /**
-   * Returns a [[MetricData.SumData]] with one point per attribute set: the
-   * total since the counter was created, the current time, and a start time of
-   * `0`.
+   * Returns a monotonic, cumulative [[MetricData.SumData]] with one point per
+   * attribute set: the total since the counter was created, the current time,
+   * and a start time of `0`.
    */
   def collect(): MetricData = {
     val now    = EpochClock.epochNanos()
@@ -110,7 +110,11 @@ final class Counter private[telemetry] (
     adders.forEach { (attrs, adder) =>
       points.add(SumDataPoint(attrs, 0L, now, adder.sum()))
     }
-    MetricData.SumData(SyncInstrumentsHelper.listFromJava(points))
+    MetricData.SumData(
+      SyncInstrumentsHelper.listFromJava(points),
+      isMonotonic = true,
+      temporality = AggregationTemporality.Cumulative
+    )
   }
 }
 

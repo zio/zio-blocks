@@ -36,9 +36,14 @@ private[otel] final class OtlpJsonLogExporter(
 
   private val batchProcessor: BatchProcessor[LogRecord] = new BatchProcessor[LogRecord](
     exportFn = { batch =>
-      val body     = OtlpJsonEncoder.encodeLogs(batch, resource, scope)
-      val response = httpSender.send(url, headers, body)
-      ExportResult.fromHttpResponse(response)
+      OtlpJsonExporter.send(
+        batch,
+        config,
+        url,
+        headers,
+        encode = logs => OtlpJsonEncoder.encodeLogs(logs, resource, scope),
+        httpSender = httpSender
+      )
     },
     executor = platformExecutor.executor,
     maxQueueSize = config.maxQueueSize,

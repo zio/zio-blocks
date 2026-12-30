@@ -691,9 +691,11 @@ val data = requests.collect()
 // data: MetricData.SumData(List(
 //   SumDataPoint(Attributes{method="GET",status="200"}, 0L, nowNanos, 42),
 //   SumDataPoint(Attributes{method="POST",status="201"}, 0L, nowNanos, 7)
-// ))
+// ), isMonotonic = true, temporality = AggregationTemporality.Cumulative)
 // startTimeNanos is always 0 — the instruments do not track a start time.
 ```
+
+The `isMonotonic` and `temporality` fields come from the instrument: counters are monotonic, up-down counters are not, and all of them report cumulative totals. A match on `MetricData.SumData` therefore takes three fields (`points`, `isMonotonic`, `temporality`), as in `case MetricData.SumData(points, _, _)` when only the points are needed.
 
 Each `SumDataPoint` contains the full attribute set plus the accumulated value. `MetricData` doesn't carry the instrument's name, so to export a snapshot, pair each one with its name, description and unit in a `NamedMetric` and encode the batch with `OtlpJsonEncoder.encodeMetrics`:
 
@@ -780,10 +782,15 @@ final class OtlpBuffer[A](
         case NonFatal(e) => ExportResult.Failure(retryable = true, message = String.valueOf(e))
       }
     result match {
-      case ExportResult.Success             => ()
-      case ExportResult.Failure(_, message) => System.err.println(s"OTLP export to $url failed: $message")
+      case ExportResult.Success                        => ()
+      case ExportResult.PartialSuccess(rejected, message) =>
+        System.err.println(s"OTLP export to $url had $rejected rejected items: ${logSafe(message)}")
+      case ExportResult.Failure(_, message, _) => System.err.println(s"OTLP export to $url failed: ${logSafe(message)}")
     }
   }
+
+  private def logSafe(message: String): String =
+    message.map(c => if (c < ' ' || (c >= 0x7f && c <= 0x9f) || c == 0x2028 || c == 0x2029) '?' else c).take(1000)
 }
 
 final class Telemetry(config: ExporterConfig, resource: Resource, metrics: () => Seq[NamedMetric]) {
@@ -910,7 +917,7 @@ object Telemetry {
 }
 ```
 
-`OtlpBuffer` reports a failed batch on standard error and drops it. To retry the failures that `ExportResult` marks retryable, and for the other duties of the internal batch processor, see [What You Are Reimplementing](../reference/telemetry/otel/custom-exporter.md#what-you-are-reimplementing). `MetricData` doesn't carry the instrument's name, so `Telemetry` takes a function that pairs each instrument's snapshot with its name in a `NamedMetric`.
+`OtlpBuffer` reports a failed batch on standard error, sanitizing server-supplied messages to one line, and drops it. To retry the failures that `ExportResult` marks retryable, and for the other duties of the internal batch processor, see [What You Are Reimplementing](../reference/telemetry/otel/custom-exporter.md#what-you-are-reimplementing). `MetricData` doesn't carry the instrument's name, so `Telemetry` takes a function that pairs each instrument's snapshot with its name in a `NamedMetric`.
 
 The application supplies that function from the instruments it creates, and shuts telemetry down when the JVM stops:
 
@@ -982,6 +989,8 @@ ExporterConfig(
 
 `ExporterConfig#maxQueueSize` and `ExporterConfig#maxBatchSize` interact: if records arrive faster than you export, the queue fills, and once it is full the oldest items are dropped. Set `ExporterConfig#maxQueueSize` to at least four times `ExporterConfig#maxBatchSize` to absorb transient spikes without dropping.
 
+`ExporterConfig#maxPayloadSizeBytes` (default 4 MiB) caps the uncompressed OTLP JSON body of one request: a larger batch is split in half and sent as several requests, while a single item over the limit fails non-retryably without being sent. `ExporterConfig#compression` defaults to `Compression.None`; set it to `Compression.Gzip` to compress bodies with `Content-Encoding: gzip`.
+
 `timeout` is per HTTP request. If your OTLP collector is slow or flaky, a low timeout means you drop data rather than blocking. 10 seconds is usually right for LAN deployments; 30 seconds for cross-region.
 
 ### BatchProcessor behavior
@@ -995,7 +1004,7 @@ It schedules its flush on the `ScheduledExecutorService` it is handed — `Platf
 - A full batch does not trigger a send: `ExporterConfig#maxBatchSize` only chunks what a flush drains. Data leaves on the interval, on `forceFlush()`, or on `shutdown()`.
 - Queue overflow drops the oldest item, prints to stderr, and continues
 
-The retry schedule uses exponential backoff: attempt 0 waits 1s, attempt 1 waits 2s, attempt 2 waits 4s... up to 30s maximum. `maxRetries` (default 5) counts retries, so a permanently failing batch is attempted 6 times before it is dropped. Non-retryable failures (e.g., 400 Bad Request from the collector) are dropped immediately.
+The retry schedule uses exponential backoff: attempt 0 waits 1s, attempt 1 waits 2s, attempt 2 waits 4s... up to 30s maximum. When a retryable response (an HTTP 429/502/503/504) carries `Retry-After`, that parsed delay replaces the exponential backoff for that attempt, also capped at 30s. `maxRetries` (default 5) counts retries, so a permanently failing batch is attempted 6 times before it is dropped. Non-retryable failures (e.g., 400 Bad Request from the collector) are dropped immediately, and a `2xx` partial-success response is logged as a warning with its rejected count and not retried. A batch over `ExporterConfig#maxPayloadSizeBytes` is split into smaller requests; a single item that alone exceeds the limit is dropped immediately. Export is at-least-once: if one part of a split batch fails retryably, retrying the original batch may resend a part that already succeeded, which is harmless for cumulative sums but can double-count delta sums.
 
 On `shutdown()`, `BatchProcessor` cancels the periodic flush and does a final synchronous flush of all pending items. Retries are skipped once shutdown has started — a failing batch is dropped with a message on stderr rather than delaying exit. The executor is not owned by the processor; shut down the `PlatformExecutor` yourself, after the providers.
 

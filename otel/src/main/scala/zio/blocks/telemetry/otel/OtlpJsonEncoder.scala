@@ -141,11 +141,13 @@ object OtlpJsonEncoder {
    * set the start time of sum and histogram points to `0`, so their
    * `startTimeUnixNano` is `"0"`.
    *
-   * Sums and histograms are written without an `aggregationTemporality`, and
-   * every sum is marked monotonic, the sums of an `UpDownCounter` included, a
-   * known bug. A histogram point that holds no value yet (a series opened by
-   * `Histogram#bind`) omits `min` and `max` instead of writing sentinel
-   * extrema.
+   * A sum writes its `aggregationTemporality` (`1` for delta, `2` for
+   * cumulative) and `isMonotonic` from its `MetricData.SumData` metadata;
+   * instruments set `isMonotonic` to `false` for an `UpDownCounter` and an
+   * `ObservableUpDownCounter`. A histogram writes `aggregationTemporality` `2`,
+   * since this module's histograms never reset. A histogram point that holds no
+   * value yet (a series opened by `Histogram#bind`) omits `min` and `max`
+   * instead of writing sentinel extrema.
    *
    * {{{
    * import zio.blocks.telemetry._
@@ -157,7 +159,7 @@ object OtlpJsonEncoder {
    * val named = NamedMetric("orders.placed", "Orders placed", "1", orders.collect())
    * val bytes = OtlpJsonEncoder.encodeMetrics(Seq(named), Resource.empty, InstrumentationScope("checkout"))
    * val json  = new String(bytes, StandardCharsets.UTF_8)
-   * json.substring(json.indexOf("\"asInt\"")) // "asInt":"3"}],"isMonotonic":true}}]}]}]}
+   * json.substring(json.indexOf("\"asInt\"")) // "asInt":"3"}],"aggregationTemporality":2,"isMonotonic":true}}]}]}]}
    * }}}
    */
   def encodeMetrics(
@@ -483,6 +485,11 @@ object OtlpJsonEncoder {
 
   // --- Metrics ---
 
+  private def temporalityToInt(temporality: AggregationTemporality): Int = temporality match {
+    case AggregationTemporality.Delta      => 1
+    case AggregationTemporality.Cumulative => 2
+  }
+
   private def writeNamedMetric(sb: StringBuilder, nm: NamedMetric): Unit = {
     sb.append('{')
     writeKeyString(sb, "name", nm.name)
@@ -493,7 +500,7 @@ object OtlpJsonEncoder {
     sb.append(',')
 
     nm.data match {
-      case MetricData.SumData(points) =>
+      case MetricData.SumData(points, isMonotonic, temporality) =>
         writeKey(sb, "sum")
         sb.append('{')
         writeKey(sb, "dataPoints")
@@ -501,7 +508,9 @@ object OtlpJsonEncoder {
         writeList(sb, points)(writeSumDataPoint)
         sb.append(']')
         sb.append(',')
-        writeKeyBool(sb, "isMonotonic", true)
+        writeKeyInt(sb, "aggregationTemporality", temporalityToInt(temporality))
+        sb.append(',')
+        writeKeyBool(sb, "isMonotonic", isMonotonic)
         sb.append('}')
 
       case MetricData.HistogramData(points) =>
@@ -511,6 +520,8 @@ object OtlpJsonEncoder {
         sb.append('[')
         writeList(sb, points)(writeHistogramDataPoint)
         sb.append(']')
+        sb.append(',')
+        writeKeyInt(sb, "aggregationTemporality", 2)
         sb.append('}')
 
       case MetricData.GaugeData(points) =>

@@ -16,9 +16,14 @@
 
 package zio.blocks.telemetry.otel
 
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse => JdkHttpResponse}
-import java.time.Duration
+import java.nio.ByteBuffer
+import java.time.{Clock, DateTimeException, Duration, OffsetDateTime}
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.{CompletableFuture, CompletionStage, Flow}
 
 /**
  * The response to an [[HttpSender]] request: the status code, the body bytes
@@ -43,6 +48,68 @@ final case class HttpResponse(
    */
   def firstHeader(name: String): Option[String] =
     headers.find { case (k, _) => k.equalsIgnoreCase(name) }.flatMap(_._2.headOption)
+
+  /**
+   * Parses the `Retry-After` header as a delay from the current time, using the
+   * system clock. The header is either a non-negative number of seconds or an
+   * HTTP date (RFC 9110 IMF-fixdate, such as `Wed, 21 Oct 2015 07:28:00 GMT`).
+   * A date in the past gives `Some(Duration.ZERO)`. Returns `None` when the
+   * header is absent or not a valid `Retry-After` value.
+   *
+   * {{{
+   * HttpResponse(429, Array.emptyByteArray, Map("Retry-After" -> Seq("30")))
+   *   .retryAfter // Some(PT30S)
+   * }}}
+   */
+  def retryAfter: Option[Duration] = retryAfter(Clock.systemUTC())
+
+  /**
+   * Like `retryAfter`, but measures an HTTP-date relative to `clock`, which
+   * makes the result deterministic in tests.
+   */
+  def retryAfter(clock: Clock): Option[Duration] =
+    firstHeader("Retry-After").flatMap(HttpResponse.parseRetryAfter(_, clock))
+}
+
+/** Holds `HttpResponse`'s `Retry-After` parser. */
+object HttpResponse {
+  private val httpDateFormatter = DateTimeFormatter.RFC_1123_DATE_TIME.withLocale(Locale.US)
+
+  /**
+   * Parses one `Retry-After` header value: a non-negative decimal count of
+   * seconds or an RFC 9110 HTTP-date. Returns `None` for any other value,
+   * including a negative count, a fractional count overflow or an invalid date.
+   */
+  def parseRetryAfter(value: String, clock: Clock): Option[Duration] = {
+    val trimmed = if (value == null) "" else value.trim
+    if (trimmed.isEmpty) None
+    else if (allDigits(trimmed))
+      try {
+        val seconds = java.lang.Long.parseLong(trimmed)
+        Some(Duration.ofSeconds(seconds))
+      } catch {
+        case _: NumberFormatException => None
+      }
+    else
+      try {
+        val instant = OffsetDateTime.parse(trimmed, httpDateFormatter).toInstant
+        val delayMs = instant.toEpochMilli - clock.millis()
+        Some(if (delayMs <= 0L) Duration.ZERO else Duration.ofMillis(delayMs))
+      } catch {
+        case _: DateTimeException   => None
+        case _: ArithmeticException => None
+      }
+  }
+
+  private def allDigits(s: String): Boolean = {
+    var i = 0
+    while (i < s.length) {
+      val c = s.charAt(i)
+      if (c < '0' || c > '9') return false
+      i += 1
+    }
+    true
+  }
 }
 
 /**
@@ -103,10 +170,11 @@ object HttpSender {
    * Returns a sender built on `java.net.http.HttpClient`, which ships with the
    * JDK. `timeout` limits both connecting and waiting for the response
    * (`java.net.http.HttpTimeoutException` when it runs out). It does not follow
-   * redirects, so a `3xx` comes back as the response. Its `send` throws
-   * `java.net.ConnectException` when nothing listens at `url`, and
-   * `java.lang.IllegalArgumentException` when `url` has no `http` or `https`
-   * scheme; its `shutdown` does nothing.
+   * redirects, so a `3xx` comes back as the response. Response bodies are read
+   * up to 64 KiB, the bound partial-success parsing needs; a larger body is
+   * truncated. Its `send` throws `java.net.ConnectException` when nothing
+   * listens at `url`, and `java.lang.IllegalArgumentException` when `url` has
+   * no `http` or `https` scheme; its `shutdown` does nothing.
    *
    * {{{
    * import java.time.Duration
@@ -181,7 +249,7 @@ private[otel] final class JdkHttpSender(
     }
 
     val request  = builder.build()
-    val response = client.send(request, JdkHttpResponse.BodyHandlers.ofByteArray())
+    val response = client.send(request, BoundedBodyHandler)
 
     val responseHeaders = scala.collection.mutable.Map[String, Seq[String]]()
     val it              = response.headers().map().entrySet().iterator()
@@ -201,4 +269,69 @@ private[otel] final class JdkHttpSender(
   }
 
   def shutdown(): Unit = ()
+}
+
+private object BoundedBodyHandler extends JdkHttpResponse.BodyHandler[Array[Byte]] {
+  def apply(info: JdkHttpResponse.ResponseInfo): JdkHttpResponse.BodySubscriber[Array[Byte]] =
+    new BoundedBodySubscriber(OtlpResponseParser.MaxBodyBytes)
+}
+
+/**
+ * Collects a response body up to `maxBytes` and cancels the subscription once
+ * the cap is reached, so `HttpClient#send` still completes (or times out) under
+ * its request timeout. A larger body is truncated instead of growing memory
+ * without bound.
+ */
+private[otel] final class BoundedBodySubscriber(maxBytes: Int) extends JdkHttpResponse.BodySubscriber[Array[Byte]] {
+  require(maxBytes > 0, "maxBytes must be positive")
+
+  private val out                    = new ByteArrayOutputStream(math.min(maxBytes, 256))
+  private val body                   = new CompletableFuture[Array[Byte]]()
+  private var sub: Flow.Subscription = null
+  private var done                   = false
+
+  def getBody(): CompletionStage[Array[Byte]] = body
+
+  def onSubscribe(s: Flow.Subscription): Unit = {
+    sub = s
+    s.request(1L)
+  }
+
+  def onNext(items: java.util.List[ByteBuffer]): Unit =
+    if (!done) {
+      val it     = items.iterator()
+      var capped = false
+      while (it.hasNext && !capped) {
+        val buf = it.next()
+        if (buf.hasRemaining) {
+          val remaining = maxBytes - out.size()
+          if (remaining <= 0) capped = true
+          else {
+            val n   = math.min(buf.remaining(), remaining)
+            val arr = new Array[Byte](n)
+            buf.get(arr)
+            out.write(arr, 0, n)
+            if (out.size() >= maxBytes && (buf.hasRemaining || it.hasNext)) capped = true
+          }
+        }
+      }
+      if (capped) {
+        done = true
+        body.complete(out.toByteArray)
+        if (sub != null) sub.cancel()
+      } else if (sub != null) sub.request(1L)
+    }
+
+  def onError(t: Throwable): Unit =
+    if (!done) {
+      done = true
+      body.completeExceptionally(t)
+      ()
+    }
+
+  def onComplete(): Unit =
+    if (!done) {
+      done = true
+      body.complete(out.toByteArray)
+    }
 }
