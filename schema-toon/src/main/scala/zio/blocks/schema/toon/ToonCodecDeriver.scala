@@ -597,22 +597,28 @@ class ToonCodecDeriver private (
 
             override def encodeTabularRow(x: A, out: ToonWriter, delimiter: Delimiter): Unit = {
               out.ensureIndent()
+              val savedDelimiter = out.getActiveDelimiter
+              out.setActiveDelimiter(delimiter)
               out.enterInlineContext()
-              val fieldLen = fieldInfos.length
-              val regs     = Registers(usedRegisters)
-              deconstructor.deconstruct(regs, 0, x)
-              var idx      = 0
-              var nonFirst = false
-              while (idx < fieldLen) {
-                val fieldInfo = fieldInfos(idx)
-                if (fieldInfo.nonTransient) {
-                  if (nonFirst) out.writeDelimiter(delimiter)
-                  else nonFirst = true
-                  fieldInfo.writeTabularValue(out, regs, delimiter)
+              try {
+                val fieldLen = fieldInfos.length
+                val regs     = Registers(usedRegisters)
+                deconstructor.deconstruct(regs, 0, x)
+                var idx      = 0
+                var nonFirst = false
+                while (idx < fieldLen) {
+                  val fieldInfo = fieldInfos(idx)
+                  if (fieldInfo.nonTransient) {
+                    if (nonFirst) out.writeDelimiter(delimiter)
+                    else nonFirst = true
+                    fieldInfo.writeTabularValue(out, regs, delimiter)
+                  }
+                  idx += 1
                 }
-                idx += 1
+              } finally {
+                out.exitInlineContext()
+                out.setActiveDelimiter(savedDelimiter)
               }
-              out.exitInlineContext()
             }
 
             override def decodeTabularRow(in: ToonReader, values: Array[String], fieldNames: Array[String]): A = {
@@ -1000,14 +1006,23 @@ class ToonCodecDeriver private (
     if (binding.isInstanceOf[Binding[?, ?]]) {
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { elemCodec =>
+        def isTabularField(reflect: Reflect[F, ?]): Boolean =
+          reflect.isPrimitive ||
+            (enumValuesAsStrings && reflect.isEnumeration) ||
+            (reflect.isOption && reflect.optionInnerType.exists(inner => isTabularField(inner))) ||
+            reflect.asWrapperUnknown.exists(unknown => isTabularField(unknown.wrapper.wrapped))
         val useInline = arrayFormat match {
           case ArrayFormat.Auto | ArrayFormat.Inline => element.isPrimitive
           case _                                     => false
         }
         val configuredDelimiter = delimiter
         val isRecordElement     = element.isRecord
-        val useTabular          = arrayFormat match {
-          case ArrayFormat.Tabular => isRecordElement
+        val onlyPrimitiveFields =
+          isRecordElement && element.asRecord.get.fields.forall(_.value.isPrimitive)
+        val tabularEligibleFields =
+          isRecordElement && element.asRecord.get.fields.forall(field => isTabularField(field.value))
+        val useTabular = arrayFormat match {
+          case ArrayFormat.Tabular => tabularEligibleFields
           case _                   => false
         }
         new ToonCodec[Col[Elem]] {
@@ -1019,9 +1034,8 @@ class ToonCodecDeriver private (
           private val useInlineFormat        = useInline
           private val useTabularFormat       = useTabular
           private val isRecordElement        = element.isRecord
-          private val hasOnlyPrimitiveFields =
-            isRecordElement && element.asRecord.get.fields.forall(_.value.isPrimitive)
-          private val fieldNames =
+          private val hasOnlyPrimitiveFields = onlyPrimitiveFields
+          private val fieldNames             =
             if (isRecordElement) {
               element.asRecord.get.fields.map { field =>
                 var name: String = null
@@ -1072,16 +1086,21 @@ class ToonCodecDeriver private (
               } else encodeAsListFormat(null, x, size, out)
             } else if (useInlineFormat && size > 0) {
               out.writeArrayHeaderInline(null, size, inlineDelimiter)
+              val savedDelimiter = out.getActiveDelimiter
               out.setActiveDelimiter(inlineDelimiter)
               out.enterInlineContext()
-              val iter     = deconstructor.deconstruct(x)
-              var nonFirst = false
-              while (iter.hasNext) {
-                if (nonFirst) out.writeDelimiter(inlineDelimiter)
-                else nonFirst = true
-                elementCodec.encodeValue(iter.next(), out)
+              try {
+                val iter     = deconstructor.deconstruct(x)
+                var nonFirst = false
+                while (iter.hasNext) {
+                  if (nonFirst) out.writeDelimiter(inlineDelimiter)
+                  else nonFirst = true
+                  elementCodec.encodeValue(iter.next(), out)
+                }
+              } finally {
+                out.exitInlineContext()
+                out.setActiveDelimiter(savedDelimiter)
               }
-              out.exitInlineContext()
               out.newLine()
             } else encodeAsListFormat(null, x, size, out)
           }
@@ -1124,16 +1143,21 @@ class ToonCodecDeriver private (
                 } else encodeAsListFormat(fieldName, x, size, out)
               } else if (useInlineFormat) {
                 out.writeArrayHeaderInline(fieldName, size, inlineDelimiter)
+                val savedDelimiter = out.getActiveDelimiter
                 out.setActiveDelimiter(inlineDelimiter)
                 out.enterInlineContext()
-                val iter     = deconstructor.deconstruct(x)
-                var nonFirst = false
-                while (iter.hasNext) {
-                  if (nonFirst) out.writeDelimiter(inlineDelimiter)
-                  else nonFirst = true
-                  elementCodec.encodeValue(iter.next(), out)
+                try {
+                  val iter     = deconstructor.deconstruct(x)
+                  var nonFirst = false
+                  while (iter.hasNext) {
+                    if (nonFirst) out.writeDelimiter(inlineDelimiter)
+                    else nonFirst = true
+                    elementCodec.encodeValue(iter.next(), out)
+                  }
+                } finally {
+                  out.exitInlineContext()
+                  out.setActiveDelimiter(savedDelimiter)
                 }
-                out.exitInlineContext()
                 out.newLine()
               } else encodeAsListFormat(fieldName, x, size, out)
             }

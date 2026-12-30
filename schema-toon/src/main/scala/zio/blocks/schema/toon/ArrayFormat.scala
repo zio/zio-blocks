@@ -45,19 +45,19 @@ object ArrayFormat {
    * for records and other elements. The default.
    *
    * An array of records with only primitive fields that is nested inside a list
-   * item is written in tabular form. Use [[Tabular]] to write record arrays as
-   * tables everywhere.
+   * item is written in tabular form. Use [[Tabular]] to write such record
+   * arrays as tables everywhere.
    */
   case object Auto extends ArrayFormat
 
   /**
    * Writes a sequence of records as a table: a header with the length and the
    * field names, such as `items[2]{sku,qty}:`, then one indented row of values
-   * per record. A sequence of other elements is written as a list.
-   *
-   * A known bug: a record with a field that is not primitive, such as
-   * `tags: List[String]`, is still written as a row, which the codec then fails
-   * to decode.
+   * per record. A sequence of other elements, or of records with a field that
+   * is not tabular-eligible, such as `tags: List[String]` or a nested record,
+   * is written as a list. A field is tabular-eligible when it is a primitive or
+   * a string-valued enumeration, or a wrapper or `Option` of a tabular-eligible
+   * field.
    */
   case object Tabular extends ArrayFormat
 
