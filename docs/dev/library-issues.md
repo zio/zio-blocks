@@ -379,7 +379,7 @@ Found 2026-10-20 while writing M-05. Verified with mdoc.
 
 ### scope: `Resource.from` never reports a dependency cycle (E10); the macro crashes instead
 
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1885); the library bug is open.
+**Status.** Fixed by #2140: `Resource.from` checks the dependency chain before the alias early return and reports E10 for direct and aliased cycles; user-facing docs and tests updated. This entry is historical pre-fix analysis.
 
 Filed: [zio/zio-blocks#1767](https://github.com/zio/zio-blocks/issues/1767).
 
