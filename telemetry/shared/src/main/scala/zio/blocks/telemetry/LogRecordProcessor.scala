@@ -50,9 +50,10 @@ trait LogRecordProcessor extends AutoCloseable {
    * The lowest `Severity#number` this processor wants; 1, every record, by
    * default.
    *
-   * A logger builds no record below the lowest `minimumLevel` of its
-   * processors, but a record at or above it reaches every processor, so a
-   * processor with a higher `minimumLevel` must check `record.severity` itself.
+   * A [[Logger]] delivers no record whose severity is below this value to the
+   * processor. Raw `log.*` macro calls also build no record below the lowest
+   * `minimumLevel` of all its processors, so a record no destination wants
+   * costs little.
    */
   def minimumLevel: Int = 1
 }
