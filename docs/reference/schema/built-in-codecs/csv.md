@@ -326,6 +326,12 @@ val tsvConfig: CsvConfig = CsvConfig.tsv
 - **`hasHeader`** (default: `true`) — Whether the first row contains column headers
 - **`nullValue`** (default: `""`) — String representation for null values. A known bug in 0.0.56: no code in the module reads this field, so changing it has no effect on `CsvReader`, `CsvWriter` or the derived codecs.
 
+`CsvReader` skips a leading UTF-8 BOM and rejects rows longer than a fixed 10,000,000-character limit (counting quotes and delimiters, not the line terminator) with `CsvError.ParseError`.
+
+### CSV Injection Safety
+
+`CsvWriter` preserves every cell verbatim: it does not prefix formula-like cells (for example `=SUM(A1:A2)`, `+1`, `-1` or `@cmd`) with an apostrophe, matching Commons CSV, `rust-csv` and `csv-parse`. If spreadsheets are a consumer, sanitize such cells or quote the whole field before export.
+
 ### Custom Configuration
 
 To use a pipe-delimited format:

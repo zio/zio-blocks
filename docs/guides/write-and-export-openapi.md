@@ -368,7 +368,7 @@ To print the YAML document:
 println(rawYaml)
 ```
 
-Look at the `$ref` lines. The YAML writer leaves `#/components/schemas/Book` unquoted, and in YAML a `#` after a space starts a comment, so other YAML readers see `$ref:` with no value. Swagger UI and client generators would lose every reference. Until the writer quotes these values, quote them yourself after printing. Every `$ref` value in the output starts with `#`, so one replacement fixes them all:
+Look at the `$ref` lines. The YAML writer quotes `#/components/schemas/Book`, because a `#` starts a comment in YAML, so other YAML readers keep the reference. The helper below is a no-op for the current writer and kept for older versions that left these unquoted:
 
 ```scala mdoc:silent
 def quoteRefs(yaml: String): String =

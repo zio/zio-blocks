@@ -37,8 +37,8 @@ package zio.blocks.schema.xml
  *   Maximum number of attributes per element
  * @param maxTextLength
  *   Maximum length of one run of text between two pieces of markup, counted
- *   after entity references are replaced. It does not apply to CDATA sections,
- *   comments or attribute values.
+ *   after entity references are replaced. It also bounds an attribute value, a
+ *   CDATA section, a comment and a processing instruction.
  * @param preserveWhitespace
  *   If true, keep text exactly as written; if false, trim leading and trailing
  *   whitespace from each text run and drop runs that are only whitespace.

@@ -36,12 +36,12 @@ package object yaml {
      *
      * On Scala 2.13, the expansion calls a package-private object, so it
      * compiles only inside the `zio.blocks.schema` package (a known bug). Other
-     * known bugs: a spliced collection, record or `Yaml` mapping is misread; a
-     * spliced value that the writer quotes, such as the string `8080` or a
-     * date, keeps its quotes when it is spliced into a key or into a quoted
-     * string; Scala escape sequences such as `\n` in the literal are not
-     * processed; and the compile-time check uses the lenient reader, so most
-     * malformed literals compile.
+     * known bugs: a spliced value that the writer quotes, such as the string
+     * `8080` or a date, keeps its quotes when it is spliced into a key or into
+     * a quoted string; and Scala escape sequences such as `\n` in the literal
+     * are not processed. A spliced collection, record or `Yaml` tree is written
+     * in flow style. The compile-time check uses the strict `YamlReader`, so
+     * malformed literals fail compilation.
      *
      * {{{
      * // scala-3-only

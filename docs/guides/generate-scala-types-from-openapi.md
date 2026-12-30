@@ -741,7 +741,7 @@ println(ScalaEmitter.emit(scalaFileFor(parseYamlSpec(bookstoreYaml), "com.exampl
 ```
 
 :::warning
-Indent the `- ` items of a list under their key, as above. In 0.0.56, a known bug in `YamlReader` reads a list written at the same indentation as its key (`required:` followed by `- name` on the next line, a style many YAML tools write) as `null`, without an error. The generator then sees, for example, no required properties and makes every field optional.
+Indent the `- ` items of a list under their key, as above. Recent `YamlReader` versions also read a list at the same indentation as its key (`required:` followed by `- name` on the next line), and reject malformed YAML with an error instead of returning a partial tree.
 :::
 
 <details>

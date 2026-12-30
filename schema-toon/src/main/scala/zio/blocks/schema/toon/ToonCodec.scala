@@ -1032,11 +1032,21 @@ object ToonCodec {
         case _          => new DynamicValue.Primitive(new PrimitiveValue.String(rawString))
       }
 
-    private def parseLengthAndDelimiter(bracketContent: String): (Int, Delimiter) =
-      if (bracketContent.isEmpty) (0, Delimiter.Comma)
-      else if (bracketContent.endsWith("\t")) (bracketContent.dropRight(1).trim.toInt, Delimiter.Tab)
-      else if (bracketContent.endsWith("|")) (bracketContent.dropRight(1).trim.toInt, Delimiter.Pipe)
-      else (bracketContent.trim.toInt, Delimiter.Comma)
+    private def parseLengthAndDelimiter(bracketContent: String): (Int, Delimiter) = {
+      val trimmed = ToonReader.trimSpaces(bracketContent)
+      if (trimmed.isEmpty) error("Empty array length")
+      val lastChar = trimmed.charAt(trimmed.length - 1)
+      val delim    =
+        if (lastChar == '\t') Delimiter.Tab
+        else if (lastChar == '|') Delimiter.Pipe
+        else Delimiter.Comma
+      val lengthStr = ToonReader.trimSpaces(if (delim != Delimiter.Comma) trimmed.dropRight(1) else trimmed)
+      val length    =
+        try lengthStr.toInt
+        catch { case _: NumberFormatException => error(s"Invalid array length: $lengthStr") }
+      if (length < 0) error(s"Invalid array length: $lengthStr")
+      (length, delim)
+    }
 
     private def parseFieldNames(content: String, delim: Delimiter): Array[String] = {
       val fieldSeparator = delim match {
@@ -1146,21 +1156,50 @@ object ToonCodec {
       }
     }
 
+    private def quotedArrayNotationStart(rawKey: String): Int =
+      if (!rawKey.startsWith("\"")) -1
+      else {
+        var p       = 1
+        var closed  = false
+        var escaped = false
+        while (p < rawKey.length && !closed) {
+          val c = rawKey.charAt(p)
+          if (escaped) {
+            escaped = false
+            p += 1
+          } else if (c == '\\') {
+            escaped = true
+            p += 1
+          } else if (c == '"') {
+            closed = true
+            p += 1
+          } else p += 1
+        }
+        if (closed && p < rawKey.length && rawKey.charAt(p) == '[') p else -1
+      }
+
     private def decodeRecordFields(in: ToonReader): DynamicValue = {
       val builder    = ChunkBuilder.make[((String, Boolean), DynamicValue)]()
       val startDepth = in.getDepth
       in.skipBlankLines()
       while (in.hasMoreLines && in.getDepth >= startDepth && !in.isListItem) {
         val (rawKey, wasQuoted) = in.readKeyWithQuoteInfo()
-        val bracketStart        = rawKey.indexOf('[')
-        val hasArrayNotation    = bracketStart >= 0 && rawKey.indexOf(']', bracketStart) > bracketStart
-        val (fieldName, value)  =
-          if (wasQuoted && bracketStart > 0) {
+        val bracketStart        = if (wasQuoted) quotedArrayNotationStart(rawKey) else rawKey.indexOf('[')
+        if (bracketStart >= 0 && rawKey.indexOf(']', bracketStart) < 0)
+          error("Expected closing ] in array header")
+        if (bracketStart >= 0) {
+          val bracketEnd = rawKey.indexOf(']', bracketStart)
+          val braceStart = rawKey.indexOf('{', bracketEnd)
+          if (braceStart >= 0 && rawKey.indexOf('}', braceStart) < 0)
+            error("Expected closing } in field list")
+        }
+        val hasArrayNotation   = bracketStart >= 0 && rawKey.indexOf(']', bracketStart) > bracketStart
+        val (fieldName, value) =
+          if (wasQuoted && bracketStart >= 0) {
             val quotedPart = rawKey.substring(0, bracketStart)
             val name       =
-              if (quotedPart.startsWith("\"") && quotedPart.endsWith("\"")) {
-                quotedPart.substring(1, quotedPart.length - 1)
-              } else quotedPart
+              if (quotedPart.startsWith("\"") && quotedPart.endsWith("\"")) in.unescapeQuoted(quotedPart)
+              else quotedPart
             (name, decodeArrayFieldValue(in, rawKey.substring(bracketStart)))
           } else if (!wasQuoted && hasArrayNotation) {
             val name =
@@ -1320,7 +1359,8 @@ object ToonCodec {
       var fields: Array[String] = null
       val braceStart            = rawKey.indexOf('{', bracketEnd)
       val braceEnd              = rawKey.indexOf('}', braceStart)
-      if (braceStart > 0 && braceEnd > braceStart) {
+      if (braceStart > 0) {
+        if (braceEnd < braceStart) error("Expected closing } in field list")
         fields = parseFieldNames(rawKey.substring(braceStart + 1, braceEnd), delim)
       }
       val builder    = ChunkBuilder.make[DynamicValue]()
