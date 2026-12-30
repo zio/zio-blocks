@@ -48,20 +48,21 @@ import zio.blocks.schema.yaml.{Yaml, YamlReader}
  */
 object YamlConfigSource {
 
-  private[yaml] val MaxNestingDepth: Int = 256
+  private[yaml] val MaxNestingDepth: Int = 128
 
   /**
    * Parses `yaml` and returns its values as a source. A value that is `null`,
    * `~` or missing (`key:` with nothing after it) is left out, as is a mapping
    * key that is not a scalar; a quoted empty string is kept. A document nested
-   * deeper than `MaxNestingDepth` levels (256) is rejected with a
+   * deeper than `maxNestingDepth` levels (128 by default, matching the
+   * `schema-yaml` reader's depth limit) is rejected with a
    * [[zio.blocks.config.ConfigError.ParseError]].
    *
    * A document whose top level is a single scalar gives a source with no keys,
    * a known bug. A [[zio.blocks.config.ConfigError.ParseError]] with an empty
    * path, and no cause, is returned when the parser throws (for example on an
-   * unterminated quote or flow collection, or unparseable trailing content) or
-   * nesting exceeds the limit.
+   * unterminated quote or flow collection, an unsupported anchor or tag, or
+   * unparseable trailing content) or nesting exceeds the limit.
    *
    * @param yaml
    *   the YAML content as a string

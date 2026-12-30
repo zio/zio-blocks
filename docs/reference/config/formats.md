@@ -44,7 +44,7 @@ Null omission means an explicit null is indistinguishable from an absent key. A 
 
 ### Nesting depth limit
 
-All three adapters reject documents nested deeper than 256 containers — objects, mappings, arrays or sequences — with a `ConfigError.ParseError` (the HOCON parser returns a `HoconError` directly). The limit bounds recursion and allocation on hostile or accidentally deep input, at a depth far above any ordinary configuration file. HOCON additionally rejects dotted key paths and substitution chains longer than 256 segments, and caps expanded substitution text at 1 MiB. Each adapter also has an overload taking an explicit `maxNestingDepth`, so a caller can lower or raise the limit; a value of 0 or less is a parse error.
+All three adapters reject documents nested too deeply — JSON and HOCON at 256 containers, YAML at the 128-level reader limit — with a `ConfigError.ParseError` (the HOCON parser returns a `HoconError` directly). The limit bounds recursion and allocation on hostile or accidentally deep input, at a depth far above any ordinary configuration file. HOCON additionally rejects dotted key paths and substitution chains longer than 256 segments, and caps expanded substitution text at 1 MiB. Each adapter also has an overload taking an explicit `maxNestingDepth`, so a caller can lower the limit (the YAML reader keeps its own 128-level ceiling); a value of 0 or less is a parse error.
 
 :::warning[Nulls disappear]
 Writing `tag: null` to unset a value from a lower-priority layer does not work. `ConfigSource#orElse` sees no key at all, so the fallback still wins. Override with a real value instead.
@@ -99,7 +99,7 @@ Re-rooting with `ConfigSource#prefix` reads the `db` section:
 ConfigSource.fromYaml(yamlText, "app.yaml").map(src => Config.load[Db](src.prefix("db")))
 ```
 
-A document that will not parse yields `ConfigError.ParseError` with an empty `path` and `valid YAML` as the expected type, so its message reads `Parse error for key '' (expected valid YAML) in source 'app.yaml'` for a source named `app.yaml`. The error carries no excerpt of the document and no cause, so a secret in a malformed file never reaches a log. A document nested deeper than 256 levels yields a `ParseError` whose expected type is `valid YAML within nesting depth 256`. `YamlConfigSource.fromString` is the same operation without the syntax import, for code that prefers an explicit call.
+A document that will not parse yields `ConfigError.ParseError` with an empty `path` and `valid YAML` as the expected type, so its message reads `Parse error for key '' (expected valid YAML) in source 'app.yaml'` for a source named `app.yaml`. The error carries no excerpt of the document and no cause, so a secret in a malformed file never reaches a log. A document nested deeper than the reader's 128-level limit also gives a `ParseError`; an explicit `maxNestingDepth` lower than that is checked by the adapter and names the limit in the expected type. `YamlConfigSource.fromString` is the same operation without the syntax import, for code that prefers an explicit call.
 
 Non-scalar mapping keys are skipped rather than rejected, since a dotted key namespace cannot represent them.
 

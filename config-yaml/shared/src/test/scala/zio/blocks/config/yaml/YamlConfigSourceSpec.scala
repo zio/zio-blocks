@@ -177,7 +177,7 @@ object YamlConfigSourceSpec extends ZIOSpecDefault {
       val result = YamlConfigSource.fromString(yaml, "yaml:deep")
       assertTrue(result.isLeft) &&
       assertTrue(
-        result.left.toOption.get.message.contains("nesting depth") &&
+        result.left.toOption.get.message.contains("valid YAML") &&
           result.left.toOption.get.message.contains("yaml:deep")
       )
     },
@@ -201,23 +201,17 @@ object YamlConfigSourceSpec extends ZIOSpecDefault {
         nonPositive.left.exists(_.message.contains("maxNestingDepth"))
       )
     },
-    test("does not expand YAML alias references") {
+    test("does not expand or accept YAML alias references") {
       val yaml   = "base: &base [\"a\", \"b\"]\nref: *base\n"
       val result = YamlConfigSource.fromString(yaml, "yaml:alias")
-      assertTrue(result.isRight) &&
-      assertTrue(result.toOption.get.get("ref.0").isEmpty) &&
-      assertTrue(result.toOption.get.get("base").isDefined)
+      assertTrue(result.isLeft) &&
+      assertTrue(result.left.toOption.get.message.contains("valid YAML"))
     },
-    test("treats YAML tags as literal text instead of constructing typed values") {
+    test("rejects YAML tags instead of constructing typed values") {
       val yaml   = "payload: !!python/object/apply:os.system [\"echo pwned\"]\n"
       val result = YamlConfigSource.fromString(yaml, "yaml:tag")
-      assertTrue(result.isRight) &&
-      assertTrue(
-        result.toOption.get
-          .get("payload")
-          .map(_.value)
-          .exists(value => value.startsWith("!!python/object/apply:os.system") && value.contains("echo pwned"))
-      )
+      assertTrue(result.isLeft) &&
+      assertTrue(result.left.toOption.get.message.contains("valid YAML"))
     },
     suite("parse error redaction")(
       test("unterminated YAML constructs return ParseError") {
