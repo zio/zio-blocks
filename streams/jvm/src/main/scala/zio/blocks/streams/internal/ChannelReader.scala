@@ -40,7 +40,7 @@ private[streams] final class ChannelReader(ch: ReadableByteChannel, bufSize: Int
     val selectable = ch.asInstanceOf[SelectableChannel]
     require(
       selectable.isBlocking,
-      "NioReaders/NioStreams require a channel in blocking mode; use AsyncNioReaders for asynchronous channels"
+      "NioReaders.fromChannel requires a channel in blocking mode; configure the channel blocking or use AsyncNioReaders with an AsynchronousByteChannel"
     )
   }
 

@@ -57,9 +57,9 @@ object UpstreamConformanceSpec extends StreamsBaseSpec {
           Some((n, n + 1))
         }
         reader.close()
-        val first  = reader.read[Any](null)
-        val second = reader.read[Any](null)
-        assertTrue(calls == 0, first == null, second == null, reader.isClosed)
+        val first  = reader.read[Any]("eof")
+        val second = reader.read[Any]("eof")
+        assertTrue(calls == 0, first == "eof", second == "eof", reader.isClosed)
       },
       test("closing an iterable reader before the first pull never advances the iterator") {
         var consumed = 0
@@ -72,9 +72,9 @@ object UpstreamConformanceSpec extends StreamsBaseSpec {
         }
         val reader = Reader.fromIterable[Int](iterable)
         reader.close()
-        val first  = reader.read[Any](null)
-        val second = reader.read[Any](null)
-        assertTrue(consumed == 0, first == null, second == null, reader.isClosed)
+        val first  = reader.read[Any]("eof")
+        val second = reader.read[Any]("eof")
+        assertTrue(consumed == 0, first == "eof", second == "eof", reader.isClosed)
       }
     )
   )

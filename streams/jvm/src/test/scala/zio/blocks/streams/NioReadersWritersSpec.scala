@@ -692,30 +692,56 @@ object NioReadersWritersSpec extends StreamsBaseSpec {
         w.close()
         assertTrue(channelClosed)
       },
-      test("close after a failed write flush still closes the channel exactly once") {
+      test("close after a failed write flush retries buffered bytes and closes the channel once") {
         var writeAttempts = 0
         var closeCount    = 0
+        var failFirst     = true
+        val received      = new java.io.ByteArrayOutputStream()
         val ch            = new java.nio.channels.WritableByteChannel {
           def write(src: ByteBuffer): Int = {
             writeAttempts += 1
-            throw new java.io.IOException("write failed")
+            if (failFirst) {
+              failFirst = false
+              throw new java.io.IOException("write failed")
+            }
+            val bytes = new Array[Byte](src.remaining())
+            src.get(bytes)
+            received.write(bytes)
+            bytes.length
           }
           def isOpen: Boolean = closeCount == 0
           def close(): Unit   = closeCount += 1
         }
-        val w                 = NioWriters.fromChannel(ch, bufSize = 1)
+        val w                 = NioWriters.fromChannel(ch, bufSize = 2)
         val first             = w.writeByte(1)
-        val failed            = w.writeByte(2)
+        val second            = w.writeByte(2)
+        val failed            = w.writeByte(3)
         val closedBeforeClose = w.isClosed
         w.close()
         w.close()
         assertTrue(
           first,
+          second,
           !failed,
           closedBeforeClose,
           closeCount == 1,
-          writeAttempts >= 2
+          writeAttempts == 2,
+          received.toByteArray.toList == List[Byte](1, 2)
         )
+      },
+      test("fromChannel rejects a non-blocking writable channel without taking ownership") {
+        val pipe = Pipe.open()
+        pipe.sink().configureBlocking(false)
+        val failure = try {
+          NioWriters.fromChannel(pipe.sink(), bufSize = 8)
+          None
+        } catch {
+          case e: IllegalArgumentException => Some(e)
+        }
+        val stillOpen = pipe.sink().isOpen
+        pipe.sink().close()
+        pipe.source().close()
+        assertTrue(failure.exists(_.getMessage.contains("blocking")), stillOpen)
       }
     ),
     suite("ChannelReader validation")(

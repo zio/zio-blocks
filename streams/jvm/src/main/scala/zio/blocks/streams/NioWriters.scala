@@ -75,11 +75,14 @@ object NioWriters {
    * writes what is left and closes `ch`; the writer owns `ch`. After `close()`,
    * `write` returns `false` and `writeBytes` returns 0.
    *
-   * An `IOException` from `ch` is not thrown. Inside `close()`, it is ignored
-   * and `ch` is still closed. When a write has to flush the buffer and the
-   * flush fails, the write returns `false` (`writeBytes` returns the bytes it
-   * took so far) and the writer reports closed; a later `close()` still closes
-   * `ch` once and retries flushing what remains buffered.
+   * `ch` must be in blocking mode; a non-blocking
+   * [[java.nio.channels.SelectableChannel]] is rejected at construction with
+   * `IllegalArgumentException`. An `IOException` from `ch` is not thrown.
+   * Inside `close()`, it is ignored and `ch` is still closed. When a write has
+   * to flush the buffer and the flush fails, the write returns `false`
+   * (`writeBytes` returns the bytes it took so far) and the writer reports
+   * closed; a later `close()` still closes `ch` once and retries flushing what
+   * remains buffered.
    */
   def fromChannel(ch: WritableByteChannel, bufSize: Int = 8192): Writer[Byte] =
     new ChannelWriter(ch, bufSize)

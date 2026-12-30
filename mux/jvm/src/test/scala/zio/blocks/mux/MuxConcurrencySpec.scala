@@ -38,8 +38,11 @@ object MuxConcurrencySpec extends ZIOSpecDefault {
     joinAll(threads, timeoutMillis)
   }
 
-  private def thread(body: => Unit): Thread =
-    new Thread(new Runnable { def run(): Unit = body })
+  private def thread(body: => Unit): Thread = {
+    val result = new Thread(new Runnable { def run(): Unit = body })
+    result.setDaemon(true)
+    result
+  }
 
   def spec: Spec[Any, Any] = suite("Mux concurrency")(
     test("concurrent open/cancel cycles preserve capacity invariants without deadlock") {
@@ -166,24 +169,29 @@ object MuxConcurrencySpec extends ZIOSpecDefault {
             mux.closeAll(MuxError.MuxClosed)
           } catch { case _: Throwable => failures.incrementAndGet() }
         }
-        val alive    = runConcurrently(senders :+ canceller :+ closer)
-        var drained  = 0
-        var terminal = Option.empty[MuxError]
-        while (terminal.isEmpty && drained < 1000) {
+        val alive            = runConcurrently(senders :+ canceller :+ closer)
+        var drained          = 0
+        var terminal         = Option.empty[MuxError]
+        var emptyAfterClosed = false
+        while (terminal.isEmpty && !emptyAfterClosed && drained < 1000) {
           stream.receive() match {
             case e: MuxError => terminal = Some(e)
-            case MuxEmpty    => terminal = Some(MuxError.MuxClosed)
+            case MuxEmpty    => emptyAfterClosed = true
             case _           => drained += 1
           }
         }
-        val terminalIsError = terminal.isDefined
-        (alive, failures.get(), stream.isClosed, terminalIsError, mux.activeCount, drained)
-      }.map { case (alive, failures, closed, terminalIsError, active, drained) =>
+        val terminalError = terminal.exists {
+          case _: MuxError.StreamClosed | _: MuxError.Cancelled | MuxError.MuxClosed => true
+          case _                                                                     => false
+        }
+        (alive, failures.get(), stream.isClosed, terminalError, emptyAfterClosed, mux.activeCount, drained)
+      }.map { case (alive, failures, closed, terminalError, emptyAfterClosed, active, drained) =>
         assertTrue(
           alive == 0,
           failures == 0,
           closed,
-          terminalIsError,
+          terminalError,
+          !emptyAfterClosed,
           active == 0,
           drained <= 16
         )

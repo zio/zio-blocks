@@ -72,13 +72,13 @@ object NioStreams {
    * example by `take`), and an `IOException` from `ch` ends the run with it as
    * the typed error (`Left(e)`).
    *
-   * `ch` must be in blocking mode: a channel read that returns no bytes ends
-   * the stream early, with no error. A non-blocking
+   * `ch` must be in blocking mode: on a blocking channel a read that returns no
+   * bytes ends the stream early, with no error. A non-blocking
    * [[java.nio.channels.SelectableChannel]] is rejected with
    * `IllegalArgumentException` when the stream is constructed.
    */
   def fromChannel(ch: ReadableByteChannel, bufSize: Int = 8192): Stream[java.io.IOException, Byte] = {
-    requireBlockingChannel(ch)
+    requireBlockingChannel(ch, "NioStreams.fromChannel")
     Stream.fromAcquireRelease(ch, (c: ReadableByteChannel) => c.close())(c => fromChannelUnmanaged(c, bufSize))
   }
 
@@ -86,14 +86,14 @@ object NioStreams {
    * [[fromChannel]] without closing `ch`: the caller owns `ch` and closes it.
    */
   def fromChannelUnmanaged(ch: ReadableByteChannel, bufSize: Int = 8192): Stream[java.io.IOException, Byte] = {
-    requireBlockingChannel(ch)
+    requireBlockingChannel(ch, "NioStreams.fromChannelUnmanaged")
     Stream.fromReader(NioReaders.fromChannelUnmanaged(ch, bufSize))
   }
 
-  private def requireBlockingChannel(ch: ReadableByteChannel): Unit =
+  private def requireBlockingChannel(ch: ReadableByteChannel, factory: String): Unit =
     if (ch.isInstanceOf[SelectableChannel])
       require(
         ch.asInstanceOf[SelectableChannel].isBlocking,
-        "NioStreams.fromChannel requires a channel in blocking mode; use AsyncNioReaders for asynchronous channels"
+        s"$factory requires a channel in blocking mode; configure the channel blocking or use AsyncNioReaders with an AsynchronousByteChannel"
       )
 }

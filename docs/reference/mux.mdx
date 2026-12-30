@@ -273,7 +273,7 @@ val recovered = stream.send("now-ok")
 
 **Graceful Shutdown**
 
-Call `closeAll` to atomically close all streams and prevent new opens. After closure, `receive()` / `takeOutbound()` return the terminal error once their queues are drained:
+Call `closeAll` to atomically close all streams and prevent new opens. After closure, `receive()` returns the supplied terminal reason and `takeOutbound()` returns `StreamClosed(id)` once their queues are drained:
 
 ```scala
 import zio.blocks.mux._
