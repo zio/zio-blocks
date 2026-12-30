@@ -46,8 +46,9 @@ private[async] trait AsyncCompanionVersionSpecific {
    * warns (E190). This is a known bug.
    *
    * Cancelling a run of the result stops the driver but does not reach the
-   * callback source, because the `Completer` ignores cancellation (a known
-   * bug).
+   * callback source, because the `Completer` ignores cancellation. When the
+   * callback API returns a cancel handle, use [[cancellable]] instead so
+   * cancelling the run can call it.
    *
    * {{{
    * // scala-2-only
@@ -82,6 +83,36 @@ private[async] trait AsyncCompanionVersionSpecific {
    */
   inline def promise[A](inline body: Completer[A] ?=> Unit): Async[A] =
     Async.promiseInternal[A](c => body(using c))
+
+  /**
+   * Creates a cancellable [[Async]] from a callback API. Like [[promise]], the
+   * body receives a [[Completer]] and runs at once, on the calling thread; it
+   * also returns a function that stops the underlying call. If the body
+   * completes the completer before returning, the result is ready and the
+   * cancel function is never called; a throw from the body escapes at the call
+   * site.
+   *
+   * Cancelling a run of the result signals the active leaf. If cancellation
+   * wins the race against completion, the returned function runs, at most once;
+   * the request is not interrupted for you beyond whatever the function does. A
+   * late callback that completes the completer after cancellation is ignored.
+   * Per [[Pollable.cancel]], the cancel function should be idempotent,
+   * non-blocking and thread-safe; if it throws, the failure is reported as the
+   * run's cancellation-cleanup failure (see `Async.Running#cancel`).
+   *
+   * {{{
+   * def watch(onPrice: BigDecimal => Unit): () => Unit = { () => () } // returns cancel
+   *
+   * val price: Async[BigDecimal] = Async.cancellable[BigDecimal] { c ?=>
+   *   watch(p => c.succeed(p))
+   * }
+   * }}}
+   *
+   * @see
+   *   [[https://zioblocks.com/reference/async/#callback-bridge Callback Bridge]]
+   */
+  inline def cancellable[A](inline body: Completer[A] ?=> (() => Unit)): Async[A] =
+    Async.cancellablePromise[A](c => body(using c))
 
   /**
    * Runs `body` at once, on the calling thread, and returns its value as a

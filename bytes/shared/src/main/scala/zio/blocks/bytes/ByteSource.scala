@@ -139,6 +139,9 @@ trait ByteSource {
    * array. The returned array is never the source's backing array and may be
    * modified freely. Returns an empty array when the source is already
    * exhausted.
+   *
+   * @throws java.lang.OutOfMemoryError
+   *   if the remaining bytes across all segments exceed `Int.MaxValue`
    */
   def readAll(): Array[Byte] = {
     var result = new Array[Byte](0)
@@ -248,7 +251,10 @@ object ByteSource {
    * `bufferSize` bytes. The underlying stream is never closed by this source or
    * by `asInputStream`; the caller owns it. No bytes are read at construction;
    * reads occur only when the first region is pulled and when the current
-   * buffer is exhausted and the source advances.
+   * buffer is exhausted and the source advances. The buffer of `bufferSize`
+   * bytes is allocated eagerly on construction; there is no arbitrary upper cap
+   * beyond the platform array limit, so a huge caller-supplied value may throw
+   * `OutOfMemoryError`. Bound `bufferSize` when it comes from untrusted input.
    *
    * @throws java.lang.IllegalArgumentException
    *   if `input` is `null` or `bufferSize` is not positive.

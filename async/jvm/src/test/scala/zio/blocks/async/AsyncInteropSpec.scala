@@ -200,6 +200,28 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
         assertTrue(thrown.exists(_.isInstanceOf[CancellationException]))
       },
+      test("fromCompletionStage: cancelling a pending run cancels the CompletableFuture") {
+        val cf      = new CompletableFuture[Int]()
+        val running = AsyncInterop.fromCompletionStage(cf).start
+        running.cancel()
+        assertTrue(
+          cf.isCancelled,
+          AsyncTestSupport.isPending(running.poll(AsyncTestSupport.noopRunnable))
+        )
+      },
+      test("fromCompletionStage: cancellation propagates through map") {
+        val cf      = new CompletableFuture[Int]()
+        val running = AsyncInterop.fromCompletionStage(cf).map(_ + 1).start
+        running.cancel()
+        assertTrue(cf.isCancelled)
+      },
+      test("fromCompletionStage: an already-completed stage stays completed when cancelled") {
+        val cf      = CompletableFuture.completedFuture(5)
+        val fa      = AsyncInterop.fromCompletionStage(cf)
+        val running = fa.start
+        running.cancel()
+        assertTrue(!cf.isCancelled, !AsyncTestSupport.isPending(fa), fa.block == 5)
+      },
       test("fromCompletionStage: pending stage completes asynchronously") {
         ZIO.attemptBlocking {
           val ex = Executors.newSingleThreadExecutor()

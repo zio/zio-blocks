@@ -906,6 +906,41 @@ object BytesSecuritySpec extends ZIOSpecDefault {
           sameLimit,
           sink.toArray.isEmpty
         )
+      },
+      test("growing sink rejects capacity overflow above Int.MaxValue without allocating") {
+        val sink = ByteSink.growing(1)
+        sink.writeByte(7)
+        val overflow =
+          try {
+            sink.ensureWritable(Int.MaxValue)
+            false
+          } catch {
+            case _: OutOfMemoryError => true
+          }
+        val fixedOverflow = throwsBufferOverflow(ByteSink.fixed(Array[Byte](1)).ensureWritable(Int.MaxValue))
+        assertTrue(overflow, fixedOverflow, sink.position == 1, Arrays.equals(sink.toArray, Array[Byte](7)))
+      },
+      test("readAll rejects a logical total above Int.MaxValue without allocating") {
+        final class OversizedSource extends ByteSource {
+          private val tiny                         = Array[Byte](1)
+          private var second                       = false
+          def unsafeArray: Array[Byte]             = tiny
+          def position: Int                        = 0
+          def limit: Int                           = if (second) Int.MaxValue else 1
+          def consume(absolutePosition: Int): Unit = ()
+          def isLast: Boolean                      = false
+          def advance(): Boolean                   =
+            if (!second) { second = true; true }
+            else false
+        }
+        val overflow =
+          try {
+            new OversizedSource().readAll()
+            false
+          } catch {
+            case _: OutOfMemoryError => true
+          }
+        assertTrue(overflow)
       }
     )
   )

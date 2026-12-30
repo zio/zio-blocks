@@ -199,6 +199,8 @@ val days: Int = Async.fromCompletionStage(ShippingQuotes.estimateDays("Zionomico
 println(Async.fromCompletionStage(ShippingQuotes.estimateDays("")).either.block)
 ```
 
+Cancellation reaches a `CompletableFuture` too: cancelling an `Async` built from a pending stage calls `CompletableFuture#cancel(false)`, so the stage becomes cancelled. It does not interrupt a task that is already running for the stage. `Async.cancellable` below provides the same bridge for callback APIs that return a cancel handle.
+
 ## Bring a JavaScript `Promise` Into `Async`
 
 On Scala.js, `Async.fromJsPromise` turns a `js.Promise[A]` into an `Async[A]`. The snippet below is for **Scala.js only**: it is not compiled with this page, because the documentation build runs on the JVM.
@@ -288,7 +290,7 @@ println(s"Open warehouse requests after cancel: ${slowWarehouse.openRequests}")
 
 You rarely need to extend `Pollable` directly. It is the low-level extension point for custom suspended computations, and `Async.promise` covers callbacks that cannot be cancelled. A callback with a cancel handle is the case for a custom `Pollable`: when a running `Async` is cancelled, the driver calls `Pollable#cancel` on the pending `Pollable` it is waiting on. The `Completer` that `Async.promise` waits on inherits the default `Pollable#cancel`, which does nothing.
 
-`cancellable` is not part of ZIO Blocks; it is a helper you add to your own code. To build it, keep a `Completer` for the result and forward cancellation to the handle:
+ZIO Blocks ships this bridge as `Async.cancellable`: its body receives the `Completer` and returns the cancel function. The guide defines the same helper inline as `cancellable` because its runnable example targets the published artifacts; you can define it yourself in the same way or use `Async.cancellable` once available. To build it, keep a `Completer` for the result and forward cancellation to the handle:
 
 ```scala mdoc:silent
 def cancellable[A](register: Completer[A] => (() => Unit)): Async[A] =
@@ -336,7 +338,7 @@ println(cancellableStockOf(inventory, "Programming in Scala").block)
 Cancellation reaches the helper through `Async#map` and through `Async.async` blocks too, because each combinator forwards the cancel signal to the computation it is waiting on.
 
 :::warning
-`Async.fromFuture`, `Async.fromCompletionStage` and `Async.fromJsPromise` do not cancel their source. Cancelling the `Async` stops it from waiting, but the `Future`, stage or promise keeps running. A `Future` and a `js.Promise` cannot be cancelled at all. For a `CompletableFuture` you want to cancel, use `cancellable`: register `CompletableFuture#whenComplete` to complete the `Completer`, and return `() => future.cancel(true)`. Unlike `Async.fromCompletionStage`, this bridge does not remove a `CompletionException` wrapper for you.
+`Async.fromFuture` and `Async.fromJsPromise` cannot cancel their source: a `Future` and a `js.Promise` have no cancel operation, so cancelling the `Async` stops it from waiting while the future or promise keeps running. `Async.fromCompletionStage` *does* forward cancellation to a pending `CompletableFuture` via `cancel(false)`. For other callback APIs, use the library's `Async.cancellable` helper (the runnable example in this guide spells out the same helper inline because it targets the published artifacts): its body receives the `Completer` and returns the API's cancel function.
 :::
 
 ## Putting It Together
@@ -353,10 +355,10 @@ Each API shape has one bridge into `Async`. The last column says what cancelling
 | API shape                             | Bridge into `Async`                                               | Cancelling the `Async`                       |
 |---------------------------------------|-------------------------------------------------------------------|----------------------------------------------|
 | Scala `Future[A]`                     | `Async.fromFuture(future)`                                        | Stops waiting; the `Future` runs on          |
-| Java `CompletionStage[A]` (JVM)       | `Async.fromCompletionStage(stage)`                                | Stops waiting; the stage runs on             |
+| Java `CompletionStage[A]` (JVM)       | `Async.fromCompletionStage(stage)`                                | Cancels the stage (`cancel(false)`)          |
 | JavaScript `js.Promise[A]` (Scala.js) | `Async.fromJsPromise(promise)`                                    | Stops waiting; the promise runs on           |
 | Callback with no cancel handle        | `Async.promise` and `Completer`                                   | Stops waiting; the call runs on              |
-| Callback that returns a cancel handle | A `Pollable` that overrides `Pollable#cancel`, like `cancellable` | Cancels the call                             |
+| Callback that returns a cancel handle | `Async.cancellable` (or a custom `Pollable`)                      | Calls the cancel handle                      |
 | Status you check repeatedly (polling) | A `Pollable` whose `Pollable#poll` checks the status              | Whatever its `Pollable#cancel` override does |
 
 To go back the other way, use `Async#toFuture` and, on the JVM, `Async#toCompletableFuture`, or `Async#toJsPromise` on Scala.js. For the polling shape, the [`Pollable` section of the reference](../reference/async.md#pollable) walks through a job-status example.
