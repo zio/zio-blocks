@@ -56,11 +56,10 @@ object ArrayFormat {
    * field names, such as `items[2]{sku,qty}:`, then one indented row of values
    * per record. A sequence of other elements is written as a list.
    *
-   * Three known bugs: a record with a field that is not primitive, such as
+   * Two known bugs: a record with a field that is not primitive, such as
    * `tags: List[String]`, is still written as a row, which the codec then fails
-   * to decode; a top-level table cannot be decoded, even when the same codec
-   * wrote it; and the header uses the case name mapper, not
-   * [[ToonCodecDeriver.withFieldNameMapper]], for the field names.
+   * to decode; and a top-level table cannot be decoded, even when the same
+   * codec wrote it.
    */
   case object Tabular extends ArrayFormat
 

@@ -118,10 +118,8 @@ class ToonCodecDeriver private (
    * Returns a deriver that names the fields of every record with
    * `fieldNameMapper`, such as `NameMapper.SnakeCase`, unless the field has
    * `@Modifier.rename`. A name that is not a plain identifier, such as a
-   * kebab-case name, is written in quotes: `"user-name": ada`.
-   *
-   * A known bug: the header of a table uses the case name mapper, not this one,
-   * for the field names.
+   * kebab-case name, is written in quotes: `"user-name": ada`. The same names
+   * appear in the header of a tabular array.
    *
    * {{{
    * import zio.blocks.schema._
@@ -1032,7 +1030,7 @@ class ToonCodecDeriver private (
                   case m: Modifier.rename => if (name eq null) name = m.name
                   case _                  =>
                 }
-                if (name eq null) name = caseNameMapper(field.name)
+                if (name eq null) name = fieldNameMapper(field.name)
                 name
               }.toArray
             } else Array.empty[String]
