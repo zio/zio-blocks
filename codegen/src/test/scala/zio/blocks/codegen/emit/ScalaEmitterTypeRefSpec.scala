@@ -88,12 +88,19 @@ object ScalaEmitterTypeRefSpec extends ZIOSpecDefault {
           )
           assertTrue(result == "@required\n@indexed\nemail: String")
         },
-        test("with doc is ignored in field emission") {
+        test("with doc emits a Scaladoc line above the field") {
           val result = ScalaEmitter.emitField(
             Field("name", TypeRef.String, doc = Some("User name")),
             EmitterConfig.default
           )
-          assertTrue(result == "name: String")
+          assertTrue(result == "/** User name */\nname: String")
+        },
+        test("escapes comment markers in field docs") {
+          val result = ScalaEmitter.emitField(
+            Field("name", TypeRef.String, doc = Some("a */ b /* c")),
+            EmitterConfig.default
+          )
+          assertTrue(result == "/** a *&#47; b /&#42; c */\nname: String")
         }
       ),
       suite("emitImport")(

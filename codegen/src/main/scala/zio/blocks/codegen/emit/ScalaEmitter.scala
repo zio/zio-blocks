@@ -35,9 +35,10 @@ import zio.blocks.codegen.ir._
  * comment openers and closers so comment text cannot break out of the comment.
  * In Scala 2 output, an extension block's implicit class name is derived from
  * the emitted parameter type with non-identifier characters removed. The output
- * is not checked by a compiler, and a few IR fields are accepted but never
- * emitted (known bugs, listed on `Enum`, `SealedTrait`, `Field`,
- * `AbstractClass` and `EnumCase.ParameterizedCase`).
+ * is not checked by a compiler: a generic `SealedTrait` case object or generic
+ * `Enum` simple case extends the type with its lower bound when present, or
+ * `Nothing`, for covariant and invariant parameters, and with its upper bound
+ * when present, or `Any`, for contravariant parameters.
  *
  * {{{
  * import zio.blocks.codegen.ir._
@@ -133,6 +134,43 @@ object ScalaEmitter {
   private def typeParamsToTypeRefs(tps: List[TypeParam]): List[TypeRef] =
     tps.map(tp => TypeRef(tp.name))
 
+  private def defaultParentArg(tp: TypeParam): TypeRef = tp.variance match {
+    case Variance.Contravariant => TypeRef.Any
+    case _                      => TypeRef.Nothing
+  }
+
+  private def parentArgFor(
+    tp: TypeParam,
+    tps: List[TypeParam],
+    visiting: Set[String],
+    declaredNames: Set[String]
+  ): TypeRef =
+    if (declaredNames.contains(tp.name)) TypeRef(tp.name)
+    else if (visiting.contains(tp.name)) defaultParentArg(tp)
+    else {
+      val candidate = tp.variance match {
+        case Variance.Contravariant => tp.upperBound.getOrElse(TypeRef.Any)
+        case _                      => tp.lowerBound.getOrElse(TypeRef.Nothing)
+      }
+      substituteParentArg(candidate, tps, visiting + tp.name, declaredNames)
+    }
+
+  private def substituteParentArg(
+    ref: TypeRef,
+    tps: List[TypeParam],
+    visiting: Set[String],
+    declaredNames: Set[String]
+  ): TypeRef =
+    if (ref.typeArgs.isEmpty) {
+      tps.find(_.name == ref.name) match {
+        case Some(tp) => parentArgFor(tp, tps, visiting, declaredNames)
+        case None     => ref
+      }
+    } else ref.copy(typeArgs = ref.typeArgs.map(substituteParentArg(_, tps, visiting, declaredNames)))
+
+  private def parentArgsFor(tps: List[TypeParam], declaredNames: Set[String] = Set.empty): List[TypeRef] =
+    tps.map(tp => parentArgFor(tp, tps, Set.empty, declaredNames))
+
   /**
    * Emits a Scala annotation as a string.
    *
@@ -152,26 +190,24 @@ object ScalaEmitter {
   }
 
   /**
-   * Emits a case class field as a string, including annotations and default
-   * values.
+   * Emits a case class field as a string, including documentation, annotations
+   * and default values.
    *
    * @param field
    *   The field to emit
    * @param config
    *   The emitter configuration; not read
    * @return
-   *   The field string, with each annotation on its own line above the field
-   *   declaration
+   *   The field string, with its doc comment and each annotation on its own
+   *   line above the field declaration
    */
   def emitField(field: Field, @scala.annotation.unused config: EmitterConfig): String = {
     val typeStr    = emitTypeRef(field.typeRef)
     val defaultStr = field.defaultValue.fold("")(d => s" = $d")
     val fieldStr   = s"${escapeName(field.name)}: $typeStr$defaultStr"
-    if (field.annotations.isEmpty) fieldStr
-    else {
-      val annotStrs = field.annotations.map(emitAnnotation)
-      (annotStrs :+ fieldStr).mkString("\n")
-    }
+    val lines      = field.doc.map(d => s"/** ${escapeDocText(d)} */").toList ++
+      field.annotations.map(emitAnnotation) :+ fieldStr
+    lines.mkString("\n")
   }
 
   /**
@@ -374,7 +410,17 @@ object ScalaEmitter {
   }
 
   /**
-   * Emits a sealed trait definition.
+   * Emits a sealed trait definition. In Scala 3 syntax a `derives` clause is
+   * written after `extends`; Scala 2 has no `derives` and drops it. A case
+   * class case without type parameters of its own takes the trait's type
+   * parameters; a case class case with its own type parameters uses the
+   * parameter's lower bound or `Nothing` (upper bound or `Any` for a
+   * contravariant parameter) for trait parameters it does not declare. A case
+   * object case extends the trait applied to each type parameter's lower bound
+   * or `Nothing` for a covariant or invariant parameter, and to its upper bound
+   * or `Any` for a contravariant one; bounds that refer to other trait
+   * parameters are substituted, preferring a matching case class type parameter
+   * when the case declares it.
    *
    * @param st
    *   The SealedTrait IR node
@@ -399,6 +445,9 @@ object ScalaEmitter {
       sb.append("[").append(st.typeParams.map(emitTypeParam).mkString(", ")).append("]")
     if (st.extendsTypes.nonEmpty)
       sb.append(" extends ").append(st.extendsTypes.map(emitTypeRef).mkString(" with "))
+    if (config.scala3Syntax && st.derives.nonEmpty)
+      sb.append(" derives ")
+        .append(st.derives.map(d => emitQualifiedName(d, "derived type name")).mkString(", "))
     st.selfType.foreach { selfTp =>
       sb.append(" { self: ").append(emitTypeRef(selfTp)).append(" => }")
     }
@@ -406,15 +455,22 @@ object ScalaEmitter {
       val companionMembers                = st.companion.map(_.members).getOrElse(Nil)
       val caseMembers: List[ObjectMember] = st.cases.map {
         case SealedTraitCase.CaseClassCase(cc) =>
-          val extended =
-            if (cc.extendsTypes.exists(_.name == st.name)) cc
-            else cc.copy(extendsTypes = cc.extendsTypes :+ TypeRef(st.name, typeParamsToTypeRefs(st.typeParams)))
+          val withTypeParams =
+            if (cc.typeParams.isEmpty && st.typeParams.nonEmpty) cc.copy(typeParams = st.typeParams)
+            else cc
+          val parentArgs = parentArgsFor(st.typeParams, withTypeParams.typeParams.map(_.name).toSet)
+          val extended   =
+            if (withTypeParams.extendsTypes.exists(_.name == st.name)) withTypeParams
+            else
+              withTypeParams.copy(
+                extendsTypes = withTypeParams.extendsTypes :+ TypeRef(st.name, parentArgs)
+              )
           ObjectMember.NestedType(extended)
         case SealedTraitCase.CaseObjectCase(name) =>
           ObjectMember.NestedType(
             ObjectDef(
               name,
-              extendsTypes = List(TypeRef(st.name, typeParamsToTypeRefs(st.typeParams))),
+              extendsTypes = List(TypeRef(st.name, parentArgsFor(st.typeParams))),
               isCaseObject = true
             )
           )
@@ -429,9 +485,10 @@ object ScalaEmitter {
 
   /**
    * Emits an enum definition. Uses Scala 3 enum syntax when config.scala3Syntax
-   * is true; otherwise emits as sealed trait + companion. The enum's type
-   * parameters, `derives` and companion are dropped in both cases (a known
-   * bug).
+   * is true; otherwise emits as sealed trait + companion. The companion object,
+   * type parameters and (in Scala 3 syntax) `derives` clause are written after
+   * the enum; a parameterized case's `extendsTypes` are added to its parent
+   * types, together with the enum itself.
    *
    * @param en
    *   The Enum IR node
@@ -457,27 +514,47 @@ object ScalaEmitter {
     }
 
     sb.append(prefix).append("enum ").append(escapeName(en.name))
+    if (en.typeParams.nonEmpty)
+      sb.append("[").append(en.typeParams.map(emitTypeParam).mkString(", ")).append("]")
     if (en.extendsTypes.nonEmpty)
       sb.append(" extends ").append(en.extendsTypes.map(emitTypeRef).mkString(" with "))
+    if (en.derives.nonEmpty)
+      sb.append(" derives ")
+        .append(en.derives.map(d => emitQualifiedName(d, "derived type name")).mkString(", "))
     sb.append(" {\n")
 
     val simples       = en.cases.collect { case EnumCase.SimpleCase(n) => escapeName(n) }
     val parameterized = en.cases.collect { case p: EnumCase.ParameterizedCase => p }
 
-    if (parameterized.isEmpty && simples.nonEmpty) {
+    if (parameterized.isEmpty && simples.nonEmpty && en.typeParams.isEmpty) {
       sb.append(inner).append("case ").append(simples.mkString(", ")).append("\n")
     } else {
       en.cases.foreach {
         case EnumCase.SimpleCase(n) =>
-          sb.append(inner).append("case ").append(escapeName(n)).append("\n")
-        case EnumCase.ParameterizedCase(n, fields, _) =>
+          sb.append(inner).append("case ").append(escapeName(n))
+          if (en.typeParams.nonEmpty)
+            sb.append(" extends ")
+              .append(emitTypeRef(TypeRef(en.name, parentArgsFor(en.typeParams))))
+          sb.append("\n")
+        case EnumCase.ParameterizedCase(n, fields, caseExtends) =>
           sb.append(inner).append("case ").append(escapeName(n)).append("(")
           sb.append(fields.map(f => emitFieldInline(f, config)).mkString(", "))
-          sb.append(")\n")
+          sb.append(")")
+          if (caseExtends.nonEmpty) {
+            val allExtends =
+              if (caseExtends.exists(_.name == en.name)) caseExtends
+              else TypeRef(en.name, typeParamsToTypeRefs(en.typeParams)) :: caseExtends
+            sb.append(" extends ").append(allExtends.map(emitTypeRef).mkString(" with "))
+          }
+          sb.append("\n")
       }
     }
 
     sb.append(prefix).append("}")
+    en.companion.foreach { comp =>
+      sb.append("\n")
+      sb.append(emitCompanionObject(en.name, comp, config, indent))
+    }
     sb.toString
   }
 
@@ -485,14 +562,17 @@ object ScalaEmitter {
     val cases: List[SealedTraitCase] = en.cases.map {
       case EnumCase.SimpleCase(n) =>
         SealedTraitCase.CaseObjectCase(n)
-      case EnumCase.ParameterizedCase(n, fields, _) =>
-        SealedTraitCase.CaseClassCase(CaseClass(n, fields))
+      case EnumCase.ParameterizedCase(n, fields, caseExtends) =>
+        SealedTraitCase.CaseClassCase(CaseClass(n, fields, extendsTypes = caseExtends))
     }
     val st = SealedTrait(
       name = en.name,
+      typeParams = en.typeParams,
       cases = cases,
       extendsTypes = en.extendsTypes,
+      derives = en.derives,
       annotations = en.annotations,
+      companion = en.companion,
       doc = en.doc
     )
     emitSealedTrait(st, config, indent)
@@ -622,7 +702,8 @@ object ScalaEmitter {
   }
 
   /**
-   * Emits an abstract class definition.
+   * Emits an abstract class definition. An abstract class with `isSealed` true
+   * is written as `sealed abstract class`.
    *
    * @param ac
    *   The AbstractClass IR node
@@ -643,7 +724,9 @@ object ScalaEmitter {
       sb.append(prefix).append(emitAnnotation(a)).append("\n")
     }
 
-    sb.append(prefix).append("abstract class ").append(escapeName(ac.name))
+    sb.append(prefix)
+    if (ac.isSealed) sb.append("sealed ")
+    sb.append("abstract class ").append(escapeName(ac.name))
     if (ac.typeParams.nonEmpty)
       sb.append("[").append(ac.typeParams.map(emitTypeParam).mkString(", ")).append("]")
 
@@ -731,7 +814,8 @@ object ScalaEmitter {
    * @param name
    *   The name of the companion object (same as the type it accompanies)
    * @param companion
-   *   The CompanionObject IR node
+   *   The CompanionObject IR node; an empty companion is written as `object
+   *   Name {}`
    * @param config
    *   The emitter configuration
    * @param indent
@@ -750,6 +834,7 @@ object ScalaEmitter {
 
     sb.append("\n").append(prefix).append("object ").append(escapeName(name))
     if (companion.members.isEmpty) {
+      sb.append(" {}")
       sb.toString
     } else {
       sb.append(" {\n")
@@ -789,8 +874,10 @@ object ScalaEmitter {
 
   /**
    * Emits a method definition. A method without a body is emitted as an
-   * abstract `def`. An implicit method becomes `implicit def` in Scala 2 syntax
-   * and `given def`, which Scala 3 rejects, in Scala 3 syntax (a known bug).
+   * abstract `def`. An implicit method becomes `implicit def` in Scala 2
+   * syntax, and a named `given` in Scala 3 syntax when every parameter list is
+   * a using or implicit list; a given cannot take ordinary parameters, so such
+   * a method stays `implicit def` in Scala 3 syntax.
    *
    * @param method
    *   The Method IR node
@@ -802,8 +889,10 @@ object ScalaEmitter {
    *   The emitted Scala method code
    */
   def emitMethod(method: Method, config: EmitterConfig, indent: Int = 0): String = {
-    val sb     = new StringBuilder
-    val prefix = ind(indent, config)
+    val sb      = new StringBuilder
+    val prefix  = ind(indent, config)
+    val asGiven = method.isImplicit && config.scala3Syntax &&
+      method.params.forall(_.modifier != ParamListModifier.Normal)
 
     appendDoc(sb, prefix, method.doc)
     method.annotations.foreach { a =>
@@ -813,10 +902,11 @@ object ScalaEmitter {
     sb.append(prefix)
     if (method.isOverride) sb.append("override ")
     if (method.isImplicit) {
-      if (config.scala3Syntax) sb.append("given ")
+      if (asGiven) sb.append("given ")
       else sb.append("implicit ")
     }
-    sb.append("def ").append(escapeName(method.name))
+    if (!asGiven) sb.append("def ")
+    sb.append(escapeName(method.name))
 
     if (method.typeParams.nonEmpty)
       sb.append("[").append(method.typeParams.map(emitTypeParam).mkString(", ")).append("]")
@@ -862,12 +952,13 @@ object ScalaEmitter {
       case vm: ObjectMember.ValMember =>
         val sb = new StringBuilder(prefix)
         if (vm.isOverride) sb.append("override ")
-        if (vm.isImplicit) {
-          if (config.scala3Syntax) sb.append("given ")
-          else sb.append("implicit ")
+        if (vm.isImplicit && config.scala3Syntax) {
+          sb.append(s"given ${escapeName(vm.name)}: ${emitTypeRef(vm.typeRef)} = ${vm.value}\n")
+        } else {
+          if (vm.isImplicit) sb.append("implicit ")
+          if (vm.isLazy) sb.append("lazy ")
+          sb.append(s"val ${escapeName(vm.name)}: ${emitTypeRef(vm.typeRef)} = ${vm.value}\n")
         }
-        if (vm.isLazy) sb.append("lazy ")
-        sb.append(s"val ${escapeName(vm.name)}: ${emitTypeRef(vm.typeRef)} = ${vm.value}\n")
         sb.toString
       case ObjectMember.DefMember(method) =>
         emitMethod(method, config, indent) + "\n"
@@ -914,10 +1005,11 @@ object ScalaEmitter {
   private def emitFieldInline(field: Field, @scala.annotation.unused config: EmitterConfig): String = {
     val typeStr    = emitTypeRef(field.typeRef)
     val defaultStr = field.defaultValue.fold("")(d => s" = $d")
+    val docStr     = field.doc.fold("")(d => s"/** ${escapeDocText(d)} */ ")
     val annotStr   =
       if (field.annotations.isEmpty) ""
       else field.annotations.map(emitAnnotation).mkString(" ") + " "
-    s"$annotStr${escapeName(field.name)}: $typeStr$defaultStr"
+    s"$docStr$annotStr${escapeName(field.name)}: $typeStr$defaultStr"
   }
 
   private val scalaKeywords: Set[String] = Set(

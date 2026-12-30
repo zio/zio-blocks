@@ -25,11 +25,12 @@ package zio.blocks.smithy
  * by blank lines. A `@documentation` trait with a string value becomes `///`
  * comment lines (unless the text contains a carriage return, which is written
  * as an escaped string trait instead), and every trait of an apply statement
- * gets its own `apply` line. Invalid identifiers or namespaces throw
- * `IllegalArgumentException` rather than emitting malformed or injected IDL.
- * Trait ids in `smithy.api` are written without their namespace, and so are
- * shape references in `smithy.api`, in the model's namespace or with an empty
- * namespace.
+ * gets its own `apply` line. A shape's mixins are written as `with [...]` after
+ * its name, and a member's `@default` trait is written before it like any other
+ * trait. Invalid identifiers or namespaces throw `IllegalArgumentException`
+ * rather than emitting malformed or injected IDL. Trait ids in `smithy.api` are
+ * written without their namespace, and so are shape references in `smithy.api`,
+ * in the model's namespace or with an empty namespace.
  *
  * {{{
  * val model = SmithyModel("2.0", "com.example", Nil, Map.empty, List(
@@ -67,8 +68,9 @@ private[smithy] object SmithyPrinter {
    *   the Smithy IDL text
    */
   def print(model: SmithyModel, indent: Int): String = {
-    val sb  = new StringBuilder
-    val pad = " " * indent
+    val sb         = new StringBuilder
+    val pad        = " " * indent
+    val localNames = model.shapes.map(_.name).toSet ++ model.useStatements.map(_.name)
 
     checkedNamespace(model.namespace, "namespace")
     sb.append("$version: \"").append(escapeString(model.version)).append("\"\n")
@@ -96,7 +98,7 @@ private[smithy] object SmithyPrinter {
 
     if (model.shapes.nonEmpty) {
       sb.append('\n')
-      val shapeStrings = model.shapes.map(sd => printShapeDefinition(sd, pad, model.namespace))
+      val shapeStrings = model.shapes.map(sd => printShapeDefinition(sd, pad, model.namespace, localNames))
       sb.append(shapeStrings.mkString("\n\n"))
       sb.append('\n')
     }
@@ -108,7 +110,7 @@ private[smithy] object SmithyPrinter {
         a.traits.foreach { t =>
           sb.append("apply ").append(target)
           sb.append(' ')
-          appendTraitApplication(sb, t)
+          appendTraitApplication(sb, t, localNames)
           sb.append('\n')
         }
       }
@@ -117,25 +119,31 @@ private[smithy] object SmithyPrinter {
     sb.toString
   }
 
-  private def printShapeDefinition(sd: ShapeDefinition, pad: String, ns: String): String = {
+  private def printShapeDefinition(
+    sd: ShapeDefinition,
+    pad: String,
+    ns: String,
+    localNames: Set[String]
+  ): String = {
     checkedIdentifier(sd.name, "shape name")
     val sb = new StringBuilder
-    appendShapeTraits(sb, sd.shape.traits, "")
-    appendShape(sb, sd, pad, ns)
+    appendShapeTraits(sb, sd.shape.traits, "", localNames)
+    appendShape(sb, sd, pad, ns, localNames)
     sb.toString
   }
 
   private def appendShapeTraits(
     sb: StringBuilder,
     traits: List[TraitApplication],
-    prefix: String
+    prefix: String,
+    localNames: Set[String]
   ): Unit =
     traits.foreach { t =>
       if (isDocumentation(t))
-        appendDocComment(sb, t, prefix)
+        appendDocComment(sb, t, prefix, localNames)
       else {
         sb.append(prefix)
-        appendTraitApplication(sb, t)
+        appendTraitApplication(sb, t, localNames)
         sb.append('\n')
       }
     }
@@ -146,7 +154,8 @@ private[smithy] object SmithyPrinter {
   private def appendDocComment(
     sb: StringBuilder,
     t: TraitApplication,
-    prefix: String
+    prefix: String,
+    localNames: Set[String]
   ): Unit =
     t.value match {
       case Some(NodeValue.String(text)) if !text.contains('\r') =>
@@ -157,13 +166,17 @@ private[smithy] object SmithyPrinter {
         }
       case _ =>
         sb.append(prefix)
-        appendTraitApplication(sb, t)
+        appendTraitApplication(sb, t, localNames)
         sb.append('\n')
     }
 
-  private def appendTraitApplication(sb: StringBuilder, t: TraitApplication): Unit = {
+  private def appendTraitApplication(
+    sb: StringBuilder,
+    t: TraitApplication,
+    localNames: Set[String]
+  ): Unit = {
     sb.append('@')
-    appendTraitId(sb, t.id)
+    appendTraitId(sb, t.id, localNames)
     t.value.foreach { v =>
       sb.append('(')
       v match {
@@ -176,36 +189,65 @@ private[smithy] object SmithyPrinter {
     }
   }
 
-  private def appendTraitId(sb: StringBuilder, id: ShapeId): Unit = {
+  private def appendTraitId(sb: StringBuilder, id: ShapeId, localNames: Set[String]): Unit = {
     if (id.namespace.isEmpty) throw new IllegalArgumentException(s"Invalid Smithy trait id: $id")
     checkedShapeId(id, "trait id")
-    if (id.namespace == "smithy.api") sb.append(id.name)
+    if (id.namespace == "smithy.api" && !localNames.contains(id.name)) sb.append(id.name)
     else sb.append(id.toString)
   }
 
-  private def appendShape(sb: StringBuilder, sd: ShapeDefinition, pad: String, ns: String): Unit =
+  private def appendMixins(sb: StringBuilder, mixins: List[ShapeId], ns: String): Unit =
+    if (mixins.nonEmpty) {
+      sb.append(" with [")
+      mixins.zipWithIndex.foreach { case (id, i) =>
+        sb.append(renderShapeRef(id, ns))
+        if (i < mixins.length - 1) sb.append(", ")
+      }
+      sb.append("]")
+    }
+
+  private def appendShape(
+    sb: StringBuilder,
+    sd: ShapeDefinition,
+    pad: String,
+    ns: String,
+    localNames: Set[String]
+  ): Unit =
     sd.shape match {
-      case _: BlobShape       => sb.append("blob ").append(sd.name)
-      case _: BooleanShape    => sb.append("boolean ").append(sd.name)
-      case _: StringShape     => sb.append("string ").append(sd.name)
-      case _: ByteShape       => sb.append("byte ").append(sd.name)
-      case _: ShortShape      => sb.append("short ").append(sd.name)
-      case _: IntegerShape    => sb.append("integer ").append(sd.name)
-      case _: LongShape       => sb.append("long ").append(sd.name)
-      case _: FloatShape      => sb.append("float ").append(sd.name)
-      case _: DoubleShape     => sb.append("double ").append(sd.name)
-      case _: BigIntegerShape => sb.append("bigInteger ").append(sd.name)
-      case _: BigDecimalShape => sb.append("bigDecimal ").append(sd.name)
-      case _: TimestampShape  => sb.append("timestamp ").append(sd.name)
-      case _: DocumentShape   => sb.append("document ").append(sd.name)
+      case s: BlobShape =>
+        sb.append("blob ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: BooleanShape =>
+        sb.append("boolean ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: StringShape =>
+        sb.append("string ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: ByteShape =>
+        sb.append("byte ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: ShortShape =>
+        sb.append("short ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: IntegerShape =>
+        sb.append("integer ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: LongShape =>
+        sb.append("long ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: FloatShape =>
+        sb.append("float ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: DoubleShape =>
+        sb.append("double ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: BigIntegerShape =>
+        sb.append("bigInteger ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: BigDecimalShape =>
+        sb.append("bigDecimal ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: TimestampShape =>
+        sb.append("timestamp ").append(sd.name); appendMixins(sb, s.mixins, ns)
+      case s: DocumentShape =>
+        sb.append("document ").append(sd.name); appendMixins(sb, s.mixins, ns)
 
-      case s: EnumShape    => appendEnumShape(sb, sd.name, s, pad)
-      case s: IntEnumShape => appendIntEnumShape(sb, sd.name, s, pad)
+      case s: EnumShape    => appendEnumShape(sb, sd.name, s, pad, ns, localNames)
+      case s: IntEnumShape => appendIntEnumShape(sb, sd.name, s, pad, ns, localNames)
 
-      case s: ListShape      => appendListShape(sb, sd.name, s, pad, ns)
-      case s: MapShape       => appendMapShape(sb, sd.name, s, pad, ns)
-      case s: StructureShape => appendStructureShape(sb, sd.name, s, pad, ns)
-      case s: UnionShape     => appendUnionShape(sb, sd.name, s, pad, ns)
+      case s: ListShape      => appendListShape(sb, sd.name, s, pad, ns, localNames)
+      case s: MapShape       => appendMapShape(sb, sd.name, s, pad, ns, localNames)
+      case s: StructureShape => appendStructureShape(sb, sd.name, s, pad, ns, localNames)
+      case s: UnionShape     => appendUnionShape(sb, sd.name, s, pad, ns, localNames)
 
       case s: ServiceShape   => appendServiceShape(sb, sd.name, s, pad, ns)
       case s: OperationShape => appendOperationShape(sb, sd.name, s, pad, ns)
@@ -217,15 +259,17 @@ private[smithy] object SmithyPrinter {
     name: String,
     s: StructureShape,
     pad: String,
-    ns: String
+    ns: String,
+    localNames: Set[String]
   ): Unit = {
     sb.append("structure ").append(name)
+    appendMixins(sb, s.mixins, ns)
     if (s.members.isEmpty) {
       sb.append(" {}")
     } else {
       sb.append(" {\n")
       s.members.foreach { m =>
-        appendShapeTraits(sb, m.traits, pad)
+        appendShapeTraits(sb, m.traits, pad, localNames)
         sb.append(pad)
           .append(checkedIdentifier(m.name, "member name"))
           .append(": ")
@@ -241,15 +285,17 @@ private[smithy] object SmithyPrinter {
     name: String,
     s: UnionShape,
     pad: String,
-    ns: String
+    ns: String,
+    localNames: Set[String]
   ): Unit = {
     sb.append("union ").append(name)
+    appendMixins(sb, s.mixins, ns)
     if (s.members.isEmpty) {
       sb.append(" {}")
     } else {
       sb.append(" {\n")
       s.members.foreach { m =>
-        appendShapeTraits(sb, m.traits, pad)
+        appendShapeTraits(sb, m.traits, pad, localNames)
         sb.append(pad)
           .append(checkedIdentifier(m.name, "member name"))
           .append(": ")
@@ -265,10 +311,13 @@ private[smithy] object SmithyPrinter {
     name: String,
     s: ListShape,
     pad: String,
-    ns: String
+    ns: String,
+    localNames: Set[String]
   ): Unit = {
-    sb.append("list ").append(name).append(" {\n")
-    appendShapeTraits(sb, s.member.traits, pad)
+    sb.append("list ").append(name)
+    appendMixins(sb, s.mixins, ns)
+    sb.append(" {\n")
+    appendShapeTraits(sb, s.member.traits, pad, localNames)
     sb.append(pad)
       .append(checkedIdentifier(s.member.name, "member name"))
       .append(": ")
@@ -282,16 +331,19 @@ private[smithy] object SmithyPrinter {
     name: String,
     s: MapShape,
     pad: String,
-    ns: String
+    ns: String,
+    localNames: Set[String]
   ): Unit = {
-    sb.append("map ").append(name).append(" {\n")
-    appendShapeTraits(sb, s.key.traits, pad)
+    sb.append("map ").append(name)
+    appendMixins(sb, s.mixins, ns)
+    sb.append(" {\n")
+    appendShapeTraits(sb, s.key.traits, pad, localNames)
     sb.append(pad)
       .append(checkedIdentifier(s.key.name, "member name"))
       .append(": ")
       .append(renderShapeRef(s.key.target, ns))
       .append('\n')
-    appendShapeTraits(sb, s.value.traits, pad)
+    appendShapeTraits(sb, s.value.traits, pad, localNames)
     sb.append(pad)
       .append(checkedIdentifier(s.value.name, "member name"))
       .append(": ")
@@ -304,15 +356,18 @@ private[smithy] object SmithyPrinter {
     sb: StringBuilder,
     name: String,
     s: EnumShape,
-    pad: String
+    pad: String,
+    ns: String,
+    localNames: Set[String]
   ): Unit = {
     sb.append("enum ").append(name)
+    appendMixins(sb, s.mixins, ns)
     if (s.members.isEmpty) {
       sb.append(" {}")
     } else {
       sb.append(" {\n")
       s.members.foreach { m =>
-        appendShapeTraits(sb, m.traits, pad)
+        appendShapeTraits(sb, m.traits, pad, localNames)
         sb.append(pad).append(checkedIdentifier(m.name, "enum member name"))
         m.value.foreach(v => sb.append(" = \"").append(escapeString(v)).append('"'))
         sb.append('\n')
@@ -325,15 +380,18 @@ private[smithy] object SmithyPrinter {
     sb: StringBuilder,
     name: String,
     s: IntEnumShape,
-    pad: String
+    pad: String,
+    ns: String,
+    localNames: Set[String]
   ): Unit = {
     sb.append("intEnum ").append(name)
+    appendMixins(sb, s.mixins, ns)
     if (s.members.isEmpty) {
       sb.append(" {}")
     } else {
       sb.append(" {\n")
       s.members.foreach { m =>
-        appendShapeTraits(sb, m.traits, pad)
+        appendShapeTraits(sb, m.traits, pad, localNames)
         sb.append(pad).append(checkedIdentifier(m.name, "enum member name")).append(" = ").append(m.value).append('\n')
       }
       sb.append('}')
@@ -347,7 +405,9 @@ private[smithy] object SmithyPrinter {
     pad: String,
     ns: String
   ): Unit = {
-    sb.append("service ").append(name).append(" {\n")
+    sb.append("service ").append(name)
+    appendMixins(sb, s.mixins, ns)
+    sb.append(" {\n")
     s.version.foreach { v =>
       sb.append(pad).append("version: \"").append(escapeString(v)).append("\"\n")
     }
@@ -367,7 +427,9 @@ private[smithy] object SmithyPrinter {
     pad: String,
     ns: String
   ): Unit = {
-    sb.append("operation ").append(name).append(" {\n")
+    sb.append("operation ").append(name)
+    appendMixins(sb, s.mixins, ns)
+    sb.append(" {\n")
     s.input.foreach { id =>
       sb.append(pad).append("input: ").append(renderShapeRef(id, ns)).append('\n')
     }
@@ -386,7 +448,9 @@ private[smithy] object SmithyPrinter {
     pad: String,
     ns: String
   ): Unit = {
-    sb.append("resource ").append(name).append(" {\n")
+    sb.append("resource ").append(name)
+    appendMixins(sb, s.mixins, ns)
+    sb.append(" {\n")
     if (s.identifiers.nonEmpty) {
       sb.append(pad).append("identifiers: {")
       val entries = s.identifiers.toList.sortBy(_._1)

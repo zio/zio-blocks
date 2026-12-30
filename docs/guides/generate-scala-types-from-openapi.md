@@ -604,8 +604,8 @@ On Scala 2, the same step gives `Book` a companion object:
 println(ScalaEmitter.emitTypeDefinition(withSchemas(bookstoreFile, scala3 = false).types.head, EmitterConfig.scala2))
 ```
 
-:::warning
-Use `EmitterConfig.scala2` for the companion `implicit val`. With `EmitterConfig.default`, the codegen module in 0.0.56 writes it as `given val schema`, which Scala 3 rejects. The generator also can't put `derives` on a sealed trait or an enum yet, because the emitter drops it; that's why `withSchemas` changes the case classes only.
+:::note
+This `withSchemas` step adds schemas to case classes only. Under `EmitterConfig.default`, a companion `isImplicit = true` value is written as `given schema: Schema[Book] = Schema.derived`, which Scala 3 accepts; under `EmitterConfig.scala2` it is `implicit val`. The emitter also writes `derives` on `SealedTrait` and `Enum`, so you can extend `withSchemas` to those types if you need standalone schemas for them.
 :::
 
 We'll decode the spec's examples with these schemas once sbt compiles the generated file, in [Run the Generator on Every Build](#run-the-generator-on-every-build).
