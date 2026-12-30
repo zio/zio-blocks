@@ -691,7 +691,7 @@ encodeBoth(ArrayFormat.Tabular)
 ```
 
 :::caution[Known bugs in 0.0.56]
-Two known bugs affect tables in 0.0.56. A record with a non-primitive field, such as `tags: List[String]`, is not written in list form as the `ArrayFormat.Tabular` Scaladoc says; the codec writes a row that it cannot decode ([#1778](https://github.com/zio/zio-blocks/issues/1778)). A top-level `List` of records written as a table cannot be decoded, even when the same codec wrote it ([#1779](https://github.com/zio/zio-blocks/issues/1779)).
+One known bug affects tables in 0.0.56. A record with a non-primitive field, such as `tags: List[String]`, is not written in list form as the `ArrayFormat.Tabular` Scaladoc says; the codec writes a row that it cannot decode ([#1778](https://github.com/zio/zio-blocks/issues/1778)).
 :::
 
 ### List Format

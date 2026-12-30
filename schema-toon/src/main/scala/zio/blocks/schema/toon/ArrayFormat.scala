@@ -21,9 +21,8 @@ package zio.blocks.schema.toon
  * inline (`tags[3]: a,b,c`), as a table (`items[2]{sku,qty}:` followed by one
  * row per record) or as a list of `- ` items. Set it with
  * [[ToonCodecDeriver.withArrayFormat]]; the default is [[ArrayFormat.Auto]].
- * Every format writes the length in the header. A record field decodes from any
- * of the three forms whatever the setting, but a top-level sequence decodes
- * only from the form its own setting writes, a known bug. A sequence of
+ * Every format writes the length in the header. A record field and a top-level
+ * sequence decode from any applicable form whatever the setting. A sequence of
  * sequences, such as `List[List[Int]]`, cannot be decoded with the default
  * strict `ReaderConfig`, another known bug; with strict mode off it decodes
  * only when every inner list is long enough (a short one, such as `[1]: 3`,
@@ -56,10 +55,9 @@ object ArrayFormat {
    * field names, such as `items[2]{sku,qty}:`, then one indented row of values
    * per record. A sequence of other elements is written as a list.
    *
-   * Two known bugs: a record with a field that is not primitive, such as
+   * A known bug: a record with a field that is not primitive, such as
    * `tags: List[String]`, is still written as a row, which the codec then fails
-   * to decode; and a top-level table cannot be decoded, even when the same
-   * codec wrote it.
+   * to decode.
    */
   case object Tabular extends ArrayFormat
 

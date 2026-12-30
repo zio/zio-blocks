@@ -1045,6 +1045,92 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
           )
         )
       },
+      test("ArrayFormat.Tabular round-trips a top-level record list") {
+        val books = List(
+          Book("Zionomicon", "John A. De Goes", 2024),
+          Book("Programming in Scala", "Martin Odersky", 2008)
+        )
+        roundTrip(
+          books,
+          """[2]{title,firstAuthor,year}:
+            |  Zionomicon,John A. De Goes,2024
+            |  Programming in Scala,Martin Odersky,2008""".stripMargin,
+          deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Tabular))
+        ) &&
+        roundTrip(
+          Shelf(books),
+          """books[2]{title,firstAuthor,year}:
+            |  Zionomicon,John A. De Goes,2024
+            |  Programming in Scala,Martin Odersky,2008""".stripMargin,
+          deriveCodec[Shelf](_.withArrayFormat(ArrayFormat.Tabular))
+        )
+      },
+      test("ArrayFormat.Tabular top-level record list with custom delimiters") {
+        val books = List(
+          Book("Zionomicon", "John A. De Goes", 2024),
+          Book("Programming in Scala", "Martin Odersky", 2008)
+        )
+        roundTrip(
+          books,
+          """[2|]{title|firstAuthor|year}:
+            |  Zionomicon|John A. De Goes|2024
+            |  Programming in Scala|Martin Odersky|2008""".stripMargin,
+          deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Tabular).withDelimiter(Delimiter.Pipe))
+        ) &&
+        roundTrip(
+          books,
+          "[2\t]{title\tfirstAuthor\tyear}:\n  Zionomicon\tJohn A. De Goes\t2024\n  Programming in Scala\tMartin Odersky\t2008",
+          deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Tabular).withDelimiter(Delimiter.Tab))
+        )
+      },
+      test("ArrayFormat.Tabular top-level record list quotes and unescapes row values") {
+        val books = List(Book("Zionomicon, Vol. 1", "John A. De Goes", 2024))
+        roundTrip(
+          books,
+          """[1]{title,firstAuthor,year}:
+            |  "Zionomicon, Vol. 1",John A. De Goes,2024""".stripMargin,
+          deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Tabular))
+        )
+      },
+      test("top-level tabular list decodes whatever the deriver's ArrayFormat") {
+        val books = List(
+          Book("Zionomicon", "John A. De Goes", 2024),
+          Book("Programming in Scala", "Martin Odersky", 2008)
+        )
+        val table =
+          """[2]{title,firstAuthor,year}:
+            |  Zionomicon,John A. De Goes,2024
+            |  Programming in Scala,Martin Odersky,2008""".stripMargin
+        decode(table, books, deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Auto))) &&
+        decode(table, books, deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Inline))) &&
+        decode(table, books, deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.List)))
+      },
+      test("top-level primitives decode inline and list forms whatever the ArrayFormat") {
+        val inline = "[2]: 3,7"
+        val list   = "[2]:\n  - 3\n  - 7"
+        val codecs = List(
+          Schema[List[Int]].derive(ToonFormat),
+          Schema[List[Int]].derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.Inline)),
+          Schema[List[Int]].derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.List)),
+          Schema[List[Int]].derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.Tabular))
+        )
+        assertTrue(
+          codecs.forall(codec => codec.decode(inline) == Right(List(3, 7)) && codec.decode(list) == Right(List(3, 7)))
+        ) &&
+        roundTrip(
+          List(1, 2, 3),
+          """[3]:
+            |  - 1
+            |  - 2
+            |  - 3""".stripMargin,
+          deriveCodec[List[Int]](_.withArrayFormat(ArrayFormat.List))
+        ) &&
+        roundTrip(
+          List(3, 7),
+          "[2\t]: 3\t7",
+          deriveCodec[List[Int]](_.withDelimiter(Delimiter.Tab))
+        )
+      },
       test("ArrayFormat.List forces list format even for primitives") {
         roundTrip(
           IntList(List(1, 2, 3)),
@@ -1391,6 +1477,18 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
   }
 
   case class PersonList(people: List[SimplePerson])
+
+  case class Book(title: String, firstAuthor: String, year: Int)
+
+  object Book {
+    implicit val schema: Schema[Book] = Schema.derived
+  }
+
+  case class Shelf(books: List[Book])
+
+  object Shelf {
+    implicit val schema: Schema[Shelf] = Schema.derived
+  }
 
   case class RecordWithOptionalMiddle(first: Int, optMiddle: Option[String], last: Int)
 
