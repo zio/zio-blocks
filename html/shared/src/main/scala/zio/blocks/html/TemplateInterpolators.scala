@@ -74,18 +74,19 @@ trait TemplateInterpolators {
     /**
      * Parses the template into a [[Dom]] tree with a single root node.
      *
-     * A value whose preceding text ends with `=`, `='` or `="` (ignoring
-     * spaces) is an attribute value: it is converted with [[ToAttrValue]] and
-     * quoted when the template has no quotes. Any other value is content,
-     * converted with [[ToElements]]: a string becomes a text node that is
-     * escaped when rendered, and a [[Dom]] value is inserted as is. Tag and
-     * attribute names are lowercased, and comments, `<!DOCTYPE ...>` and
-     * processing instructions are dropped. The parser builds `Generic`
-     * elements, except for `script` and `style`, so `html"<br>"` renders like
-     * `br` but is not equal to it.
+     * A value in an attribute value, whether the template quotes it or not
+     * (`id=\$id`, `class="$cls"` or `id="user-\$n"`), is converted with
+     * [[ToAttrValue]]; any other value is content, converted with
+     * [[ToElements]]: a string becomes a text node that is escaped when
+     * rendered, and a [[Dom]] value is inserted as is. Values and template
+     * entities are escaped once when rendered. Tag and attribute names are
+     * lowercased, and comments, `<!DOCTYPE ...>` and processing instructions
+     * are dropped. The parser builds `Generic` elements, except for `script`
+     * and `style`, so `html"<br>"` renders like `br` but is not equal to it.
      *
-     * Text inside `<script>` and `<style>` renders without escaping, so never
-     * interpolate untrusted values there; build scripts with `script(js"...")`.
+     * Text inside `<script>` and `<style>` is raw: it renders without escaping
+     * and entities are not decoded, so never interpolate untrusted values
+     * there; build scripts with `script(js"...")`.
      *
      * {{{
      * val item = "Tea & cake"
@@ -101,15 +102,6 @@ trait TemplateInterpolators {
      * `java.lang.IllegalArgumentException` at run time, and a template that
      * yields no node, such as `html""` on Scala 2 or `html"\$none"` with an
      * empty `Option`, returns [[Dom.Empty]].
-     *
-     * Known bugs:
-     *   - string attribute values are escaped twice, so `href=\$url` with `a&b`
-     *     renders `a&amp;amp;b`; entities written in the template, such as
-     *     `&amp;`, are escaped again too;
-     *   - a value inside a quoted attribute value, as in `id="user-\$n"`, is
-     *     treated as content and leaves control characters in the attribute;
-     *   - any `=` before a value makes it an attribute value, so
-     *     `<p>Total = \$n</p>` renders `Total = &quot;2&quot;`.
      *
      * @throws java.lang.IllegalArgumentException
      *   if the template holds more than one top-level node
@@ -240,6 +232,7 @@ private[html] object TemplateMacros {
 
     val processedArgs: Seq[Expr[Either[String, Chunk[Dom]]]] = argExprs.zipWithIndex.map { case (argExpr, idx) =>
       val context = if (idx < contexts.length) contexts(idx) else HtmlContext.Content
+
       val argType = argExpr.asTerm.tpe.widen
 
       context match {
@@ -338,13 +331,85 @@ private[html] object TemplateMacros {
   }
 
   /**
-   * Classifies each value as an attribute value or content from the text before
-   * it.
+   * Classifies each value as an attribute value or content by scanning the
+   * template as HTML: a value is an attribute value when it is inside a tag,
+   * either in a quoted attribute value or after `=` in an unquoted one.
    */
-  private def determineContexts(parts: Seq[String]): Seq[HtmlContext] =
-    parts.init.map { part =>
-      val trimmed = part.trim
-      if (trimmed.endsWith("=") || trimmed.endsWith("='") || trimmed.endsWith("=\"")) HtmlContext.AttrValue
-      else HtmlContext.Content
+  private def determineContexts(parts: Seq[String]): Seq[HtmlContext] = {
+    val contexts = Seq.newBuilder[HtmlContext]
+    var inTag    = false
+    var closing  = false
+    // 0 = not in an attribute value, 1 = after '=' waiting for value,
+    // 2 = in an unquoted value, 3 = in a quoted value
+    var attrState = 0
+    var quoteChar = 0.toChar
+
+    def scan(text: String): Unit = {
+      var i = 0
+      while (i < text.length) {
+        val c = text.charAt(i)
+        if (!inTag) {
+          if (c == '<' && i + 1 < text.length) {
+            val next = text.charAt(i + 1)
+            if (next == '/') {
+              closing = true
+              inTag = true
+              attrState = 0
+              i += 1
+            } else if ((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z')) {
+              closing = false
+              inTag = true
+              attrState = 0
+            }
+          }
+        } else if (closing) {
+          if (c == '>') {
+            inTag = false
+            closing = false
+          }
+        } else if (attrState == 3) {
+          if (c == quoteChar) {
+            attrState = 0
+            quoteChar = 0.toChar
+          }
+        } else if (c == '>') {
+          inTag = false
+          attrState = 0
+        } else if (c == '=' && attrState == 0) {
+          attrState = 1
+        } else if (attrState == 1) {
+          if (c == '"' || c == '\'') {
+            quoteChar = c
+            attrState = 3
+          } else if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+            ()
+          } else if (c == '/') {
+            attrState = 0
+          } else {
+            attrState = 2
+          }
+        } else if (attrState == 2) {
+          if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+            attrState = 0
+          }
+        }
+        i += 1
+      }
     }
+
+    var idx = 0
+    while (idx < parts.length) {
+      scan(parts(idx))
+      if (idx < parts.length - 1) {
+        val isAttr = inTag && !closing && (attrState == 1 || attrState == 2 || attrState == 3)
+        contexts += (if (isAttr) HtmlContext.AttrValue else HtmlContext.Content)
+        // A placeholder inside an attribute value behaves like value text.
+        if (inTag && !closing) {
+          if (attrState == 1) attrState = 2
+        }
+      }
+      idx += 1
+    }
+    contexts.result()
+  }
 }

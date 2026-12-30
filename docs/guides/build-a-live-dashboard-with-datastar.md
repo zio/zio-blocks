@@ -345,7 +345,7 @@ print(answer.body.asString())
 `Step4PatchElementsExample` serves this route, and the weather model behind it gives every city a reading for each tick (see `Weather.scala` in the examples). Its client posts `{"readings":4,"city":"Oslo"}` and prints the same two events.
 
 :::caution
-`DatastarEvent.patchElements` renders the HTML on one line, but a line break inside the HTML, such as the text of a `<pre>` element, is split across several `data:` lines, and only the first of them carries the `elements` key. In a real browser the rest of the text is dropped. This is a known bug in 0.0.56, so keep line breaks out of the elements you patch.
+When the minified HTML contains a line break, such as the text of a `<pre>` element, each line goes on its own `data: elements` line. The browser client joins those lines back together before patching the DOM, so line breaks in the elements are preserved.
 :::
 
 ## 7. A Live Dashboard

@@ -66,7 +66,7 @@ We use these imports throughout the guide:
 ```scala mdoc:silent
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import zio.blocks.html._
-import zio.blocks.schema.json.{Json, WriterConfig}
+import zio.blocks.schema.json.Json
 import zio.http._
 import zio.http.htmx._
 import zio.http.htmx.headers._
@@ -355,26 +355,24 @@ In a browser, one click on "Add to cart" sends the `POST`, the button and the ba
 
 The JSON payload must be an object. `HxEventPayload.JsonValue` also accepts other JSON values, such as an array, but htmx then treats the whole header as a comma-separated list of event names: in the browser, `HX-Trigger: ["cart-updated"]` fired no `cart-updated` event. To send several plain events, write them as one name list, `HxEventPayload.Event("cart-updated, show-banner")`, or use several keys in one JSON object.
 
-:::warning
-`HxEventPayload.JsonValue` and `HxLocation` print their JSON with `Json#print`, which writes characters outside ASCII as they are. HTTP header values are meant to be ASCII. With the JDK HTTP server from the companion examples, a value with a character above `U+00FF`, such as `✓`, makes the server drop the connection without a response, and characters such as `é` are sent as single ISO-8859-1 bytes. This is a known bug in 0.0.56.
+:::note
+`HxEventPayload.JsonValue` and `HxLocation` render their JSON with non-ASCII characters written as `\u` escapes, so the header value stays ASCII. htmx parses the escaped JSON back into the same text, and the typed header read gives back the original characters.
 :::
 
-Until the module escapes them, write such a payload with the raw header name and escaped JSON. `Json#print` escapes non-ASCII characters when the `WriterConfig` has `withEscapeUnicode(true)`, and `Response#addHeader` accepts the header name and the escaped text:
+Read the header value on the wire back as a typed `HxTriggerHeader`:
 
 ```scala mdoc:silent
 val greeting = Json.Object("show-message" -> Json.Object("text" -> Json.String("Added Sencha ✓")))
 
-val escaped = htmlResponse("").addHeader(HxTriggerHeader.name, greeting.print(WriterConfig.withEscapeUnicode(true)))
+val announced = htmlResponse("").addHeader(HxTriggerHeader(HxEventPayload.JsonValue(greeting)))
 ```
-
-Print the header value on the wire, then read it back as a typed `HxTriggerHeader`:
 
 ```scala mdoc
-println(escaped.headers.rawGet(HxTriggerHeader.name))
-println(escaped.header(HxTriggerHeader).map(_.renderedValue))
+println(announced.headers.rawGet(HxTriggerHeader.name))
+println(announced.header(HxTriggerHeader).map(_.renderedValue))
 ```
 
-The value on the wire is pure ASCII. htmx parses the escaped JSON back into the same text, and the typed `HxTriggerHeader` read gives back the original characters.
+The value on the wire is pure ASCII.
 
 ## Redirect, Navigate or Refresh After a Form Post
 
