@@ -30,11 +30,12 @@ import java.nio.charset.StandardCharsets.UTF_8
  * `off`, `.inf`, `-.inf`, `.nan` and their capitalized forms), starts with a
  * quote or an indicator such as `[`, `{`, `&`, `*`, `!`, `|` or `>`, starts
  * like a number (a digit; `-` or `+` before a digit or `.`; or `.` before a
- * digit), starts with `#` or `- `, ends with `:`, starts or ends with
- * whitespace, or contains a line break, a control character other than tab,
- * `: ` or ` #`. In flow style a value containing `,`, `[`, `]`, `{` or `}` is
- * quoted too. An `Int`, `Float`, `Bool` or `Null` tag turns quoting off for
- * non-empty text that is otherwise structurally safe.
+ * digit), starts with `#` or `- `, is `-`, `---` or `...`, starts with `--- `
+ * or `... `, ends with `:`, starts or ends with whitespace, or contains a line
+ * break, a control character other than tab, `: ` or ` #`. In flow style a
+ * value containing `,`, `[`, `]`, `{` or `}` is quoted too. An `Int`, `Float`,
+ * `Bool` or `Null` tag turns quoting off for non-empty text that is otherwise
+ * structurally safe.
  *
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/yaml/ YAML]]
@@ -249,6 +250,11 @@ object YamlWriter {
   private def structuralNeedsQuoting(value: String, flow: Boolean): Boolean = {
     val len = value.length
     val c0  = value.charAt(0)
+    if (
+      value == "-" || value == "---" || value == "..." ||
+      value.startsWith("--- ") || value.startsWith("---\t") ||
+      value.startsWith("... ") || value.startsWith("...\t")
+    ) return true
     if (c0 == ' ' || c0 == '\t' || value.charAt(len - 1) == ' ' || value.charAt(len - 1) == '\t') return true
     if (
       c0 == '\'' || c0 == '"' || c0 == '{' || c0 == '[' || c0 == ']' || c0 == '}' ||

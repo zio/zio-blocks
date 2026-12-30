@@ -530,25 +530,12 @@ class ToonCodecDeriver private (
                 if (in.isListItem && currentDepth <= startDepth) return setMissingAndConstruct(missing, regs)
                 if (!in.hasMoreContent || in.peekTrimmedContent.isEmpty) in.advanceLine()
                 else {
-                  val rawKey  = in.readKeyWithArrayNotation()
-                  var isArray = false
-                  val key     = {
-                    val bracketIdx =
-                      if (rawKey.startsWith("\"")) {
-                        val closeQuoteIdx = rawKey.indexOf('"', 1)
-                        if (closeQuoteIdx > 0) rawKey.indexOf('[', closeQuoteIdx + 1)
-                        else rawKey.indexOf('[')
-                      } else rawKey.indexOf('[')
-                    if (bracketIdx > 0) {
-                      isArray = true
-                      stripQuotes(rawKey, 0, bracketIdx)
-                    } else stripQuotes(rawKey, 0, rawKey.length)
-                  }
-                  val fieldInfo = fieldIndex.get(key)
+                  val (key, arrayNotation) = in.readKeyWithArrayNotationSplit()
+                  val fieldInfo            = fieldIndex.get(key)
                   if (fieldInfo ne null) {
                     missing(fieldInfo.idx) = false
                     try {
-                      if (isArray) fieldInfo.readArrayFieldValue(in, regs, rawKey)
+                      if (arrayNotation.isDefined) fieldInfo.readArrayFieldValue(in, regs, arrayNotation.get)
                       else fieldInfo.readValue(in, regs)
                     } catch {
                       case err if NonFatal(err) => error(fieldInfo.span, err)
@@ -558,10 +545,6 @@ class ToonCodecDeriver private (
               }
               setMissingAndConstruct(missing, regs)
             }
-
-            private def stripQuotes(s: String, from: Int, to: Int): String =
-              if (to - from >= 2 && s.charAt(from) == '"' && s.charAt(to - 1) == '"') s.substring(from + 1, to - 1)
-              else s.substring(from, to)
 
             private def skipOrReject(in: ToonReader, key: String): Unit =
               if (doReject && ((discriminatorField eq null) || discriminatorField.name != key)) {

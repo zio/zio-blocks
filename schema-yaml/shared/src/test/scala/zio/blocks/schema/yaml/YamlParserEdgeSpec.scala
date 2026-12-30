@@ -29,7 +29,7 @@ object YamlParserEdgeSpec extends SchemaBaseSpec {
   private def readJson(input: String): String = YamlReader.read(input).toJson.print
 
   private def rejected(input: String): Boolean =
-    Try(YamlReader.read(input)).toEither.isLeft
+    Try(YamlReader.read(input)).toEither.left.exists(_.isInstanceOf[YamlCodecError])
 
   def spec: Spec[TestEnvironment, Any] = suite("YamlParserEdgeSpec")(
     suite("document markers and directives")(
@@ -79,6 +79,19 @@ object YamlParserEdgeSpec extends SchemaBaseSpec {
           readJson("a: [!!str 1, !!int '2', !!float 1.5, !!bool true, !!null null]\n") ==
             """{"a":["1",2,1.5,true,null]}"""
         )
+      },
+      test("tagged flow null and tilde stay strings with !!str") {
+        assertTrue(
+          readJson("a: [!!str null, !!str ~, !!null null]\n") == """{"a":["null","~",null]}"""
+        )
+      },
+      test("repeated flow tags fail without recursing") {
+        val input  = "a: [" + ("!!str " * 5000) + "1]\n"
+        val result = Try(YamlReader.read(input)).toEither
+        assertTrue(result.left.exists(_.isInstanceOf[YamlCodecError]))
+      },
+      test("double tag in flow is rejected") {
+        assertTrue(rejected("a: [!!str !!int 1]\n"))
       }
     ),
     suite("plain scalar edge cases")(
@@ -182,6 +195,18 @@ object YamlParserEdgeSpec extends SchemaBaseSpec {
         val keep     = readJson("a: >+\n  x\n\nb: 1\n")
         assertTrue(indented == """{"a":"x\n  ind\ny\n"}""") &&
         assertTrue(keep == """{"a":"x\n\n","b":1}""")
+      },
+      test("folded scalar keeps leading blank lines") {
+        assertTrue(readJson("a: >\n\n  x\n") == """{"a":"\nx\n"}""")
+      },
+      test("tagged block scalars are parsed as block scalars") {
+        val mapping  = readJson("a: !!str |\n  x\n")
+        val root     = YamlReader.read("!!str |\n  x\n")
+        val sequence = readJson("- !!str |\n    x\n")
+        assertTrue(mapping == """{"a":"x\n"}""") &&
+        assertTrue(root == Yaml.Scalar("x\n", Some(YamlTag.Str))) &&
+        assertTrue(sequence == """["x\n"]""") &&
+        assertTrue(rejected("a: !foo |\n  x\n"))
       }
     ),
     suite("flow collection edge cases")(
@@ -226,15 +251,34 @@ object YamlParserEdgeSpec extends SchemaBaseSpec {
         val folded         = readJson("a: [\nx\n  y,\n  z\n]\n")
         val comment        = readJson("a: [\n  # comment\n  1,\n  'it''s'\n]\n")
         val multilineQuote = readJson("a: [\"x\n  y\", \"z\"]\n")
+        val continued      = readJson("a: [\"x\\\n  y\"]\n")
         assertTrue(folded == """{"a":["x y","z"]}""") &&
         assertTrue(comment == """{"a":[1,"it's"]}""") &&
-        assertTrue(multilineQuote == """{"a":["x y","z"]}""")
+        assertTrue(multilineQuote == """{"a":["x y","z"]}""") &&
+        assertTrue(continued == """{"a":["xy"]}""")
       },
       test("complex flow mapping keys use printed signature") {
         val ok  = readJson("a: {[x]: 1}\n")
         val bad = rejected("a: {[x]: 1, [x]: 2}\n")
         assertTrue(ok == """{"a":{"- x":1}}""") &&
         assertTrue(bad)
+      }
+    ),
+    suite("document and sequence edge cases")(
+      test("leading UTF-8 BOM is skipped") {
+        val input = "\uFEFFa: 1\n"
+        val bytes = input.getBytes("UTF-8")
+        assertTrue(YamlReader.read(input) == Yaml.Mapping.fromStringKeys("a" -> Yaml.Scalar("1"))) &&
+        assertTrue(YamlReader.readFromBytes(bytes) == YamlReader.read(input)) &&
+        assertTrue(readJson(input) == """{"a":1}""")
+      },
+      test("sequence item comment before a nested value") {
+        val scalar   = readJson("- # comment\n  x\n")
+        val mapping  = readJson("- # comment\n  name: n\n")
+        val sequence = readJson("- # comment\n  - a\n  - b\n")
+        assertTrue(scalar == """["x"]""") &&
+        assertTrue(mapping == """[{"name":"n"}]""") &&
+        assertTrue(sequence == """[["a","b"]]""")
       }
     ),
     suite("additional JSON interop tag behavior")(

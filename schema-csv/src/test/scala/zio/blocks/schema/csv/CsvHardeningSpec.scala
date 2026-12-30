@@ -58,15 +58,11 @@ object CsvHardeningSpec extends SchemaBaseSpec {
       },
       test("rejects a field beyond the fixed record limit") {
         val result = CsvReader.readRowWithLimit("abcdefghijk\r\n", 0, CsvConfig.default, 10)
-        assertTrue(result.isLeft) &&
-        assertTrue(result.left.exists {
-          case e: CsvError.ParseError => e.message == "Record length exceeds maximum 10"
-          case _                      => false
-        })
+        assertTrue(result == Left(CsvError.ParseError("Record length exceeds maximum 10", 1, 11)))
       },
       test("counts quotes and delimiters in the record size") {
         val result = CsvReader.readRowWithLimit("\"abc\",d\r\n", 0, CsvConfig.default, 6)
-        assertTrue(result.isLeft)
+        assertTrue(result == Left(CsvError.ParseError("Record length exceeds maximum 6", 1, 7)))
       },
       test("the public reader uses the fixed record-size policy") {
         val input = "a,b\r\n123456789,cd\r\ne,f\r\n"
@@ -83,7 +79,7 @@ object CsvHardeningSpec extends SchemaBaseSpec {
       test("large quoted field with multiline content fails cleanly beyond the bound") {
         val input  = "\"" + ("x" * 100) + "\nstill inside\"\r\n"
         val result = CsvReader.readRowWithLimit(input, 0, CsvConfig.default, 32)
-        assertTrue(result.isLeft && result.left.exists(_.isInstanceOf[CsvError.ParseError]))
+        assertTrue(result == Left(CsvError.ParseError("Record length exceeds maximum 32", 1, 33)))
       }
     ),
     suite("RFC 4180 edge cases")(
@@ -97,17 +93,11 @@ object CsvHardeningSpec extends SchemaBaseSpec {
       },
       test("rejects unclosed quote spanning lines") {
         val result = CsvReader.readRow("\"a\nb,c\r\n", 0, CsvConfig.default)
-        assertTrue(result.isLeft && result.left.exists {
-          case e: CsvError.ParseError => e.message == "Unclosed quoted field"
-          case _                      => false
-        })
+        assertTrue(result == Left(CsvError.ParseError("Unclosed quoted field", 3, 1)))
       },
       test("rejects text after a closing quote") {
         val result = CsvReader.readRow("\"a\"b,c\r\n", 0, CsvConfig.default)
-        assertTrue(result.isLeft && result.left.exists {
-          case e: CsvError.ParseError => e.message == "Unexpected character 'b' after closing quote"
-          case _                      => false
-        })
+        assertTrue(result == Left(CsvError.ParseError("Unexpected character 'b' after closing quote", 1, 4)))
       },
       test("custom quote character round-trips doubled quotes") {
         val config = CsvConfig(quoteChar = '\'')

@@ -55,10 +55,10 @@ object YamlJsonInterop {
   }
 
   private def parseNumber(value: String): Json =
-    if (value.nonEmpty && (Character.isDigit(value.charAt(0)) || value.charAt(0) == '-' || value.charAt(0) == '+')) {
+    if (value.nonEmpty && (Character.isDigit(value.charAt(0)) || value.charAt(0) == '-')) {
       try Json.Number(JsonCodec.bigDecimalCodec.decodeUnsafe(value))
       catch {
-        case err if NonFatal(err) => new Json.String(value)
+        case NonFatal(_) => new Json.String(value)
       }
     } else new Json.String(value)
 
@@ -87,7 +87,7 @@ object YamlJsonInterop {
     case _                  => Yaml.NullValue
   }
 
-  private def stringTagIfAmbiguous(value: String): Option[YamlTag] = {
+  private[yaml] def stringTagIfAmbiguous(value: String): Option[YamlTag] = {
     val special = value match {
       case "true" | "True" | "TRUE" | "false" | "False" | "FALSE" | "null" | "~" | "Null" | "NULL" => true
       case _                                                                                       => false
@@ -98,7 +98,7 @@ object YamlJsonInterop {
         JsonCodec.bigDecimalCodec.decodeUnsafe(value)
         Some(YamlTag.Str)
       } catch {
-        case err if NonFatal(err) => None
+        case NonFatal(_) => None
       }
     } else None
   }

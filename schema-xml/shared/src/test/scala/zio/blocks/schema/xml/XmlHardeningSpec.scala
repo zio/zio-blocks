@@ -133,6 +133,14 @@ object XmlHardeningSpec extends ZIOSpecDefault {
       test("rejects empty input") {
         assertTrue(typedError("").isDefined)
       },
+      test("skips a leading UTF-8 BOM") {
+        val input = "\uFEFF<root>ok</root>"
+        val bytes = input.getBytes("UTF-8")
+        assertTrue(
+          XmlReader.read(input) == Xml.Element(XmlName("root"), Chunk.empty, Chunk(Xml.Text("ok")))
+        ) &&
+        assertTrue(XmlReader.readFromBytes(bytes) == XmlReader.read(input))
+      },
       test("rejects unclosed comment, CDATA and processing instruction") {
         val cases = List("<root><!-- x</root>", "<root><![CDATA[x</root>", "<root><?pi x</root>")
         assertTrue(cases.forall(c => typedError(c).isDefined))
@@ -180,6 +188,10 @@ object XmlHardeningSpec extends ZIOSpecDefault {
       test("bounds comments") {
         val error = typedError("<root><!-- 123456 --></root>", ReaderConfig(maxTextLength = 5))
         assertTrue(error.exists(_.getMessage.contains("Comment length")))
+      },
+      test("bounds processing instructions") {
+        val error = typedError("<root><?target 123456?></root>", ReaderConfig(maxTextLength = 5))
+        assertTrue(error.exists(_.getMessage.contains("Processing instruction length")))
       },
       test("deep nesting with a small configured limit fails cleanly") {
         val config = ReaderConfig(maxDepth = 8)

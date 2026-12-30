@@ -17,6 +17,7 @@
 package zio.blocks.schema.xml
 
 import zio.blocks.chunk.{Chunk, ChunkBuilder}
+import scala.collection.mutable.HashSet
 
 /**
  * Parses XML text into an [[Xml]] tree.
@@ -47,8 +48,9 @@ import zio.blocks.chunk.{Chunk, ChunkBuilder}
 object XmlReader {
 
   /**
-   * Parses an XML string. With the default `config`, text is trimmed and
-   * whitespace-only text is dropped; see [[ReaderConfig]].
+   * Parses an XML string; a leading UTF-8 BOM is skipped. With the default
+   * `config`, text is trimmed and whitespace-only text is dropped; see
+   * [[ReaderConfig]].
    *
    * {{{
    * XmlReader.read("<?xml version=\"1.0\"?><greeting lang=\"en\">  hi  </greeting>")
@@ -59,8 +61,10 @@ object XmlReader {
    *   if the input is malformed or exceeds a limit of `config`; the message
    *   ends with `(line: L, column: C)`
    */
-  def read(input: String, config: ReaderConfig = ReaderConfig.default): Xml =
-    new XmlReaderImpl(input, config).parse()
+  def read(input: String, config: ReaderConfig = ReaderConfig.default): Xml = {
+    val withoutBom = if (input.startsWith("\uFEFF")) input.substring(1) else input
+    new XmlReaderImpl(withoutBom, config).parse()
+  }
 
   /**
    * Reads XML from a byte array.
@@ -204,7 +208,7 @@ object XmlReader {
 
     private def parseAttributes(): Chunk[(XmlName, String)] = {
       val attrs = ChunkBuilder.make[(XmlName, String)]()
-      val seen  = new scala.collection.mutable.HashSet[String]()
+      val seen  = new HashSet[String]()
       while (true) {
         skipWhitespace()
         val ch = current
@@ -440,6 +444,8 @@ object XmlReader {
         } else if (ch == '\u0000') {
           error("Unclosed processing instruction")
         } else {
+          if (sb.length >= config.maxTextLength)
+            error(s"Processing instruction length exceeds maximum ${config.maxTextLength}")
           if (!isWhitespace(ch)) seenNonWhitespace = true
           sb.append(ch)
           advance()

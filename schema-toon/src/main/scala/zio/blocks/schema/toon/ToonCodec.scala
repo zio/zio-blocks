@@ -1033,18 +1033,14 @@ object ToonCodec {
       }
 
     private def parseLengthAndDelimiter(bracketContent: String): (Int, Delimiter) = {
-      var start = 0
-      var end   = bracketContent.length
-      while (start < end && bracketContent.charAt(start) == ' ') start += 1
-      while (end > start && bracketContent.charAt(end - 1) == ' ') end -= 1
-      val trimmed = bracketContent.substring(start, end)
+      val trimmed = ToonReader.trimSpaces(bracketContent)
       if (trimmed.isEmpty) error("Empty array length")
       val lastChar = trimmed.charAt(trimmed.length - 1)
       val delim    =
         if (lastChar == '\t') Delimiter.Tab
         else if (lastChar == '|') Delimiter.Pipe
         else Delimiter.Comma
-      val lengthStr = if (delim != Delimiter.Comma) trimmed.dropRight(1).trim else trimmed
+      val lengthStr = ToonReader.trimSpaces(if (delim != Delimiter.Comma) trimmed.dropRight(1) else trimmed)
       val length    =
         try lengthStr.toInt
         catch { case _: NumberFormatException => error(s"Invalid array length: $lengthStr") }
@@ -1160,28 +1156,50 @@ object ToonCodec {
       }
     }
 
+    private def quotedArrayNotationStart(rawKey: String): Int =
+      if (!rawKey.startsWith("\"")) -1
+      else {
+        var p       = 1
+        var closed  = false
+        var escaped = false
+        while (p < rawKey.length && !closed) {
+          val c = rawKey.charAt(p)
+          if (escaped) {
+            escaped = false
+            p += 1
+          } else if (c == '\\') {
+            escaped = true
+            p += 1
+          } else if (c == '"') {
+            closed = true
+            p += 1
+          } else p += 1
+        }
+        if (closed && p < rawKey.length && rawKey.charAt(p) == '[') p else -1
+      }
+
     private def decodeRecordFields(in: ToonReader): DynamicValue = {
       val builder    = ChunkBuilder.make[((String, Boolean), DynamicValue)]()
       val startDepth = in.getDepth
       in.skipBlankLines()
       while (in.hasMoreLines && in.getDepth >= startDepth && !in.isListItem) {
         val (rawKey, wasQuoted) = in.readKeyWithQuoteInfo()
-        val bracketStart        = rawKey.indexOf('[')
+        val bracketStart        = if (wasQuoted) quotedArrayNotationStart(rawKey) else rawKey.indexOf('[')
         if (bracketStart >= 0 && rawKey.indexOf(']', bracketStart) < 0)
           error("Expected closing ] in array header")
         if (bracketStart >= 0) {
-          val braceStart = rawKey.indexOf('{', rawKey.indexOf(']', bracketStart))
+          val bracketEnd = rawKey.indexOf(']', bracketStart)
+          val braceStart = rawKey.indexOf('{', bracketEnd)
           if (braceStart >= 0 && rawKey.indexOf('}', braceStart) < 0)
             error("Expected closing } in field list")
         }
         val hasArrayNotation   = bracketStart >= 0 && rawKey.indexOf(']', bracketStart) > bracketStart
         val (fieldName, value) =
-          if (wasQuoted && bracketStart > 0) {
+          if (wasQuoted && bracketStart >= 0) {
             val quotedPart = rawKey.substring(0, bracketStart)
             val name       =
-              if (quotedPart.startsWith("\"") && quotedPart.endsWith("\"")) {
-                quotedPart.substring(1, quotedPart.length - 1)
-              } else quotedPart
+              if (quotedPart.startsWith("\"") && quotedPart.endsWith("\"")) in.unescapeQuoted(quotedPart)
+              else quotedPart
             (name, decodeArrayFieldValue(in, rawKey.substring(bracketStart)))
           } else if (!wasQuoted && hasArrayNotation) {
             val name =

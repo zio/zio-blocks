@@ -18,16 +18,18 @@ package zio.blocks.schema.yaml
 
 import zio.blocks.chunk.ChunkBuilder
 import java.nio.charset.StandardCharsets.UTF_8
+import scala.collection.mutable.{ArrayBuffer, HashSet}
 
 /**
- * Reads YAML text into a [[Yaml]] tree.
+ * Reads YAML text into a [[Yaml]] tree. A leading UTF-8 BOM is skipped.
  *
  * It supports the YAML 1.2 core block and flow forms: mappings and sequences
  * (including an indentless sequence as a mapping value), plain, single-quoted,
  * double-quoted and `|`/`>` block scalars with chomping and indentation
- * indicators, comments, the five predefined entity escapes in double quotes,
- * explicit standard scalar tags and a leading `---`. Quoted and block scalars
- * get [[YamlTag.Str]], so `toJson` keeps them as strings.
+ * indicators, comments, double-quoted escape sequences, explicit standard
+ * scalar tags and a leading `---`. Quoted and block scalars whose text looks
+ * like a number, boolean or null get [[YamlTag.Str]], so `toJson` keeps them as
+ * strings.
  *
  * It rejects malformed input with a [[YamlCodecError]] instead of silently
  * returning a partial tree: unclosed flow collections or quotes, tabs used as
@@ -55,8 +57,10 @@ object YamlReader {
    * @throws zio.blocks.schema.yaml.YamlCodecError
    *   when the input is not valid YAML or exceeds the nesting limit
    */
-  def read(input: String): Yaml =
-    new YamlParser(input.replace("\r\n", "\n").replace("\r", "\n")).parse()
+  def read(input: String): Yaml = {
+    val withoutBom = if (input.startsWith("\uFEFF")) input.substring(1) else input
+    new YamlParser(withoutBom.replace("\r\n", "\n").replace("\r", "\n")).parse()
+  }
 
   /** Reads a YAML document from UTF-8 bytes, as `read` does. */
   def readFromBytes(input: Array[Byte]): Yaml =
@@ -130,11 +134,11 @@ object YamlReader {
       t == "..." || t.startsWith("... ") || t.startsWith("...\t")
     }
 
-    private def isDocStartOnly(raw: String): Boolean = {
+    private def isMarkerOnly(raw: String, marker: String): Boolean = {
       val t = raw.trim
-      if (t == "---") true
-      else if (t.startsWith("--- ") || t.startsWith("---\t")) {
-        val rest = t.drop(3).trim
+      if (t == marker) true
+      else if (t.startsWith(marker + " ") || t.startsWith(marker + "\t")) {
+        val rest = t.drop(marker.length).trim
         rest.isEmpty || rest.startsWith("#")
       } else false
     }
@@ -144,13 +148,13 @@ object YamlReader {
       if (lineIdx >= lines.length) return Yaml.NullValue
       if (lines(lineIdx).trim.startsWith("%")) errorHere("YAML directives are not supported")
       if (isDocStart(lines(lineIdx))) {
-        if (!isDocStartOnly(lines(lineIdx))) errorHere("Unsupported content after document start marker")
+        if (!isMarkerOnly(lines(lineIdx), "---")) errorHere("Unsupported content after document start marker")
         lineIdx += 1
         skipBlankAndComments()
         if (lineIdx >= lines.length) return Yaml.NullValue
         if (isDocStart(lines(lineIdx))) errorHere("Multiple documents are not supported")
       } else if (isDocEnd(lines(lineIdx))) {
-        if (!isDocEndOnly(lines(lineIdx))) errorHere("Unsupported content after document end marker")
+        if (!isMarkerOnly(lines(lineIdx), "...")) errorHere("Unsupported content after document end marker")
         lineIdx += 1
         skipBlankAndComments()
         if (lineIdx >= lines.length) return Yaml.NullValue
@@ -161,7 +165,7 @@ object YamlReader {
       skipBlankAndComments()
       if (lineIdx < lines.length) {
         if (isDocEnd(lines(lineIdx))) {
-          if (!isDocEndOnly(lines(lineIdx))) errorHere("Unsupported content after document end marker")
+          if (!isMarkerOnly(lines(lineIdx), "...")) errorHere("Unsupported content after document end marker")
           lineIdx += 1
           skipBlankAndComments()
           if (lineIdx < lines.length) errorHere("Unexpected content after document end marker")
@@ -174,15 +178,6 @@ object YamlReader {
       result
     }
 
-    private def isDocEndOnly(raw: String): Boolean = {
-      val t = raw.trim
-      if (t == "...") true
-      else if (t.startsWith("... ") || t.startsWith("...\t")) {
-        val rest = t.drop(3).trim
-        rest.isEmpty || rest.startsWith("#")
-      } else false
-    }
-
     private def truncate(s: String): String =
       if (s.length <= 40) s else s.substring(0, 40) + "..."
 
@@ -190,21 +185,33 @@ object YamlReader {
       skipBlankAndComments()
       if (lineIdx >= lines.length) Yaml.NullValue
       else {
-        val lineNumber = lineIdx
-        val raw        = lines(lineIdx)
-        val content    = raw.substring(nodeIndent)
-        val trimmed    = content.trim
+        val lineNumber      = lineIdx
+        val raw             = lines(lineIdx)
+        val content         = raw.substring(nodeIndent)
+        val trimmed         = content.trim
+        val (tag, untagged) = extractLeadingTag(trimmed, lineNumber)
         if (isSequenceItem(content)) parseBlockSequence(nodeIndent)
-        else if (trimmed.startsWith("|") || trimmed.startsWith(">")) {
+        else if (isBlockScalarHeader(untagged)) {
           lineIdx += 1
-          parseBlockScalar(trimmed, nodeIndent, lineNumber)
+          parseBlockScalar(untagged, nodeIndent, lineNumber, tag)
         } else if (findBlockMappingColon(content) > 0) parseBlockMapping(nodeIndent)
         else {
           lineIdx += 1
-          parseValueFromInline(content, nodeIndent, lineNumber, allowContinuation = true)
+          parseValueFromInline(content, nodeIndent, lineNumber)
         }
       }
     }
+
+    private def extractLeadingTag(s: String, lineNumber: Int): (Option[YamlTag], String) =
+      if (s.startsWith("!")) {
+        var p = 0
+        while (p < s.length && !Character.isWhitespace(s.charAt(p))) p += 1
+        val token = s.substring(0, p)
+        val rest  = if (p >= s.length) "" else s.substring(p).trim
+        (Some(parseTag(token, lineNumber)), rest)
+      } else (None, s)
+
+    private def isBlockScalarHeader(s: String): Boolean = s.startsWith("|") || s.startsWith(">")
 
     // ------------------------------------------------------------------
     // Block mappings
@@ -261,7 +268,7 @@ object YamlReader {
       val startLine = lineIdx
       withDepth(startLine) {
         val entries = ChunkBuilder.make[(Yaml, Yaml)]()
-        val seen    = new scala.collection.mutable.HashSet[String]()
+        val seen    = new HashSet[String]()
         var done    = false
         while (!done) {
           skipBlankAndComments()
@@ -291,7 +298,7 @@ object YamlReader {
       colonIdx: Int,
       lineNumber: Int,
       entries: ChunkBuilder[(Yaml, Yaml)],
-      seen: scala.collection.mutable.HashSet[String]
+      seen: HashSet[String]
     ): Unit = {
       val keyPart = content.substring(0, colonIdx).trim
       val key     = parseKey(keyPart, lineNumber)
@@ -311,10 +318,10 @@ object YamlReader {
               parseBlockSequence(mapIndent)
             else Yaml.NullValue
           }
-        } else if (afterTrim.startsWith("|") || afterTrim.startsWith(">")) {
-          parseBlockScalar(afterTrim, mapIndent, lineNumber)
         } else {
-          parseValueFromInline(afterRaw, mapIndent, lineNumber, allowContinuation = true)
+          val (tag, untagged) = extractLeadingTag(afterTrim, lineNumber)
+          if (isBlockScalarHeader(untagged)) parseBlockScalar(untagged, mapIndent, lineNumber, tag)
+          else parseValueFromInline(afterRaw, mapIndent, lineNumber)
         }
       entries.addOne((key, value))
     }
@@ -370,7 +377,7 @@ object YamlReader {
                 while (p < content.length && (content.charAt(p) == ' ' || content.charAt(p) == '\t')) p += 1
                 val afterDash = if (p >= content.length) "" else content.substring(p)
                 val afterTrim = afterDash.trim
-                if (afterTrim.isEmpty) {
+                if (afterTrim.isEmpty || afterTrim.startsWith("#")) {
                   lineIdx += 1
                   skipBlankAndComments()
                   if (lineIdx >= lines.length) elements.addOne(Yaml.NullValue)
@@ -379,9 +386,10 @@ object YamlReader {
                     if (nextIndent > seqIndent) elements.addOne(parseBlockNode(nextIndent))
                     else elements.addOne(Yaml.NullValue)
                   }
-                } else if (afterTrim.startsWith("|") || afterTrim.startsWith(">")) {
+                } else if (isBlockScalarHeader(extractLeadingTag(afterTrim, lineNumber)._2)) {
                   lineIdx += 1
-                  elements.addOne(parseBlockScalar(afterTrim, seqIndent, lineNumber))
+                  val (tag, untagged) = extractLeadingTag(afterTrim, lineNumber)
+                  elements.addOne(parseBlockScalar(untagged, seqIndent, lineNumber, tag))
                 } else if (isSequenceItem(afterTrim)) {
                   val nestedIndent = seqIndent + p
                   val savedIdx     = lineIdx
@@ -398,7 +406,7 @@ object YamlReader {
                   finally lines(savedIdx) = saved
                 } else {
                   lineIdx += 1
-                  elements.addOne(parseValueFromInline(afterDash, seqIndent, lineNumber, allowContinuation = true))
+                  elements.addOne(parseValueFromInline(afterDash, seqIndent, lineNumber))
                 }
               }
             }
@@ -411,7 +419,12 @@ object YamlReader {
     // ------------------------------------------------------------------
     // Block scalars
 
-    private def parseBlockScalar(header: String, parentIndent: Int, lineNumber: Int): Yaml.Scalar = {
+    private def parseBlockScalar(
+      header: String,
+      parentIndent: Int,
+      lineNumber: Int,
+      forcedTag: Option[YamlTag]
+    ): Yaml = {
       val style          = header.charAt(0)
       var i              = 1
       var chomp          = ' '
@@ -439,7 +452,7 @@ object YamlReader {
       if (j < header.length && header.charAt(j) != '#')
         error(lineNumber, s"Invalid block scalar header '${truncate(header)}'")
 
-      val content       = new scala.collection.mutable.ArrayBuffer[(String, Boolean)]()
+      val content       = new ArrayBuffer[(String, Boolean)]()
       var contentIndent = if (explicitIndent > 0) parentIndent + explicitIndent else -1
       var done          = false
       while (!done && lineIdx < lines.length) {
@@ -474,23 +487,11 @@ object YamlReader {
       val value =
         if (style == '|') buildLiteral(content.toIndexedSeq, chomp)
         else buildFolded(content.toIndexedSeq, chomp)
-      new Yaml.Scalar(value, stringTagIfAmbiguous(value))
-    }
-
-    private def stringTagIfAmbiguous(value: String): Option[YamlTag] = {
-      val special = value match {
-        case "true" | "True" | "TRUE" | "false" | "False" | "FALSE" | "null" | "~" | "Null" | "NULL" => true
-        case _                                                                                       => false
+      forcedTag match {
+        case Some(YamlTag.Null) => Yaml.NullValue
+        case Some(tag)          => new Yaml.Scalar(value, Some(tag))
+        case None               => new Yaml.Scalar(value, YamlJsonInterop.stringTagIfAmbiguous(value))
       }
-      if (special) Some(YamlTag.Str)
-      else if (value.nonEmpty && (Character.isDigit(value.charAt(0)) || value.charAt(0) == '-')) {
-        try {
-          zio.blocks.schema.json.JsonCodec.bigDecimalCodec.decodeUnsafe(value)
-          Some(YamlTag.Str)
-        } catch {
-          case err if scala.util.control.NonFatal(err) => None
-        }
-      } else None
     }
 
     private def stripTrailingNewlines(s: String): String = {
@@ -546,6 +547,9 @@ object YamlReader {
               ) sb.append('\n')
               else sb.append(' ')
             }
+          } else {
+            var k = 0
+            while (k < i) { sb.append('\n'); k += 1 }
           }
           sb.append(text)
           prevIdx = i
@@ -581,32 +585,25 @@ object YamlReader {
     private def parseValueFromInline(
       afterRaw: String,
       parentIndent: Int,
-      lineNumber: Int,
-      allowContinuation: Boolean
+      lineNumber: Int
     ): Yaml = {
-      var s0                         = afterRaw.trim
-      var forcedTag: Option[YamlTag] = None
-      if (s0.startsWith("!")) {
-        var p = 0
-        while (p < s0.length && !Character.isWhitespace(s0.charAt(p))) p += 1
-        val token = s0.substring(0, p)
-        forcedTag = Some(parseTag(token, lineNumber))
-        s0 = if (p >= s0.length) "" else s0.substring(p).trim
-      }
+      var s0              = afterRaw.trim
+      val (forcedTag, s1) = extractLeadingTag(s0, lineNumber)
+      s0 = s1
       if (s0.startsWith("&")) error(lineNumber, "Anchors are not supported")
       if (s0.startsWith("*")) error(lineNumber, "Aliases are not supported")
       if (s0.isEmpty) {
         forcedTag match {
           case Some(YamlTag.Null) => Yaml.NullValue
-          case Some(tag: YamlTag) => new Yaml.Scalar("", Some(tag))
+          case Some(tag)          => new Yaml.Scalar("", Some(tag))
           case None               => Yaml.NullValue
         }
       } else if (s0.startsWith("'")) {
         val text = parseQuotedFromLines(s0, '\'', lineNumber)
-        new Yaml.Scalar(text, forcedTag.orElse(stringTagIfAmbiguous(text)))
+        taggedQuotedScalar(text, forcedTag)
       } else if (s0.startsWith("\"")) {
         val text = parseQuotedFromLines(s0, '"', lineNumber)
-        new Yaml.Scalar(text, forcedTag.orElse(stringTagIfAmbiguous(text)))
+        taggedQuotedScalar(text, forcedTag)
       } else if (s0.startsWith("[") || s0.startsWith("{")) {
         val flow = parseFlowFromInline(s0, lineNumber)
         forcedTag match {
@@ -627,12 +624,7 @@ object YamlReader {
             case None               => Yaml.NullValue
           }
         } else {
-          val text =
-            if (allowContinuation) parsePlainMultiline(first, parentIndent, lineNumber)
-            else {
-              validatePlain(first, lineNumber)
-              first
-            }
+          val text = parsePlainMultiline(first, parentIndent, lineNumber)
           forcedTag match {
             case Some(YamlTag.Null) => Yaml.NullValue
             case Some(tag)          => new Yaml.Scalar(text, Some(tag))
@@ -642,6 +634,12 @@ object YamlReader {
           }
         }
       }
+    }
+
+    private def taggedQuotedScalar(text: String, forcedTag: Option[YamlTag]): Yaml = forcedTag match {
+      case Some(YamlTag.Null) => Yaml.NullValue
+      case Some(tag)          => new Yaml.Scalar(text, Some(tag))
+      case None               => new Yaml.Scalar(text, YamlJsonInterop.stringTagIfAmbiguous(text))
     }
 
     private def parseTag(token: String, lineNumber: Int): YamlTag = token match {
@@ -834,8 +832,7 @@ object YamlReader {
       while (i < rawLines.length) {
         val l        = rawLines(i)
         val stripped =
-          if (rawLines.length == 1) l
-          else if (i == 0) rstrip(l)
+          if (i == 0) rstrip(l)
           else if (i == rawLines.length - 1) lstrip(l)
           else l.trim
         parts(i) = stripped
@@ -1035,6 +1032,7 @@ object YamlReader {
           }
         }
         if (!closed) {
+          escaped = false
           combined.append('\n')
           if (cursor >= lines.length)
             error(lineNumber, s"Unclosed flow ${if (opening == '[') "sequence" else "mapping"}")
@@ -1046,7 +1044,7 @@ object YamlReader {
       lineIdx = cursor
       val trimmedTail = tail.trim
       if (trimmedTail.nonEmpty) {
-        if (!(tail.startsWith(" ") || tail.startsWith("\t") || tail.startsWith("\n")) || !trimmedTail.startsWith("#"))
+        if (!(tail.startsWith(" ") || tail.startsWith("\t")) || !trimmedTail.startsWith("#"))
           error(currentLine, "Unexpected content after flow collection")
       }
       new FlowCharParser(combined.toString, lineNumber).parse()
@@ -1080,13 +1078,13 @@ object YamlReader {
         else if (c == '{') parseMap()
         else if (c == '"') parseDoubleQuoted()
         else if (c == '\'') parseSingleQuoted()
-        else if (c == '!') parseTagged()
+        else if (c == '!') parseTagged(stopAtColon)
         else if (c == '&') fail("Anchors are not supported")
         else if (c == '*') fail("Aliases are not supported")
-        else parsePlainFlow(stopAtColon)
+        else parsePlainFlow(stopAtColon, tagged = false)
       }
 
-      private def parseTagged(): Yaml = {
+      private def parseTagged(stopAtColon: Boolean): Yaml = {
         var p = i
         while (
           p < s.length && !isWs(s.charAt(p)) && s.charAt(p) != '[' && s.charAt(p) != ']' && s.charAt(p) != '{' && s
@@ -1099,11 +1097,24 @@ object YamlReader {
         skipWs()
         if (i >= s.length || s.charAt(i) == ',' || s.charAt(i) == ']' || s.charAt(i) == '}')
           fail(s"Expected a scalar after tag '$token'")
-        val value = parseNode(stopAtColon = false)
-        value match {
-          case Yaml.Scalar(v, _)                     => new Yaml.Scalar(v, Some(tag))
-          case Yaml.NullValue if tag == YamlTag.Null => Yaml.NullValue
-          case _                                     => fail(s"A scalar tag '$token' cannot be applied to a collection")
+        val c           = s.charAt(i)
+        val value: Yaml =
+          if (c == '"') parseDoubleQuoted()
+          else if (c == '\'') parseSingleQuoted()
+          else if (c == '!' || c == '&' || c == '*') fail(s"Unexpected token after tag '$token'")
+          else if (c == '[' || c == '{') fail(s"A scalar tag '$token' cannot be applied to a collection")
+          else parsePlainFlow(stopAtColon, tagged = true)
+        tag match {
+          case YamlTag.Null =>
+            value match {
+              case _: Yaml.Scalar => Yaml.NullValue
+              case _              => fail(s"A scalar tag '$token' cannot be applied to a collection")
+            }
+          case _ =>
+            value match {
+              case Yaml.Scalar(v, _) => new Yaml.Scalar(v, Some(tag))
+              case _                 => fail(s"A scalar tag '$token' cannot be applied to a collection")
+            }
         }
       }
 
@@ -1149,7 +1160,7 @@ object YamlReader {
           return Yaml.Mapping.empty
         }
         val entries = ChunkBuilder.make[(Yaml, Yaml)]()
-        val seen    = new scala.collection.mutable.HashSet[String]()
+        val seen    = new HashSet[String]()
         var done    = false
         while (!done) {
           skipWs()
@@ -1195,9 +1206,14 @@ object YamlReader {
         while (i < s.length && !closed) {
           val c = s.charAt(i)
           if (escaped) {
-            raw.append('\\').append(c)
+            if (c == '\n') {
+              i += 1
+              while (i < s.length && (s.charAt(i) == ' ' || s.charAt(i) == '\t')) i += 1
+            } else {
+              raw.append('\\').append(c)
+              i += 1
+            }
             escaped = false
-            i += 1
           } else if (c == '\\') {
             escaped = true
             i += 1
@@ -1212,7 +1228,7 @@ object YamlReader {
         if (!closed) fail("Unterminated double-quoted scalar")
         val folded = foldQuotedText(raw.toString)
         val value  = unescapeDouble(folded, startLine)
-        new Yaml.Scalar(value, stringTagIfAmbiguous(value))
+        new Yaml.Scalar(value, YamlJsonInterop.stringTagIfAmbiguous(value))
       }
 
       private def parseSingleQuoted(): Yaml = {
@@ -1236,10 +1252,10 @@ object YamlReader {
         }
         if (!closed) fail("Unterminated single-quoted scalar")
         val value = foldQuotedText(raw.toString)
-        new Yaml.Scalar(value, stringTagIfAmbiguous(value))
+        new Yaml.Scalar(value, YamlJsonInterop.stringTagIfAmbiguous(value))
       }
 
-      private def parsePlainFlow(stopAtColon: Boolean): Yaml = {
+      private def parsePlainFlow(stopAtColon: Boolean, tagged: Boolean): Yaml = {
         val start = i
         var done  = false
         while (i < s.length && !done) {
@@ -1253,16 +1269,9 @@ object YamlReader {
         val text =
           if (raw.indexOf('\n') < 0) raw
           else foldQuotedText(raw)
-        val lineNo = startLine
-        if (text.startsWith("&")) fail("Anchors are not supported")
-        if (text.startsWith("*")) fail("Aliases are not supported")
-        if (text.startsWith("!") && !stopAtColon) {
-          // A tag should have been parsed before reaching here; a bare ! is invalid.
-          fail(s"Unsupported YAML tag '${truncate(text)}'")
-        }
-        if (text == "null" || text == "~") Yaml.NullValue
+        if (!tagged && (text == "null" || text == "~")) Yaml.NullValue
         else {
-          validatePlain(text, lineNo)
+          validatePlain(text, startLine)
           new Yaml.Scalar(text)
         }
       }

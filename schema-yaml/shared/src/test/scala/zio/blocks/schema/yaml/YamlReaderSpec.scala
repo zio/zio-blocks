@@ -301,17 +301,17 @@ object YamlReaderSpec extends SchemaBaseSpec {
       test("double-quoted with invalid unicode escape is rejected") {
         val input  = "value: \"" + "\\uZZZZ" + "\""
         val result = Try(YamlReader.read(input)).toEither
-        assertTrue(result.isLeft)
+        assertTrue(result.left.exists(_.isInstanceOf[YamlCodecError]))
       },
       test("double-quoted with invalid hex escape is rejected") {
         val input  = """value: "\xZZ""""
         val result = Try(YamlReader.read(input)).toEither
-        assertTrue(result.isLeft)
+        assertTrue(result.left.exists(_.isInstanceOf[YamlCodecError]))
       },
       test("double-quoted with unknown escape is rejected") {
         val input  = """value: "\q""""
         val result = Try(YamlReader.read(input)).toEither
-        assertTrue(result.isLeft)
+        assertTrue(result.left.exists(_.isInstanceOf[YamlCodecError]))
       },
       test("quoted key in mapping") {
         val input  = "'key name': value"

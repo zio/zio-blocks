@@ -35,29 +35,29 @@ object ToonHardeningSpec extends SchemaBaseSpec {
   case class Rows(items: List[Row])
   object Rows { implicit val schema: Schema[Rows] = Schema.derived }
 
-  private def errorOf[A](codec: ToonCodec[A], input: String, config: ReaderConfig): Either[SchemaError, A] =
-    codec.decode(input, config)
+  case class WeirdKeys(@Modifier.rename("a[b") ab: Int, @Modifier.rename("a{b") brace: Int)
+  object WeirdKeys { implicit val schema: Schema[WeirdKeys] = Schema.derived }
 
   private def messageOf[A](result: Either[SchemaError, A]): String =
-    result.left.map(_.getMessage).left.getOrElse("")
+    result.fold(_.getMessage, _ => "")
 
   def spec: Spec[TestEnvironment, Any] = suite("ToonHardeningSpec")(
     suite("malformed headers")(
       test("rejects a negative array length") {
-        val result = errorOf(ToonCodec.dynamicValueCodec, "items[-1]:\n  - a\n", ReaderConfig)
-        assertTrue(result.isLeft && messageOf(result).contains("Invalid array length: -1"))
+        val result = ToonCodec.dynamicValueCodec.decode("items[-1]:\n  - a\n", ReaderConfig)
+        assertTrue(messageOf(result) == "Invalid array length: -1 at: .")
       },
       test("rejects an empty array length") {
-        val result = errorOf(ToonCodec.dynamicValueCodec, "items[]: 1\n", ReaderConfig)
-        assertTrue(result.isLeft && messageOf(result).contains("Empty array length"))
+        val result = ToonCodec.dynamicValueCodec.decode("items[]: 1\n", ReaderConfig)
+        assertTrue(messageOf(result) == "Empty array length at: .")
       },
       test("rejects an overflowing array length") {
-        val result = errorOf(ToonCodec.dynamicValueCodec, "items[999999999999999999999]: 1\n", ReaderConfig)
-        assertTrue(result.isLeft && messageOf(result).contains("Invalid array length"))
+        val result = ToonCodec.dynamicValueCodec.decode("items[999999999999999999999]: 1\n", ReaderConfig)
+        assertTrue(messageOf(result) == "Invalid array length: 999999999999999999999 at: .")
       },
       test("rejects an unclosed tabular field list") {
-        val result = errorOf(ToonCodec.dynamicValueCodec, "items[1]{id,name: 1\n", ReaderConfig)
-        assertTrue(result.isLeft) && assertTrue(messageOf(result).nonEmpty)
+        val result = ToonCodec.dynamicValueCodec.decode("items[1]{id,name: 1\n", ReaderConfig)
+        assertTrue(messageOf(result) == "Expected closing } in field list at: .")
       },
       test("parses an indented array header") {
         decodeDynamic(
@@ -137,6 +137,22 @@ object ToonHardeningSpec extends SchemaBaseSpec {
         val text  = codec.encodeToString(value)
         val back  = codec.decode(text)
         assertTrue(back == Right(value))
+      },
+      test("quoted keys with unmatched bracket and brace characters round-trip") {
+        val dynamicValue = record(
+          "a[b" -> dynamicInt(1),
+          "a{b" -> dynamicInt(2),
+          "a]b" -> dynamicInt(3),
+          "a}b" -> dynamicInt(4)
+        )
+        val dynamicCodec = ToonCodec.dynamicValueCodec
+        val dynamicText  = dynamicCodec.encodeToString(dynamicValue)
+        val derivedCodec = Schema[WeirdKeys].derive(ToonFormat)
+        val derivedValue = WeirdKeys(1, 2)
+        val derivedText  = derivedCodec.encodeToString(derivedValue)
+        assertTrue(dynamicText == "\"a[b\": 1\n\"a{b\": 2\n\"a]b\": 3\n\"a}b\": 4") &&
+        assertTrue(dynamicCodec.decode(dynamicText) == Right(dynamicValue)) &&
+        assertTrue(derivedCodec.decode(derivedText) == Right(derivedValue))
       }
     ),
     suite("error handling")(

@@ -31,11 +31,8 @@ object YamlIssue2114Spec extends SchemaBaseSpec {
 
   private def readJson(input: String): String = YamlReader.read(input).toJson.print
 
-  private def isRejected(input: String): TestResult = {
-    val result = Try(YamlReader.read(input)).toEither
-    assertTrue(result.isLeft) &&
-    assertTrue(result.swap.toOption.exists(_.isInstanceOf[YamlCodecError]))
-  }
+  private def isRejected(input: String): TestResult =
+    assertTrue(Try(YamlReader.read(input)).toEither.left.exists(_.isInstanceOf[YamlCodecError]))
 
   def spec: Spec[TestEnvironment, Any] = suite("YAML issue #2114 regressions")(
     suite("content is not silently lost")(
@@ -109,10 +106,7 @@ object YamlIssue2114Spec extends SchemaBaseSpec {
       test("unclosed flow mapping with nested value")(isRejected("a: {b: {c: 1}\n")),
       test("unclosed double-quoted scalar")(isRejected("a: \"x\nb: 1\n")),
       test("unclosed single-quoted scalar")(isRejected("a: 'x\nb: 1\n")),
-      test("lone quote does not throw a raw index error") {
-        val result = Try(YamlReader.read("\"")).toEither
-        assertTrue(result.isLeft) && assertTrue(result.swap.toOption.exists(_.isInstanceOf[YamlCodecError]))
-      },
+      test("lone quote does not throw a raw index error")(isRejected("\"")),
       test("inconsistent indentation")(isRejected("a:\n  b: 1\n c: 2\n")),
       test("tab used as indentation")(isRejected("a:\n\tb: 1\n")),
       test("tab used as indentation after spaces")(isRejected("a:\n  \tb: 1\n")),
