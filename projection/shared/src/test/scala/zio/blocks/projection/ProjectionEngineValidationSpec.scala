@@ -159,6 +159,11 @@ object ProjectionEngineValidationSpec extends ZIOSpecDefault {
         val r = scala.util.Try(ProjectionEngine.validateBasePath("/abs"))
         assertTrue(r.isFailure)
       },
+      test("rejects Windows drive-letter, colon and NUL paths") {
+        val fails   = List("C:/data", "c:/users", "C:relative", "a:b", "a\u0000b")
+        val results = fails.map(p => scala.util.Try(ProjectionEngine.validateBasePath(p)))
+        assertTrue(results.forall(_.isFailure))
+      },
       test("validateSpec rejects invalid basePath via EntityPath") {
         val res = scala.util.Try {
           zio.Unsafe.unsafe { implicit unsafe =>

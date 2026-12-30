@@ -23,6 +23,8 @@ import java.lang.reflect.{InvocationHandler, Method, Proxy}
 import java.sql.Connection
 import scala.collection.mutable.ListBuffer
 
+import org.sqlite.SQLiteConnection
+
 object TransactorZIOSpec extends ZIOSpecDefault {
 
   private final case class ConnectionState(
@@ -101,6 +103,45 @@ object TransactorZIOSpec extends ZIOSpecDefault {
       case _root_.zio.Exit.Success(_)     => false
     }
 
+  private def busyTimeoutViaPragma(conn: Connection): Int = {
+    val st = conn.createStatement()
+    try {
+      val rs = st.executeQuery("PRAGMA busy_timeout")
+      try {
+        rs.next()
+        rs.getInt(1)
+      } finally rs.close()
+    } finally st.close()
+  }
+
+  private def transactionModeViaConfig(conn: Connection): String = {
+    val sqliteConn = conn match {
+      case sc: SQLiteConnection => sc
+      case other                =>
+        if (other.isWrapperFor(classOf[SQLiteConnection])) other.unwrap(classOf[SQLiteConnection])
+        else throw new IllegalArgumentException("not a SQLiteConnection")
+    }
+    sqliteConn.getConnectionConfig.getTransactionMode.toString
+  }
+
+  private def withTempSqlite[A](f: String => Task[A]): Task[A] =
+    ZIO.scoped {
+      for {
+        tmp <- ZIO.attempt(java.nio.file.Files.createTempFile("tzio-sec", ".db"))
+        path = tmp.toAbsolutePath.toString
+        res <- f(path).ensuring(ZIO.succeed {
+                 try java.nio.file.Files.deleteIfExists(tmp)
+                 catch { case _: Throwable => () }
+                 try java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get(path + "-wal"))
+                 catch { case _: Throwable => () }
+                 try java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get(path + "-shm"))
+                 catch { case _: Throwable => () }
+                 try java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get(path + "-journal"))
+                 catch { case _: Throwable => () }
+               })
+      } yield res
+    }
+
   def spec: Spec[TestEnvironment, Any] = suite("TransactorZIOSpec")(
     test("transactZIO rolls back when commit fails after a successful body") {
       val state                                               = ConnectionState(failCommit = true)
@@ -154,6 +195,48 @@ object TransactorZIOSpec extends ZIOSpecDefault {
         state.setTransactionIsolationCalls == 1,
         failedWith(exit, "isolation not supported")
       )
+    },
+    test("connectZIO configures SQLite busy_timeout and IMMEDIATE transaction mode") {
+      ZIO.attempt(Class.forName("org.sqlite.JDBC")) *>
+        withTempSqlite { path =>
+          val tx = TransactorZIO.fromUrl(s"jdbc:sqlite:$path", SqlDialect.SQLite)
+          tx.connectZIO {
+            ZIO.attemptBlocking {
+              val conn = summon[DbCon].connection match {
+                case jc: JdbcConnection => jc.underlying
+                case other              => throw new IllegalStateException(s"unexpected $other")
+              }
+              val busy = busyTimeoutViaPragma(conn)
+              val mode = transactionModeViaConfig(conn)
+              assertTrue(busy == 5000, mode == "IMMEDIATE")
+            }
+          }
+        }
+    },
+    test("transactZIO configures SQLite busy_timeout and IMMEDIATE transaction mode") {
+      ZIO.attempt(Class.forName("org.sqlite.JDBC")) *>
+        withTempSqlite { path =>
+          val tx = TransactorZIO.fromUrl(s"jdbc:sqlite:$path", SqlDialect.SQLite)
+          tx.transactZIO {
+            ZIO.attemptBlocking {
+              val conn = summon[DbTx].connection match {
+                case jc: JdbcConnection => jc.underlying
+                case other              => throw new IllegalStateException(s"unexpected $other")
+              }
+              val busy = busyTimeoutViaPragma(conn)
+              val mode = transactionModeViaConfig(conn)
+              assertTrue(busy == 5000, mode == "IMMEDIATE")
+            }
+          }
+        }
+    },
+    test("connectZIO closes connection when the body fails") {
+      val state                                               = ConnectionState()
+      val transactor                                          = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      val program: DbCon ?=> _root_.zio.ZIO[Any, String, Int] = _root_.zio.ZIO.fail("boom")
+      for {
+        exit <- transactor.connectZIO(program).exit
+      } yield assertTrue(exit.isFailure, state.closed)
     },
     test("transactZIO preserves driver isolation and readOnly defaults") {
       val state                                                          = ConnectionState()

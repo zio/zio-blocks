@@ -615,9 +615,10 @@ lazy val `sql-zio` = project
   .dependsOn(sql.jvm)
   .settings(
     libraryDependencies ++= Seq(
-      "dev.zio" %% "zio"          % "2.1.28",
-      "dev.zio" %% "zio-test"     % "2.1.28" % Test,
-      "dev.zio" %% "zio-test-sbt" % "2.1.28" % Test
+      "dev.zio"   %% "zio"          % "2.1.28",
+      "dev.zio"   %% "zio-test"     % "2.1.28"   % Test,
+      "dev.zio"   %% "zio-test-sbt" % "2.1.28"   % Test,
+      "org.xerial" % "sqlite-jdbc"  % "3.55.0.0" % Test
     ),
     coverageMinimumStmtTotal   := 0,
     coverageMinimumBranchTotal := 0

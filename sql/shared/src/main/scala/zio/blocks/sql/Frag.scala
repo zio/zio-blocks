@@ -521,12 +521,10 @@ object Frag {
      * // Right(Chunk(2,2,1))
      * }}}
      *
-     * A failing statement or a row that fails to decode ends the stream with
-     * `Left(error)` from terminal operations such as `runCollect`, and the
-     * stream reports one event to the connection's [[SqlLogger]]. When the
-     * result set has fewer columns than the row type needs, the terminal
-     * operation throws instead and the logger records a success: a known bug in
-     * 0.0.56.
+     * A failing statement, a result set with fewer columns than the row type
+     * needs, or a row that fails to decode ends the stream with `Left(error)`
+     * from terminal operations such as `runCollect`, and the stream reports one
+     * event to the connection's [[SqlLogger]].
      *
      * @throws java.lang.IllegalArgumentException
      *   when called with a `chunkSize` below 1, before any stream is built
@@ -541,14 +539,23 @@ object Frag {
         // the stream must not inherit a stale duration.
         val start                   = System.nanoTime()
         var ps: DbPreparedStatement = null
+        var rs: DbResultSet         = null
         try {
           ps = con.connection.prepareStatement(sqlStr)
           writeParams(ps.paramWriter, frag.queryParams)
-          val rs = ps.executeQuery()
-          (ps, rs, FinishMark(start))
+          rs = ps.executeQuery()
+          // Resolve the row decoder during acquisition so a column-count
+          // mismatch fails through the acquire error channel without adding
+          // another stream stage.
+          val reader = rs.reader
+          val decode = rowDecoder(reader, codec)
+          (ps, rs, FinishMark(start), reader, decode)
         } catch {
           case e: Throwable =>
             // release does not run when acquire fails.
+            if (rs ne null)
+              try rs.close()
+              catch { case _: Throwable => () }
             if (ps ne null)
               try ps.close()
               catch { case _: Throwable => () }
@@ -559,7 +566,7 @@ object Frag {
       }.flatMap { resource =>
         Stream.fromAcquireRelease(
           acquire = resource,
-          release = { case (ps, rs, mark) =>
+          release = { case (ps, rs, mark, _, _) =>
             try rs.close()
             finally ps.close()
             // A consumer that closes early must still produce exactly one
@@ -570,9 +577,7 @@ object Frag {
               con.logger.onSuccess(SqlLogger.SuccessEvent(sqlStr, frag.queryParams, duration, mark.count.get))
             }
           }
-        ) { case (_, rs, mark) =>
-          val reader = rs.reader
-          val decode = rowDecoder(reader, codec)
+        ) { case (_, rs, mark, reader, decode) =>
           Stream
             .fromReader[Throwable, A](new Reader.SyncReader[A] {
               private var done                    = false

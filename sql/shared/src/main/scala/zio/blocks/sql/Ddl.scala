@@ -22,7 +22,9 @@ package zio.blocks.sql
  * @param name
  *   the column name, written into the SQL without quotes
  * @param sqlType
- *   the SQL type, written as is, such as `"INTEGER"` or `"TEXT"`
+ *   the SQL type, such as `"INTEGER"`, `"TEXT"` or `"NUMERIC(10, 2)"`;
+ *   validated as a type name with optional precision/scale and `[]` suffix,
+ *   without constraints or SQL clauses
  * @param nullable
  *   `false` adds `NOT NULL`
  * @see
@@ -68,8 +70,9 @@ object Ddl {
     val validatedTable = SqlIdentifier.validate("table", tableName)
     val colDefs        = columns.map { col =>
       val validatedColumn = SqlIdentifier.validate("column", col.name)
+      val validatedType   = SqlIdentifier.validateSqlType("column type", col.sqlType)
       val nullStr         = if (col.nullable) "" else " NOT NULL"
-      s"  $validatedColumn ${col.sqlType}$nullStr"
+      s"  $validatedColumn $validatedType$nullStr"
     }
     Frag.literal(s"CREATE TABLE IF NOT EXISTS $validatedTable (\n${colDefs.mkString(",\n")}\n)")
   }
