@@ -383,7 +383,7 @@ object NioReaders {
 
 These factories return `Reader.SyncReader[Byte]` rather than the root `Reader[Byte]`, which is what makes pulling and closing available on the result: those members belong to the reader kinds, not to the root type. Two details of this object are worth noting at a call site: its channel factory names the buffer parameter `bufSize`, where the asynchronous one names it `bufferSize`, and there is no public unmanaged channel variant here — `NioReaders.fromChannel` always owns the channel it wraps.
 
-`NioReaders.fromChannel` needs a channel in blocking mode. A read that returns no bytes is taken as the end of the data, so over a non-blocking `SocketChannel` or `Pipe.SourceChannel` the reader reports end-of-stream as soon as no bytes are ready, and the data is cut short without an error (a known bug in 0.0.56). An `IOException` from the channel is thrown wrapped in `StreamError`, whose `value` is the `IOException`, and every later pull throws it again.
+`NioReaders.fromChannel` requires a channel in blocking mode. A non-blocking `SocketChannel` or `Pipe.SourceChannel` is rejected at construction with `IllegalArgumentException` rather than silently reporting end-of-stream at the first zero-byte read. On a blocking channel a read that returns no bytes is taken as the end of the data. An `IOException` from the channel is thrown wrapped in `StreamError`, whose `value` is the `IOException`, and every later pull throws it again.
 
 File bytes are reachable only through this synchronous side: a `java.nio.channels.FileChannel` is a `ReadableByteChannel`, so `NioReaders.fromChannel` accepts it. That reader blocks, and `SyncReader#toAsync` does not change it — the resulting asynchronous reader still blocks the thread that drives it.
 
