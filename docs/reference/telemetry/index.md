@@ -283,7 +283,7 @@ def handleRequest(requestId: String): Unit =
 
 ### Rate-Limited Logging
 
-The `*Every` family of log methods emits at most once every N invocations per call site. The counter is keyed by the call site's file and line, so sites with the same interval value are normally independent — though the keys index a fixed 4096-slot table, so two sites can collide and share one counter:
+The `*Every` family of log methods emits at most once every N invocations per call site. The counter is keyed by the call site's file and line, so each site keeps an independent count:
 
 ```scala mdoc:compile-only
 import zio.blocks.telemetry._

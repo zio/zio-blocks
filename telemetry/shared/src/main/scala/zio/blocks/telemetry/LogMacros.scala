@@ -54,14 +54,14 @@ private[telemetry] object LogMacros {
   )(using Quotes): Expr[Unit] = {
     import quotes.reflect.*
 
-    val pos    = Position.ofMacroExpansion
-    val siteId = Expr((pos.sourceFile.path + ":" + (pos.startLine + 1)).hashCode)
+    val pos     = Position.ofMacroExpansion
+    val siteKey = Expr(pos.sourceFile.path + ":" + (pos.startLine + 1))
 
     enrichments match {
       case Varargs(enrichmentExprs) =>
         val body = generateDirectBuilderPath(self, message, severity, enrichmentExprs)
         '{
-          if (LogRateLimit.shouldLogEvery($siteId, $every)) {
+          if (LogRateLimit.shouldLogEvery($siteKey, $every)) {
             $body
           }
         }
@@ -82,14 +82,14 @@ private[telemetry] object LogMacros {
   )(using Quotes): Expr[Unit] = {
     import quotes.reflect.*
 
-    val pos    = Position.ofMacroExpansion
-    val siteId = Expr((pos.sourceFile.path + ":" + (pos.startLine + 1)).hashCode)
+    val pos     = Position.ofMacroExpansion
+    val siteKey = Expr(pos.sourceFile.path + ":" + (pos.startLine + 1))
 
     enrichments match {
       case Varargs(enrichmentExprs) =>
         val body = generateDirectBuilderPath(self, message, severity, enrichmentExprs)
         '{
-          if (LogRateLimit.shouldLogAtMost($siteId, $intervalMillis)) {
+          if (LogRateLimit.shouldLogAtMost($siteKey, $intervalMillis)) {
             $body
           }
         }
