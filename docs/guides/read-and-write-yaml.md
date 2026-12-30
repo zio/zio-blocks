@@ -402,7 +402,7 @@ To print the YAML that the JSON value produces:
 println(Yaml.fromJson(bookJson).print)
 ```
 
-This tree came from the JSON codec, so the keys are the JSON field names (`pageCount`), not kebab-case. The price prints as `49.990` because of a known bug in @VERSION@: the JSON codec turns a `Double` into a `Json.Number` with an extra trailing zero. The value is the same.
+This tree came from the JSON codec, so the keys are the JSON field names (`pageCount`), not kebab-case. A `Double` becomes a `Json.Number` in its shortest decimal form, so the price prints as `49.99` without an extra trailing zero.
 
 `Yaml#toJson` respects tags: a scalar tagged `YamlTag.Str` (which `YamlReader` sets on quoted or block scalars that look like a number, boolean or null) stays a JSON string. An untagged scalar is guessed from its text: a JSON number when its text starts with a digit or `-` and parses as a number, a JSON boolean or `null` when its text is `true`, `false`, `null` or `~` (in lower, title or upper case), and a string otherwise:
 

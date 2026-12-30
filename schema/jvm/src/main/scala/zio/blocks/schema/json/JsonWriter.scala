@@ -3569,10 +3569,13 @@ object JsonWriter {
   /**
    * Returns the `BigDecimal` of the shortest decimal form that reads back as
    * `x`, so `0.1f` gives `0.1` and not the binary value
-   * `0.100000001490116119384765625`. The value is exact, but the scale varies:
-   * `100.0f` gives `1E+2`, `0.5f` gives `0.50` (the trailing-zero bug of
-   * `toBigDecimal(x: Double)`, still present in 0.0.56), and `10.0f` gives
-   * `10.0` on the JVM but `10` on Scala.js. `0.0f` and `-0.0f` give `0`.
+   * `0.100000001490116119384765625`. The value is exact, has no redundant
+   * trailing fractional zeros, and has the same scale on the JVM and Scala.js:
+   * `0.5f` gives `0.5`, while whole values in plain range keep one fractional
+   * digit (`100.0f` gives `100.0`, `10.0f` gives `10.0`). `0.0f` and `-0.0f`
+   * give `0`. Values outside the plain range use `BigDecimal` notation, which
+   * can differ from `writeVal(Float)` for boundary values such as `1.0E-4f`
+   * (`0.0001`); the value and shortest digits are the same.
    *
    * @throws java.lang.IllegalArgumentException
    *   with the message `Infinity or NaN` when `x` is not finite
@@ -3629,12 +3632,8 @@ object JsonWriter {
         e10 += 2
         m10 = q
       }
-      if (e10 == 0) {
-        m10 *= 10
-        e10 -= 1
-      }
       val sign = bits >> 31
-      new BigDecimal(java.math.BigDecimal.valueOf((m10 ^ sign) - sign, -e10))
+      canonicalBigDecimal((m10 ^ sign) - sign, e10)
     }
   }
 
@@ -3642,9 +3641,12 @@ object JsonWriter {
    * Returns the `BigDecimal` of the shortest decimal form that reads back as
    * `x`, so `0.1` gives `0.1` and not the binary value
    * `0.1000000000000000055511151231257827021181583404541015625`. The value is
-   * exact, but the scale varies: `100.0` gives `1E+2`, `49.99` gives `49.990`
-   * (a known bug in 0.0.56), and `10.0` gives `10.0` on the JVM but `10` on
-   * Scala.js. `0.0` and `-0.0` give `0`.
+   * exact, has no redundant trailing fractional zeros, and has the same scale
+   * on the JVM and Scala.js: `49.99` gives `49.99`, `10.0` gives `10.0`,
+   * `100.0` gives `100.0` and `1.0E7` gives `1.0E7`. `0.0` and `-0.0` give `0`.
+   * Values outside the plain range use `BigDecimal` notation, which can differ
+   * from `writeVal(Double)` for boundary values such as `1.0E-4` (`0.0001`) or
+   * `12345678.0` (`12345678`); the value and shortest digits are the same.
    *
    * @throws java.lang.IllegalArgumentException
    *   with the message `Infinity or NaN` when `x` is not finite
@@ -3736,14 +3738,46 @@ object JsonWriter {
           m10 = q2
         }
       }
-      if (e10 == 0) {
-        m10 *= 10
-        e10 -= 1
-      }
       val sign = bits >> 63
-      new BigDecimal(java.math.BigDecimal.valueOf((m10 ^ sign) - sign, -e10))
+      canonicalBigDecimal((m10 ^ sign) - sign, e10)
     }
   }
+
+  /**
+   * Builds the canonical `BigDecimal` for a finite floating-point value whose
+   * decimal digits are `unscaled * 10^exponent`.
+   */
+  private def canonicalBigDecimal(unscaled0: Long, exponent0: Int): BigDecimal =
+    if (unscaled0 == 0L) BigDecimal(0)
+    else {
+      var unscaled = unscaled0
+      var exponent = exponent0
+      while (unscaled % 10L == 0L) {
+        unscaled /= 10L
+        exponent += 1
+      }
+      var digits = 0
+      var t      = if (unscaled < 0L) -unscaled else unscaled
+      while (t != 0L) {
+        digits += 1
+        t /= 10L
+      }
+      val adjusted = exponent + digits - 1
+      if (adjusted >= -3 && adjusted <= 6) {
+        val scale = if (exponent < 0) -exponent else 1
+        var shift = exponent + scale
+        while (shift > 0) {
+          unscaled *= 10L
+          shift -= 1
+        }
+        new BigDecimal(java.math.BigDecimal.valueOf(unscaled, scale))
+      } else {
+        val scale = -exponent
+        if (digits == 1 && (adjusted >= 7 || adjusted < -6))
+          new BigDecimal(java.math.BigDecimal.valueOf(unscaled * 10L, scale + 1))
+        else new BigDecimal(java.math.BigDecimal.valueOf(unscaled, scale))
+      }
+    }
 
   @inline
   private[this] def unsignedMultiplyHigh1(x: Long, y: Long): Long =

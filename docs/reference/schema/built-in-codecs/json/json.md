@@ -23,7 +23,7 @@ Json
 Key design decisions:
 
 - **Objects use `Chunk[(String, Json)]`** to preserve insertion order while providing order-independent equality
-- **Numbers use `BigDecimal`** to keep decimal digits that a `Double` would lose. Parsing rounds a number to 34 significant digits (`MathContext.DECIMAL128`) and rejects one with 308 or more digits, so a longer number does not keep every digit
+- **Numbers use `BigDecimal`** to keep decimal digits that a `Double` would lose. Parsing rounds a number to 34 significant digits (`MathContext.DECIMAL128`) and rejects one with 308 or more digits, so a longer number does not keep every digit. Building a `Json.Number` from a `Double` or `Float` uses the shortest decimal digits that read back as the same value, without redundant trailing fractional zeros; whole values in plain range keep one fractional digit (`Json.Number(49.99)` prints `49.99` and `Json.Number(10.0)` prints `10.0`). Boundary exponents use `BigDecimal` notation (`Json.Number(1.0e-4)` prints `0.0001` and `Json.Number(12345678.0)` prints `12345678`); the value and digits are the same even where a `Double` codec writes scientific notation
 - **All navigation returns `JsonSelection`** for fluent, composable chaining
 
 ## Creating JSON Values
@@ -70,6 +70,8 @@ val json = Json.parseUnsafe("""{"items": [1, 2, 3]}""")
 ```
 
 `Json.parse` bounds recursion: input nested deeper than `ReaderConfig#maxDepth` (1000 by default) fails with a `SchemaError` (`nesting depth exceeded 'maxDepth'`) instead of overflowing the stack. Other limits, such as the maximum string length and buffer size, are also in `ReaderConfig`.
+
+A parse failure from `Json.parse` also reports the failure position after the structural path: `(line L, column C, byte offset N)` for a `String`, `CharSequence`, `Array[Byte]`, `Chunk[Byte]` or array-backed `ByteBuffer`, and `(byte offset N)` for a direct `ByteBuffer`. The line and column are one-based, the byte offset is zero-based, and the column counts Unicode code points. The offset is the reader's current next-unread position: it points at the offending byte for value-position errors such as `expected JSON value`, and one byte past it for token-expectation errors such as `expected '"'`. Derived codecs keep their bare error messages and expose the path instead.
 
 ### String Interpolators
 
@@ -585,6 +587,10 @@ Schema[java.time.LocalDate].jsonCodec
 Schema[java.time.ZonedDateTime].jsonCodec
 Schema[java.util.UUID].jsonCodec
 ```
+
+### Custom Codecs and Recursion
+
+`ReaderConfig#maxDepth` is enforced by the built-in codecs and by codecs derived from a `Schema` for records, variants, sequences and maps, including recursive types: each nested value is counted through the reader. A hand-written `JsonCodec` that decodes a recursive type by calling its own `decodeValue` does not go through those derived guards, so it is responsible for bounding its own recursion. Carry a depth counter in the codec (or its parameter) and fail with `error("...")` before the stack can overflow; otherwise deeply nested input can still throw `StackOverflowError` despite `maxDepth`.
 
 ### Extension Syntax
 

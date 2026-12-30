@@ -123,7 +123,7 @@ SchemaError.Single
  ├── ConversionFailed(source, details, cause)  // transformation/validation failure
  ├── MissingField(source, fieldName)           // required field not present
  ├── DuplicatedField(source, fieldName)        // field appears multiple times
- ├── ExpectationMismatch(source, expectation)  // type mismatch
+ ├── ExpectationMismatch(source, expectation, suffix = "")  // type mismatch
  ├── UnknownCase(source, caseName)             // unknown variant case
  └── Message(source, details)                  // generic message
 ```

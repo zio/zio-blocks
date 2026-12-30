@@ -46,7 +46,9 @@ package zio.blocks.schema.json
  * @param maxDepth
  *   the maximum nesting depth of arrays, objects and derived record, variant,
  *   sequence and map values; beyond it decoding fails with
- *   `nesting depth exceeded 'maxDepth'`. Default 1000.
+ *   `nesting depth exceeded 'maxDepth'`. Hand-written codecs that recurse
+ *   without the derived guards are responsible for bounding their own
+ *   recursion. Default 1000.
  * @param preferredBufSize
  *   the size (in bytes) the byte buffer has at least when reading from an
  *   `InputStream` or a direct (not array-backed) `ByteBuffer` starts; an
