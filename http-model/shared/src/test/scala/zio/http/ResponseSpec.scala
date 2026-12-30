@@ -298,6 +298,16 @@ object ResponseSpec extends HttpModelBaseSpec {
         val response = Response.ok.addHeader("set-cookie", "invalid")
         assertTrue(response.cookies == Chunk.empty)
       }
+    ),
+    suite("toString")(
+      test("redacts Set-Cookie values") {
+        val response = Response.ok.addHeader("Set-Cookie", "session=abc123; HttpOnly")
+        val rendered = response.toString
+        assertTrue(
+          !rendered.contains("abc123"),
+          rendered.contains("set-cookie: <redacted>")
+        )
+      }
     )
   )
 }

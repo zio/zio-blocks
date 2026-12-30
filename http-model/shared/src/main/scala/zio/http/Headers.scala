@@ -48,8 +48,11 @@ import zio.blocks.maybe.Maybe
  * headers.get(Header.ContentLength) // Maybe.present(ContentLength(512))
  * }}}
  *
- * `toString` prints every value, credentials in `authorization` and `cookie`
- * included; this is a known bug, so remove those headers before logging.
+ * `toString` masks the values of sensitive headers (`authorization`,
+ * `proxy-authorization`, `cookie` and `set-cookie`) as `<redacted>`, so a
+ * `Headers` value can be logged without exposing credentials. Every other value
+ * is printed in full. Use `toList`, `rawGet` or `rawGetAll` to read the real
+ * values.
  *
  * @see
  *   [[https://zioblocks.com/reference/http-model/headers/ Header]]
@@ -506,18 +509,20 @@ sealed abstract class Headers private[http] () {
   }
 
   /**
-   * Renders the entries as `Headers(name: value, ...)`. Every value is printed
-   * in full, including `authorization`, `cookie` and `set-cookie` values; this
-   * is a known bug, so remove or replace those entries before logging.
+   * Renders the entries as `Headers(name: value, ...)`. The values of
+   * `authorization`, `proxy-authorization`, `cookie` and `set-cookie` are
+   * printed as `<redacted>`; every other value is printed in full.
    */
   override def toString: String = {
     val sb = new StringBuilder("Headers(")
     var i  = 0
     while (i < size) {
       if (i > 0) sb.append(", ")
-      sb.append(nameAt(i))
+      val name = nameAt(i)
+      sb.append(name)
       sb.append(": ")
-      sb.append(valueAt(i))
+      if (Headers.isSensitiveName(name)) sb.append(Headers.Redacted)
+      else sb.append(valueAt(i))
       i += 1
     }
     sb.append(')')
@@ -528,6 +533,14 @@ sealed abstract class Headers private[http] () {
 /** Creates [[Headers]] and checks header names and values. */
 object Headers {
   private[http] final class ParsedValue(val codec: Header.Codec[?], val value: AnyRef)
+
+  private[http] final val Redacted: String = "<redacted>"
+
+  private[http] def isSensitiveName(lowerName: String): Boolean =
+    lowerName == "authorization" ||
+      lowerName == "proxy-authorization" ||
+      lowerName == "cookie" ||
+      lowerName == "set-cookie"
 
   private[http] final val Utf8 = "UTF-8"
 

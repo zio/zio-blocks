@@ -17,9 +17,10 @@
 package zio.http.schema
 
 import zio.blocks.schema.binding.Binding
-import zio.blocks.schema.{PrimitiveType, Reflect, Schema}
+import zio.blocks.schema.{PrimitiveType, Reflect, Schema, Validation}
 
-import java.util.UUID
+import java.time._
+import java.util.{Currency, UUID}
 
 /**
  * Primitive `<->` string parsing shared by the query/header transports. Strings
@@ -36,20 +37,27 @@ private[schema] object ParamPrimitiveCodec {
    * This is the one shared string-to-primitive entry point for the
    * `QueryParamsSchemaOps` / `HeadersSchemaOps` extension methods; the derivers
    * reach the same parser through
-   * [[ParamPrimitiveCodec.decodePrimitiveString]]. It supports primitive
-   * schemas of 12 types, each parsed with the Scala or JDK parser of that type:
-   * `String` (the value as is), `Boolean` (`true` or `false`, any letter case),
-   * `Char` (exactly one character), `Byte`, `Short`, `Int`, `Long`, `Float`,
-   * `Double`, `BigInt`, `BigDecimal` and `java.util.UUID`. A failure is a
-   * `Left` with the reason, `Cannot parse 'abc' as Int` or, for `Char`,
-   * `Expected single character but got 'abc'`; the callers wrap it in
-   * `Malformed`.
+   * [[ParamPrimitiveCodec.decodePrimitiveString]]. It supports every primitive
+   * schema, parsing each with the Scala or JDK parser of its canonical string
+   * form: `String` (the value as is), `Boolean` (`true` or `false`, any letter
+   * case), `Char` (exactly one character), `Byte`, `Short`, `Int`, `Long`,
+   * `Float`, `Double`, `BigInt`, `BigDecimal`, `java.util.UUID`,
+   * `java.util.Currency` (its ISO 4217 code), `Unit` (`()`), and the
+   * `java.time` types (`Duration`, `Instant`, `LocalDate`, `LocalDateTime`,
+   * `LocalTime`, `OffsetDateTime`, `OffsetTime`, `Period`, `MonthDay`, `Year`,
+   * `YearMonth`, `ZoneId`, `ZoneOffset`, `ZonedDateTime`, and the enum names
+   * `DayOfWeek` and `Month`). A parse failure is a `Left` with the reason,
+   * `Cannot parse 'abc' as Int` or, for `Char`, `Expected single character but
+   * got 'abc'`; the callers wrap it in `Malformed`.
    *
-   * Every other schema fails on every value: a primitive type such as
-   * `java.time.Instant` or `Unit` gives "Unsupported primitive type for string
-   * decoding", and an `Option`, a collection, a wrapper or a record gives
-   * "Unsupported schema type for string decoding". The schema's `Validation` is
-   * never checked.
+   * The primitive's `Validation`, when present, is checked after parsing; a
+   * value outside the constraint fails with `Validation failed: <reason>`, as
+   * in `Validation failed: value not in range`. On Scala.js, `Currency`
+   * resolves ISO codes through `java.util.Currency`, which needs the
+   * `locales-full-currencies-db` artifact on the classpath.
+   *
+   * Any other schema fails on every value: an `Option`, a collection, a wrapper
+   * or a record gives "Unsupported schema type for string decoding".
    *
    * {{{
    * import zio.http.QueryParams
@@ -79,44 +87,88 @@ private[schema] object ParamPrimitiveCodec {
 
   private[schema] def decodePrimitiveString[A](raw: String, primitiveType: PrimitiveType[A]): Either[String, A] =
     try {
-      primitiveType match {
-        case _: PrimitiveType.String     => Right(raw.asInstanceOf[A])
-        case _: PrimitiveType.Int        => Right(raw.toInt.asInstanceOf[A])
-        case _: PrimitiveType.Long       => Right(raw.toLong.asInstanceOf[A])
-        case _: PrimitiveType.Boolean    => Right(raw.toBoolean.asInstanceOf[A])
-        case _: PrimitiveType.Double     => Right(raw.toDouble.asInstanceOf[A])
-        case _: PrimitiveType.Float      => Right(raw.toFloat.asInstanceOf[A])
-        case _: PrimitiveType.Short      => Right(raw.toShort.asInstanceOf[A])
-        case _: PrimitiveType.Byte       => Right(raw.toByte.asInstanceOf[A])
-        case _: PrimitiveType.BigInt     => Right(scala.BigInt(raw).asInstanceOf[A])
-        case _: PrimitiveType.BigDecimal => Right(scala.BigDecimal(raw).asInstanceOf[A])
-        case _: PrimitiveType.UUID       => Right(UUID.fromString(raw).asInstanceOf[A])
+      val parsed: A = primitiveType match {
+        case _: PrimitiveType.String     => raw.asInstanceOf[A]
+        case _: PrimitiveType.Int        => raw.toInt.asInstanceOf[A]
+        case _: PrimitiveType.Long       => raw.toLong.asInstanceOf[A]
+        case _: PrimitiveType.Boolean    => raw.toBoolean.asInstanceOf[A]
+        case _: PrimitiveType.Double     => raw.toDouble.asInstanceOf[A]
+        case _: PrimitiveType.Float      => raw.toFloat.asInstanceOf[A]
+        case _: PrimitiveType.Short      => raw.toShort.asInstanceOf[A]
+        case _: PrimitiveType.Byte       => raw.toByte.asInstanceOf[A]
+        case _: PrimitiveType.BigInt     => scala.BigInt(raw).asInstanceOf[A]
+        case _: PrimitiveType.BigDecimal => scala.BigDecimal(raw).asInstanceOf[A]
+        case _: PrimitiveType.UUID       => UUID.fromString(raw).asInstanceOf[A]
         case _: PrimitiveType.Char       =>
-          if (raw.length == 1) Right(raw.charAt(0).asInstanceOf[A])
-          else Left(s"Expected single character but got '${truncateEcho(raw)}'")
-        case _ => Left("Unsupported primitive type for string decoding")
+          if (raw.length == 1) raw.charAt(0).asInstanceOf[A]
+          else return Left(s"Expected single character but got '${truncateEcho(raw)}'")
+        case PrimitiveType.Unit =>
+          if (raw == "()") ().asInstanceOf[A]
+          else throw cannotParse(raw, "Unit")
+        case _: PrimitiveType.DayOfWeek      => DayOfWeek.valueOf(raw).asInstanceOf[A]
+        case _: PrimitiveType.Duration       => Duration.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.Instant        => Instant.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.LocalDate      => LocalDate.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.LocalDateTime  => LocalDateTime.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.LocalTime      => LocalTime.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.Month          => Month.valueOf(raw).asInstanceOf[A]
+        case _: PrimitiveType.MonthDay       => MonthDay.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.OffsetDateTime => OffsetDateTime.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.OffsetTime     => OffsetTime.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.Period         => Period.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.Year           => Year.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.YearMonth      => YearMonth.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.ZoneId         => ZoneId.of(raw).asInstanceOf[A]
+        case _: PrimitiveType.ZoneOffset     => ZoneOffset.of(raw).asInstanceOf[A]
+        case _: PrimitiveType.ZonedDateTime  => ZonedDateTime.parse(raw).asInstanceOf[A]
+        case _: PrimitiveType.Currency       => Currency.getInstance(raw).asInstanceOf[A]
+      }
+      validateParsed(parsed, primitiveType.validation) match {
+        case Some(reason) => Left(s"Validation failed: $reason")
+        case None         => Right(parsed)
       }
     } catch {
+      case _: DateTimeException =>
+        Left(cannotParseMessage(raw, typeName(primitiveType)))
       case _: NumberFormatException =>
-        Left(s"Cannot parse '${truncateEcho(raw)}' as ${typeName(primitiveType)}")
+        Left(cannotParseMessage(raw, typeName(primitiveType)))
       case _: IllegalArgumentException =>
-        Left(s"Cannot parse '${truncateEcho(raw)}' as ${typeName(primitiveType)}")
+        Left(cannotParseMessage(raw, typeName(primitiveType)))
+      case _: NoSuchElementException =>
+        Left(cannotParseMessage(raw, typeName(primitiveType)))
     }
 
   private[schema] def renderPrimitive[A](value: A, primitiveType: PrimitiveType[A]): String = primitiveType match {
-    case _: PrimitiveType.String     => value.asInstanceOf[String]
-    case _: PrimitiveType.Int        => value.toString
-    case _: PrimitiveType.Long       => value.toString
-    case _: PrimitiveType.Boolean    => value.toString
-    case _: PrimitiveType.Double     => value.toString
-    case _: PrimitiveType.Float      => value.toString
-    case _: PrimitiveType.Short      => value.toString
-    case _: PrimitiveType.Byte       => value.toString
-    case _: PrimitiveType.BigInt     => value.toString
-    case _: PrimitiveType.BigDecimal => value.toString
-    case _: PrimitiveType.UUID       => value.asInstanceOf[UUID].toString
-    case _: PrimitiveType.Char       => value.toString
-    case _                           => throw new UnsupportedOperationException(s"Unsupported primitive type: $primitiveType")
+    case _: PrimitiveType.String         => value.asInstanceOf[String]
+    case _: PrimitiveType.Int            => value.toString
+    case _: PrimitiveType.Long           => value.toString
+    case _: PrimitiveType.Boolean        => value.toString
+    case _: PrimitiveType.Double         => value.toString
+    case _: PrimitiveType.Float          => value.toString
+    case _: PrimitiveType.Short          => value.toString
+    case _: PrimitiveType.Byte           => value.toString
+    case _: PrimitiveType.BigInt         => value.toString
+    case _: PrimitiveType.BigDecimal     => value.toString
+    case _: PrimitiveType.UUID           => value.asInstanceOf[UUID].toString
+    case _: PrimitiveType.Char           => value.toString
+    case PrimitiveType.Unit              => "()"
+    case _: PrimitiveType.DayOfWeek      => value.toString
+    case _: PrimitiveType.Duration       => value.toString
+    case _: PrimitiveType.Instant        => value.toString
+    case _: PrimitiveType.LocalDate      => value.toString
+    case _: PrimitiveType.LocalDateTime  => value.toString
+    case _: PrimitiveType.LocalTime      => value.toString
+    case _: PrimitiveType.Month          => value.toString
+    case _: PrimitiveType.MonthDay       => value.toString
+    case _: PrimitiveType.OffsetDateTime => value.toString
+    case _: PrimitiveType.OffsetTime     => value.toString
+    case _: PrimitiveType.Period         => value.toString
+    case _: PrimitiveType.Year           => value.toString
+    case _: PrimitiveType.YearMonth      => value.toString
+    case _: PrimitiveType.ZoneId         => value.asInstanceOf[ZoneId].getId
+    case _: PrimitiveType.ZoneOffset     => value.asInstanceOf[ZoneOffset].getId
+    case _: PrimitiveType.ZonedDateTime  => value.toString
+    case _: PrimitiveType.Currency       => value.toString
   }
 
   /**
@@ -216,7 +268,101 @@ private[schema] object ParamPrimitiveCodec {
     }
 
   private def cannotParse(raw: String, typeName: String): IllegalArgumentException =
-    new IllegalArgumentException(s"Cannot parse '${truncateEcho(raw)}' as $typeName")
+    new IllegalArgumentException(cannotParseMessage(raw, typeName))
+
+  private def cannotParseMessage(raw: String, typeName: String): String =
+    s"Cannot parse '${truncateEcho(raw)}' as $typeName"
+
+  private def validateParsed[A](value: A, validation: Validation[A]): Option[String] =
+    validation match {
+      case _: Validation.None.type             => None
+      case _: Validation.Numeric.Positive.type =>
+        if (numericSign(value).contains(1)) None else Some("value must be positive")
+      case _: Validation.Numeric.Negative.type =>
+        if (numericSign(value).contains(-1)) None else Some("value must be negative")
+      case _: Validation.Numeric.NonPositive.type =>
+        if (numericSign(value).exists(_ <= 0)) None else Some("value must be non-positive")
+      case _: Validation.Numeric.NonNegative.type =>
+        if (numericSign(value).exists(_ >= 0)) None else Some("value must be non-negative")
+      case r: Validation.Numeric.Range[_] =>
+        if (!isNumeric(value)) Some("Range validation only applies to numeric types")
+        else {
+          val min   = r.min.asInstanceOf[Option[Any]]
+          val max   = r.max.asInstanceOf[Option[Any]]
+          val minOk = min.forall(bound => compareNumeric(value, bound).exists(_ >= 0))
+          val maxOk = max.forall(bound => compareNumeric(value, bound).exists(_ <= 0))
+          if (minOk && maxOk) None else Some(s"value $value not in range")
+        }
+      case s: Validation.Numeric.Set[_] =>
+        if (!isNumeric(value)) Some("Set validation only applies to numeric types")
+        else if (s.values.asInstanceOf[Set[Any]].contains(value)) None
+        else Some(s"value $value not in allowed set")
+      case _: Validation.String.NonEmpty.type =>
+        value match {
+          case str: String if str.nonEmpty => None
+          case _                           => Some("string must be non-empty")
+        }
+      case _: Validation.String.Empty.type =>
+        value match {
+          case str: String if str.isEmpty => None
+          case _                          => Some("string must be empty")
+        }
+      case _: Validation.String.Blank.type =>
+        value match {
+          case str: String if str.trim.isEmpty => None
+          case _                               => Some("string must be blank")
+        }
+      case _: Validation.String.NonBlank.type =>
+        value match {
+          case str: String if str.trim.nonEmpty => None
+          case _                                => Some("string must be non-blank")
+        }
+      case l: Validation.String.Length =>
+        value match {
+          case str: String =>
+            val length = str.length
+            val minOk  = l.min.forall(length >= _)
+            val maxOk  = l.max.forall(length <= _)
+            if (minOk && maxOk) None
+            else Some(s"string length $length not in range [${l.min.getOrElse("-∞")}, ${l.max.getOrElse("∞")}]")
+          case _ => Some("expected string for Length validation")
+        }
+      case p: Validation.String.Pattern =>
+        value match {
+          case str: String if str.matches(p.regex) => None
+          case _: String                           => Some(s"string does not match pattern '${p.regex}'")
+          case _                                   => Some("expected string for Pattern validation")
+        }
+    }
+
+  private def isNumeric(value: Any): Boolean = value match {
+    case _: Byte | _: Short | _: Int | _: Long | _: Float | _: Double | _: BigInt | _: BigDecimal => true
+    case _                                                                                        => false
+  }
+
+  private def numericSign(value: Any): Option[Int] = value match {
+    case v: Byte       => Some(java.lang.Byte.compare(v, 0.toByte))
+    case v: Short      => Some(java.lang.Short.compare(v, 0.toShort))
+    case v: Int        => Some(java.lang.Integer.compare(v, 0))
+    case v: Long       => Some(java.lang.Long.compare(v, 0L))
+    case v: Float      => if (v.isNaN) None else Some(java.lang.Float.compare(v, 0f))
+    case v: Double     => if (v.isNaN) None else Some(java.lang.Double.compare(v, 0d))
+    case v: BigInt     => Some(v.compare(BigInt(0)))
+    case v: BigDecimal => Some(v.compare(BigDecimal(0)))
+    case _             => None
+  }
+
+  private def compareNumeric(left: Any, right: Any): Option[Int] = (left, right) match {
+    case (a: Byte, b: Byte)             => Some(java.lang.Byte.compare(a, b))
+    case (a: Short, b: Short)           => Some(java.lang.Short.compare(a, b))
+    case (a: Int, b: Int)               => Some(java.lang.Integer.compare(a, b))
+    case (a: Long, b: Long)             => Some(java.lang.Long.compare(a, b))
+    case (a: Float, b: Float)           => Some(java.lang.Float.compare(a, b))
+    case (a: Double, b: Double)         => Some(java.lang.Double.compare(a, b))
+    case (a: BigInt, b: BigInt)         => Some(a.compare(b))
+    case (a: BigDecimal, b: BigDecimal) => Some(a.compare(b))
+    case _                              => None
+  }
 
   /**
    * Caps how much of an attacker-supplied wire value is echoed back in an error
@@ -233,18 +379,35 @@ private[schema] object ParamPrimitiveCodec {
     else s"${raw.take(MaxErrorEcho)}…(${raw.length} chars)"
 
   private def typeName[A](primitiveType: PrimitiveType[A]): String = primitiveType match {
-    case _: PrimitiveType.String     => "String"
-    case _: PrimitiveType.Int        => "Int"
-    case _: PrimitiveType.Long       => "Long"
-    case _: PrimitiveType.Boolean    => "Boolean"
-    case _: PrimitiveType.Double     => "Double"
-    case _: PrimitiveType.Float      => "Float"
-    case _: PrimitiveType.Short      => "Short"
-    case _: PrimitiveType.Byte       => "Byte"
-    case _: PrimitiveType.BigInt     => "BigInt"
-    case _: PrimitiveType.BigDecimal => "BigDecimal"
-    case _: PrimitiveType.UUID       => "UUID"
-    case _: PrimitiveType.Char       => "Char"
-    case _                           => "Unknown"
+    case _: PrimitiveType.String         => "String"
+    case _: PrimitiveType.Int            => "Int"
+    case _: PrimitiveType.Long           => "Long"
+    case _: PrimitiveType.Boolean        => "Boolean"
+    case _: PrimitiveType.Double         => "Double"
+    case _: PrimitiveType.Float          => "Float"
+    case _: PrimitiveType.Short          => "Short"
+    case _: PrimitiveType.Byte           => "Byte"
+    case _: PrimitiveType.BigInt         => "BigInt"
+    case _: PrimitiveType.BigDecimal     => "BigDecimal"
+    case _: PrimitiveType.UUID           => "UUID"
+    case _: PrimitiveType.Char           => "Char"
+    case PrimitiveType.Unit              => "Unit"
+    case _: PrimitiveType.DayOfWeek      => "DayOfWeek"
+    case _: PrimitiveType.Duration       => "Duration"
+    case _: PrimitiveType.Instant        => "Instant"
+    case _: PrimitiveType.LocalDate      => "LocalDate"
+    case _: PrimitiveType.LocalDateTime  => "LocalDateTime"
+    case _: PrimitiveType.LocalTime      => "LocalTime"
+    case _: PrimitiveType.Month          => "Month"
+    case _: PrimitiveType.MonthDay       => "MonthDay"
+    case _: PrimitiveType.OffsetDateTime => "OffsetDateTime"
+    case _: PrimitiveType.OffsetTime     => "OffsetTime"
+    case _: PrimitiveType.Period         => "Period"
+    case _: PrimitiveType.Year           => "Year"
+    case _: PrimitiveType.YearMonth      => "YearMonth"
+    case _: PrimitiveType.ZoneId         => "ZoneId"
+    case _: PrimitiveType.ZoneOffset     => "ZoneOffset"
+    case _: PrimitiveType.ZonedDateTime  => "ZonedDateTime"
+    case _: PrimitiveType.Currency       => "Currency"
   }
 }

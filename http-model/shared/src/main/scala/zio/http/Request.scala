@@ -36,11 +36,13 @@ import zio.blocks.maybe.Maybe
  * request.path                         // /api/orders
  * request.queryParams.getFirst("page") // Some(2)
  * request.header(Header.Authorization) // Maybe.present(Bearer(abc123))
- * request.cookies                      // Chunk(RequestCookie(session,abc123),RequestCookie(theme,dark))
+ * request.cookies                      // Chunk(RequestCookie(session,<redacted>),RequestCookie(theme,<redacted>))
  * }}}
  *
- * `toString` includes every header value, so it prints credentials such as the
- * `authorization` and `cookie` headers in full; this is a known bug.
+ * `toString` masks the values of sensitive headers such as `authorization`,
+ * `proxy-authorization`, `cookie` and `set-cookie` as `<redacted>` (see
+ * [[Headers#toString]]), so a request can be logged without exposing
+ * credentials.
  *
  * @see
  *   [[https://zioblocks.com/reference/http-model/model/#request Request]]
@@ -75,13 +77,28 @@ final case class Request(
   def queryParams: QueryParams = url.queryParams
 
   /**
-   * Parses the cookies of the `cookie` header with `Cookie.parseRequest`, or
-   * returns an empty `Chunk` when there is none. Only the first `cookie` header
-   * is read; cookies in a second `cookie` header, which HTTP/2 clients may
-   * send, are missing from the result. This is a known bug.
+   * Parses the cookies of every `cookie` header, in the order they appear, with
+   * `Cookie.parseRequest`, or returns an empty `Chunk` when there is none. A
+   * receiver reads all `cookie` headers, as RFC 9113 §8.2.3 describes for
+   * HTTP/2 clients that split the cookies across several fields, not only the
+   * first.
    */
-  def cookies: zio.blocks.chunk.Chunk[RequestCookie] =
-    header(Header.CookieHeader).map(header => Cookie.parseRequest(header.value)).getOrElse(zio.blocks.chunk.Chunk.empty)
+  def cookies: zio.blocks.chunk.Chunk[RequestCookie] = {
+    val values = headers.rawGetAll("cookie")
+    if (values.isEmpty) return zio.blocks.chunk.Chunk.empty
+    val builder = zio.blocks.chunk.Chunk.newBuilder[RequestCookie]
+    var i       = 0
+    while (i < values.length) {
+      val parsed = Cookie.parseRequest(values(i))
+      var j      = 0
+      while (j < parsed.length) {
+        builder += parsed(j)
+        j += 1
+      }
+      i += 1
+    }
+    builder.result()
+  }
 
   /**
    * Appends a header, keeping existing headers with the same name (see
@@ -112,17 +129,16 @@ final case class Request(
   def addHeaders(other: Headers): Request = copy(headers = headers ++ other)
 
   /**
-   * Adds `cookie` to the `cookie` header: the cookies of the first `cookie`
-   * header plus `cookie` are rendered into one header that replaces every
-   * existing `cookie` header. Cookies in a second `cookie` header are dropped;
-   * this is a known bug. Neither the name nor the value is checked here, so a
-   * `;` or `=` in them changes how the header parses.
+   * Adds `cookie` to the `cookie` headers: every existing cookie, from all
+   * `cookie` headers, plus `cookie` are rendered into one header that replaces
+   * every existing `cookie` header. Neither the name nor the value is checked
+   * here, so a `;` or `=` in them changes how the header parses.
    *
    * {{{
    * val url = URL.parse("/api/cart").toOption.get
    *
    * Request.get(url).addCookie(RequestCookie("session", "abc123")).addCookie(RequestCookie("currency", "eur")).cookies
-   * // Chunk(RequestCookie(session,abc123),RequestCookie(currency,eur))
+   * // Chunk(RequestCookie(session,<redacted>),RequestCookie(currency,<redacted>))
    * }}}
    *
    * @throws java.lang.IllegalArgumentException

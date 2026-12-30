@@ -205,29 +205,50 @@ object Header {
 
     /**
      * Credentials for the `Basic` scheme. It renders as `Basic ` followed by
-     * the Base64 encoding of `username:password` in UTF-8. Its `toString`
-     * includes the password, so keep a value out of logs (a known bug).
+     * the Base64 encoding of `username:password` in UTF-8. Its `toString` masks
+     * the password, as `Basic(username,<redacted>)`.
      */
-    final case class Basic(username: String, password: String) extends Authorization
+    final case class Basic(username: String, password: String) extends Authorization {
 
-    /** A bearer token. It renders as `Bearer ` followed by `token`. */
-    final case class Bearer(token: String) extends Authorization
+      /** Renders `Basic(username,<redacted>)`, hiding the password. */
+      override def toString: String = s"Basic($username,<redacted>)"
+    }
+
+    /**
+     * A bearer token. It renders as `Bearer ` followed by `token`. Its
+     * `toString` masks the token.
+     */
+    final case class Bearer(token: String) extends Authorization {
+
+      /** Renders `Bearer(<redacted>)`, hiding the token. */
+      override def toString: String = "Bearer(<redacted>)"
+    }
 
     /**
      * The parameters of the `Digest` scheme, such as `username` and `realm`. It
      * renders as `Digest ` followed by the `key="value"` pairs joined with
      * `, `, in the iteration order of `params`. Quoted values escape `\"` and
      * `\\` on render, and a comma inside a quoted value stays in that value on
-     * parse.
+     * parse. Its `toString` masks the parameters.
      */
-    final case class Digest(params: Map[String, String]) extends Authorization
+    final case class Digest(params: Map[String, String]) extends Authorization {
+
+      /** Renders `Digest(<redacted>)`, hiding every parameter value. */
+      override def toString: String = "Digest(<redacted>)"
+    }
 
     /**
      * Credentials for any scheme other than `Basic`, `Bearer` and `Digest`: the
      * scheme name and the rest of the value, trimmed but not parsed. It renders
-     * as the scheme, a space and `params`.
+     * as the scheme, a space and `params`. Its `toString` masks `params`.
      */
-    final case class Unparsed(scheme: String, params: String) extends Authorization
+    final case class Unparsed(scheme: String, params: String) extends Authorization {
+
+      /**
+       * Renders `Unparsed(scheme,<redacted>)`, hiding the credential payload.
+       */
+      override def toString: String = s"Unparsed($scheme,<redacted>)"
+    }
 
     /**
      * Parses an `authorization` value. It trims the value and splits it at the
@@ -320,29 +341,50 @@ object Header {
 
     /**
      * Credentials for the `Basic` scheme. It renders as `Basic ` followed by
-     * the Base64 encoding of `username:password` in UTF-8. Its `toString`
-     * includes the password, so keep a value out of logs (a known bug).
+     * the Base64 encoding of `username:password` in UTF-8. Its `toString` masks
+     * the password, as `Basic(username,<redacted>)`.
      */
-    final case class Basic(username: String, password: String) extends ProxyAuthorization
+    final case class Basic(username: String, password: String) extends ProxyAuthorization {
 
-    /** A bearer token. It renders as `Bearer ` followed by `token`. */
-    final case class Bearer(token: String) extends ProxyAuthorization
+      /** Renders `Basic(username,<redacted>)`, hiding the password. */
+      override def toString: String = s"Basic($username,<redacted>)"
+    }
+
+    /**
+     * A bearer token. It renders as `Bearer ` followed by `token`. Its
+     * `toString` masks the token.
+     */
+    final case class Bearer(token: String) extends ProxyAuthorization {
+
+      /** Renders `Bearer(<redacted>)`, hiding the token. */
+      override def toString: String = "Bearer(<redacted>)"
+    }
 
     /**
      * The parameters of the `Digest` scheme, such as `username` and `realm`. It
      * renders as `Digest ` followed by the `key="value"` pairs joined with
      * `, `, in the iteration order of `params`. Quoted values escape `\"` and
      * `\\` on render, and a comma inside a quoted value stays in that value on
-     * parse.
+     * parse. Its `toString` masks the parameters.
      */
-    final case class Digest(params: Map[String, String]) extends ProxyAuthorization
+    final case class Digest(params: Map[String, String]) extends ProxyAuthorization {
+
+      /** Renders `Digest(<redacted>)`, hiding every parameter value. */
+      override def toString: String = "Digest(<redacted>)"
+    }
 
     /**
      * Credentials for any scheme other than `Basic`, `Bearer` and `Digest`: the
      * scheme name and the rest of the value, trimmed but not parsed. It renders
-     * as the scheme, a space and `params`.
+     * as the scheme, a space and `params`. Its `toString` masks `params`.
      */
-    final case class Unparsed(scheme: String, params: String) extends ProxyAuthorization
+    final case class Unparsed(scheme: String, params: String) extends ProxyAuthorization {
+
+      /**
+       * Renders `Unparsed(scheme,<redacted>)`, hiding the credential payload.
+       */
+      override def toString: String = s"Unparsed($scheme,<redacted>)"
+    }
 
     /**
      * Parses a `proxy-authorization` value. It trims the value and splits it at
@@ -1515,6 +1557,9 @@ object Header {
      * `CookieHeader.render` returns.
      */
     def renderedValue: String = value
+
+    /** Renders `CookieHeader(<redacted>)`, hiding the cookie values. */
+    override def toString: String = "CookieHeader(<redacted>)"
   }
 
   /**
@@ -1547,6 +1592,9 @@ object Header {
      * `SetCookieHeader.render` returns.
      */
     def renderedValue: String = value
+
+    /** Renders `SetCookieHeader(<redacted>)`, hiding the cookie value. */
+    override def toString: String = "SetCookieHeader(<redacted>)"
   }
 
   /**

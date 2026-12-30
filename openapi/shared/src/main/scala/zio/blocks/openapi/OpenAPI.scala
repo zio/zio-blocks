@@ -316,6 +316,11 @@ object Paths {
  *   library does not merge them.
  * @param extensions
  *   Specification extensions (x-* fields).
+ * @param `\$ref`
+ *   Allows an external or component reference to define this Path Item, as
+ *   OpenAPI 3.1 allows under `paths`, for example `#/components/pathItems/Pet`.
+ *   The codec writes and reads it as `\$ref` and does not resolve it; other
+ *   fields of this Path Item, when set, are kept beside it. Defaults to `None`.
  * @see
  *   [[https://zioblocks.com/reference/openapi/#paths--pathitem Paths & PathItem]]
  */
@@ -332,7 +337,8 @@ final case class PathItem(
   trace: Option[Operation] = None,
   servers: Chunk[Server] = Chunk.empty,
   parameters: Chunk[ReferenceOr[Parameter]] = Chunk.empty,
-  extensions: ChunkMap[String, Json] = ChunkMap.empty
+  extensions: ChunkMap[String, Json] = ChunkMap.empty,
+  `$ref`: Option[String] = None
 )
 
 /** Holds the derived `Schema` of [[PathItem]]. */

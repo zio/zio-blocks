@@ -468,7 +468,7 @@ object Demo {
 The code above:
 
 - `Paging.intParam` turns `QueryParamError.Missing` into the default and every other error into an `ApiError` with the error's own message.
-- `Paging.check` adds the range checks. No decoder checks ranges for us, so `Paging.from` does it after decoding.
+- `Paging.check` adds the range checks. `Schema` `Validation` constraints are checked by the decoders, but the plain `Int` schema used here carries none, so `Paging.from` checks the configured maximum after decoding.
 - `Paging.from` chains the steps in a `for` comprehension: the first `Left` stops it, and that error is what the client sees.
 - `Demo` builds requests from strings and prints responses, so we can try code that takes a `Request` without starting a server. A JSON body needs `Body.fromArray` with the `application/json` content type; `Body.fromString` is always `text/plain`.
 
@@ -482,7 +482,7 @@ List("/books", "/books?limit=1&offset=2", "/books?limit=abc", "/books?limit=500"
 A plain `/books` gets the default page, and every bad value gets its own message.
 
 :::caution
-`request.queryOrElse("limit", 20)` looks like a shorter way to write `Paging.intParam`, but it also falls back to the default when the value is malformed, so `?limit=abc` would quietly return the first page. Match on `request.query` when bad input must be rejected.
+`request.queryOrElse("limit", 20)` looks like a shorter way to write `Paging.intParam`, but it throws `IllegalArgumentException` for a malformed value such as `?limit=abc`, so it does not produce a 400 JSON error the way `Paging.intParam` does. Match on `request.query` when bad input must be rejected with an `ApiError`.
 :::
 
 [How to Validate Query Parameters and Headers and Answer 400](./validate-query-parameters-and-headers.md) goes further: optional parameters that still reject malformed values, range checks, typed headers, and one JSON 400 that names every bad parameter. The [Schema-Based Typed Access](../reference/http-model/schema.md) reference covers `RequestSchemaOps#query`, `RequestSchemaOps#queryAll` and `RequestSchemaOps#queryOrElse`.

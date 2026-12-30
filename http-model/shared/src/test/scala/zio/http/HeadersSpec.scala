@@ -578,6 +578,36 @@ object HeadersSpec extends HttpModelBaseSpec {
           s.contains("content-type"),
           s.contains("text/html")
         )
+      },
+      test("masks typed cookie header values") {
+        val cookie  = Header.CookieHeader("session=abc123").toString
+        val setCook = Header.SetCookieHeader("session=abc123; HttpOnly").toString
+        assertTrue(
+          !cookie.contains("abc123"),
+          !setCook.contains("abc123"),
+          cookie.contains("<redacted>"),
+          setCook.contains("<redacted>")
+        )
+      },
+      test("masks sensitive header values") {
+        val h = Headers(
+          "authorization"       -> "Basic YWRhOnMzY3JldA==",
+          "proxy-authorization" -> "Bearer proxy-token",
+          "cookie"              -> "session=secret-value",
+          "set-cookie"          -> "session=secret-value; HttpOnly",
+          "x-visible"           -> "kept"
+        )
+        val s = h.toString
+        assertTrue(
+          !s.contains("YWRhOnMzY3JldA=="),
+          !s.contains("proxy-token"),
+          !s.contains("session=secret-value"),
+          s.contains("authorization: <redacted>"),
+          s.contains("proxy-authorization: <redacted>"),
+          s.contains("cookie: <redacted>"),
+          s.contains("set-cookie: <redacted>"),
+          s.contains("x-visible: kept")
+        )
       }
     ),
     suite("HeadersBuilder")(

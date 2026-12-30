@@ -265,8 +265,8 @@ A document that misses a required field, such as `info`, is rejected with the fi
 println(Json.parse("""{"openapi": "3.1.0"}""").flatMap(json => OpenAPICodec.openAPICodec.decode(json)))
 ```
 
-:::warning
-Decode the `Json` tree, not the text. In 0.0.56, a known bug makes `OpenAPICodec.openAPICodec.decode` on a `String` return a `Left` ("an implementation is missing") and `OpenAPICodec.openAPICodec.encodeToString` throw, because the codec implements only the `Json` tree methods.
+:::note
+You can also decode the document text directly with `OpenAPICodec.openAPICodec.decode(text): Either[SchemaError, OpenAPI]`; the `JsonCodec` text and byte methods work alongside the `Json` tree methods.
 :::
 
 ## Read the Component Schemas

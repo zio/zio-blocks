@@ -55,8 +55,8 @@ import zio.blocks.schema.json._
  * Use the `Json` methods: `encodeValue(api)` returns a `Json` whose `print` is
  * the document text, and `decode(json)` reads a parsed document. The text and
  * byte methods that every `JsonCodec` has (`encodeToString`, `encode`, `decode`
- * on a `String`) do not work: the encoders throw `NotImplementedError` and the
- * decoders return a `Left` (a known bug).
+ * on a `String`, `ByteBuffer`, bytes or a stream) also work; they write and
+ * read the same JSON through the `Json` conversion.
  *
  * The decoder keeps the keys that start with `x-` as extensions and ignores
  * other unknown keys; the encoder writes every extension entry as is and leaves
@@ -242,9 +242,15 @@ object OpenAPICodec {
   }
 
   private abstract class JsonASTCodec[A] extends JsonCodec[A] {
-    def decodeValue(in: JsonReader): A = ???
+    def decodeValue(json: Json): A
 
-    def encodeValue(x: A, out: JsonWriter): Unit = ???
+    def encodeValue(x: A): Json
+
+    final override def decodeValue(in: JsonReader): A =
+      decodeValue(jsonCodec.decodeValue(in))
+
+    final override def encodeValue(x: A, out: JsonWriter): Unit =
+      jsonCodec.encodeValue(encodeValue(x), out)
   }
 
   private abstract class SchemaObjectJsonCodec extends JsonASTCodec[SchemaObject]
@@ -1056,13 +1062,15 @@ object OpenAPICodec {
           optFieldDec[Operation](jObj, "trace"),
           chunkFieldDec[Server](jObj, "servers"),
           chunkFieldDec[ReferenceOr[Parameter]](jObj, "parameters"),
-          extractExtensions(jObj)
+          extractExtensions(jObj),
+          optFieldDec[String](jObj, "$ref")
         )
       case _ => error("Expected Json.Object for PathItem")
     }
 
     override def encodeValue(x: PathItem): Json = withExtensions(
       obj(
+        "$ref"        -> optField(x.`$ref`),
         "summary"     -> optField(x.summary),
         "description" -> optField(x.description),
         "get"         -> optField(x.get),
@@ -1138,8 +1146,8 @@ object OpenAPICodec {
   /**
    * The JSON codec of an [[OpenAPI]] document. Decoding fails with a `Left`
    * when `openapi` or `info` is missing; it does not check the `openapi`
-   * version, so an OpenAPI 3.0 document decodes too. Use the `Json` methods
-   * only, as the object description explains.
+   * version, so an OpenAPI 3.0 document decodes too. Both the `Json` methods
+   * and the text and byte `JsonCodec` methods work.
    */
   implicit lazy val openAPICodec: JsonCodec[OpenAPI] = new JsonASTCodec[OpenAPI] {
     override def decodeValue(json: Json): OpenAPI = json match {

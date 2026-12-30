@@ -40,15 +40,16 @@ import zio.http.{QueryParams, QueryParamsBuilder}
  * [[QueryParamError.Malformed]] message for a value that does not parse. An
  * absent field with a declared default takes that default, including an
  * `Option` or sequence field, and an `Option` or `Maybe` of a sequence decodes
- * all repeated values.
+ * all repeated values. Every primitive field encodes and decodes using its
+ * canonical string form, including `java.time` types, `java.util.Currency` and
+ * `Unit`, and a primitive schema's `Validation` is checked after parsing.
  *
  * Derivation throws `UnsupportedOperationException` for a field of any other
  * shape, such as a nested record, a `Map` or a sealed trait. A top-level
  * `Option` encodes `None` as absent parameters and decodes absent parameters as
  * `None`. A top-level sealed trait, `Map` or `DynamicValue` schema derives, but
  * its codec throws `UnsupportedOperationException` on every `encode` and
- * `decode`. A field of another primitive type, such as `java.time.Instant`,
- * derives too, but `encode` throws and `decode` fails for it, a known bug.
+ * `decode`.
  *
  * {{{
  * import zio.blocks.schema.Schema

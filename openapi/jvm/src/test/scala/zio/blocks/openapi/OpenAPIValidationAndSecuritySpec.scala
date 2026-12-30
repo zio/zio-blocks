@@ -315,6 +315,91 @@ object OpenAPIValidationAndSecuritySpec extends SchemaBaseSpec {
         assertTrue(string.isLeft, array.isLeft)
       }
     ),
+    suite("PathItem top-level $ref")(
+      test("a path item with $ref round-trips through openAPICodec") {
+        val api = OpenAPI(
+          openapi = "3.1.0",
+          info = Info(title = "Ref Paths", version = "1.0.0"),
+          paths = Some(
+            Paths(
+              ChunkMap(
+                "/pets" -> PathItem(
+                  get = Some(Operation(operationId = Some("listPets"))),
+                  `$ref` = Some("#/components/pathItems/Pet")
+                ),
+                "/pets/{petId}" -> PathItem(`$ref` = Some("#/components/pathItems/PetById"))
+              )
+            )
+          ),
+          components = Some(
+            Components(
+              pathItems = ChunkMap(
+                "Pet" -> ReferenceOr.Value(PathItem(get = Some(Operation(operationId = Some("samePet")))))
+              )
+            )
+          )
+        )
+        val json     = openAPICodec.encodeValue(api)
+        val decoded  = openAPICodec.decode(json)
+        val petsItem = decoded.toOption
+          .flatMap(_.paths)
+          .flatMap(_.paths.get("/pets"))
+        val encodedPath = field(fieldValue(json, "paths"), "/pets")
+        assertTrue(
+          decoded == Right(api),
+          petsItem.exists(_.`$ref`.contains("#/components/pathItems/Pet")),
+          petsItem.exists(_.get.exists(_.operationId.contains("listPets"))),
+          encodedPath.flatMap(p => field(p, "$ref")).contains(Json.String("#/components/pathItems/Pet"))
+        )
+      },
+      test("decodes a top-level path item $ref from raw JSON and preserves siblings") {
+        val document = Json.Object(
+          "openapi" -> Json.String("3.1.0"),
+          "info"    -> Json.Object("title" -> Json.String("Petstore"), "version" -> Json.String("1.0.0")),
+          "paths"   -> Json.Object(
+            "/pets/{petId}" -> Json.Object(
+              "$ref"    -> Json.String("#/components/pathItems/Pet"),
+              "summary" -> Json.String("The pet path")
+            )
+          )
+        )
+        val decoded       = openAPICodec.decode(document)
+        val item          = decoded.toOption.flatMap(_.paths).flatMap(_.paths.get("/pets/{petId}"))
+        val encoded       = decoded.map(openAPICodec.encodeValue).toOption
+        val reencodedItem =
+          encoded.flatMap(json => field(json, "paths")).flatMap(paths => field(paths, "/pets/{petId}"))
+        assertTrue(
+          item.exists(_.`$ref`.contains("#/components/pathItems/Pet")),
+          item.exists(_.summary.isDefined),
+          reencodedItem.flatMap(i => field(i, "$ref")).contains(Json.String("#/components/pathItems/Pet")),
+          reencodedItem.flatMap(i => field(i, "summary")).isDefined
+        )
+      },
+      test("rejects a non-string top-level $ref") {
+        val malformed = Json.Object(
+          "openapi" -> Json.String("3.1.0"),
+          "info"    -> Json.Object("title" -> Json.String("API"), "version" -> Json.String("1.0.0")),
+          "paths"   -> Json.Object("/pets" -> Json.Object("$ref" -> Json.Number(1)))
+        )
+        assertTrue(openAPICodec.decode(malformed).isLeft)
+      }
+    ),
+    suite("JsonCodec text and byte methods")(
+      test("encodeToString and decode(String) round-trip a document") {
+        val api  = OpenAPI(openapi = "3.1.0", info = Info(title = "Text API", version = "1.0.0"))
+        val text = openAPICodec.encodeToString(api)
+        assertTrue(
+          openAPICodec.decode(text) == Right(api),
+          Json.parse(text).flatMap(openAPICodec.decode) == Right(api),
+          text.contains("\"openapi\":\"3.1.0\"")
+        )
+      },
+      test("encode bytes and decode bytes round-trip a document") {
+        val api   = OpenAPI(openapi = "3.1.0", info = Info(title = "Bytes API", version = "1.0.0"))
+        val bytes = openAPICodec.encode(api)
+        assertTrue(openAPICodec.decode(bytes) == Right(api))
+      }
+    ),
     suite("bounded large payloads")(
       test("a deeply nested raw schema and a large enum round-trip") {
         val nested     = (1 to 64).foldLeft[Json](Json.String("leaf"))((inner, _) => Json.Object("items" -> inner))

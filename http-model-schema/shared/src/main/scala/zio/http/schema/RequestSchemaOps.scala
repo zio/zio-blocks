@@ -25,9 +25,9 @@ import zio.http.Request
  * Typed reads of a [[zio.http.Request]]'s query parameters and headers. Each
  * method forwards to [[QueryParamsSchemaOps]] on `request.queryParams` or to
  * [[HeadersSchemaOps]] on `request.headers`, with the same rules: query keys
- * match exactly, header names in any letter case, and only the types that
- * `QueryParamsSchemaOps` lists decode. `import zio.http.schema._` adds the
- * methods to every `Request`.
+ * match exactly, header names in any letter case, and the same primitive types
+ * that `QueryParamsSchemaOps` lists decode, with their `Validation` checked.
+ * `import zio.http.schema._` adds the methods to every `Request`.
  *
  * `request.header[T](name)` does not compile, a known bug: `Request` has its
  * own `header` method, which takes a `Header.Codec`, and once a type argument
@@ -71,9 +71,11 @@ final class RequestSchemaOps(private val request: Request) extends AnyVal {
 
   /**
    * Decodes the first value of the query parameter `key` as a `T`, or returns
-   * `default` when it is absent or malformed, as [[QueryParamsSchemaOps]]
-   * `queryOrElse` does; a malformed value is dropped without a trace, a known
-   * bug.
+   * `default` when it is absent, as [[QueryParamsSchemaOps]] `queryOrElse`
+   * does. A malformed value throws `IllegalArgumentException`.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if the parameter is present and its value does not decode
    */
   def queryOrElse[T](key: String, default: => T)(implicit schema: Schema[T]): T =
     new QueryParamsSchemaOps(request.queryParams).queryOrElse[T](key, default)
@@ -103,11 +105,12 @@ final class RequestSchemaOps(private val request: Request) extends AnyVal {
 
   /**
    * Decodes the first header named `name` as a `T`, or returns `default` when
-   * it is absent or malformed, as [[HeadersSchemaOps]] `headerOrElse` does; a
-   * malformed value is dropped without a trace, a known bug.
+   * it is absent, as [[HeadersSchemaOps]] `headerOrElse` does. A malformed
+   * value throws `IllegalArgumentException`.
    *
    * @throws java.lang.IllegalArgumentException
-   *   if `name` is not a valid header name, such as one with a space
+   *   if `name` is not a valid header name, such as one with a space, or if the
+   *   header is present and its value does not decode
    */
   def headerOrElse[T](name: String, default: => T)(implicit schema: Schema[T]): T =
     new HeadersSchemaOps(request.headers).headerOrElse[T](name, default)

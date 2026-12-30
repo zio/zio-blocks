@@ -478,7 +478,7 @@ Note that the raw *read* methods validate their name argument too, so `headers.r
 
 `Headers#equals` compares `Headers#toList`, so equality is order-sensitive and name-case-insensitive — names were lowercased on the way in, but two collections holding the same headers in a different order are not equal. `Headers#hashCode` is derived from the same list, so it agrees.
 
-`Headers#toString` renders every name and raw value:
+`Headers#toString` renders every name and value, masking the values of sensitive headers:
 
 ```scala mdoc:silent:reset
 import zio.http.Headers
@@ -486,14 +486,14 @@ import zio.http.Headers
 val withAuth = Headers("authorization" -> "Bearer sk-live-1234567890")
 ```
 
-The value appears in full, which matters wherever a `Headers` reaches a log:
+The `authorization`, `proxy-authorization`, `cookie` and `set-cookie` values appear as `<redacted>`, so a `Headers` value, a `Request` or a `Response` can be logged without exposing credentials. Other values still appear in full:
 
 ```scala mdoc
 withAuth.toString
 ```
 
-:::warning[`toString` prints credentials]
-There is no redaction. `authorization`, `cookie`, and `set-cookie` values are rendered verbatim, and anything that logs a `Request` or `Response` logs its headers. Strip or replace sensitive entries with `Headers#remove` or `Headers#set` before logging.
+:::note[`toString` masks credentials]
+`authorization`, `proxy-authorization`, `cookie` and `set-cookie` values are printed as `<redacted>`; `Header.Authorization`, `Header.ProxyAuthorization` and the cookie types mask their credential values in `toString` too. Use `toList`, `rawGet` or `rawGetAll` when you need the real values.
 :::
 
 `Headers#toList` and `Headers#toChunk` expose the same pairs for iteration, differing only in collection type.
@@ -511,7 +511,7 @@ All 75 built-in headers, grouped the way the module's own test suites group them
 | `Header.WWWAuthenticate`           | `www-authenticate`     | `scheme: String`, `params: Map[String, String]` |
 | `Header.ProxyAuthenticate`         | `proxy-authenticate`   | `scheme: String`, `params: Map[String, String]` |
 
-`Unparsed` is the escape hatch: a scheme the ADT does not model is preserved rather than rejected, so an unknown authentication scheme survives a parse-render round trip.
+`Unparsed` is the escape hatch: a scheme the ADT does not model is preserved rather than rejected, so an unknown authentication scheme survives a parse-render round trip. `toString` on `Basic`, `Bearer`, `Digest` and `Unparsed` masks the password, token or parameters as `<redacted>`; rendering a header still writes the full value.
 
 [How to Protect Pages with Basic Auth or a Session Cookie](../../guides/protect-pages-with-basic-auth-or-a-session-cookie.md) reads `Header.Authorization.Basic` from requests and answers with a `Header.WWWAuthenticate` challenge.
 

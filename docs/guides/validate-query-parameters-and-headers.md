@@ -242,21 +242,21 @@ JdkHttp.withServer(listBooks) { port =>
 }
 ```
 
-`query[T]` decodes `String`, `Int`, `Long`, `Short`, `Byte`, `Boolean`, `Double`, `Float`, `Char`, `BigInt`, `BigDecimal` and `UUID`. `queryAll[T]` decodes every value of a repeated key, such as `?year=2008&year=2014`, into a `Chunk[T]`. The same three methods exist on `QueryParams`, so `request.queryParams.query[Int]("limit")` works too.
+`query[T]` decodes every primitive type `Schema` knows, including `String`, the numeric types, `Boolean`, `Char`, `UUID`, `Currency`, `Unit` and the `java.time` types, using each type's canonical string form, and checks the primitive schema's `Validation`. `queryAll[T]` decodes every value of a repeated key, such as `?year=2008&year=2014`, into a `Chunk[T]`. The same three methods exist on `QueryParams`, so `request.queryParams.query[Int]("limit")` works too.
 
 ## Making a Parameter Optional Without Hiding Mistakes
 
-Most paging parameters are optional: no `limit` means "use 20". The module has `queryOrElse[T](key, default)` for this, but it returns the default whenever decoding fails, not only when the parameter is missing. A client that sends `?limit=abc` never learns about its mistake:
+Most paging parameters are optional: no `limit` means "use 20". The module has `queryOrElse[T](key, default)` for this. It returns the default only when the parameter is missing; a client that sends `?limit=abc` makes it throw `IllegalArgumentException`, so the mistake is not silently replaced by the default:
 
 ```scala mdoc:silent
 val typo = Request.get(URL.parse("/books?limit=abc").toOption.get)
 ```
 
 ```scala mdoc
-println(typo.queryOrElse[Int]("limit", 20))
+println(scala.util.Try(typo.queryOrElse[Int]("limit", 20)))
 ```
 
-To fall back only when the parameter is missing, match on `QueryParamError.Missing` and keep `Malformed` as an error:
+To answer a 400 for a malformed value, match on `QueryParamError.Missing` and keep `Malformed` as an error:
 
 ```scala mdoc:silent
 def optionalQuery[T: Schema](request: Request, key: String): Either[QueryParamError, Option[T]] =
@@ -282,7 +282,7 @@ JdkHttp.withServer(listBooksWithDefault) { port =>
 ```
 
 :::warning
-`request.query[Option[Int]]("limit")` compiles but does not work: it returns `Malformed(limit, 5, Unsupported schema type for string decoding)` even for `?limit=5`. `query[T]` and `header[T]` decode primitive schemas only, so `Option`, collections and wrapper types fail at runtime. Ask for the primitive type and handle `Missing` as above.
+`request.query[Option[Int]]("limit")` compiles but does not work: it returns `Malformed(limit, 5, Unsupported schema type for string decoding)` even for `?limit=5`. `query[T]` and `header[T]` decode primitive schemas only, so `Option`, collections and wrapper types fail at runtime. Ask for the primitive type and handle `Missing` as above. Primitive schemas' `Validation` is checked: for example, a range of 1 to 100 rejects `limit=500` with a `Malformed` whose cause is `Validation failed: value 500 not in range`.
 :::
 
 ## Answering 400 with a JSON Body That Names Every Problem
@@ -496,7 +496,7 @@ def requestId(request: Request): Checked[Option[UUID]] =
 Call `header[T]` on `request.headers`, not on the request. `Request` has its own `header(Header.Codec[A]): Maybe[A]` method, and a class's own method always wins over an extension method with the same name, so `request.header[UUID]("X-Request-Id")` does not compile. On Scala 3.9 the compiler reports `Found: ("X-Request-Id" : String)` and `Required: zio.http.Header.Codec[java.util.UUID]`. The same applies to `Response`. `request.headerAll[T]` and `request.headerOrElse[T]` have no such clash and work on the request directly.
 :::
 
-`headerOrElse[T](name, default)` is safe for a `String`, because a string never fails to decode. It returns the raw value, though, and `Accept-Language` is a list of language tags with weights. For a header the HTTP model knows, pass its typed `Header.Codec` to `header` instead. `request.headers.header(Header.AcceptLanguage)` returns `Either[HeaderError, Header.AcceptLanguage]` with the parsed ranges:
+`headerOrElse[T](name, default)` returns the default only when the header is missing; a malformed value throws `IllegalArgumentException`. It is safe for a `String`, because a string never fails to decode. It returns the raw value, though, and `Accept-Language` is a list of language tags with weights. For a header the HTTP model knows, pass its typed `Header.Codec` to `header` instead. `request.headers.header(Header.AcceptLanguage)` returns `Either[HeaderError, Header.AcceptLanguage]` with the parsed ranges:
 
 ```scala mdoc:silent
 val german = Request.get(URL.parse("/books").toOption.get).addHeader("Accept-Language", "de-CH, en;q=0.8")

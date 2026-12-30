@@ -324,8 +324,8 @@ This is the file that Swagger UI, Redoc or a client generator reads. Three detai
 - Descriptions are Markdown, and the renderer ends each paragraph with a blank line, so every description ends with `\n\n`. Markdown readers such as Swagger UI ignore the trailing newlines.
 - The empty scope list of `bearerAuth` prints with a line of spaces between its brackets. It is still the empty array `[]` to every JSON reader.
 
-:::warning
-Always encode an `OpenAPI` value through `Json`, as above. In this release, `openAPICodec.encodeToString(api)` and `openAPICodec.encode(api)` throw `NotImplementedError`, and `openAPICodec.decode` on a `String` returns a `Left`, because the codec implements only the conversion to and from `Json`.
+:::note
+`openAPICodec` also implements the `JsonCodec` text and byte methods: `openAPICodec.encodeToString(api)` returns the compact JSON text, `openAPICodec.encode(api)` returns its UTF-8 bytes, and `openAPICodec.decode(text)` reads a document back. Encoding through `Json` as above is still useful when you want to indent the output with `WriterConfig` or convert it to YAML.
 :::
 
 To write the document to a file, print it and save the text with the JDK:

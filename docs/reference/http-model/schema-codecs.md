@@ -203,7 +203,7 @@ Four shapes are supported per field, and they compose one level deep.
 
 ### Primitives
 
-Each primitive field is one entry, rendered as its string form:
+Each primitive field is one entry, rendered as its string form. Every primitive type `Schema` knows is supported, including `java.time`, `Currency` and `Unit`, and a primitive schema's `Validation` is checked on decode:
 
 | Scala type | Example wire value |
 | --- | --- |
@@ -214,6 +214,9 @@ Each primitive field is one entry, rendered as its string form:
 | `BigInt`, `BigDecimal` | `1234567890123456789` |
 | `Char` | `z` — exactly one character |
 | `UUID` | `123e4567-e89b-12d3-a456-426614174000` |
+| `Currency` | `EUR` |
+| `Unit` | `()` |
+| `java.time.LocalDate`, `Instant`, `Duration`, … | `2026-11-05`, `2026-11-05T09:15:30Z`, `PT1H30M` |
 
 A `Char` field with more than one character fails to decode, and the message says so:
 
