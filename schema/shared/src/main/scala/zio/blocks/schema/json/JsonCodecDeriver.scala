@@ -559,9 +559,19 @@ class JsonCodecDeriver private[json] (
             var offset = 0L
             var idx    = 0
             while (idx < len) {
-              val field                      = fields(idx)
-              val fieldReflect               = field.value
-              val defaultValue               = getDefaultValue(fieldReflect)
+              val field          = fields(idx)
+              val fieldReflect   = field.value
+              val defaultValue   = getDefaultValue(fieldReflect)
+              val isJsonOptional = field.modifiers.exists {
+                case Modifier.config("json.optional", "true") => true
+                case _                                        => false
+              }
+              val optionalJsonSchema =
+                if (isJsonOptional)
+                  field.modifiers.collectFirst { case Modifier.config("json.schema", json) =>
+                    JsonSchema.parse(json).fold(_ => null, identity)
+                  }.filter(_ ne null)
+                else None
               val emptyCollectionConstructor =
                 (if (requireCollectionFields) null
                  else if (fieldReflect.isSequence) {
@@ -590,7 +600,9 @@ class JsonCodecDeriver private[json] (
                 typeTag = Reflect.typeTag(fieldReflect),
                 idx = idx,
                 isOptional = !requireOptionFields && (fieldReflect.isOption || fieldReflect.isMaybe),
-                usesNullSentinel = fieldReflect.isMaybe
+                usesNullSentinel = fieldReflect.isMaybe,
+                isJsonOptional = isJsonOptional,
+                optionalJsonSchema = optionalJsonSchema.orNull
               )
               offset = RegisterOffset.add(Reflect.registerOffset(fieldReflect), offset)
               idx += 1
@@ -719,7 +731,8 @@ class JsonCodecDeriver private[json] (
                 while (idx < len) {
                   val fieldInfo = fieldInfos(idx)
                   if (fieldInfo.nonEncodeTransient) {
-                    if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(out, baseOffset)
+                    if (fieldInfo.isJsonOptional) fieldInfo.writeJsonOptional(out, baseOffset)
+                    else if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(out, baseOffset)
                     else if (skipNone && fieldInfo.isOptional) fieldInfo.writeOptional(out, baseOffset)
                     else if (skipEmptyCollection && fieldInfo.isCollection) fieldInfo.writeCollection(out, baseOffset)
                     else fieldInfo.writeRequired(out, baseOffset)
@@ -811,7 +824,8 @@ class JsonCodecDeriver private[json] (
               while (idx < len) {
                 val fieldInfo = fieldInfos(idx)
                 if (fieldInfo.nonEncodeTransient) {
-                  if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(regs, builder)
+                  if (fieldInfo.isJsonOptional) fieldInfo.writeJsonOptional(regs, builder)
+                  else if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(regs, builder)
                   else if (skipNone && fieldInfo.isOptional) fieldInfo.writeOptional(regs, builder)
                   else if (skipEmptyCollection && fieldInfo.isCollection) fieldInfo.writeCollection(regs, builder)
                   else fieldInfo.writeRequired(regs, builder)
@@ -843,11 +857,13 @@ class JsonCodecDeriver private[json] (
                 val field     = fields(idx)
                 if (
                   fieldInfo.nonTransient && {
-                    val schema = fieldInfo.getCodec.toJsonSchema
-                    val name   = fieldInfo.getName
+                    val schema =
+                      if (fieldInfo.optionalJsonSchema ne null) fieldInfo.optionalJsonSchema
+                      else fieldInfo.getCodec.toJsonSchema
+                    val name = fieldInfo.getName
                     properties.add(name, schema)
                     val isRequired =
-                      !(fieldInfo.hasDefault || fieldInfo.isOptional || fieldInfo.isCollection)
+                      !(fieldInfo.hasDefault || fieldInfo.isOptional || fieldInfo.isCollection || fieldInfo.isJsonOptional)
                     var nameWithAliases = Chunk.empty[String]
                     field.modifiers.foreach {
                       case m: Modifier.alias =>
@@ -3109,6 +3125,7 @@ class JsonCodecDeriver private[json] (
             fieldInfo.nonEncodeTransient &&
             !fieldInfo.isOptional &&
             !fieldInfo.usesNullSentinel &&
+            !fieldInfo.isJsonOptional &&
             tag == directFieldTag(fieldReflect, codec)
           }
       )
@@ -3132,7 +3149,9 @@ private class FieldInfo(
   typeTag: Int,
   val idx: Int,
   val isOptional: Boolean,
-  val usesNullSentinel: Boolean = false
+  val usesNullSentinel: Boolean = false,
+  val isJsonOptional: Boolean = false,
+  val optionalJsonSchema: JsonSchema = null
 ) {
   var nonTransient: Boolean                        = true
   var nonEncodeTransient: Boolean                  = true
@@ -3243,7 +3262,9 @@ private class FieldInfo(
   def setMissingValueOrError(in: JsonReader, baseOffset: RegisterOffset): Unit = {
     val offset = this.offset + baseOffset
     val regs   = in.registers
-    if (defaultValue ne None) {
+    if (isJsonOptional) {
+      regs.setObject(offset, null)
+    } else if (defaultValue ne None) {
       val dv = defaultValue.get
       (typeTag: @switch) match {
         case 0 => regs.setObject(offset, dv.asInstanceOf[AnyRef])
@@ -3268,7 +3289,9 @@ private class FieldInfo(
   }
 
   def setMissingValueOrError(regs: Registers): Unit =
-    if (defaultValue ne None) {
+    if (isJsonOptional) {
+      regs.setObject(offset, null)
+    } else if (defaultValue ne None) {
       val dv = defaultValue.get
       (typeTag: @switch) match {
         case 0 => regs.setObject(offset, dv.asInstanceOf[AnyRef])
@@ -3412,6 +3435,19 @@ private class FieldInfo(
         }
       case _ =>
     }
+  }
+
+  def writeJsonOptional(out: JsonWriter, baseOffset: RegisterOffset): Unit = {
+    val value = out.registers.getObject(offset + baseOffset)
+    if (value ne null) {
+      writeKey(out)
+      codec.asInstanceOf[JsonCodec[AnyRef]].encodeValue(value, out)
+    }
+  }
+
+  def writeJsonOptional(regs: Registers, builder: ChunkBuilder[(String, Json)]): Unit = {
+    val value = regs.getObject(offset)
+    if (value ne null) builder.addOne((name, codec.asInstanceOf[JsonCodec[AnyRef]].encodeValue(value)))
   }
 
   def writeOptional(out: JsonWriter, baseOffset: RegisterOffset): Unit = {

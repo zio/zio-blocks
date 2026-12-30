@@ -47,9 +47,6 @@ private[schema] object JsonSchemaToReflect {
   // decodes to DynamicValue.Null, which is distinct.
   private[this] val absentFieldValue: DynamicValue = null.asInstanceOf[DynamicValue]
 
-  private[this] def optionalFieldReflect: Reflect[Binding, DynamicValue] =
-    Reflect.dynamic[Binding].defaultValue(absentFieldValue)
-
   private[this] def extractTitle(schema: JsonSchema): Option[String] = schema match {
     case obj: JsonSchema.Object => obj.title
     case _                      => None
@@ -376,10 +373,18 @@ private[schema] object JsonSchemaToReflect {
   ): Reflect[Binding, DynamicValue] = {
     val fieldCount = fields.size
     val fieldTerms = Chunk.from(fields).map { case (fieldName, fieldSchema) =>
+      val isRequired   = required.contains(fieldName)
       val fieldReflect =
-        if (required.contains(fieldName)) toReflect(fieldSchema)
-        else optionalFieldReflect
-      new Term[Binding, DynamicValue, DynamicValue](fieldName, fieldReflect)
+        if (isRequired) toReflect(fieldSchema)
+        else Reflect.dynamic[Binding]
+      val fieldModifiers =
+        if (isRequired) Nil
+        else
+          Seq(
+            Modifier.config("json.optional", "true"),
+            Modifier.config("json.schema", fieldSchema.toJson.print)
+          )
+      new Term[Binding, DynamicValue, DynamicValue](fieldName, fieldReflect, modifiers = fieldModifiers)
     }
     val fieldEntries   = fields.toArray
     val fieldNames     = fieldEntries.map(_._1)

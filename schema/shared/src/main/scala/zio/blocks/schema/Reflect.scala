@@ -891,9 +891,16 @@ object Reflect {
             }
             fieldIdx += 1
           }
+          def isJsonOptional(fieldIdx: Int): Boolean =
+            this.fields(fieldIdx).modifiers.exists {
+              case Modifier.config("json.optional", "true") => true
+              case _                                        => false
+            }
           var idx = 0
           while (idx < fieldValues.length) {
-            if (fieldValues(idx) ne null) addError(SchemaError.missingField(trace, this.fields(idx).name))
+            if (fieldValues(idx) ne null) {
+              if (!isJsonOptional(idx)) addError(SchemaError.missingField(trace, this.fields(idx).name))
+            }
             idx += 1
           }
           if (error.isDefined) new Left(error.get)

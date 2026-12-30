@@ -178,6 +178,63 @@ object SchemaFromJsonSchemaSpec extends SchemaBaseSpec {
             )
           )
         )
+      },
+      test("keeps optional properties optional with transient defaults disabled") {
+        val codec  = Schema.fromJsonSchema(catalogSchema).derive(JsonCodecDeriver.withTransientDefaultValue(false))
+        val json   = Json.parse("""{"title":"Zionomicon"}""").toOption.get
+        val result = codec.decode("""{"title":"Zionomicon"}""")
+        assertTrue(
+          codec.encodeToString(json) == """{"title":"Zionomicon"}""",
+          result == Right(Json.Object("title" -> Json.String("Zionomicon")))
+        )
+      },
+      test("keeps optional properties optional when default value fields are required") {
+        val codec  = Schema.fromJsonSchema(catalogSchema).derive(JsonCodecDeriver.withRequireDefaultValueFields(true))
+        val json   = Json.parse("""{"title":"Zionomicon"}""").toOption.get
+        val result = codec.decode("""{"title":"Zionomicon"}""")
+        assertTrue(
+          codec.encodeToString(json) == """{"title":"Zionomicon"}""",
+          result == Right(Json.Object("title" -> Json.String("Zionomicon")))
+        )
+      },
+      test("decodes an object with no required array as all optional") {
+        val schema = JsonSchema
+          .parse("""{"type":"object","properties":{"title":{"type":"string"}}}""")
+          .fold(e => throw e, identity)
+        val codec = Schema.fromJsonSchema(schema).jsonCodec
+        assertTrue(
+          codec.decode("{}") == Right(Json.Object(Chunk.empty)),
+          codec.decode("""{"title":"Zionomicon"}""") == Right(Json.Object("title" -> Json.String("Zionomicon")))
+        )
+      },
+      test("fromDynamicValue accepts an absent optional property") {
+        val schema = Schema.fromJsonSchema(catalogSchema)
+        val dv     = Json.parse("""{"title":"Zionomicon"}""").toOption.get.toDynamicValue
+        val result = schema.fromDynamicValue(dv)
+        assertTrue(result.isRight)
+      },
+      test("rejects an optional property whose value violates its schema") {
+        val codec  = Schema.fromJsonSchema(catalogSchema).jsonCodec
+        val result = codec.decode("""{"title":"Zionomicon","isbn":42}""")
+        assertTrue(result.isLeft)
+      },
+      test("reports a missing required property as a missing required field") {
+        val codec  = Schema.fromJsonSchema(catalogSchema).jsonCodec
+        val result = codec.decode("""{"isbn":"x"}""")
+        assertTrue(result.left.exists(_.message.contains("missing required field")))
+      },
+      test("toJsonSchema keeps optional property schemas and required fields") {
+        val regenerated = Schema.fromJsonSchema(catalogSchema).toJsonSchema.asInstanceOf[JsonSchema.Object]
+        assertTrue(
+          regenerated.properties.flatMap(_.get("isbn")).contains(JsonSchema.string()),
+          regenerated.required.contains(Set("title"))
+        )
+      },
+      test("optional fields do not expose a null default value") {
+        val record  = Schema.fromJsonSchema(catalogSchema).reflect.asWrapperUnknown.get.wrapper.wrapped.asRecord.get
+        val isbn    = record.fields.find(_.name == "isbn").get
+        val default = isbn.value.asDynamic.flatMap(_.getDefaultValue)
+        assertTrue(default.isEmpty)
       }
     ),
     suite("Invalid JSON fails validation")(
