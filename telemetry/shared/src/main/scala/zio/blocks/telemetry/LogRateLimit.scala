@@ -24,8 +24,8 @@ import java.util.concurrent.atomic.AtomicLong
  * methods.
  *
  * State is keyed by the full call-site identity, so unrelated call sites never
- * share a counter or timestamp. The macro passes the exact `path:line` key; the
- * `Int` overloads key by the full `siteId`.
+ * share a counter or timestamp. The macro passes the exact `path:line:column`
+ * key; the `Int` overloads key by the full `siteId`.
  */
 private[telemetry] object LogRateLimit {
   private val counters   = new ConcurrentHashMap[AnyRef, AtomicLong]()

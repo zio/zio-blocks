@@ -55,7 +55,7 @@ private[telemetry] object LogMacros {
     import quotes.reflect.*
 
     val pos     = Position.ofMacroExpansion
-    val siteKey = Expr(pos.sourceFile.path + ":" + (pos.startLine + 1))
+    val siteKey = Expr(pos.sourceFile.path + ":" + (pos.startLine + 1) + ":" + (pos.startColumn + 1))
 
     enrichments match {
       case Varargs(enrichmentExprs) =>
@@ -83,7 +83,7 @@ private[telemetry] object LogMacros {
     import quotes.reflect.*
 
     val pos     = Position.ofMacroExpansion
-    val siteKey = Expr(pos.sourceFile.path + ":" + (pos.startLine + 1))
+    val siteKey = Expr(pos.sourceFile.path + ":" + (pos.startLine + 1) + ":" + (pos.startColumn + 1))
 
     enrichments match {
       case Varargs(enrichmentExprs) =>

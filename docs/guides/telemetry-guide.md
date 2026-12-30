@@ -216,7 +216,7 @@ The important things the macro does:
 For `*Every(N, msg)`, the macro emits a guard against per-site state:
 
 ```scala
-// siteKey is a compile-time constant: sourcePath + ":" + line
+// siteKey is a compile-time constant: sourcePath + ":" + line + ":" + column
 if (LogRateLimit.shouldLogEvery(siteKey, N)) { log.emit(...) }
 
 // LogRateLimit keeps one AtomicLong counter per distinct siteKey:
@@ -231,7 +231,7 @@ if (LogRateLimit.shouldLogAtMost(siteKey, windowMs)) { log.emit(...) }
 // timestampFor(siteKey).compareAndSet(last, now) when now - last >= windowMs
 ```
 
-One consequence of the counter semantics: `*Every(N, …)` emits on the *Nth* call rather than the first (the counter is incremented before the modulo). Call sites are keyed by their exact file and line, so unrelated sites keep independent counters and timestamps.
+One consequence of the counter semantics: `*Every(N, …)` emits on the *Nth* call rather than the first (the counter is incremented before the modulo). Call sites are keyed by their exact file, line and column, so unrelated sites keep independent counters and timestamps.
 
 ### Custom enrichment types
 
