@@ -73,11 +73,9 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * (`"key" -> value`), an exception (a `Throwable`) or a new level (a
    * [[Severity]]), as [[LogEnrichment]] lists.
    *
-   * A `Throwable` adds the `exception.type` and `exception.message` attributes
-   * and keeps the exception for its stack trace. On Scala 3, an argument whose
-   * static type is a subclass of `Throwable`, such as `java.io.IOException`,
-   * fails to compile with "No LogEnrichment instance found", a known bug:
-   * ascribe it as `Throwable`.
+   * A `Throwable` (including any subtype, such as `java.io.IOException`, passed
+   * inline) adds the `exception.type` and `exception.message` attributes and
+   * keeps the exception for its stack trace.
    *
    * {{{
    * // scala-3-only
@@ -91,8 +89,7 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * }
    * log.install(LoggerProvider.builder.addLogRecordProcessor(inMemory).build().get("payments"))
    *
-   * val failure: Throwable = new java.io.IOException("connection reset")
-   * log.error("payment failed", failure, "orderId" -> "ord-123", "attempt" -> 2)
+   * log.error("payment failed", new java.io.IOException("connection reset"), "orderId" -> "ord-123", "attempt" -> 2)
    *
    * records.head.attributes.get(AttributeKey.string("exception.type")) // Some(java.io.IOException)
    * records.head.throwable // Some(java.io.IOException: connection reset)
