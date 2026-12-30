@@ -40,7 +40,7 @@ import java.time.Duration
  *   flushIntervalMillis = 1000
  * )
  * val printed = config.toString
- * // ExporterConfig(endpoint=https://otlp.example.com:4318, headers=<redacted:1>, timeout=PT10S, maxQueueSize=2048, maxBatchSize=512, flushIntervalMillis=1000)
+ * // ExporterConfig(endpoint=https://otlp.example.com:4318, headers=<redacted:1>, timeout=PT10S, maxQueueSize=2048, maxBatchSize=512, flushIntervalMillis=1000, maxPayloadSizeBytes=4194304, compression=None)
  * val tracesUrl = config.endpoint + "/v1/traces" // https://otlp.example.com:4318/v1/traces
  * }}}
  *
@@ -62,6 +62,15 @@ import java.time.Duration
  * @param flushIntervalMillis
  *   the time between the periodic flushes of the trace and log exporters; the
  *   metric exporter exports only when asked
+ * @param maxPayloadSizeBytes
+ *   the largest uncompressed OTLP JSON body one request may carry; a larger
+ *   batch is split in half and sent as several requests, and a single item that
+ *   alone exceeds the limit fails without being sent (must be positive).
+ *   Defaults to 4 MiB
+ * @param compression
+ *   how to encode request bodies: `Compression.None` (the default) sends JSON
+ *   as-is, and `Compression.Gzip` compresses it and sets
+ *   `Content-Encoding: gzip`
  * @see
  *   [[https://zioblocks.com/reference/telemetry/otel/ OTLP Export]]
  */
@@ -71,8 +80,12 @@ final case class ExporterConfig(
   timeout: Duration = Duration.ofSeconds(30),
   maxQueueSize: Int = 2048,
   maxBatchSize: Int = 512,
-  flushIntervalMillis: Long = 5000
+  flushIntervalMillis: Long = 5000,
+  maxPayloadSizeBytes: Int = 4 * 1024 * 1024,
+  compression: Compression = Compression.None
 ) {
+  require(maxPayloadSizeBytes > 0, "maxPayloadSizeBytes must be positive")
+
   override def toString: String =
-    s"ExporterConfig(endpoint=$endpoint, headers=<redacted:${headers.size}>, timeout=$timeout, maxQueueSize=$maxQueueSize, maxBatchSize=$maxBatchSize, flushIntervalMillis=$flushIntervalMillis)"
+    s"ExporterConfig(endpoint=$endpoint, headers=<redacted:${headers.size}>, timeout=$timeout, maxQueueSize=$maxQueueSize, maxBatchSize=$maxBatchSize, flushIntervalMillis=$flushIntervalMillis, maxPayloadSizeBytes=$maxPayloadSizeBytes, compression=$compression)"
 }

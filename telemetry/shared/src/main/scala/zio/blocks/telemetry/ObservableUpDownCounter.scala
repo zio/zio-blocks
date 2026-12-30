@@ -36,10 +36,10 @@ final class ObservableUpDownCounter private[telemetry] (
 ) {
 
   /**
-   * Runs the callback once, on the calling thread, and returns a
-   * [[MetricData.SumData]] with one point per value it reported, with the
-   * current time and a start time of `0`. An exception from the callback
-   * propagates.
+   * Runs the callback once, on the calling thread, and returns a non-monotonic,
+   * cumulative [[MetricData.SumData]] with one point per value it reported,
+   * with the current time and a start time of `0`. An exception from the
+   * callback propagates.
    */
   def collect(): MetricData = {
     val measurements = new java.util.ArrayList[SumDataPoint]()
@@ -51,7 +51,11 @@ final class ObservableUpDownCounter private[telemetry] (
       }
     }
     callback(cb)
-    MetricData.SumData(SyncInstrumentsHelper.listFromJava(measurements))
+    MetricData.SumData(
+      SyncInstrumentsHelper.listFromJava(measurements),
+      isMonotonic = false,
+      temporality = AggregationTemporality.Cumulative
+    )
   }
 }
 

@@ -40,7 +40,7 @@ calls.add(2L, "table" -> "items")
 
 val tableKey = AttributeKey.string("table")
 metric.reader.collectAllMetrics().foreach {
-  case MetricData.SumData(points) =>
+  case MetricData.SumData(points, _, _) =>
     points.foreach(p => println(s"${p.attributes.get(tableKey)}: ${p.value}"))
   case _ => ()
 }
@@ -71,7 +71,7 @@ active.add(1L)   // new connection
 active.add(-1L)  // connection closed
 
 metric.reader.collectAllMetrics().foreach {
-  case MetricData.SumData(points) => println(points.head.value)  // 0
+  case MetricData.SumData(points, _, _) => println(points.head.value)  // 0
   case _ => ()
 }
 ```
@@ -176,10 +176,10 @@ bound.add(1L)
 bound.add(1L)  // no Attributes construction per call
 ```
 
-One caveat on a histogram: `bind` creates the per-label state immediately, so a label set you bind but never record collects as `count = 0` with `min` and `max` at their sentinel extremes (`Double.MaxValue` and `Double.MinValue`). Skip zero-count points when plotting, or bind only where you will record.
+One caveat on a histogram: `bind` creates the per-label state immediately, so a label set you bind but never record collects as `count = 0` with `min` and `max` at their sentinel extremes (`Double.MaxValue` and `Double.MinValue`). Skip zero-count points when plotting, or bind only where you will record; the OTLP encoder leaves `min` and `max` out of a zero-count point.
 
 For a name-based label API — declare label names once, then pass values positionally — see [Labeled Instruments](./labeled-instruments.md).
 
 ## Collection
 
-`MetricReader.collectAllMetrics()` calls each registered instrument's `collect()`, producing one `MetricData` per instrument: `SumData` for `Counter` and `UpDownCounter`, `HistogramData` for `Histogram`, and `GaugeData` for `Gauge`. Pattern-match to read the data points — see [MetricData](./metric-data.md) for the point structure. Only instruments obtained from `metric.*` or a `Meter` builder are registered; do not construct an instrument directly, as an unregistered one never reaches `collectAllMetrics()`.
+`MetricReader.collectAllMetrics()` calls each registered instrument's `collect()`, producing one `MetricData` per instrument: `SumData` for `Counter` and `UpDownCounter`, `HistogramData` for `Histogram`, and `GaugeData` for `Gauge`. A `SumData` also carries `isMonotonic` (`true` for counters, `false` for up-down counters) and its `AggregationTemporality` (cumulative for every instrument here). Pattern-match to read the data points — see [MetricData](./metric-data.md) for the point structure. Only instruments obtained from `metric.*` or a `Meter` builder are registered; do not construct an instrument directly, as an unregistered one never reaches `collectAllMetrics()`.

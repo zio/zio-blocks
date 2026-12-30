@@ -164,6 +164,76 @@ object BatchProcessorSpec extends ZIOSpecDefault {
         pe.shutdown()
       }
     },
+    test("partial success is not retried") {
+      val pe                                    = PlatformExecutor.create()
+      val attempts                              = new AtomicInteger(0)
+      val exportFn: Seq[String] => ExportResult = { _ =>
+        attempts.incrementAndGet()
+        ExportResult.PartialSuccess(rejected = 1L, message = "one rejected")
+      }
+      val processor =
+        new BatchProcessor[String](exportFn, executor = pe.executor, flushIntervalMillis = 600000L)
+      try {
+        processor.enqueue("x")
+        processor.forceFlush()
+        assertTrue(attempts.get() == 1)
+      } finally {
+        processor.shutdown()
+        pe.shutdown()
+      }
+    },
+    test("retryAfter overrides exponential backoff") {
+      val pe                                    = PlatformExecutor.create()
+      val attempts                              = new AtomicInteger(0)
+      val exportFn: Seq[String] => ExportResult = { _ =>
+        if (attempts.incrementAndGet() == 1)
+          ExportResult.Failure(retryable = true, message = "throttled", retryAfter = Some(java.time.Duration.ZERO))
+        else ExportResult.Success
+      }
+      val processor =
+        new BatchProcessor[String](
+          exportFn,
+          executor = pe.executor,
+          maxRetries = 2,
+          flushIntervalMillis = 600000L,
+          retryBaseMillis = 60000L
+        )
+      try {
+        val started = System.nanoTime()
+        processor.enqueue("x")
+        processor.forceFlush()
+        val elapsedMillis = (System.nanoTime() - started) / 1000000L
+        assertTrue(attempts.get() == 2, elapsedMillis < 5000L)
+      } finally {
+        processor.shutdown()
+        pe.shutdown()
+      }
+    },
+    test("retryDelayMillis honors positive Retry-After and caps delays at 30 seconds") {
+      import java.time.Duration
+      assertTrue(
+        BatchProcessor.retryDelayMillis(0, 1000L, None) == 1000L,
+        BatchProcessor.retryDelayMillis(2, 1000L, None) == 4000L,
+        BatchProcessor.retryDelayMillis(10, 1000L, None) == 30000L,
+        BatchProcessor.retryDelayMillis(0, 60000L, Some(Duration.ofMillis(250L))) == 250L,
+        BatchProcessor.retryDelayMillis(0, 60000L, Some(Duration.ofSeconds(30L))) == 30000L,
+        BatchProcessor.retryDelayMillis(0, 60000L, Some(Duration.ofSeconds(120L))) == 30000L,
+        BatchProcessor.retryDelayMillis(0, 60000L, Some(Duration.ofSeconds(Long.MaxValue))) == 30000L,
+        BatchProcessor.retryDelayMillis(0, 60000L, Some(Duration.ZERO)) == 0L,
+        BatchProcessor.retryDelayMillis(0, 60000L, Some(Duration.ofMillis(-5L))) == 0L
+      )
+    },
+    test("logSafe strips control characters and truncates long messages") {
+      val longMessage = "a" * 1500
+      val safe        = BatchProcessor.logSafe("line1\nline2\r\u0000\u007f" + longMessage)
+      assertTrue(
+        BatchProcessor.logSafe(null) == "",
+        BatchProcessor.logSafe("a\nb") == "a?b",
+        !safe.exists(c => c == '\n' || c == '\r' || c == '\u0000' || c == 0x7f),
+        safe.endsWith("..."),
+        safe.length == 1003
+      )
+    },
     test("shutdown flushes remaining items") {
       val pe                   = PlatformExecutor.create()
       val (exportFn, captured) = collectingExporter[String]()

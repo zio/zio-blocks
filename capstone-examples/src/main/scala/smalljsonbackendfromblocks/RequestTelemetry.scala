@@ -28,7 +28,7 @@ class RequestTelemetry {
 
   def countsByStatus(): List[(Long, Long)] =
     requests.collect() match {
-      case MetricData.SumData(points) =>
+      case MetricData.SumData(points, _, _) =>
         points.map(p => p.attributes.get(RequestTelemetry.status).getOrElse(0L) -> p.value).sorted
       case _ => Nil
     }

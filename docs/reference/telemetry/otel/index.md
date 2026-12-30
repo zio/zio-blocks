@@ -33,7 +33,9 @@ final case class ExporterConfig(
   timeout: Duration            = Duration.ofSeconds(30),
   maxQueueSize: Int            = 2048,
   maxBatchSize: Int            = 512,
-  flushIntervalMillis: Long    = 5000
+  flushIntervalMillis: Long    = 5000,
+  maxPayloadSizeBytes: Int     = 4 * 1024 * 1024,
+  compression: Compression     = Compression.None
 )
 ```
 
@@ -54,6 +56,8 @@ Headers are treated as sensitive: `toString` prints their count, never their con
 
 The three batching fields trade latency against overhead. `flushIntervalMillis` is how long a partial batch waits before going out anyway — lower it to see data sooner, raise it to send fewer, larger requests. `maxBatchSize` is how many records go in one request; filling a batch does not trigger a send, it only chunks what the next flush drains, so the interval is what determines when data leaves. `maxQueueSize` is how many records may be waiting at once: once the queue is over that limit each new record evicts the oldest one still queued, so recording never blocks and the queue never grows without bound. The defaults suit a service with steady moderate traffic; a high-throughput one should raise `maxQueueSize` before it starts dropping.
 
+`maxPayloadSizeBytes` bounds the uncompressed OTLP JSON body of one request (default 4 MiB); a batch whose encoded body is over the limit is split in half and sent as several requests, and an item that alone exceeds it fails as non-retryable without being sent. `compression` is `Compression.None` by default; `Compression.Gzip` compresses request bodies and sets `Content-Encoding: gzip`. `Compression` is public so a custom loop can use `Compression#compress` and `contentEncoding` directly.
+
 ## Sending the Bytes
 
 `HttpSender` is the one piece of the export path that actually touches the network. An exporter hands it a URL, headers, and a body of OTLP bytes; it performs the request and returns the response.
@@ -72,10 +76,12 @@ object HttpSender {
 
 final case class HttpResponse(statusCode: Int, body: Array[Byte], headers: Map[String, Seq[String]]) {
   def firstHeader(name: String): Option[String]
+  def retryAfter: Option[Duration]
+  def retryAfter(clock: Clock): Option[Duration]
 }
 ```
 
-`HttpSender.jdk` wraps `java.net.http.HttpClient`, which ships with the JVM, so nothing is added to your dependencies. The timeout applies to both connecting and completing a request. `shutdown()` is where a sender releases what it holds — the JDK one holds nothing that needs closing, so its implementation does nothing:
+`HttpSender.jdk` wraps `java.net.http.HttpClient`, which ships with the JVM, so nothing is added to your dependencies. The timeout applies to both connecting and completing a request, and response bodies are read up to 64 KiB (larger bodies are truncated). `shutdown()` is where a sender releases what it holds — the JDK one holds nothing that needs closing, so its implementation does nothing:
 
 ```scala mdoc:compile-only
 import zio.blocks.telemetry.otel._
@@ -84,7 +90,7 @@ import java.time.Duration
 val sender = HttpSender.jdk(Duration.ofSeconds(10))
 ```
 
-`send` reports a rejected export as an `HttpResponse` with a non-`2xx` status rather than as an exception, so an exporter can decide whether a failure is worth retrying. A connection that never completes still throws — `HttpSender.jdk` lets `IOException` out — and the batching layer treats such a throw as a retryable failure. Its `firstHeader(name)` looks a header up case-insensitively, which is what you need for a `Retry-After` on a `429` or `503`. Before opening a connection, `HttpSender.jdk` validates that the URL is an absolute `http` or `https` URL and that header names and values contain no control characters (including CR and LF); an invalid URL or header throws `IllegalArgumentException` without echoing configured header values in the message.
+`send` reports a rejected export as an `HttpResponse` with a non-`2xx` status rather than as an exception, so an exporter can decide whether a failure is worth retrying. A connection that never completes still throws — `HttpSender.jdk` lets `IOException` out — and the batching layer treats such a throw as a retryable failure. Its `firstHeader(name)` looks a header up case-insensitively, and `retryAfter` parses `Retry-After` as either a count of seconds or an RFC 1123 HTTP-date (relative to the current time, or to a `Clock` for deterministic tests); a date in the past gives `Duration.ZERO`. Before opening a connection, `HttpSender.jdk` validates that the URL is an absolute `http` or `https` URL and that header names and values contain no control characters (including CR and LF); an invalid URL or header throws `IllegalArgumentException` without echoing configured header values in the message.
 
 To write your own, implement the two methods: return a `2xx` status for a send the exporter should treat as delivered, anything else to mark it failed. Most custom senders are wrappers rather than replacements — sign the request, pick a proxy, count attempts, then delegate to `HttpSender.jdk(...)` and pass its response back.
 
@@ -159,7 +165,7 @@ Create the storage yourself: a provider's own is internal, so there's no reachin
 
 The exporters that carry each signal to a collector are internal to this module: `OtlpJsonTraceExporter`, `OtlpJsonLogExporter`, and `OtlpJsonMetricExporter` are `private[otel]`, as is the `BatchProcessor` that batches records before a send. There is no public way to construct one yet.
 
-The pieces they are built from *are* public, though, so exporting does not have to wait for that entry point. `OtlpJsonEncoder` produces OTLP JSON bytes from recorded signals, `HttpSender` transmits them, and `ExportResult` says whether a failed send is worth retrying — see [Building an Exporter](./custom-exporter.md) for the encoder, the result type, and a worked flush function.
+The pieces they are built from *are* public, though, so exporting does not have to wait for that entry point. `OtlpJsonEncoder` produces OTLP JSON bytes from recorded signals, `HttpSender` transmits them, and `ExportResult` says whether a failed send is worth retrying and whether a `2xx` response reported partial success (rejected items). See [Building an Exporter](./custom-exporter.md) for the encoder, the result type, and a worked flush function.
 
 For development and testing, the core module's in-process destinations avoid the network entirely: [`log.writer`](../logging/index.md) for formatted output, [`trace.collectedSpans`](../tracing/index.md) for recorded spans, and [`metric.reader`](../metrics/index.md) for measurement snapshots. The [Telemetry Guide](../../../guides/telemetry-guide.md) sketches the intended shape of the wiring once a public exporter lands.
 

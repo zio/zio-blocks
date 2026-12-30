@@ -19,7 +19,11 @@ package zio.blocks.telemetry.otel
 import zio.blocks.telemetry._
 import zio.test._
 
+import java.io.ByteArrayInputStream
+import java.nio.charset.StandardCharsets
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.GZIPInputStream
 
 object OtlpJsonExporterSpec extends ZIOSpecDefault {
 
@@ -42,12 +46,6 @@ object OtlpJsonExporterSpec extends ZIOSpecDefault {
       def shutdown(): Unit = ()
     }
     (sender, captured)
-  }
-
-  private def mockHttpSenderWithStatus(statusCode: Int): HttpSender = new HttpSender {
-    def send(url: String, headers: Map[String, String], body: Array[Byte]): HttpResponse =
-      HttpResponse(statusCode, Array.empty[Byte], Map.empty[String, Seq[String]])
-    def shutdown(): Unit = ()
   }
 
   private def sampleSpanData(): SpanData = SpanData(
@@ -109,7 +107,9 @@ object OtlpJsonExporterSpec extends ZIOSpecDefault {
             config.timeout == java.time.Duration.ofSeconds(30) &&
             config.maxQueueSize == 2048 &&
             config.maxBatchSize == 512 &&
-            config.flushIntervalMillis == 5000L
+            config.flushIntervalMillis == 5000L &&
+            config.maxPayloadSizeBytes == 4 * 1024 * 1024 &&
+            config.compression == Compression.None
         )
       },
       test("allows custom values") {
@@ -119,7 +119,9 @@ object OtlpJsonExporterSpec extends ZIOSpecDefault {
           timeout = java.time.Duration.ofSeconds(60),
           maxQueueSize = 4096,
           maxBatchSize = 1024,
-          flushIntervalMillis = 10000L
+          flushIntervalMillis = 10000L,
+          maxPayloadSizeBytes = 1024,
+          compression = Compression.Gzip
         )
         assertTrue(
           config.endpoint == "http://otel-collector:4318" &&
@@ -127,8 +129,20 @@ object OtlpJsonExporterSpec extends ZIOSpecDefault {
             config.timeout == java.time.Duration.ofSeconds(60) &&
             config.maxQueueSize == 4096 &&
             config.maxBatchSize == 1024 &&
-            config.flushIntervalMillis == 10000L
+            config.flushIntervalMillis == 10000L &&
+            config.maxPayloadSizeBytes == 1024 &&
+            config.compression == Compression.Gzip
         )
+      },
+      test("rejects a non-positive payload limit") {
+        val threw =
+          try {
+            ExporterConfig(maxPayloadSizeBytes = 0)
+            false
+          } catch {
+            case _: IllegalArgumentException => true
+          }
+        assertTrue(threw)
       },
       test("redacts headers in toString") {
         val config = ExporterConfig(
@@ -478,53 +492,290 @@ object OtlpJsonExporterSpec extends ZIOSpecDefault {
       test("429 maps to retryable Failure") {
         val result = ExportResult.fromHttpResponse(HttpResponse(429, Array.empty, Map.empty[String, Seq[String]]))
         result match {
-          case ExportResult.Failure(retryable, _) => assertTrue(retryable)
-          case _                                  => assertTrue(false)
+          case ExportResult.Failure(retryable, _, _) => assertTrue(retryable)
+          case _                                     => assertTrue(false)
         }
       },
       test("502 maps to retryable Failure") {
         val result = ExportResult.fromHttpResponse(HttpResponse(502, Array.empty, Map.empty[String, Seq[String]]))
         result match {
-          case ExportResult.Failure(retryable, _) => assertTrue(retryable)
-          case _                                  => assertTrue(false)
+          case ExportResult.Failure(retryable, _, _) => assertTrue(retryable)
+          case _                                     => assertTrue(false)
         }
       },
       test("503 maps to retryable Failure") {
         val result = ExportResult.fromHttpResponse(HttpResponse(503, Array.empty, Map.empty[String, Seq[String]]))
         result match {
-          case ExportResult.Failure(retryable, _) => assertTrue(retryable)
-          case _                                  => assertTrue(false)
+          case ExportResult.Failure(retryable, _, _) => assertTrue(retryable)
+          case _                                     => assertTrue(false)
         }
       },
       test("504 maps to retryable Failure") {
         val result = ExportResult.fromHttpResponse(HttpResponse(504, Array.empty, Map.empty[String, Seq[String]]))
         result match {
-          case ExportResult.Failure(retryable, _) => assertTrue(retryable)
-          case _                                  => assertTrue(false)
+          case ExportResult.Failure(retryable, _, _) => assertTrue(retryable)
+          case _                                     => assertTrue(false)
         }
       },
       test("400 maps to non-retryable Failure") {
         val result = ExportResult.fromHttpResponse(HttpResponse(400, Array.empty, Map.empty[String, Seq[String]]))
         result match {
-          case ExportResult.Failure(retryable, _) => assertTrue(!retryable)
-          case _                                  => assertTrue(false)
+          case ExportResult.Failure(retryable, _, _) => assertTrue(!retryable)
+          case _                                     => assertTrue(false)
         }
       },
       test("500 maps to non-retryable Failure") {
         val result = ExportResult.fromHttpResponse(HttpResponse(500, Array.empty, Map.empty[String, Seq[String]]))
         result match {
-          case ExportResult.Failure(retryable, _) => assertTrue(!retryable)
-          case _                                  => assertTrue(false)
+          case ExportResult.Failure(retryable, _, _) => assertTrue(!retryable)
+          case _                                     => assertTrue(false)
         }
       },
       test("201 maps to Success") {
         val result = ExportResult.fromHttpResponse(HttpResponse(201, Array.empty, Map.empty[String, Seq[String]]))
         assertTrue(result == ExportResult.Success)
+      },
+      test("503 carries Retry-After as a Duration on Failure") {
+        val response = HttpResponse(
+          503,
+          Array.empty[Byte],
+          Map("Retry-After" -> Seq("7"))
+        )
+        ExportResult.fromHttpResponse(response) match {
+          case ExportResult.Failure(retryable, message, retryAfter) =>
+            assertTrue(retryable, message == "HTTP 503", retryAfter == Some(Duration.ofSeconds(7L)))
+          case other => assertTrue(false)
+        }
+      },
+      test("non-retryable status ignores Retry-After") {
+        val response = HttpResponse(400, Array.empty[Byte], Map("Retry-After" -> Seq("7")))
+        ExportResult.fromHttpResponse(response) match {
+          case ExportResult.Failure(retryable, message, retryAfter) =>
+            assertTrue(!retryable, message == "HTTP 400", retryAfter.isEmpty)
+          case other => assertTrue(false)
+        }
+      }
+    ),
+    suite("Partial success parsing")(
+      test("parses rejectedSpans and errorMessage from a 200 response") {
+        val body = """{"partialSuccess":{"rejectedSpans":"3","errorMessage":"bad span"}}"""
+          .getBytes(StandardCharsets.UTF_8)
+        val result = ExportResult.fromHttpResponse(HttpResponse(200, body, Map.empty))
+        assertTrue(result == ExportResult.PartialSuccess(3L, "bad span"))
+      },
+      test("parses numeric rejectedLogRecords and rejectedDataPoints") {
+        val logsBody    = """{"partialSuccess":{"rejectedLogRecords":2}}""".getBytes(StandardCharsets.UTF_8)
+        val metricsBody =
+          """{"partialSuccess":{"rejectedDataPoints":"4","errorMessage":"line\n\"quoted\""}}"""
+            .getBytes(StandardCharsets.UTF_8)
+        val logsResult    = ExportResult.fromHttpResponse(HttpResponse(200, logsBody, Map.empty))
+        val metricsResult = ExportResult.fromHttpResponse(HttpResponse(200, metricsBody, Map.empty))
+        assertTrue(
+          logsResult == ExportResult.PartialSuccess(2L, ""),
+          metricsResult == ExportResult.PartialSuccess(4L, "line\n\"quoted\"")
+        )
+      },
+      test("sums counts from all recognized rejected keys") {
+        val body = """{"partialSuccess":{"rejectedSpans":"2","rejectedDataPoints":3}}"""
+          .getBytes(StandardCharsets.UTF_8)
+        val result = ExportResult.fromHttpResponse(HttpResponse(200, body, Map.empty))
+        assertTrue(result == ExportResult.PartialSuccess(5L, ""))
+      },
+      test("empty or zero partialSuccess yields Success") {
+        val empty = """{"partialSuccess":{}}""".getBytes(StandardCharsets.UTF_8)
+        val zero  =
+          """{"partialSuccess":{"rejectedSpans":"0","errorMessage":""}}""".getBytes(StandardCharsets.UTF_8)
+        assertTrue(
+          ExportResult.fromHttpResponse(HttpResponse(200, empty, Map.empty)) == ExportResult.Success,
+          ExportResult.fromHttpResponse(HttpResponse(200, zero, Map.empty)) == ExportResult.Success
+        )
+      },
+      test("an errorMessage without rejected count is a PartialSuccess") {
+        val body = """{"partialSuccess":{"errorMessage":"warned"}}""".getBytes(StandardCharsets.UTF_8)
+        assertTrue(
+          ExportResult.fromHttpResponse(HttpResponse(200, body, Map.empty)) ==
+            ExportResult.PartialSuccess(0L, "warned")
+        )
+      },
+      test("malformed, trailing-garbage, deeply nested or oversized bodies are ignored as Success") {
+        val malformed       = """{"partialSuccess":{"rejectedSpans":"oops"}}""".getBytes(StandardCharsets.UTF_8)
+        val truncated       = """{"partialSuccess":{"rejectedSpans":""".getBytes(StandardCharsets.UTF_8)
+        val trailingGarbage =
+          """{"partialSuccess":{"rejectedSpans":"3"}}garbage""".getBytes(StandardCharsets.UTF_8)
+        val deeplyNested =
+          ("{\"x\":" * 40 + "1" + "}" * 40).getBytes(StandardCharsets.UTF_8)
+        val oversized = ("{\"partialSuccess\":{\"rejectedSpans\":\"1\",\"errorMessage\":\"" + ("x" * 70000) + "\"}}")
+          .getBytes(StandardCharsets.UTF_8)
+        val ordinary       = """{"resourceMetrics":[]}""".getBytes(StandardCharsets.UTF_8)
+        val withWhitespace =
+          " \n\t{\"partialSuccess\":{\"rejectedSpans\":\"1\"}} \t\n".getBytes(StandardCharsets.UTF_8)
+        assertTrue(
+          ExportResult.fromHttpResponse(HttpResponse(200, malformed, Map.empty)) == ExportResult.Success,
+          ExportResult.fromHttpResponse(HttpResponse(200, truncated, Map.empty)) == ExportResult.Success,
+          ExportResult.fromHttpResponse(HttpResponse(200, trailingGarbage, Map.empty)) == ExportResult.Success,
+          ExportResult.fromHttpResponse(HttpResponse(200, deeplyNested, Map.empty)) == ExportResult.Success,
+          ExportResult.fromHttpResponse(HttpResponse(200, oversized, Map.empty)) == ExportResult.Success,
+          ExportResult.fromHttpResponse(HttpResponse(200, ordinary, Map.empty)) == ExportResult.Success,
+          ExportResult.fromHttpResponse(HttpResponse(200, withWhitespace, Map.empty)) ==
+            ExportResult.PartialSuccess(1L, "")
+        )
+      },
+      test("non-2xx bodies do not become PartialSuccess") {
+        val body   = """{"partialSuccess":{"rejectedSpans":"3"}}""".getBytes(StandardCharsets.UTF_8)
+        val result = ExportResult.fromHttpResponse(HttpResponse(400, body, Map.empty))
+        assertTrue(result == ExportResult.Failure(retryable = false, message = "HTTP 400"))
+      }
+    ),
+    suite("Compression and payload limits")(
+      test("Compression.None leaves bytes unchanged and Gzip round-trips") {
+        val bytes    = "{\"resourceSpans\":[]}".getBytes(StandardCharsets.UTF_8)
+        val identity = Compression.None.compress(bytes)
+        val gzipped  = Compression.Gzip.compress(bytes)
+        val in       = new GZIPInputStream(new ByteArrayInputStream(gzipped))
+        val restored =
+          try in.readAllBytes()
+          finally in.close()
+        assertTrue(
+          identity.sameElements(bytes),
+          Compression.None.contentEncoding.isEmpty,
+          Compression.Gzip.contentEncoding.contains("gzip"),
+          gzipped.length != bytes.length || !gzipped.sameElements(bytes),
+          restored.sameElements(bytes)
+        )
+      },
+      test("gzip exporter compresses the body and sets Content-Encoding") {
+        val (sender, captured) = mockHttpSender()
+        val pe                 = PlatformExecutor.create()
+        val exporter           = new OtlpJsonTraceExporter(
+          ExporterConfig(
+            flushIntervalMillis = 600000L,
+            headers = Map("Content-Encoding" -> "identity"),
+            compression = Compression.Gzip
+          ),
+          testResource,
+          testScope,
+          sender,
+          pe
+        )
+        try {
+          exporter.onEnd(sampleSpanData())
+          exporter.forceFlush()
+          val call = captured.get().head
+          val in   = new GZIPInputStream(new ByteArrayInputStream(call._3))
+          val text =
+            try new String(in.readAllBytes(), StandardCharsets.UTF_8)
+            finally in.close()
+          assertTrue(
+            call._2.get("Content-Encoding").contains("gzip"),
+            call._2.get("Content-Type").contains("application/json"),
+            text.contains("resourceSpans"),
+            text.contains("test-span")
+          )
+        } finally {
+          exporter.shutdown()
+          pe.shutdown()
+        }
+      },
+      test("splits an oversized trace batch into requests under the limit") {
+        val oneSize = OtlpJsonEncoder.encodeTraces(Seq(sampleSpanData()), testResource, testScope).length
+        val twoSize =
+          OtlpJsonEncoder.encodeTraces(Seq(sampleSpanData(), sampleSpanData()), testResource, testScope).length
+        val (sender, captured) = mockHttpSender()
+        val pe                 = PlatformExecutor.create()
+        val exporter           = new OtlpJsonTraceExporter(
+          ExporterConfig(flushIntervalMillis = 600000L, maxPayloadSizeBytes = oneSize),
+          testResource,
+          testScope,
+          sender,
+          pe
+        )
+        try {
+          exporter.onEnd(sampleSpanData())
+          exporter.onEnd(sampleSpanData())
+          exporter.forceFlush()
+          val calls = captured.get()
+          assertTrue(
+            oneSize < twoSize,
+            calls.length == 2,
+            calls.forall(_._3.length <= oneSize),
+            calls.forall(call => new String(call._3, StandardCharsets.UTF_8).contains("test-span"))
+          )
+        } finally {
+          exporter.shutdown()
+          pe.shutdown()
+        }
+      },
+      test("splits an oversized metric batch into requests under the limit") {
+        val m1                 = sampleNamedMetric()
+        val m2                 = sampleNamedMetric().copy(name = "test.counter.two")
+        val oneSize1           = OtlpJsonEncoder.encodeMetrics(Seq(m1), testResource, testScope).length
+        val oneSize2           = OtlpJsonEncoder.encodeMetrics(Seq(m2), testResource, testScope).length
+        val limit              = math.max(oneSize1, oneSize2)
+        val (sender, captured) = mockHttpSender()
+        val exporter           = new OtlpJsonMetricExporter(
+          ExporterConfig(maxPayloadSizeBytes = limit),
+          testResource,
+          testScope,
+          sender,
+          () => List(m1, m2)
+        )
+        try {
+          val result = exporter.exportMetrics()
+          val calls  = captured.get()
+          assertTrue(
+            result == ExportResult.Success,
+            calls.length == 2,
+            calls.forall(_._3.length <= limit)
+          )
+        } finally exporter.shutdown()
+      },
+      test("a single oversized item is not sent and fails non-retryably") {
+        val (sender, captured) = mockHttpSender()
+        val exporter           = new OtlpJsonMetricExporter(
+          ExporterConfig(maxPayloadSizeBytes = 10),
+          testResource,
+          testScope,
+          sender,
+          () => List(sampleNamedMetric())
+        )
+        try {
+          val result = exporter.exportMetrics()
+          val ok     = result match {
+            case ExportResult.Failure(retryable, message, _) =>
+              !retryable && message.contains("too large")
+            case _ => false
+          }
+          assertTrue(ok, captured.get().isEmpty)
+        } finally exporter.shutdown()
+      },
+      test("metric exporter returns PartialSuccess parsed from the response") {
+        val responseBody = """{"partialSuccess":{"rejectedDataPoints":"2","errorMessage":"bad point"}}"""
+          .getBytes(StandardCharsets.UTF_8)
+        val sender = new HttpSender {
+          def send(url: String, headers: Map[String, String], body: Array[Byte]): HttpResponse =
+            HttpResponse(200, responseBody, Map.empty)
+          def shutdown(): Unit = ()
+        }
+        val exporter = new OtlpJsonMetricExporter(
+          ExporterConfig(),
+          testResource,
+          testScope,
+          sender,
+          () => List(sampleNamedMetric())
+        )
+        try assertTrue(exporter.exportMetrics() == ExportResult.PartialSuccess(2L, "bad point"))
+        finally exporter.shutdown()
       }
     ),
     suite("Trace exporter with response mapping integration")(
-      test("retryable status code triggers retry in batch processor") {
-        val sender   = mockHttpSenderWithStatus(429)
+      test("retryable status code is retried in batch processor") {
+        val attempts = new java.util.concurrent.atomic.AtomicInteger(0)
+        val sender   = new HttpSender {
+          def send(url: String, headers: Map[String, String], body: Array[Byte]): HttpResponse =
+            if (attempts.incrementAndGet() == 1) HttpResponse(429, Array.empty, Map.empty)
+            else HttpResponse(200, Array.empty, Map.empty)
+          def shutdown(): Unit = ()
+        }
         val pe       = PlatformExecutor.create()
         val exporter = new OtlpJsonTraceExporter(
           ExporterConfig(flushIntervalMillis = 600000L),
@@ -534,11 +785,9 @@ object OtlpJsonExporterSpec extends ZIOSpecDefault {
           pe
         )
         try {
-          // This will enqueue and flush — the 429 will cause retries in BatchProcessor
-          // but eventually drop after maxRetries. We just verify it doesn't hang.
           exporter.onEnd(sampleSpanData())
           exporter.forceFlush()
-          assertTrue(true)
+          assertTrue(attempts.get() == 2)
         } finally {
           exporter.shutdown()
           pe.shutdown()

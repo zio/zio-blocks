@@ -39,9 +39,9 @@ object ExtraCoverageSpec extends ZIOSpecDefault {
   private val latencyKey = AttributeKey.string("latency")
 
   private def sumPoints(data: MetricData): List[SumDataPoint] = data match {
-    case MetricData.SumData(points)  => points
-    case MetricData.HistogramData(_) => Nil
-    case MetricData.GaugeData(_)     => Nil
+    case MetricData.SumData(points, _, _) => points
+    case MetricData.HistogramData(_)      => Nil
+    case MetricData.GaugeData(_)          => Nil
   }
 
   private def gaugePoints(data: MetricData): List[GaugeDataPoint] = data match {

@@ -18,7 +18,7 @@ package zio.blocks.telemetry.otel
 
 import zio.blocks.telemetry._
 import zio.test._
-import java.time.Duration
+import java.time.{Clock, Duration, Instant, ZoneOffset}
 
 object HttpSenderSpec extends ZIOSpecDefault {
   def spec = suite("HttpSenderSpec")(
@@ -86,6 +86,34 @@ object HttpSenderSpec extends ZIOSpecDefault {
       val sender = new JdkHttpSender()
       sender.shutdown()
       assertTrue(true)
-    }
+    },
+    suite("HttpResponse Retry-After")(
+      test("parses delay-seconds, ignoring surrounding whitespace") {
+        val response = HttpResponse(429, Array.emptyByteArray, Map("Retry-After" -> Seq(" 120 ")))
+        assertTrue(response.retryAfter == Some(Duration.ofSeconds(120L)))
+      },
+      test("parses an RFC 1123 HTTP-date relative to the supplied clock") {
+        val clock    = Clock.fixed(Instant.parse("2015-10-21T07:27:30Z"), ZoneOffset.UTC)
+        val response =
+          HttpResponse(503, Array.emptyByteArray, Map("retry-after" -> Seq("Wed, 21 Oct 2015 07:28:00 GMT")))
+        assertTrue(response.retryAfter(clock) == Some(Duration.ofSeconds(30L)))
+      },
+      test("an HTTP-date in the past yields zero") {
+        val clock    = Clock.fixed(Instant.parse("2015-10-21T08:00:00Z"), ZoneOffset.UTC)
+        val response =
+          HttpResponse(503, Array.emptyByteArray, Map("Retry-After" -> Seq("Wed, 21 Oct 2015 07:28:00 GMT")))
+        assertTrue(response.retryAfter(clock) == Some(Duration.ZERO))
+      },
+      test("returns None when the header is absent or invalid") {
+        val clock  = Clock.fixed(Instant.parse("2015-10-21T07:27:30Z"), ZoneOffset.UTC)
+        val values = List("", "  ", "-1", "1.5", "+5", "abc", "Wed, 99 Oct 2015 07:28:00 GMT")
+        assertTrue(
+          HttpResponse(429, Array.emptyByteArray, Map.empty).retryAfter.isEmpty,
+          values.forall(v => HttpResponse.parseRetryAfter(v, clock).isEmpty),
+          HttpResponse.parseRetryAfter(null, clock).isEmpty,
+          HttpResponse.parseRetryAfter("99999999999999999999", clock).isEmpty
+        )
+      }
+    )
   )
 }

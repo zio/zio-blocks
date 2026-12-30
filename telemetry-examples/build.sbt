@@ -19,14 +19,20 @@ scalacOptions ++= {
   }
 }
 
-val zioBlocksVersion = "0.0.58"
+val zioBlocksVersion = sys.props.getOrElse("zio.blocks.version", "0.0.58")
 
-// For Scala 3.10+, artifacts are published as `zio-blocks-next-*`; older Scala versions use `zio-blocks-*`.
+// `publishLocal` publishes the current 3.9 snapshot as `zio-blocks-*`. Released
+// artifacts on Scala 3.10+ are published as `zio-blocks-next-*`.
+val localSnapshot = sys.props.contains("zio.blocks.version")
+
 def zioBlocks(module: String) = Def.setting {
-  val prefix = CrossVersion.partialVersion(scalaVersion.value) match {
-    case Some((3, minor)) if minor >= 10 => "zio-blocks-next"
-    case _                               => "zio-blocks"
-  }
+  val prefix =
+    if (localSnapshot) "zio-blocks"
+    else
+      CrossVersion.partialVersion(scalaVersion.value) match {
+        case Some((3, minor)) if minor >= 10 => "zio-blocks-next"
+        case _                               => "zio-blocks"
+      }
   "dev.zio" %% s"$prefix-$module" % zioBlocksVersion
 }
 
