@@ -251,10 +251,22 @@ private[scope] object ResourceMacros {
     val aliasMap = scala.collection.mutable.Map[String, String]()
 
     def abortIfCycle(path: List[String], key: String): Unit =
+      abortIfCanonicalCycle(path, path, key)
+
+    def abortIfCanonicalCycle(path: List[String], canonicalPath: List[String], key: String): Unit =
       if (path.contains(key)) {
         val cycleStart = path.indexOf(key)
-        val cyclePath  = path.drop(cycleStart) :+ key
-        MacroCore.abortDependencyCycle(cyclePath)
+        val cyclePath  = List.newBuilder[String]
+        var idx        = cycleStart
+        while (idx < path.length) {
+          val name      = path(idx)
+          val canonical = if (idx < canonicalPath.length) canonicalPath(idx) else null
+          cyclePath.addOne(name)
+          if ((canonical ne null) && canonical != name) cyclePath.addOne(canonical)
+          idx += 1
+        }
+        cyclePath.addOne(key)
+        MacroCore.abortDependencyCycle(cyclePath.result())
       }
 
     def resolveWire(targetType: TypeRepr, chain: List[String], canonicalChain: List[String]): Unit = {
@@ -263,7 +275,7 @@ private[scope] object ResourceMacros {
       // Check for a cycle before the alias early return: every ancestor on
       // `chain` is already registered in `aliasMap`, so checking `aliasMap`
       // first would hide the cycle and let code generation fail later.
-      abortIfCycle(chain, requiredKey)
+      abortIfCanonicalCycle(chain, canonicalChain, requiredKey)
 
       // Check if we already have an alias for this type
       aliasMap.get(requiredKey) match {

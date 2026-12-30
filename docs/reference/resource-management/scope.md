@@ -1310,7 +1310,7 @@ cd scope-examples && sbt "runMain runThreadOwnershipExample"
 
 ### Detecting and Demonstrating Circular Dependency Scenarios
 
-This example shows a circular dependency between two services, which the `Resource.from` macro rejects at compile time with the E10 `Dependency cycle detected` error and a diagram of the cycle path. The commented-out code is the shape to avoid, not a working compile-error demo.
+This example shows a circular dependency between two services, which the `Resource.from` macro rejects at compile time with the E10 `Dependency cycle detected` error and a diagram of the cycle path. The cycle is commented out so the runnable example stays green; uncommenting it demonstrates the compile error.
 
 ```scala mdoc:passthrough
 import docs.SourceFile

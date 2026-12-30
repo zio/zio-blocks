@@ -207,6 +207,7 @@ object WireMacroErrorSpec extends ZIOSpecDefault {
             result.left.exists(msg =>
               msg.contains("Dependency cycle detected") &&
                 msg.contains("Service") &&
+                msg.contains("ServiceImpl") &&
                 !msg.contains("NoSuchElementException")
             )
           )
