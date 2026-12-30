@@ -133,6 +133,68 @@ object WireMacroErrorSpec extends ZIOSpecDefault {
       }
     ),
 
+    suite("DependencyCycle errors")(
+      test("reports E10 with the cycle path instead of crashing the macro") {
+        typeCheck("""
+          import zio.blocks.scope._
+
+          class InventoryRepo(prices: PriceService)
+          class PriceService(inventory: InventoryRepo)
+          class Catalog(inventory: InventoryRepo)
+
+          Resource.from[Catalog]()
+        """).map { result =>
+          assertTrue(
+            result.isLeft,
+            result.left.exists(msg =>
+              msg.contains("Scope Error") &&
+                msg.contains("Dependency cycle detected") &&
+                msg.contains("InventoryRepo") &&
+                msg.contains("PriceService") &&
+                !msg.contains("NoSuchElementException")
+            )
+          )
+        }
+      },
+      test("reports E10 for a self-referential constructor") {
+        typeCheck("""
+          import zio.blocks.scope._
+
+          class SelfDependent(self: SelfDependent)
+
+          Resource.from[SelfDependent]()
+        """).map { result =>
+          assertTrue(
+            result.isLeft,
+            result.left.exists(msg =>
+              msg.contains("Dependency cycle detected") &&
+                msg.contains("SelfDependent") &&
+                !msg.contains("NoSuchElementException")
+            )
+          )
+        }
+      },
+      test("reports E10 for a cycle through an explicit wire's output type") {
+        typeCheck("""
+          import zio.blocks.scope._
+
+          trait Service
+          class ServiceImpl(self: ServiceImpl) extends Service
+
+          Resource.from[Service](Wire.shared[ServiceImpl])
+        """).map { result =>
+          assertTrue(
+            result.isLeft,
+            result.left.exists(msg =>
+              msg.contains("Dependency cycle detected") &&
+                msg.contains("ServiceImpl") &&
+                !msg.contains("NoSuchElementException")
+            )
+          )
+        }
+      }
+    ),
+
     suite("error message format")(
       test("error contains Scope Error header") {
         typeCheck("""
