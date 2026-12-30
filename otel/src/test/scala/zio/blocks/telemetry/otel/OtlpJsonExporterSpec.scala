@@ -774,7 +774,7 @@ object OtlpJsonExporterSpec extends ZIOSpecDefault {
           exporter.exportMetrics() match {
             case ExportResult.Failure(retryable, message, None) =>
               assertTrue(retryable, message.contains("HTTP 400"), message.contains("HTTP 503"))
-            case other => assertTrue(false)
+            case _ => assertTrue(false)
           }
         } finally exporter.shutdown()
       },

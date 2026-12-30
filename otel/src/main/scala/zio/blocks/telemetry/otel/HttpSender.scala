@@ -317,16 +317,17 @@ private[otel] final class BoundedBodySubscriber(maxBytes: Int) extends JdkHttpRe
       }
       if (capped) {
         done = true
-        if (sub != null) sub.cancel()
         body.complete(out.toByteArray)
+        if (sub != null) sub.cancel()
       } else if (sub != null) sub.request(1L)
     }
 
-  def onError(t: Throwable): Unit = {
-    done = true
-    body.completeExceptionally(t)
-    ()
-  }
+  def onError(t: Throwable): Unit =
+    if (!done) {
+      done = true
+      body.completeExceptionally(t)
+      ()
+    }
 
   def onComplete(): Unit =
     if (!done) {

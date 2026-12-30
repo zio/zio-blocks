@@ -157,6 +157,20 @@ object HttpSenderSpec extends ZIOSpecDefault {
         val bytes = subscriber.getBody().toCompletableFuture().get(1, TimeUnit.SECONDS)
         assertTrue(bytes.sameElements(Array[Byte](1, 2, 3)), !cancelled.get())
       },
+      test("BoundedBodySubscriber keeps truncated bytes if cancel triggers an error") {
+        var subscriber: BoundedBodySubscriber = null
+        subscriber = new BoundedBodySubscriber(4)
+        subscriber.onSubscribe(new Flow.Subscription {
+          def request(n: Long): Unit = ()
+          def cancel(): Unit         = {
+            subscriber.onError(new java.io.IOException("cancelled"))
+            ()
+          }
+        })
+        subscriber.onNext(java.util.List.of(ByteBuffer.wrap(Array[Byte](1, 2, 3, 4, 5))))
+        val bytes = subscriber.getBody().toCompletableFuture().get(1, TimeUnit.SECONDS)
+        assertTrue(bytes.sameElements(Array[Byte](1, 2, 3, 4)))
+      },
       test("BoundedBodySubscriber propagates stream errors") {
         val subscriber = new BoundedBodySubscriber(8)
         subscriber.onSubscribe(new Flow.Subscription {
