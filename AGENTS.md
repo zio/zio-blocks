@@ -181,6 +181,10 @@ PR already open (check!) and think you're done? Push, update PR title/descriptio
 When waiting on PR checks, suppress watch output to avoid context bloat:
 `sleep 30 && gh pr checks <PR> --watch --fail-fast > /dev/null 2>&1 || true && gh pr checks <PR>`
 
+### CI affected-project filtering
+
+On pull requests, `.github/scripts/ci-changes.sh` computes the changed-file list against the base SHA and writes coarse flags to `GITHUB_ENV`; `project/CiWorkflow.scala` gates the landing, docs, and example jobs/steps on them. The `testJVM`, `testJS`, `docJVM`, and `docJS` sbt commands read `ZIO_BLOCKS_CHANGED_FILES_FILE` through `project/CiAffected.scala` and `project/AffectedProjects.scala` and run only affected projects plus their reverse dependency closure (including `test->test` and cross-platform shared paths). Build-global paths (`build.sbt`, `project/**`, `.github/**`), unknown paths, empty/failed diffs, and non-PR events (push, release, `workflow_dispatch`) force a full run; local invocations without those env vars run everything as before. `sbt ciAffectedPlan` prints the selection, flags, and affected examples for a changed-files file; `sbt ciWriteAffectedExamples` writes the affected example directory list used by `testExamples`. Keep the workflow generated via `sbt ciGenerateGithubWorkflow` / verified by `sbt ciCheckGithubWorkflow`, but run those two commands from a git checkout whose origin is `https://github.com/zio/zio-blocks.git` (a temporary clone): in a jj workspace with no `.git`, `ciCheckGithubWorkflow` rewrites the workflows without the upstream repository guards and then fails.
+
 ## Boundaries
 
 ### Always

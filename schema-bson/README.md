@@ -80,7 +80,7 @@ val codec = Person.schema.derive(deriver)
 | Option                  | Description                                                                                                                                           | Default                     |
 |-------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------|
 | `withIgnoreExtraFields` | If true, extra fields in BSON are ignored. If false, decoding fails.                                                                                  | `true`                      |
-| `withNativeObjectId`    | Has no effect in 0.0.56: an `ObjectId` is stored as a native BSON ObjectId whenever `ObjectIdSupport.objectIdSchema` is in scope, whatever the value. | `false`                     |
+| `withNativeObjectId`    | When true (the default), an `ObjectId` whose schema is `ObjectIdSupport.objectIdSchema` is stored as a native BSON ObjectId. When false, it is stored as its 24-character hex string. | `true` |
 | `withSumTypeHandling`   | Strategy for encoding Sealed Traits / Enums.                                                                                                          | `WrapperWithClassNameField` |
 | `withClassNameMapping`  | Function to transform class names (e.g. for remapping legacy data).                                                                                   | `identity`                  |
 
@@ -132,7 +132,7 @@ MongoDB `ObjectId` is supported out of the box.
     ```
 
 2.  **Manual Config**:
-    `withNativeObjectId(true)` has no effect in 0.0.56, which is a known bug: an `ObjectId` is stored as a native ObjectId with or without the flag. Import `ObjectIdSupport.objectIdSchema` instead.
+    `withNativeObjectId` controls how an `ObjectId` field whose schema is `ObjectIdSupport.objectIdSchema` is stored. It defaults to `true`, which stores native BSON ObjectIds. Set it to `false` to store and read the 24-character hex string instead. Import `ObjectIdSupport.objectIdSchema` in either case, as it supplies the schema.
 
 ## Modifiers
 

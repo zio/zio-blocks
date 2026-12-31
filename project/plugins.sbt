@@ -1,4 +1,4 @@
-addSbtPlugin("dev.zio"            % "zio-sbt-website"          % "0.8.10")
+addSbtPlugin("dev.zio"            % "zio-sbt-website"          % "0.8.17")
 addSbtPlugin("dev.zio"            % "zio-sbt-ci"               % "0.8.17")
 addSbtPlugin("com.timushev.sbt"   % "sbt-updates"              % "0.7.1")
 addSbtPlugin("com.github.sbt"     % "sbt-jmh"                  % "0.4.9")

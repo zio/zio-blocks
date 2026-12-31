@@ -17,130 +17,6 @@ Contents:
 
 ## Library bugs
 
-### `Schema.fromJsonSchema` treats every property as required, ignoring `"required"`
-
-**Status.** Fixed by #2141: optional properties may be absent in both `jsonCodec` and `fromDynamicValue`, and `toJsonSchema` keeps their schemas. This entry is historical pre-fix analysis.
-
-Filed as [zio/zio-blocks#1776](https://github.com/zio/zio-blocks/issues/1776).
-
-Found 2026-10-20 while writing the how-to guide `docs/guides/generate-json-schema-and-validate-payloads.md` (backlog H-05), on `main` at `32866f71`. The code is the same at tag `v0.0.56`.
-
-**Summary.** The JSON decoder of the `Schema[Json]` returned by `Schema.fromJsonSchema` rejects any object that leaves out a property listed in `"properties"`, even when `"required"` does not list it. A payload that conforms to the JSON Schema (`JsonSchema#check` returns `None`) fails to decode with `missing required field`.
-
-**Reproduction** (Scala 3.9.0, `zio-blocks-next-schema` 0.0.56):
-
-```scala
-import zio.blocks.schema._
-import zio.blocks.schema.json._
-
-val jsonSchema: JsonSchema = JsonSchema
-  .parse("""{
-    "type": "object",
-    "properties": {
-      "title": { "type": "string" },
-      "isbn":  { "type": "string" },
-      "tags":  { "type": "array", "items": { "type": "string" } }
-    },
-    "required": ["title"]
-  }""")
-  .fold(e => throw e, identity)
-
-val payload = """{"title":"Zionomicon"}"""
-
-println(jsonSchema.check(Json.parse(payload).toOption.get))
-// None  (the payload conforms)
-
-println(Schema.fromJsonSchema(jsonSchema).jsonCodec.decode(payload))
-// Left(zio.blocks.schema.SchemaError: missing required field "isbn" at: .wrapped)
-
-println(Schema.fromJsonSchema(jsonSchema).jsonCodec.decode("""{"title":"Zionomicon","isbn":"x"}"""))
-// Left(zio.blocks.schema.SchemaError: missing required field "tags" at: .wrapped)
-```
-
-**Expected.** `decode(payload)` returns `Right(json)`: properties that `"required"` does not list may be absent. Only `title` should be required.
-
-**Root cause.** `JsonSchemaToReflect.buildRecord` receives the `required` set but never uses it — the parameter is marked `@scala.annotation.unused` (`schema/shared/src/main/scala/zio/blocks/schema/json/JsonSchemaToReflect.scala:311`). Every property becomes a plain `Term` with no default value and no optional wrapper (`:316-318`), so the derived JSON codec treats each one as a required field. The record constructor already turns a missing register into `DynamicValue.Null` (`:327-328`), but the codec fails with `missing required field` before the constructor runs.
-
-**Impact.** `Schema.fromJsonSchema` is unusable for most real-world schemas, which almost always have optional properties. Valid values are rejected before the JSON Schema check runs. Since #1841 the `Schema.fromJsonSchema` Scaladoc documents this (a property missing from `"required"` fails with `missing required field`); the code is unchanged.
-
-**Test gap.** `SchemaFromJsonSchemaSpec` only decodes objects that contain every listed property, so it never covers an absent optional property.
-
-**Suggested fix.** In `buildRecord`, make each property outside `required` optional, so that the codec accepts its absence: give the term a default value, or wrap it as an optional field. Leave it out of the rebuilt `Json` object when it was absent, so that `Json.fromDynamicValue` does not produce `"isbn": null` and fail `check` against `{"type":"string"}`. Add a `SchemaFromJsonSchemaSpec` test that decodes an object without an optional property.
-
-**Related (minor, same code path).** Errors raised by the `JsonSchema#check` inside `fromJsonSchema` end with ` at: .wrapped`, which exposes the internal wrapper's name in the path (for example `String length 0 is less than minLength 1 at: .title at: .wrapped`).
-
-### schema-toon: `ArrayFormat.Tabular` with a non-primitive field writes output it cannot decode
-
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
-
-Filed as #1778. Found 2026-10-20 while writing H-12 (`docs/guides/llm-data-with-toon.md`). Verified on 0.0.56 before the fix.
-
-**Summary.** With `withArrayFormat(ArrayFormat.Tabular)`, a record list whose records have a non-primitive field (for example `tags: List[String]`) does not fall back to list form, as the `Tabular` Scaladoc says (`ArrayFormat.scala:34-37`). The writer emits a hybrid row such as `Zionomicon,...,2024,[2]:` followed by `- zio` lines. Decoding it fails with `Array count mismatch: expected 2 items but got 0 at: .books.at(0).tags`.
-
-**Root cause.** `deriveSequence` chooses tabular from `element.isRecord` alone (`ToonCodecDeriver.scala:832-835`), not from `hasOnlyPrimitiveFields` (`:845-846`), and `writeTabularValue` (`:1496-1507`) then writes the non-primitive field as a multi-line block inside the row.
-
-**Fix.** Fall back to list form when any field is not tabular-eligible (primitive, string-valued enumeration, or wrapper of an eligible value), as documented. Add a round-trip test.
-
-### schema-toon: a top-level tabular list cannot be decoded
-
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
-
-Filed as #1779. Found 2026-10-20 while writing H-12. Verified on 0.0.56.
-
-**Summary.** A top-level list written in tabular form (`[N]{f1,f2}:`), including one the codec itself wrote, fails to decode with `Expected key:value, no colon found at: .at(0)`. The same table as a record field (`books[N]{...}:`) decodes fine, so encode then decode is not a round trip for a top-level `List[Record]`.
-
-**Root cause.** `deriveSequence.decodeValue` (`ToonCodecDeriver.scala:873-884`) decodes only `values(0)` of each row. No test covers the top-level case.
-
-**Fix.** Decode the whole row for top-level tables. Add a round-trip test for `List[Record]` with `ArrayFormat.Tabular`.
-
-**Addition (2026-11-05, Task 2b of the schema-toon Scaladoc, commit `a7014433f`, same at 0.0.56).** The top-level decoder also rejects the inline and list forms it does not write itself. Under `ArrayFormat.Auto` (and `Inline`) a top-level `List[Int]` decodes `[2]: 3,7` but fails on `[2]:` followed by `- 3` and `- 7`; under `ArrayFormat.List` (and `Tabular`) it is the other way round. As a record field, both forms decode with either codec.
-
-Reproduction (Scala 2.13.18, `zio-blocks-schema-toon` 0.0.56; `r4/TopLevelForms.scala`, run with `scala-cli run --server=false TopLevelForms.scala`):
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema-toon:0.0.56
-
-import zio.blocks.schema._
-import zio.blocks.schema.toon._
-
-object TopLevelForms {
-  case class Codes(codes: List[Int])
-  object Codes { implicit val schema: Schema[Codes] = Schema.derived }
-
-  def main(args: Array[String]): Unit = {
-    val auto = Schema[List[Int]].derive(ToonFormat)
-    val list = Schema[List[Int]].derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.List))
-    println(auto.decode("[2]: 3,7"))
-    println(auto.decode("[2]:\n  - 3\n  - 7"))
-    println(list.decode("[2]:\n  - 3\n  - 7"))
-    println(list.decode("[2]: 3,7"))
-    // The same two forms as a record field decode with either codec
-    val codes = Codes.schema.derive(ToonFormat)
-    println(codes.decode("codes[2]: 3,7"))
-    println(codes.decode("codes[2]:\n  - 3\n  - 7"))
-  }
-}
-// Right(List(3, 7))
-// Left(zio.blocks.schema.SchemaError: Array count mismatch: expected 2 items but got 0 at: .)
-// Right(List(3, 7))
-// Left(zio.blocks.schema.SchemaError: Array count mismatch: expected 2 items but got 0 at: .)
-// Right(Codes(List(3, 7)))
-// Right(Codes(List(3, 7)))
-```
-
-Root cause: `deriveSequence`'s `decodeValue` (`ToonCodecDeriver.scala:860-930`) chooses the reading path from its own setting: with `useInlineFormat` it calls `in.parseArrayHeader(true)` and reads only the rest of the header line (`:867-869`), so list items below are never read; otherwise `parseArrayHeader(false)` advances past the header line (`ToonReader.scala:341-342`), dropping inline values on it. A record field instead dispatches on the syntax it finds (`FieldInfo.readArrayFieldValue`, `ToonCodecDeriver.scala:1350-1403`). Suggested fix: make the top-level path dispatch on the header the way `readArrayFieldValue` does (braces: table; text after the colon: inline; nothing: list), which also fixes the table case. Test gap: no test decodes a top-level sequence in a form its codec does not write.
-
-### schema-toon: `withFieldNameMapper` is ignored in tabular headers
-
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
-
-Filed as #1780. Found 2026-10-20 while writing H-12. Verified on 0.0.56.
-
-**Summary.** `withFieldNameMapper(NameMapper.SnakeCase)` has no effect on tabular headers: `{title,firstAuthor,...}` is printed unchanged.
-
-**Root cause.** The header is built with `caseNameMapper` instead of `fieldNameMapper` (`ToonCodecDeriver.scala:855`).
-
 ### `JsonSchema#check` enforces `pattern` only when the pattern is anchored
 
 Found 2026-10-20 while writing H-05, from source; confirmed 2026-10-23 in wave 8a of the schema Scaladoc (branch `scaladoc-wave-8a`, on top of `67a9be9ff`; line numbers are those of the commit that completes this entry). The JSON code, apart from Scaladoc comments, is the same at tag `v0.0.56`. Verified: the reproduction below was run with `scala-cli run --server=false Repro.scala` against the published `0.0.56`; the same file with `//> using scala 3.9.0`, `-experimental` and `zio-blocks-next-schema` prints the same lines. Not filed on GitHub yet.
@@ -234,55 +110,6 @@ Found 2026-10-20 while writing M-05. Verified with mdoc.
 **Summary.** When the function passed to `Wire.Shared.fromFunction` returns an `AutoCloseable`, its `close()` is not registered as a finalizer, so the resource leaks. `Resource.from[T]` registers it; `fromFunction` should too, or document the difference.
 
 **Addition (2026-10-30, scope Scaladoc rollout, verified on 0.0.56).** `Wire.Unique.fromFunction` behaves the same: both only wrap `f` (`scala-3/zio/blocks/scope/WireVersionSpecific.scala:94` and `:115`, `scala-2/zio/blocks/scope/WireVersionSpecific.scala:93` and `:114`, building the `Wire.Shared`/`Wire.Unique` case classes declared at `Wire.scala:144` and `:213`). Re-verified for `Unique` too: `uf3` (3.9.0, `zio-blocks-scope` 0.0.56) prints `unique:`, `shared:`, `end` with no `Db.close`. Re-verified on Scala 3.9.0 with `zio-blocks-next-scope` 0.0.56 and `-experimental`: `Resource.from[Db](Wire.Shared.fromFunction[Any, Db]((_, _) => new Db)).use(_ => ())` prints nothing from `Db.close`.
-
-### scope: `Resource.from` never reports a dependency cycle (E10); the macro crashes instead
-
-**Status.** Fixed by #2140: `Resource.from` checks the dependency chain before the alias early return and reports E10 for direct and aliased cycles; user-facing docs and tests updated. This entry is historical pre-fix analysis.
-
-Filed: [zio/zio-blocks#1767](https://github.com/zio/zio-blocks/issues/1767).
-
-Found 2026-10-20 while writing the how-to guide `docs/guides/fix-scope-and-wire-compile-errors.md` (backlog H-31), on `main` at `64b2f666`. Reproduced against the published `0.0.56`.
-
-**Summary.** `ErrorMessages.renderDependencyCycle` (E10) draws a cycle diagram, but `Resource.from` can never reach it. A constructor cycle crashes the macro with `java.util.NoSuchElementException: key not found` and a long compiler stack trace instead.
-
-**Reproduction** (`scala-cli run .`; Scala 3.9.0, `zio-blocks-next-scope` 0.0.56):
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-next-scope:0.0.56
-//> using options -experimental
-
-import zio.blocks.scope.*
-
-class InventoryRepo(prices: PriceService)
-class PriceService(inventory: InventoryRepo)
-class Catalog(inventory: InventoryRepo)
-
-@main def cycle(): Unit = {
-  val catalog = Resource.from[Catalog]()
-  println(catalog)
-}
-// -- Error: Cycle.scala:12:38
-// 12 |  val catalog = Resource.from[Catalog]()
-//    |                ^^^^^^^^^^^^^^^^^^^^^^^^
-//    |Exception occurred while executing macro expansion.
-//    |java.util.NoSuchElementException: key not found: InventoryRepo
-//    |	at scala.collection.immutable.Map$EmptyMap$.apply(Map.scala:270)
-//    |	at scala.collection.immutable.Map$EmptyMap$.apply(Map.scala:270)
-//    |	at zio.blocks.scope.ResourceMacros$.buildDepAcquisition$1(ResourceMacros.scala:515)
-//    |	at zio.blocks.scope.ResourceMacros$.createResourceExpr$1$$anonfun$5$$anonfun$1(ResourceMacros.scala:529)
-//    |	... (about 40 more compiler frames)
-```
-
-**Expected.** The E10 error: `Dependency cycle detected`, with a diagram of `InventoryRepo ──► PriceService` and the hints "Introducing an interface/trait", "Using lazy initialization" and "Restructuring dependencies".
-
-**Root cause.** `resolveWire` runs two checks in this order: `if (aliasMap.contains(requiredKey)) return`, then `if (chain.contains(requiredKey)) abortDependencyCycle(...)`. It records a type in `aliasMap` *before* it recurses into that type's dependencies, so every key on `chain` is already in `aliasMap`, and the early return always wins. The cycle check is dead code. Resolution then "succeeds" with a cyclic wire map, the topological sort visits each node once, and code generation looks up a dependency value that was never produced. Both macros have the bug: Scala 3 `scope/shared/src/main/scala-3/zio/blocks/scope/ResourceMacros.scala:248-259`, Scala 2 `scope/shared/src/main/scala-2/zio/blocks/scope/ResourceVersionSpecific.scala:350-361`.
-
-**Impact.** Every dependency cycle, the most common wiring mistake, produces an unreadable macro crash. `scope-examples/.../CircularDependencyDemoExample.scala`, `docs/reference/resource-management/wire.md` and `index.md` all promise compile-time cycle detection.
-
-**Test gap.** No test triggers E10 through the macro. `ErrorMessagesSpec` only tests the string renderer.
-
-**Suggested fix.** Run the cycle check before the `aliasMap` early return, in both macros. Diamonds still work, because a shared dependency reached through two branches is never on the current `chain`. Add a `typeCheck` test to `WireMacroErrorSpec`.
 
 ### scope: A dependency on a Java class with constructor parameters crashes the `Resource.from` / `Wire.shared` macro
 
@@ -2647,45 +2474,6 @@ The compile prints no warning. `recent_query-*.sql` and `_local_Dumps___query-*.
 **Test gap.** `ExplainDumpGoldenSpec` (`sql/jvm/src/test/scala/zio/blocks/sql/ExplainDumpGoldenSpec.scala`) builds every filter with `Frag(IndexedSeq(...), IndexedSeq(DbValue...))` and puts each dumped query in its own fixture object, so it never covers `sql"..."` filters or two dumps in one owner.
 
 **Suggested fix.** Render the dump from the query value instead of re-implementing the renderer on the syntax tree: evaluate the inline query at compile time where possible, or decode the `sql"..."` expansion by its `StringContext` parts (the parts joined with `?` are already available in `SqlMacros.sqlImpl`). Skip the local dummy in `ownerDerivedName` (use its owner class), and fail when two calls in one compilation unit target the same file. Add golden cases for a `where(sql"...")` filter and for two unassigned dumps in one object.
-
-### html: `html"..."` escapes interpolated attribute values twice
-
-Filed as #1764. Found 2026-10-20 while writing T-09. Verified on 0.0.56. `&` renders as `&amp;amp;`, which breaks URLs with query strings.
-
-**Addition (2026-11-05, html Scaladoc rollout).** Found while writing the Scaladoc for `TemplateInterpolators.html` and `ToAttrValue`, 2026-11-05, base `a7014433f`. Same at v0.0.56: yes, sources identical.
-
-The double escaping is not limited to interpolated string values. Entities written in the template itself are escaped again (the parser never decodes them, and rendering escapes the stored text), in text and in attribute values, and a `Js` value in an attribute position is escaped twice too. `ToAttrValue`'s Scaladoc claimed "proper escaping".
-
-`Repro.scala`, run with `scala-cli run --server=false Repro.scala`:
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-html:0.0.56
-import zio.blocks.html._
-
-object Repro {
-  def main(args: Array[String]): Unit = {
-    println(html"<p>Fish &amp; chips</p>".render)
-    println(html"""<a title="Fish &amp; chips">menu</a>""".render)
-    println(html"<a onclick=${Js("add('tea')")}>add</a>".render)
-    println(p("Fish & chips").render)
-  }
-}
-// <p>Fish &amp;amp; chips</p>
-// <a title="Fish &amp;amp; chips">menu</a>
-// <a onclick="add(&amp;#x27;tea&amp;#x27;)">add</a>
-// <p>Fish &amp; chips</p>
-```
-
-**Root cause addition.** `parseHtml` stores text and attribute values verbatim (`html/shared/src/main/scala/zio/blocks/html/InterpolatorRuntime.scala:207`, `:416`, `:421`); `Dom.Text` and `StringValue` are escaped on render (`Text.renderTo` calls `Escape.htmlTo` at `html/shared/src/main/scala/zio/blocks/html/Dom.scala:764`; the `StringValue` branch at `:997`). `ToAttrValue` instances escape first (`html/shared/src/main/scala/zio/blocks/html/ToAttrValue.scala:31`).
-
-**Test gap addition.** The attribute tests use values without escapable characters (`"my-class"`, `"main"`, `"foo bar"`), so the second escape is never visible; no test writes an entity in a template.
-
-**Suggested fix addition.** Decode entities in `parseHtml` text and attribute values, and make `ToAttrValue` return raw text (the renderer escapes once).
-
-### html: `selector"..."` never matches in `Dom#select`
-
-Filed as #1765. Found 2026-10-20 while writing T-09. Verified on 0.0.56. The interpolator builds `CssSelector.Raw`, which `select` never matches (`DomSelection.scala:296`; `DomSelectionSpec` asserts this).
 
 ### html and schema: `p(...)` is ambiguous on Scala 3 when both packages are imported
 
@@ -5644,6 +5432,8 @@ The Scala 3 run uses the same file with the header changed to
 
 **Addition (2026-11-05, schema-messagepack/http-model-schema Scaladoc rollout).** Re-verified 2026-11-05: `Schema[DynamicSchema].derive(MessagePackFormat)` round trip of `Schema[Two].toDynamicSchema` gives `Right(true)` for `_.reflect.isDynamic` on 2.13.18 against 0.0.56. The new `MessagePackCodecDeriver` Scaladoc names it as "a known bug".
 
+**Update (verified while auditing #2176).** The MessagePack codec writes a lossless `[typeTag, value]` `DynamicValue`, and `Schema[DynamicSchema].derive(MessagePackFormat)` round-trips it (covered by `MessagePackDynamicValueSpec`), fixed on main in #2134; JSON, YAML and TOON remain lossy.
+
 ### schema: storing the `DynamicSchema` of a recursive type overflows the stack
 
 Found 2026-10-21 while writing the how-to guide `docs/guides/build-a-schema-registry.md` (backlog H-09), on `main` at `d1b4fe52`. The code is the same at tag `v0.0.56` (only Scaladoc changed in these files since). Verified on Scala 2.13.18 and 3.9.0 against published 0.0.56. Not filed.
@@ -7895,51 +7685,6 @@ Found 2026-10-27 while writing the tutorial `docs/guides/generate-scala-code-fro
 
 **Suggested fix.** Resolve simple trait names against the `use` statements, then the model namespace when the trait is defined there, then `smithy.api`. Add tests for all three, and update the "Trait identifiers are the exception" paragraph of `docs/reference/smithy.md`.
 
-### Avro: `Array[Byte]` encodes as an Avro array of `int`, not `bytes`
-
-Found 2026-10-27 while writing the how-to guide `docs/guides/encode-and-decode-records-with-avro.md` (backlog H-13), on `main` at `b6c0c30e4`. Same at v0.0.56.
-
-**Summary.** `Schema[Array[Byte]]` and `Chunk[Byte]` derive the Avro schema `{"type":"array","items":"int"}`. Avro has a `bytes` type for this. Each byte is written as a zig-zag varint inside an array block, so the output is larger than the payload. `BigInt` in the same module already maps to `bytes`.
-
-**Reproduction.** File `ArrayByte.scala`, run with `scala-cli run --server=false ArrayByte.scala -M ArrayByte`:
-
-```scala
-//> using scala 3.9.0
-//> using options -experimental
-//> using dep dev.zio::zio-blocks-next-schema-avro:0.0.56
-
-import zio.blocks.schema._
-import zio.blocks.schema.avro._
-
-object ArrayByte {
-  def main(args: Array[String]): Unit = {
-    implicit val bytesSchema: Schema[Array[Byte]] = Schema.derived
-
-    val payload = Array.fill[Byte](100)(1)
-    val codec   = bytesSchema.derive(AvroFormat)
-
-    println(codec.avroSchema.toString)
-    println(s"Array[Byte] of 100 bytes encodes to ${codec.encode(payload).length} bytes")
-    println(Schema[BigInt].derive(AvroFormat).avroSchema.toString)
-    println(s"BigInt of 2^700 encodes to ${Schema[BigInt].derive(AvroFormat).encode(BigInt(2).pow(700)).length} bytes")
-  }
-}
-// {"type":"array","items":"int"}
-// Array[Byte] of 100 bytes encodes to 103 bytes
-// "bytes"
-// BigInt of 2^700 encodes to 90 bytes
-```
-
-**Expected.** `Array[Byte]` and `Chunk[Byte]` map to Avro `bytes`, the same way `BigInt` does. Output is then about the payload size and a non-Scala reader sees a byte string.
-
-**Root cause.** The specialised `Col[Byte]` codec, `schema-avro/src/main/scala/zio/blocks/schema/avro/AvroCodecDeriver.scala:291-297`, takes `elementCodec = codec.asInstanceOf[AvroCodec[Byte]]` and builds its schema with `AvroSchema.createArray(elementCodec.avroSchema)` (line 297). The element codec is `AvroCodec.byteCodec` (`AvroCodecDeriver.scala:46`), whose schema is `AvroSchema.create(AvroSchema.Type.INT)` (`AvroCodec.scala:147`). For contrast, `bigIntCodec` at `AvroCodec.scala:214-219` uses `AvroSchema.Type.BYTES`.
-
-**Impact.** Non-Scala readers see an array of `int` where they expect bytes. Payloads are bigger on the wire: a value below 64 takes one byte per element, a value outside -64..63 takes two, plus array block headers. Here 100 bytes become 103 bytes, and random data is about twice its size.
-
-**Test gap.** `schema-avro/src/test/scala/zio/blocks/schema/avro/AvroFormatSpec.scala:498` asserts `avroSchema[Array[Byte]]("{\"type\":\"array\",\"items\":\"int\"}")`, so the mapping is pinned as if deliberate. No spec checks `Array[Byte]` against Avro `bytes`.
-
-**Suggested fix.** Add a bytes codec for `Col[Byte]` (`AvroSchema.create(AvroSchema.Type.BYTES)`, with `encoder.writeBytes` and `decoder.readBytes`), mirroring `bigIntCodec`. Change the pinned assertion at line 498 in the same change, and note the schema change in the Avro reference. This changes the wire format for existing `Array[Byte]` users, so it needs a release note. If the team keeps the int array on purpose, the reference should say so and give the size cost.
-
 ### schema: `OffsetDateTime`, `LocalDateTime`, `LocalTime` and `OffsetTime` encode to JSON that isn't RFC 3339, though their JSON Schema says `format: date-time` or `time`
 
 Found 2026-10-27 while writing the how-to guide `docs/guides/generate-scala-types-from-openapi.md` (backlog H-44), on `main` at `202578f27` (the schema sources are unchanged at `9d5ca8f91`). Same at v0.0.56. Verified by running.
@@ -8437,148 +8182,6 @@ Run with `sbt run`. Real output:
 **Test gap.** `LargeMigratorSpec` "run() initializes implicitly and returns 0 on an empty batch stream" only covers a truly empty queue; no test queues a key whose source row is missing ahead of a live key. `PostgresMigrationIntegrationSpec` "SmallMigrator with ShadowTable init" asserts `processed == 0` for exactly such a key without checking what follows.
 
 **Suggested fix.** Make the loop end on an empty claim, not on a zero write count: have the batch step return the number of claimed keys (or a `(claimed, written)` pair) and stop when `claimed == 0`. Document `processBatch`'s return value as "rows written", and change the reference loop to `while (QueueTable.pending(...) > 0)`.
-
-### schema-bson: `Option` is stored as a `{"Some": ...}` / `{"None": {}}` sub-document; `null` and missing fields don't decode
-
-Found 2026-10-27 while writing the how-to guide `docs/guides/store-case-classes-in-mongodb.md` (backlog H-14), on `main` at `efc51f19b`. Same at v0.0.56 (`git diff v0.0.56 -- schema-bson/src/main` is empty).
-
-**Summary.** `BsonCodecDeriver` derives `Option[A]` like any other sealed trait, so an `Option` field is written as a variant: `Some("x")` becomes `{"Some": {"value": "x"}}` and `None` becomes `{"None": {}}` (with a codec-wide `DiscriminatorField("type")`, `{"value": "x", "type": "Some"}` and `{"type": "None"}`). A document where the field is BSON `null`, a plain value, or missing (without a Scala default) fails to decode. `schema-bson/README.md:177` promises "`Option` (Null or missing)". As an `_id`, `Option[ObjectId] = None` is stored as the id `{"None": {}}`, so the second such insert fails with E11000.
-
-**Reproduction 1** (no MongoDB). File `ReproOption.scala`, run `scala-cli run --server=false ReproOption.scala`:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
-//> using options -experimental
-
-import org.bson.BsonDocument
-import zio.blocks.schema._
-import zio.blocks.schema.bson._
-import zio.blocks.schema.bson.BsonSchemaCodec.{Config, SumTypeHandling}
-
-final case class Ticket(title: String, customerEmail: Option[String])
-object Ticket { implicit val schema: Schema[Ticket] = Schema.derived }
-
-object ReproOption {
-  def main(args: Array[String]): Unit = {
-    val codec = Schema[Ticket].derive(BsonCodecDeriver)
-    println(codec.encoder.toBsonValue(Ticket("a", Some("kim@example.com"))).asDocument().toJson)
-    // {"title": "a", "customerEmail": {"Some": {"value": "kim@example.com"}}}
-    println(codec.encoder.toBsonValue(Ticket("a", None)).asDocument().toJson)
-    // {"title": "a", "customerEmail": {"None": {}}}
-    println(codec.decoder.fromBsonValue(BsonDocument.parse("""{"title": "a"}""")))
-    // Left(zio.blocks.schema.bson.BsonDecoder$Error: Path: , error: Missing required field: customerEmail)
-    println(codec.decoder.fromBsonValue(BsonDocument.parse("""{"title": "a", "customerEmail": null}""")))
-    // Left(zio.blocks.schema.bson.BsonDecoder$Error: Path: .customerEmail, error: Expected DOCUMENT but got NULL)
-    println(codec.decoder.fromBsonValue(BsonDocument.parse("""{"title": "a", "customerEmail": "kim@example.com"}""")))
-    // Left(zio.blocks.schema.bson.BsonDecoder$Error: Path: .customerEmail, error: Expected DOCUMENT but got STRING)
-    val typed = BsonSchemaCodec.bsonCodec(Schema[Ticket], Config.withSumTypeHandling(SumTypeHandling.DiscriminatorField("type")))
-    println(typed.encoder.toBsonValue(Ticket("a", None)).asDocument().toJson)
-    // {"title": "a", "customerEmail": {"type": "None"}}
-  }
-}
-```
-
-**Reproduction 2** (`_id`, needs MongoDB: `docker run --rm -d -p 27017:27017 --name mongo mongo:7`). File `ReproOptionId.scala`, run `scala-cli run --server=false ReproOptionId.scala`:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
-//> using dep org.mongodb:mongodb-driver-sync:5.13.0
-//> using options -experimental
-// Needs: docker run --rm -d -p 27017:27017 --name mongo mongo:7
-
-import com.mongodb.client.MongoClients
-import org.bson.BsonDocument
-import org.bson.types.ObjectId
-import zio.blocks.schema._
-import zio.blocks.schema.bson._
-
-final case class Draft(@Modifier.rename("_id") id: Option[ObjectId], title: String)
-object Draft {
-  import ObjectIdSupport.objectIdSchema
-  implicit val schema: Schema[Draft] = Schema.derived
-}
-
-object ReproOptionId {
-  def main(args: Array[String]): Unit = {
-    val codec  = Schema[Draft].derive(BsonCodecDeriver)
-    val client = MongoClients.create("mongodb://localhost:27017/?serverSelectionTimeoutMS=2000")
-    try {
-      val drafts = client.getDatabase("repro").getCollection("drafts", classOf[BsonDocument])
-      drafts.drop()
-      drafts.insertOne(codec.encoder.toBsonValue(Draft(None, "first")).asDocument())
-      drafts.find().forEach(d => println(d.toJson))
-      // {"_id": {"None": {}}, "title": "first"}
-      try drafts.insertOne(codec.encoder.toBsonValue(Draft(None, "second")).asDocument())
-      catch { case e: Exception => println(e.getMessage) }
-      // Write operation error on MongoDB server localhost:27017. Write error: WriteError{code=11000, message='E11000 duplicate key error collection: repro.drafts index: _id_ dup key: { _id: { None: {} } }', details={}}.
-    } finally client.close()
-  }
-}
-```
-
-(The driver also prints an SLF4J "not found on the classpath" warning to stderr; omitted.)
-
-**Expected.** `None` is stored as BSON `null` or the field is left out, `Some(x)` as `x` itself, as `schema-bson/README.md:177` says and as `JsonCodecDeriver` does for JSON. A missing field and a `null` field decode to `None`; a plain value decodes to `Some`. The sum-type setting doesn't apply to `Option`.
-
-**Root cause.** `BsonCodecDeriver.deriveVariant` (`schema-bson/src/main/scala/zio/blocks/schema/bson/BsonCodecDeriver.scala:561-579`) special-cases only `Json`; it has no `typeId.isOption` branch, so `Option` gets the generic variant codec with the configured `sumTypeHandling`. `JsonCodecDeriver` has that branch (`schema/shared/src/main/scala/zio/blocks/schema/json/JsonCodecDeriver.scala:894-895`) and treats `Option` record fields as optional (`:579`). On decode, a missing field falls back only to the field's Scala default value (`BsonCodecDeriver.scala:252-257`), so an `Option` field without `= None` is "Missing required field".
-
-**Impact.** Documents don't look like MongoDB documents written by any other tool: queries for "no email" must match `{"None": {}}` instead of `null`, documents written by other programs (null / plain value / absent field) fail to decode, and `Option[ObjectId]` cannot be used to let the driver generate the `_id`. The H-14 guide works around it with a hand-written `BsonCodec[Option[String]]` installed through `Schema#deriving(BsonCodecDeriver).instance(TypeId.of[Option[String]], ...)` and documents the bug.
-
-**Test gap.** `schema-bson/src/test/scala/zio/blocks/schema/bson/BsonCodecOptionEitherSpec.scala` only round-trips `Some`/`None` through the same codec; nothing asserts the encoded BSON shape or decodes a `null`/missing/plain-value field.
-
-**Suggested fix.** Add an `Option` (and `Maybe`) branch to `BsonCodecDeriver.deriveVariant`, as in `JsonCodecDeriver`: encode `None` as `BsonNull` (or omit the field, behind a config flag), `Some(x)` with the inner codec; decode `null` to `None`, anything else through the inner codec; make missing `Option` fields decode to `None` in `deriveRecord`. Add shape assertions to `BsonCodecOptionEitherSpec`. The change is wire-incompatible with documents 0.0.56 already wrote, so call it out in the release notes (or accept the old wrapper shape on decode).
-
-### schema-bson: `BsonSchemaCodec.Config#withNativeObjectId` has no effect; its Scaladoc and the README describe behaviour that doesn't exist
-
-Found 2026-10-27 while writing the how-to guide `docs/guides/store-case-classes-in-mongodb.md` (backlog H-14), on `main` at `efc51f19b`. Same at v0.0.56.
-
-**Summary.** `withNativeObjectId(false)` and `withNativeObjectId(true)` produce the same codec: an `ObjectId` field (with `ObjectIdSupport.objectIdSchema` in scope) is always stored as BSON `OBJECT_ID`. The Scaladoc (`BsonSchemaCodec.scala:55-61`) says that with `false` "ObjectId will be treated as a regular wrapper and encoded as a string"; `schema-bson/README.md:74` and `:122` say the flag "treats `org.bson.types.ObjectId` wrappers as native" / lets you "force specific wrappers to be treated as ObjectIds". Neither is true. (The reference page `docs/reference/schema/built-in-codecs/bson.md` Pattern 4 presented `withNativeObjectId(true)` as the switch; fixed in PR #1867 (H-14), commit `a8c4f7c7a`. README lines 74 and 122 are not fixed there.)
-
-**Reproduction.** File `ReproNativeObjectId.scala`, run `scala-cli run --server=false ReproNativeObjectId.scala`:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
-//> using options -experimental
-
-import org.bson.types.ObjectId
-import zio.blocks.schema._
-import zio.blocks.schema.bson._
-import zio.blocks.schema.bson.BsonSchemaCodec.Config
-
-final case class Doc(id: ObjectId)
-object Doc {
-  import ObjectIdSupport.objectIdSchema
-  implicit val schema: Schema[Doc] = Schema.derived
-}
-
-object ReproNativeObjectId {
-  def main(args: Array[String]): Unit = {
-    val id = new ObjectId("6720f1a2b3c4d5e6f7a8b9c0")
-    for (native <- List(false, true)) {
-      val codec = BsonSchemaCodec.bsonCodec(Schema[Doc], Config.withNativeObjectId(native))
-      val value = codec.encoder.toBsonValue(Doc(id)).asDocument().get("id")
-      println(s"withNativeObjectId($native): ${value.getBsonType}")
-    }
-    // withNativeObjectId(false): OBJECT_ID
-    // withNativeObjectId(true): OBJECT_ID
-  }
-}
-```
-
-**Expected.** Either the flag changes the encoding as documented (false → hex string), or the flag is deprecated/removed and the docs say the `ObjectIdSupport` import alone selects the native type.
-
-**Root cause.** `schema-bson/src/main/scala/zio/blocks/schema/bson/BsonCodecDeriver.scala:1032`: `if (isObjectId || (config.useNativeObjectId && isObjectId))` — the second disjunct implies the first, so `useNativeObjectId` is never consulted; `isObjectId` (`:1027`) is true for every schema with `ObjectIdSupport`'s `TypeId`. `useNativeObjectId` is read nowhere else.
-
-**Impact.** Readers following the README or Scaladoc set a flag that does nothing, and anyone who wants ObjectIds stored as hex strings (the documented `false` behaviour) cannot get it through the config.
-
-**Test gap.** `schema-bson/src/test/scala/zio/blocks/schema/bson/BsonCodecObjectIdSpec.scala:223-284` only tests `withNativeObjectId(true)` (which matches the default), and `:286-288` only asserts the default value is `false`; no test encodes with `false` and checks for a string.
-
-**Suggested fix.** Decide the semantics. Simplest: deprecate `withNativeObjectId`/`useNativeObjectId`, drop the dead disjunct, and fix the Scaladoc and README:74/122 to say `ObjectIdSupport` selects the native type. Alternatively implement `false` as "encode as the hex string" — but that changes the default output, so it would need the default flipped to `true`.
-
-**Addition (2026-11-05, schema-avro/bson/csv/thrift Scaladoc rollout).** Append to the summary: the false documentation is now fixed in both places. `schema-bson/README.md` says the flag has no effect (`:83`, `:135`; fixed in #1878/#1883, last README commit `0f2b31d5d`), and with commit `dc7e45059` (branch `schema-formats-scaladoc`) the Scaladoc of `Config` (`useNativeObjectId`), `Config#withNativeObjectId` and `BsonCodecDeriver#withNativeObjectId` says so too. The library bug (the dead `useNativeObjectId` disjunct at `BsonCodecDeriver.scala:1032`) is still open. In **Suggested fix**, the part "fix the Scaladoc and README:74/122" is done; the title's "its Scaladoc and the README describe behaviour that doesn't exist" no longer holds and can be shortened to "has no effect".
 
 ### Streams: `Sink.count`, the `Sink.sum*` sinks and `Double`-accumulator folds box the accumulator for every element
 
@@ -12558,434 +12161,6 @@ println(Tls.schema.derive(JsonFormat).decode("""{"port": 8443}"""))
 
 **Suggested fix.** Check `fieldInfo.defaultValue` before falling back to `None` (swap the two branches), and add a test with `Option[A] = Some(...)` missing from the input.
 
-### Thrift: a struct field missing from the input decodes as `null`, `0` or `false`, not as an error
-
-Found 2026-11-05 while writing the Scaladoc of `ThriftCodecDeriver` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at v0.0.56 = `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
-
-**Summary.** The Thrift record decoder reads the fields that are present and then builds the record from its registers, without checking that every field was set. A field that is absent from the bytes gets the register's initial value: `null` for a reference type (including `Option`, so a missing optional field is `null`, not `None`), `0` for numbers and `false` for `Boolean`. `decode` returns `Right` with a record that breaks its own types. This is the common case when an older writer meets a newer reader, which is the schema-evolution story that the codec's skip-unknown-fields logic is written for.
-
-**Reproduction.** File `MissingField.scala`, run with `scala-cli run --server=false MissingField.scala`:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
-
-import zio.blocks.schema._
-import zio.blocks.schema.thrift._
-
-case class LogEvent(service: String, level: Int, traceId: Option[String])
-object LogEvent { implicit val schema: Schema[LogEvent] = Schema.derived }
-
-case class LogEventV1(service: String)
-object LogEventV1 { implicit val schema: Schema[LogEventV1] = Schema.derived }
-
-object MissingField {
-  def main(args: Array[String]): Unit = {
-    val codec = LogEvent.schema.derive(ThriftFormat)
-    // A struct with no fields at all: only the STOP byte
-    println(codec.decode(Array[Byte](0)))
-    // Bytes from an older writer that has only field 1
-    val old = LogEventV1.schema.derive(ThriftFormat).encode(LogEventV1("billing"))
-    println(codec.decode(old))
-  }
-}
-// Right(LogEvent(null,0,null))
-// Right(LogEvent(billing,0,null))
-```
-
-**Expected.** `Left` with an error such as `Missing field at: .level`, or the field's default value when the schema has one, and `None` for a missing `Option` field.
-
-**Root cause.** `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodecDeriver.scala:125-158`: `decodeValue` creates `Registers(usedRegisters)` (line 126), loops over the field headers until STOP (lines 127-156) and calls `constructor.construct(regs, 0)` (line 157). Nothing records which field ids were seen, so unset registers go into the constructor as `null`/`0`.
-
-**Impact.** Silent `null`s in Scala values (an `Option` that is `null` throws `NullPointerException` on the first `map`), and wrong zeros that look like real data. Any service that adds a field to a Thrift record and still receives messages from an older producer is affected.
-
-**Test gap.** `schema-thrift/src/test/scala/zio/blocks/schema/thrift/ThriftErrorHandlingSpec.scala:91-100` ("decode with only STOP field") decodes a STOP-only struct into `RecordWithOption` and asserts only `result.isRight`; the decoded value is `RecordWithOption(null)`. `ThriftCodecSpec.scala:489` has the comment "Simply omitting a field does not produce None - it produces null" but no assertion on it.
-
-**Suggested fix.** Track the seen field ids in a bit set during `decodeValue`; after STOP, fill a missing field from its default value (`Reflect`'s default, as the JSON deriver does), use `None` for an `Option` field, and otherwise fail with `error(...)` naming the field. Change the "only STOP field" test to assert the value.
-
-### Thrift: decoding ignores the Thrift type written before each field, so a changed field type decodes silently as a wrong value
-
-Found 2026-11-05 while writing the Scaladoc of `ThriftCodecDeriver` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at v0.0.56 = `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
-
-**Summary.** Thrift binary data, unlike Avro, carries a type byte before every struct field. The derived record decoder looks only at the field id and reads the value with the reader's codec, whatever type the writer put on the wire. When a field changes type between versions (here `Long` to `Double`, both eight bytes), the old bytes decode without an error into a wrong value. When the sizes differ, decoding fails later with an unrelated message (for example `Thrift protocol error: Unrecognized type 68`).
-
-**Reproduction.** File `FieldType.scala`, run with `scala-cli run --server=false FieldType.scala`:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
-
-import zio.blocks.schema._
-import zio.blocks.schema.thrift._
-
-// Version 1 of a metric writes its reading as an i64 (Thrift type 10) ...
-case class MetricV1(reading: Long, zone: Int)
-object MetricV1 { implicit val schema: Schema[MetricV1] = Schema.derived }
-// ... version 2 changed it to a double (Thrift type 4), keeping field id 1.
-case class MetricV2(reading: Double, zone: Int)
-object MetricV2 { implicit val schema: Schema[MetricV2] = Schema.derived }
-
-object FieldType {
-  def main(args: Array[String]): Unit = {
-    val bytes = MetricV1.schema.derive(ThriftFormat).encode(MetricV1(4614253070214989087L, 2))
-    println(s"field 1 header type byte: ${bytes(0)}")
-    println(MetricV2.schema.derive(ThriftFormat).decode(bytes))
-  }
-}
-// field 1 header type byte: 10
-// Right(MetricV2(3.14,2))
-```
-
-`4614253070214989087L` is the bit pattern of `3.14`, so the `i64` field is read as a `double` with no error.
-
-**Expected.** `Left` with an error such as `Expected Thrift type double (4), got i64 (10) at: .reading`; or, for schema evolution, skip the field (as for an unknown id) and fall back to its default.
-
-**Root cause.** `ThriftCodecDeriver.scala:127-136`: `field.id` selects the `FieldInfo` (line 129) and `fieldInfo.typeTag` picks the register setter (line 136), but `field.type` is never compared with `fieldInfo.tType`, which the encoder writes (`getThriftType`). Same in `deriveVariant` (`:214-219`), which ignores the case field's type.
-
-**Impact.** Wrong values with no error after a field type change, which is exactly the kind of change Thrift's per-field type bytes exist to catch. Messages from mismatched services are misread rather than rejected.
-
-**Test gap.** No spec in `schema-thrift/src/test` writes a field with a type that differs from the reader's (`grep -rn -i "mismatch\|wrong type" schema-thrift/src/test` returns nothing). The "skip unknown ..." specs in `ThriftErrorHandlingSpec.scala` use unknown ids only.
-
-**Suggested fix.** In `deriveRecord`'s `decodeValue`, when `field.type != fieldInfo.tType`, either `TProtocolUtil.skip` the field (treat it as unknown) or fail with `error(...)`. Do the same for the variant's case field. Add a spec per choice.
-
-### Thrift `decode` accepts input with trailing bytes and returns the first value
-
-Found 2026-11-05 while writing the Scaladoc of `ThriftCodec` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at v0.0.56 = `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
-
-**Summary.** Like the Avro codec (see "Avro `decode` accepts input with trailing bytes and returns the first record"), `ThriftCodec#decode` decodes one value and returns `Right` without checking that the input is used up, both for a byte array and for a `ByteBuffer`.
-
-**Reproduction.** File `ThriftTrailing.scala`, run with `scala-cli run --server=false ThriftTrailing.scala`:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
-
-import zio.blocks.schema._
-import zio.blocks.schema.thrift._
-
-object ThriftTrailing {
-  def main(args: Array[String]): Unit = {
-    val codec = Schema[Int].derive(ThriftFormat)
-    val one   = codec.encode(42)               // 4 bytes: 00 00 00 2a
-    val extra = one ++ Array[Byte](0x01, 0x02) // two more bytes
-    println(codec.decode(one))
-    println(codec.decode(extra))
-    println(codec.decode(java.nio.ByteBuffer.wrap(extra)))
-  }
-}
-// Right(42)
-// Right(42)
-// Right(42)
-```
-
-**Expected.** `Left` for `extra`, as for the Avro entry; or the behaviour documented as the contract.
-
-**Root cause.** `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodec.scala:85-93`: `decode(input: Array[Byte])` wraps the array in a `TMemoryTransport` and calls `decodeValue` once, never checking `transport.getBytesRemainingInBuffer` (or equivalent). `decode(ByteBuffer)` (`:67-78`) copies the bytes and calls the same method.
-
-**Impact.** Framing mistakes go unnoticed: padding or two messages in one buffer read as one value.
-
-**Test gap.** `grep -rn -i "trailing\|remaining\|isEnd" schema-thrift/src/test` returns nothing.
-
-**Suggested fix.** After `decodeValue`, fail when the transport has bytes left. Fix it together with the Avro entry so the two binary codecs agree.
-
-### Avro and Thrift: `decode(ByteBuffer)` reads the wrong bytes from a heap buffer that does not start at index 0 of its array
-
-Found 2026-11-05 while writing the Scaladoc of `AvroCodec` and `ThriftCodec` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at v0.0.56 = `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
-
-**Summary.** For a heap `ByteBuffer`, both codecs take `input.array()` and use `input.position` as the index into it. That is right only when `arrayOffset` is 0. A buffer made by `slice()`, `duplicate()` after `slice()`, or `ByteBuffer.wrap(array, offset, length).slice()` has a non-zero `arrayOffset`, so the codec reads bytes that are before the buffer's content and returns `Left` with a misleading error (or, with unlucky bytes, a wrong value).
-
-**Reproduction.** File `SlicedBuffer.scala`, run with `scala-cli run --server=false SlicedBuffer.scala` (same output with `//> using scala 3.9.0`):
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema-avro:0.0.56
-//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
-
-import java.nio.ByteBuffer
-import zio.blocks.schema._
-import zio.blocks.schema.avro._
-import zio.blocks.schema.thrift._
-
-case class Reading(sensorId: String, celsius: Double)
-object Reading { implicit val schema: Schema[Reading] = Schema.derived }
-
-object SlicedBuffer {
-  // A heap buffer whose content starts 3 bytes into its backing array, as `slice()` makes
-  def sliced(header: Array[Byte], payload: Array[Byte]): ByteBuffer = {
-    val whole = ByteBuffer.wrap(header ++ payload)
-    whole.position(header.length)
-    whole.slice()
-  }
-
-  def main(args: Array[String]): Unit = {
-    val avro   = Reading.schema.derive(AvroFormat)
-    val thrift = Reading.schema.derive(ThriftFormat)
-    val value  = Reading("t-01", 21.5)
-    val a      = sliced(Array[Byte](9, 9, 9), avro.encode(value))
-    val t      = sliced(Array[Byte](9, 9, 9), thrift.encode(value))
-    println(s"arrayOffset=${a.arrayOffset} position=${a.position}")
-    println(avro.decode(a))
-    println(thrift.decode(t))
-    println(avro.decode(ByteBuffer.wrap(avro.encode(value))))
-  }
-}
-// arrayOffset=3 position=0
-// Left(zio.blocks.schema.SchemaError: Malformed data. Length is negative: -5 at: .sensorId)
-// Left(zio.blocks.schema.SchemaError: Thrift protocol error: Unrecognized type 9 at: .)
-// Right(Reading(t-01,21.5))
-```
-
-**Expected.** `Right(Reading(t-01,21.5))` for both sliced buffers, the same as for the unsliced one.
-
-**Root cause.** `schema-avro/src/main/scala/zio/blocks/schema/avro/AvroCodec.scala:57-67`: `pos = input.position` (line 58), `bs = input.array()` (line 61), then `binaryDecoder(bs, pos, len, null)` (line 67); `input.arrayOffset` is never added. Same in `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodec.scala:67-77` (`copyOfRange(bs, pos, pos + len)` at line 77).
-
-**Impact.** Decoding a message from a slice of a larger network or file buffer, a common zero-copy pattern, fails or misreads. The error message points at the data, not at the buffer handling.
-
-**Test gap.** `AvroTestUtils.scala` and the Thrift specs decode heap buffers made by `ByteBuffer.wrap(bytes)` and `allocate` only (`grep -rn -i "slice\|arrayOffset" schema-avro/src schema-thrift/src` returns nothing).
-
-**Suggested fix.** Use `input.arrayOffset + input.position` as the start index in both codecs, and add a sliced-buffer case to `AvroTestUtils.roundTrip`/`decodeError` and to the Thrift round-trip helpers. `MessagePackCodec.decode(ByteBuffer)` (`schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackCodec.scala:79-83`) and `ToonCodec` (`schema-toon/src/main/scala/zio/blocks/schema/toon/ToonCodec.scala:221-225`) already add `input.arrayOffset()`; copy that.
-
-### Thrift: the `DynamicValue` codec encodes but can never decode, and its bytes are not valid Thrift for generic readers
-
-Found 2026-11-05 while writing the Scaladoc of `ThriftCodecDeriver` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at v0.0.56 = `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
-
-**Summary.** `Schema[DynamicValue].derive(ThriftFormat)` returns a codec whose `decodeValue` always fails with `Cannot decode DynamicValue without schema`. Its encoder writes every record field and variant case with the field type `struct` (`0c`), even when the value is a primitive, so the bytes cannot be read back by a generic Thrift reader either (`0c 00 01` is followed by the `i32` `3`, not by a struct). Any record with a `DynamicValue` field (or a `DynamicSchema`) therefore encodes but never round-trips through Thrift.
-
-**Reproduction.** File `ThriftDynamic.scala`, run with `scala-cli run --server=false ThriftDynamic.scala`:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
-
-import zio.blocks.chunk.Chunk
-import zio.blocks.schema._
-import zio.blocks.schema.thrift._
-
-object ThriftDynamic {
-  def main(args: Array[String]): Unit = {
-    val codec = Schema[DynamicValue].derive(ThriftFormat)
-    val value = DynamicValue.Record(Chunk("level" -> DynamicValue.Primitive(PrimitiveValue.Int(3))))
-    val bytes = codec.encode(value)
-    println(bytes.map(b => f"${b & 0xff}%02x").mkString(" "))
-    println(codec.decode(bytes))
-  }
-}
-// 0c 00 01 00 00 00 03 00
-// Left(zio.blocks.schema.SchemaError: Cannot decode DynamicValue without schema at: .)
-```
-
-**Expected.** A self-describing encoding that decodes (the Avro codec uses a tagged union for `DynamicValue` and round-trips), or a derivation-time error that says `DynamicValue` is not supported by Thrift.
-
-**Root cause.** `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodecDeriver.scala:436-437`: `dynamicValueCodec.decodeValue` is `error("Cannot decode DynamicValue without schema")`. The encoder writes `new TField(name, TType.STRUCT, ...)` for every record field (`:477`) and variant (`:483`), and list and map headers with element type `STRUCT` (`:488-492`), whatever the values are.
-
-**Impact.** Users who keep a `DynamicValue` field (for extensions, or a stored `DynamicSchema`) get a codec that silently writes data nobody can read. The failure shows only at decode time.
-
-**Test gap.** `schema-thrift/src/test/scala/zio/blocks/schema/thrift/ThriftCodecSpec.scala:770-777` ("dynamic value encoding") encodes generated values and asserts only `buffer.limit() >= buffer.position()`; it never decodes.
-
-**Suggested fix.** Encode `DynamicValue` as a Thrift union struct with one field per kind (as the Avro codec does with its `zio.blocks.schema.DynamicValue` record), with correct field types, and implement `decodeValue`. Until then, document it on the Thrift reference page and in the deriver's Scaladoc (done in this rollout).
-
-### Thrift: a wrapper or `Unit` field is written with the wrong Thrift field type, so readers cannot skip it
-
-Found 2026-11-05 while reviewing the Scaladoc of `ThriftCodec` and `ThriftCodecDeriver` (schema formats Scaladoc rollout, Task 1 review 1; reproducer re-run by Task 1 on 2026-11-05), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
-
-**Summary.** Each Thrift struct field, list and map header carries the Thrift type of what follows, so that a reader can skip data it does not know. The deriver computes that type with `getThriftType`, which returns `struct` for every type that is not a primitive, sequence or map, wrappers included, and `void` for `Unit`. A field of a `Schema#transform` wrapper over `Long` is written as the header "struct" followed by an 8-byte `i64`. A reader that does not know the field skips it as a struct and fails, or misreads the rest of the message. libthrift cannot skip `void` at all. So the skip-unknown-fields logic, which is how the codec supports schema evolution, fails for exactly these fields, and other Thrift libraries cannot read the data. With a small wrapped value the skip can happen to land on zero bytes and succeed, which hides the bug.
-
-**Reproduction.** File `ThriftWrapperType.scala`, run with `scala-cli run --server=false ThriftWrapperType.scala` (same output with `//> using scala 2.13.18`):
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
-
-import org.apache.thrift.protocol.{TBinaryProtocol, TProtocolUtil, TType}
-import org.apache.thrift.transport.TMemoryInputTransport
-import zio.blocks.schema._
-import zio.blocks.schema.thrift._
-
-// A wrapper built with Schema#transform: encoded as the Long it wraps
-case class TraceId(value: Long)
-object TraceId { implicit val schema: Schema[TraceId] = Schema[Long].transform[TraceId](TraceId(_), _.value) }
-
-// Version 2 of an event adds a TraceId field; version 1 does not know it
-case class EventV2(service: String, traceId: TraceId)
-object EventV2 { implicit val schema: Schema[EventV2] = Schema.derived }
-case class EventV1(service: String)
-object EventV1 { implicit val schema: Schema[EventV1] = Schema.derived }
-
-// A Unit field is written with the field type void (01), which readers cannot skip
-case class PingV2(host: String, ack: Unit)
-object PingV2 { implicit val schema: Schema[PingV2] = Schema.derived }
-case class PingV1(host: String)
-object PingV1 { implicit val schema: Schema[PingV1] = Schema.derived }
-
-object ThriftWrapperType {
-  def hex(bs: Array[Byte]) = bs.map(b => f"${b & 0xff}%02x").mkString(" ")
-  def main(args: Array[String]): Unit = {
-    val bytes = EventV2.schema.derive(ThriftFormat).encode(EventV2("billing", TraceId(Long.MaxValue)))
-    println(hex(bytes))
-    // The older reader skips field 2 as a struct, because its header says struct (0c)
-    println(EventV1.schema.derive(ThriftFormat).decode(bytes))
-    // A generic Thrift reader that skips the whole message fails the same way
-    val protocol = new TBinaryProtocol(new TMemoryInputTransport(bytes))
-    println(scala.util.Try(TProtocolUtil.skip(protocol, TType.STRUCT)))
-    // A list of wrappers declares its element type as struct (0c) too
-    println(hex(Schema[List[TraceId]].derive(ThriftFormat).encode(List(TraceId(1L)))))
-    val ping = PingV2.schema.derive(ThriftFormat).encode(PingV2("api-1", ()))
-    println(hex(ping))
-    println(PingV1.schema.derive(ThriftFormat).decode(ping))
-  }
-}
-// 0b 00 01 00 00 00 07 62 69 6c 6c 69 6e 67 0c 00 02 7f ff ff ff ff ff ff ff 00
-// Left(zio.blocks.schema.SchemaError: Thrift protocol error: Unrecognized type 127 at: .)
-// Failure(org.apache.thrift.protocol.TProtocolException: Unrecognized type 127)
-// 0c 00 00 00 01 00 00 00 00 00 00 00 01
-// 0b 00 01 00 00 00 05 61 70 69 2d 31 01 00 02 00
-// Left(zio.blocks.schema.SchemaError: Thrift protocol error: Unrecognized type 1 at: .)
-```
-
-Field 2 of `EventV2` has the header `0c 00 02` (struct, id 2), but its body is the `i64` `7f ff ... ff`. The skip reads `7f` as a field type.
-
-**Expected.** A wrapper field gets the Thrift type of the type it wraps (`0a`, `i64`, here), so `EventV1` decodes `Right(EventV1(billing))` and generic readers can skip it. A `Unit` field is either left out of the struct or written with a type that libthrift can skip (for example an empty struct).
-
-**Root cause.** `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodecDeriver.scala:407-429`: `getThriftType` checks `isPrimitive`, `isSequence` and `isMap`, and otherwise returns `TType.STRUCT` (`:429`). It does not unwrap a `Reflect.Wrapper`, and it maps `Unit` to `TType.VOID` (`:411`). The result is used for record field headers (`:113`, written at `:167`), list element types (`:264`), map key and value types (`:315-316`) and variant case headers (`:212`). libthrift's `TProtocolUtil.skip` has no case for `VOID` and throws `Unrecognized type 1`.
-
-**Impact.** Adding a wrapper-typed field (an ID or a unit type built with `transform`) to a Thrift record breaks every older reader, which is the case the codec's skip logic exists for. The failure depends on the wrapped value's bytes, so it can pass tests with small values and fail in production. Other Thrift libraries cannot read such messages.
-
-**Test gap.** `schema-thrift/src/test/scala/zio/blocks/schema/thrift/ThriftWrapperSpec.scala:151-156` ("wrapper in record") and `:159-160` (list of wrappers) only round-trip with the same codec (`roundTrip` at `:116-121` asserts `decode(encode(x)) == Right(x)`). The skip specs in `ThriftErrorHandlingSpec.scala:102-244` and `ThriftCodecSpec.scala:391-660` write the unknown fields by hand with correct types. No spec decodes a derived wrapper or `Unit` field with a reader that does not know it, or checks the header byte.
-
-**Suggested fix.** In `getThriftType`, unwrap wrappers (`reflect.asWrapperUnknown` → the wrapped reflect, recursively) and resolve `Reflect.Deferred` before matching. For `Unit`, either write no field (and treat a missing `Unit` field as `()`) or use `TType.STRUCT` with an empty struct body. Add specs that decode `EventV2`/`PingV2` bytes with `EventV1`/`PingV1`, and that check the header byte of a wrapper field.
-
-### Thrift: decoding a `BigDecimal` rounds it to its `MathContext` precision
-
-Found 2026-11-05 while reviewing the Scaladoc of `ThriftCodec.bigDecimalCodec` (schema formats Scaladoc rollout, Task 1 review 1; reproducer re-run by Task 1 on 2026-11-05), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
-
-**Summary.** The Thrift codec writes a `BigDecimal` as its unscaled value, scale, and the precision and rounding mode of its `MathContext`. On decode it passes that `MathContext` to the `java.math.BigDecimal` constructor, which rounds. A Scala `BigDecimal` can carry more digits than its context's precision: `BigDecimal(javaBigDecimal)` keeps all digits and sets `MathContext.DECIMAL128` (34 digits). Such a value decodes as a different, rounded number, with no error. The Avro codec keeps it.
-
-**Reproduction.** File `ThriftBigDecimal.scala`, run with `scala-cli run --server=false ThriftBigDecimal.scala` (same output with `//> using scala 2.13.18`):
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
-//> using dep dev.zio::zio-blocks-schema-avro:0.0.56
-
-import zio.blocks.schema._
-import zio.blocks.schema.avro._
-import zio.blocks.schema.thrift._
-
-object ThriftBigDecimal {
-  def main(args: Array[String]): Unit = {
-    // 41 significant digits; BigDecimal(java.math.BigDecimal) keeps them all and sets MathContext.DECIMAL128 (34 digits)
-    val amount = BigDecimal(new java.math.BigDecimal("1234567890123456789012345678901234567890.5"))
-    println(amount.mc)
-    val thrift = Schema[BigDecimal].derive(ThriftFormat)
-    val avro   = Schema[BigDecimal].derive(AvroFormat)
-    println(thrift.decode(thrift.encode(amount)))
-    println(avro.decode(avro.encode(amount)))
-  }
-}
-// precision=34 roundingMode=HALF_EVEN
-// Right(1.234567890123456789012345678901235E+39)
-// Right(1234567890123456789012345678901234567890.5)
-```
-
-**Expected.** `Right(1234567890123456789012345678901234567890.5)`, the value that was encoded, as from the Avro codec.
-
-**Root cause.** `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodec.scala:213-215` (in `bigDecimalCodec.decodeValue`, `:200-216`): `new BigDecimal(new java.math.BigDecimal(mantissa, scale, new MathContext(precision, RoundingMode.valueOf(roundingMode))))`. The three-argument Java constructor rounds the unscaled value to `precision` digits. `schema-avro/src/main/scala/zio/blocks/schema/avro/AvroCodec.scala:238` builds the exact `java.math.BigDecimal` first and attaches the context with `new BigDecimal(bd, mc)`, which does not round.
-
-**Impact.** Silent loss of digits for amounts, IDs or measurements held as `BigDecimal` with more digits than their context, for example values read from a database or another library as `java.math.BigDecimal` and wrapped with `BigDecimal(...)`. The value passes through Avro unchanged, so the two binary codecs disagree.
-
-**Test gap.** `schema-thrift/src/test/scala/zio/blocks/schema/thrift/ThriftBigDecimalSpec.scala:93-146` (the "BigDecimal precision" suite, `:93-109`, and the "BigDecimal rounding modes" suite, `:110-146`) round-trips only values whose digit count fits their `MathContext`: the longest default-context value, `:95`, has 27 digits under 34; the `DECIMAL32`/`DECIMAL64`/`DECIMAL128` cases (`:97-108`) use 7, 16 and 29 digits; the rounding-mode cases use the 9-digit `123.456789` under a 10-digit context. No case has more digits than its context's precision.
-
-**Suggested fix.** Decode as the Avro codec does: `new BigDecimal(new java.math.BigDecimal(mantissa, scale), new MathContext(precision, RoundingMode.valueOf(roundingMode)))`. Add a spec with `BigDecimal(new java.math.BigDecimal("<41 digits>"))`.
-
-### schema-bson: `BsonDecoder#fromBsonValue` and `#decode` throw instead of returning `Left` for malformed strings, and `decode` throws on a wrong BSON type
-
-Found 2026-11-05 while writing the `schema-bson` Scaladoc (branch `schema-formats-scaladoc`), at `c2e4a39fd`. Same at `v0.0.56`. Verified on Scala 2.13.18 and 3.9.0.
-
-**Summary.** `BsonDecoder#fromBsonValue` and `BsonDecoder#decode` return `Either[BsonDecoder.Error, A]`, but they catch only `BsonDecoder.Error`. The string-based built-in codecs (`UUID`, `Currency`, `ZoneId`, `ZoneOffset`, `Year`, `YearMonth`, `DayOfWeek`, `Month`, and the `java.time` codecs that go through the JSON raw codecs) call their parser without a `try`, so a stored string the parser rejects escapes as `IllegalArgumentException`, `DateTimeException` or one of its subclasses (`DateTimeParseException` for `Year` and `YearMonth`, `ZoneRulesException` for `ZoneId`), or `SchemaError`. `DayOfWeek` and `Month` accept only the upper-case name, so `"friday"` is such a string. On the `decode` (reader) path the primitive and record codecs don't check the BSON type before calling `readString`/`readInt32`/`readStartDocument`, so a value of the wrong type throws the driver's `BsonInvalidOperationException`, and a `Char` string that is not exactly one character long throws a plain `RuntimeException`; the same documents through `fromBsonValue` give a `Left` with a path.
-
-**Reproduction.** File `BsonDecodeThrows.scala`, run `scala-cli run --server=false BsonDecodeThrows.scala`:
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
-
-import java.util.UUID
-import org.bson.{BsonDocument, BsonDocumentReader}
-import zio.blocks.schema._
-import zio.blocks.schema.bson._
-import scala.util.Try
-
-final case class Delivery(orderId: UUID, day: java.time.DayOfWeek, at: java.time.Instant)
-object Delivery { implicit val schema: Schema[Delivery] = Schema.derived }
-
-object BsonDecodeThrows {
-  def main(args: Array[String]): Unit = {
-    val decoder = Schema[Delivery].derive(BsonCodecDeriver).decoder
-    def doc(json: String) = BsonDocument.parse(json)
-    println(Try(decoder.fromBsonValue(doc("""{"orderId": "not-a-uuid", "day": "FRIDAY", "at": "2026-11-05T10:15:30Z"}"""))))
-    // Failure(java.lang.IllegalArgumentException: Invalid UUID string: not-a-uuid)
-    println(Try(decoder.fromBsonValue(doc("""{"orderId": "123e4567-e89b-12d3-a456-426614174000", "day": "friday", "at": "2026-11-05T10:15:30Z"}"""))))
-    // Failure(java.lang.IllegalArgumentException: No enum constant java.time.DayOfWeek.friday)
-    println(Try(decoder.fromBsonValue(doc("""{"orderId": "123e4567-e89b-12d3-a456-426614174000", "day": "FRIDAY", "at": "yesterday"}"""))))
-    // Failure(zio.blocks.schema.SchemaError: expected '-' or '+' or digit at: .)
-    // Through a BsonReader, a value of the wrong BSON type throws the driver's exception:
-    println(Try(decoder.decode(new BsonDocumentReader(doc("""{"orderId": 42, "day": "FRIDAY", "at": "2026-11-05T10:15:30Z"}""")))))
-    // Failure(org.bson.BsonInvalidOperationException: readString can only be called when CurrentBSONType is STRING, not when CurrentBSONType is INT32.)
-    // The same document through fromBsonValue returns Left, as expected:
-    println(decoder.fromBsonValue(doc("""{"orderId": 42, "day": "FRIDAY", "at": "2026-11-05T10:15:30Z"}""")))
-    // Left(zio.blocks.schema.bson.BsonDecoder$Error: Path: .orderId, error: Expected STRING but got INT32)
-  }
-}
-```
-
-**Expected.** Every malformed or mistyped value gives `Left(BsonDecoder.Error(...))` with the path to the field, for example `Path: .orderId, error: Invalid UUID string: not-a-uuid`, on both paths.
-
-**Root cause.** `BsonDecoder#decode` and `#fromBsonValue` catch only `BsonDecoder.Error` (`schema-bson/src/main/scala/zio/blocks/schema/bson/BsonTypes.scala:112-122`). `BsonCodec.stringBased` calls `fromString` unguarded on both paths (`BsonTypes.scala:219-229`, calls at `:225` and `:227`); `dayOfWeek` and `month` pass `DayOfWeek.valueOf` / `Month.valueOf` (`:445`, `:495`), and the `java.time` codecs rethrow the raw codec's `SchemaError` (`throw err`, for example `:462`). The reader-path lambdas of `BsonCodec.primitive` call `r.readString()`, `r.readInt32()` etc. without checking `reader.getCurrentBsonType` (`:225`, `:243`, `:261`, ...), and the record decoder calls `reader.readStartDocument()` directly (`BsonCodecDeriver.scala:199`). `BsonCodec.char` throws `new RuntimeException` on the reader path (`BsonTypes.scala:300`) but `BsonDecoder.Error` on the value path (`:306`). A sibling on both paths: the wrapper decoder catches only `SchemaError` from `wrap` (`BsonCodecDeriver.scala:1052`, `:1060`), so a `Schema#transform` function that throws any other exception escapes `fromBsonValue` too. Verified on 2.13.18 and 3.9.0 (same imports and run command as the reproducer above, plus `final case class Sku private (code: String)`, `object Sku { implicit val schema: Schema[Sku] = Schema[String].transform(s => if (s.nonEmpty) new Sku(s) else throw new IllegalArgumentException("empty SKU"), _.code) }`, `final case class Line(sku: Sku, qty: Int)` with a derived schema): `Try(Schema[Line].derive(BsonCodecDeriver).decoder.fromBsonValue(BsonDocument.parse("""{"sku": "", "qty": 1}""")))` prints `Failure(java.lang.IllegalArgumentException: empty SKU)`.
-
-**Impact.** One bad document in a MongoDB collection (a hand-edited `_id` string, a lower-case weekday written by another service) crashes the caller instead of producing an error it can log and skip. Code that pattern-matches on the `Either` is not enough; callers must also wrap the call in `Try`. The reference page `bson.md` promises "Precise error reporting with location traces".
-
-**Test gap.** `BsonCodecPrimitivesSpec` has only round-trip tests (`test("... round-trip")`, `:36`–`:257`); none decodes a malformed string. The `isLeft` checks in `BsonCodecDeriverSpec.scala:203-209` and `:276` use `fromBsonValue` with documents of the wrong shape, never a malformed string or the reader path with a wrong type.
-
-**Suggested fix.** In `BsonDecoder#decode`/`#fromBsonValue` (or better, in `stringBased`), catch `NonFatal` parser exceptions and rethrow `BsonDecoder.Error(trace, e.getMessage)` so the path is kept. In the reader-path lambdas, check `reader.getCurrentBsonType` against the expected type and throw `BsonDecoder.Error(trace, s"Expected X but got ...")`, as the value path does. Make `char` throw `BsonDecoder.Error` on both paths. Add negative tests for each string-based primitive on both paths.
-
-### schema-bson: `Byte` and `Short` fields decode out-of-range `INT32` values by truncating them
-
-Found 2026-11-05 while writing the `schema-bson` Scaladoc, at `c2e4a39fd`. Same at `v0.0.56`. Verified on Scala 2.13.18 and 3.9.0.
-
-**Summary.** `BsonCodec.byte` and `BsonCodec.short` store their value as BSON `INT32` and decode with `.toByte` / `.toShort`, with no range check. A document written by another program with `300` in a `Byte` field decodes as `44`, and `70000` in a `Short` field as `4464`, silently.
-
-**Reproduction.** File `BsonByteTruncates.scala`, run `scala-cli run --server=false BsonByteTruncates.scala`:
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
-
-import org.bson.BsonDocument
-import zio.blocks.schema._
-import zio.blocks.schema.bson._
-
-final case class Shelf(level: Byte, slots: Short)
-object Shelf { implicit val schema: Schema[Shelf] = Schema.derived }
-
-object BsonByteTruncates {
-  def main(args: Array[String]): Unit = {
-    val decoder = Schema[Shelf].derive(BsonCodecDeriver).decoder
-    println(decoder.fromBsonValue(BsonDocument.parse("""{"level": 300, "slots": 70000}""")))
-    // Right(Shelf(44,4464))
-  }
-}
-```
-
-**Expected.** `Left(BsonDecoder.Error)` such as `Path: .level, error: INT32 value 300 is out of range for Byte`, as the JSON codec rejects `300` for a `Byte`.
-
-**Root cause.** `schema-bson/src/main/scala/zio/blocks/schema/bson/BsonTypes.scala:243` and `:245` (`readInt32().toByte`, `getValue.toByte`), `:252` and `:254` (`.toShort`).
-
-**Impact.** Silent data corruption on decode when documents come from other writers or from a schema change that narrowed a field.
-
-**Test gap.** `BsonCodecPrimitivesSpec` "Byte round-trip" and "Short round-trip" (`:56`, `:66`) only round-trip in-range values generated for the type; no test decodes an out-of-range `INT32`.
-
-**Suggested fix.** Check the range before narrowing and throw `BsonDecoder.Error(trace, ...)` on both paths (the reader path needs the `trace`, which the `primitive` helper's `readValue` doesn't get today).
-
 ### schema-csv: the CSV deriver ignores field modifiers (`Modifier.rename`, `Modifier.transient`)
 
 Found 2026-11-05 while writing the `schema-csv` Scaladoc, at `c2e4a39fd`. Same at `v0.0.56`. Verified on Scala 2.13.18 and 3.9.0.
@@ -13079,289 +12254,6 @@ object CsvLongCell {
 **Test gap.** The longest cell any `schema-csv` test encodes is 500 characters (`CsvIntegrationSpec.scala:182`).
 
 **Suggested fix.** Grow in a loop until the field fits (or encode the field to a `String` through a `StringBuilder`-backed path), and add a test with a 100 000-character cell.
-
-### schema-messagepack: a repeated key in a record's map silently gives another field `0` or `null`
-
-Found 2026-11-05 while writing the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
-
-**Summary.** A derived record codec checks only that the map has as many entries as the record has fields. A map that repeats one field's key and leaves another out passes that check: the repeated field takes the last value, and the missing field is built from an untouched register, so it is `null` for a reference type and `0` (or `false`) for a primitive. `decode` returns `Right`, even for a non-`Option` `String` field.
-
-**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false DuplicateKey.scala`):
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema:0.0.56
-//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
-import zio.blocks.schema._
-import zio.blocks.schema.msgpack.MessagePackFormat
-
-case class Reading(sensor: String, celsius: Int)
-object Reading { implicit val schema: Schema[Reading] = Schema.derived }
-
-case class Station(a: Int, b: Int, c: Int, d: Int, e: Int)
-object Station { implicit val schema: Schema[Station] = Schema.derived }
-
-object DuplicateKey {
-  def hex(s: String): Array[Byte] = s.split(" ").map(Integer.parseInt(_, 16).toByte)
-
-  def main(args: Array[String]): Unit = {
-    val codec = Schema[Reading].derive(MessagePackFormat)
-    // {"celsius": 21, "celsius": 22}: two entries, as the record has two fields, but no "sensor"
-    println(codec.decode(hex("82 a7 63 65 6c 73 69 75 73 15 a7 63 65 6c 73 69 75 73 16")))
-    // Right(Reading(null,22))
-    // the same map without the repeated entry is rejected
-    println(codec.decode(hex("81 a7 63 65 6c 73 69 75 73 15")))
-    // Left(zio.blocks.schema.SchemaError: Expected 2 fields, got: 1 at: .)
-
-    // records of more than 4 fields look names up in a hash map; same result
-    val station = Schema[Station].derive(MessagePackFormat)
-    println(station.decode(hex("85 a1 61 01 a1 61 02 a1 62 03 a1 63 04 a1 64 05")))
-    // Right(Station(2,3,4,5,0))
-  }
-}
-```
-
-The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
-
-**Expected.** `Left` naming the repeated key or the missing field, as for a map with a missing key (`Expected 2 fields, got: 1`).
-
-**Root cause.** `MessagePackCodecDeriver#deriveRecord`'s decoder (`schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackCodecDeriver.scala:139-169`) compares the map size with the field count (`:143`), then for each entry looks the name up (hash map for more than 4 fields `:147-150`, linear scan otherwise `:151-160`) and writes the value into its register (`:162`). Nothing records which fields were seen, so `constructor.construct(regs, 0)` (`:168`) reads the default register contents for a field that never came.
-
-**Impact.** Medium. Bytes from another MessagePack producer, or tampered input, decode into values that break the record's types (`null` in a `String` field), and the error shows up later as a `NullPointerException` far from the decoder. JSON's derived codec reports duplicate keys.
-
-**Test gap.** `MessagePackFormatSpec` "error handling" has "record with wrong field count" (`Expected 1 fields, got: 0`) and "record with wrong field name" (`Unknown field: wrong`) (`schema-messagepack/src/test/scala/zio/blocks/schema/msgpack/MessagePackFormatSpec.scala:750-756`); no test sends a repeated key.
-
-**Suggested fix.** Track the fields seen in a bit set (one `Long` for up to 64 fields, an array beyond), fail with `Duplicate field: <name>` on a second occurrence, and check that every field was seen before `construct`. Add tests for both record sizes (linear and hash lookup).
-
-### schema-messagepack: a derived variant is written as two MessagePack values, so other readers misread the bytes
-
-Found 2026-11-05 while writing the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
-
-**Summary.** A derived codec writes a sealed-trait or enum value (any variant except `Option` and `Either`) as the case index followed by the case's value, two top-level MessagePack values with nothing around them. Inside a record or a list, every other MessagePack reader then sees one more value than the enclosing map or array declares: the record `Sensor(1, Online)` becomes a map `{id: 1, status: 0}` followed by a stray empty map. The module's own `DynamicValue` codec reads it that way, drops the case's value, and a list of variants comes back with the wrong elements. Round trips through the same derived codec still work, which is why the tests pass.
-
-**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false VariantTwoValues.scala`):
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema:0.0.56
-//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
-import zio.blocks.schema._
-import zio.blocks.schema.msgpack.MessagePackFormat
-
-sealed trait Status
-object Status {
-  case object Online                 extends Status
-  case class Offline(reason: String) extends Status
-  implicit val schema: Schema[Status] = Schema.derived
-}
-
-case class Sensor(id: Int, status: Status)
-object Sensor { implicit val schema: Schema[Sensor] = Schema.derived }
-
-object VariantTwoValues {
-  def hex(bytes: Array[Byte]): String = bytes.map(b => "%02x".format(b & 0xff)).mkString(" ")
-
-  def main(args: Array[String]): Unit = {
-    val sensor = Schema[Sensor].derive(MessagePackFormat)
-    val bytes  = sensor.encode(Sensor(1, Status.Online))
-    println(hex(bytes))
-    // 82 a2 69 64 01 a6 73 74 61 74 75 73 00 80
-    // map of 2: "id" -> 1, "status" -> 0, and then a stray empty map (80), the case's value
-    println(sensor.decode(bytes))
-    // Right(Sensor(1,Online))
-
-    // Any other MessagePack reader sees the stray value; the module's own DynamicValue codec is one
-    val dynamic = Schema[DynamicValue].derive(MessagePackFormat)
-    println(dynamic.decode(bytes).map(_.toString.replaceAll("\\s+", " ")))
-    // Right({ id: 1, status: 0 })
-
-    val list = Schema[List[Status]].derive(MessagePackFormat)
-    val two  = list.encode(List(Status.Offline("battery"), Status.Online))
-    println(hex(two))
-    // 92 01 81 a6 72 65 61 73 6f 6e a7 62 61 74 74 65 72 79 00 80
-    println(dynamic.decode(two).map(_.toString.replaceAll("\\s+", " ")))
-    // Right([ 1, { reason: "battery" } ])
-  }
-}
-```
-
-The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
-
-**Expected.** Each value is one MessagePack value, so generic MessagePack tools (and `Schema[DynamicValue]`) read the same structure the codec wrote: for example a two-element array `[index, value]` or a one-entry map `{caseName: value}`.
-
-**Root cause.** `MessagePackCodecDeriver#deriveVariant`, general case (`schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackCodecDeriver.scala:313-332`): `encodeValue` calls `out.writeInt(idx)` and then the case codec (`:327-331`) with no array or map header; `decodeValue` reads `in.readIntValue()` and then the case (`:317-325`). `Option` (`:207-262`, an array of 0 or 1) and `Either` (`:269-302`, a map of 1) are wrapped correctly.
-
-**Impact.** High for interop: MessagePack is chosen to exchange data with other languages, and any payload that contains a sealed trait or enum is not readable by them (msgpack libraries report an extra value or misalign every following key). It also breaks `MessagePackReader#skipValue` on such data and makes `Schema[DynamicValue]` useless for inspecting derived bytes.
-
-**Test gap.** The variant tests in `MessagePackFormatSpec` (`schema-messagepack/src/test/scala/zio/blocks/schema/msgpack/MessagePackFormatSpec.scala:611-631`, "variants (sealed traits)") and the sum-type cases elsewhere only `roundTrip` through the same codec; no test reads derived bytes with another reader, such as the `DynamicValue` codec or `skipValue`.
-
-**Suggested fix.** Wrap the two parts in a fixarray of 2 (`[index, value]`), or write a one-entry map keyed by the case name like `Either`. Either is a wire-format change, so note it in the release notes. Add a test that decodes derived bytes with `Schema[DynamicValue]` and with `skipValue`, and checks that `hasRemaining` is `false` afterwards.
-
-### schema-messagepack: `MessagePackReader` reads past the input's end in `readChar`, `readFieldNameEquals` and `skipValue`
-
-Found 2026-11-05 while writing the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
-
-**Summary.** Three reader methods use a length from the input without checking it against the reader's limit. `readChar` (behind `Schema[Char]` and `MessagePackCodec.charCodec`) reads the char's bytes past the limit: decoding a heap `ByteBuffer` whose limit cuts the string short returns the byte beyond the limit, while `readString` on the same buffer reports the truncation. On a truncated array, `readChar` and `readFieldNameEquals` (behind `Duration`, `MonthDay`, `Period`, `YearMonth` and `BigDecimal`) fail with a JDK `ArrayIndexOutOfBoundsException` message instead of `Unexpected end of input`. `skipValue` moves past the end of a truncated string, `bin` or fixed-width number (`float32` cut short, for example) without any error. On a heap `ByteBuffer`, `readFieldNameEquals` also compares the bytes past the limit and can return `true`.
-
-**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false ReaderBounds.scala`):
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema:0.0.56
-//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
-import zio.blocks.schema._
-import zio.blocks.schema.msgpack._
-import java.nio.ByteBuffer
-
-object ReaderBounds {
-  def hex(s: String): Array[Byte] = s.split(" ").map(Integer.parseInt(_, 16).toByte)
-
-  def main(args: Array[String]): Unit = {
-    // readChar reads past the buffer's limit: only the header a1 is inside the limit
-    val window = ByteBuffer.wrap(hex("a1 41"))
-    window.limit(1)
-    println(MessagePackCodec.charCodec.decode(window))
-    // Right(A)
-    val window2 = ByteBuffer.wrap(hex("a1 41"))
-    window2.limit(1)
-    println(MessagePackCodec.stringCodec.decode(window2))
-    // Left(zio.blocks.schema.SchemaError: String length 1 exceeds remaining bytes 0 at: .)
-
-    // readChar and readFieldNameEquals on truncated arrays: an index-out-of-bounds message
-    println(MessagePackCodec.charCodec.decode(hex("a1")))
-    // Left(zio.blocks.schema.SchemaError: Index 1 out of bounds for length 1 at: .)
-    println(MessagePackCodec.durationCodec.decode(hex("82 a7 73")))
-    // Left(zio.blocks.schema.SchemaError: Index 3 out of bounds for length 3 at: .)
-
-    // skipValue moves past the end without an error
-    val skipThenCheck = new MessagePackCodec[Boolean] {
-      def decodeValue(in: MessagePackReader): Boolean = { in.skipValue(); in.hasRemaining }
-      def encodeValue(x: Boolean, out: MessagePackWriter): Unit = ()
-    }
-    println(skipThenCheck.decode(hex("a5 41")))
-    // Right(false)
-    // the same for a cut-short fixed-width value: a float32 with 1 of its 4 bytes
-    println(skipThenCheck.decode(hex("ca 01")))
-    // Right(false)
-
-    // readFieldNameEquals compares the bytes past a heap buffer's limit
-    val nameIsId = new MessagePackCodec[Boolean] {
-      def decodeValue(in: MessagePackReader): Boolean = in.readFieldNameEquals("id".getBytes("UTF-8"))
-      def encodeValue(x: Boolean, out: MessagePackWriter): Unit = ()
-    }
-    val window3 = ByteBuffer.wrap(hex("a2 69 64"))
-    window3.limit(1)
-    println(nameIsId.decode(window3))
-    // Right(true)
-  }
-}
-```
-
-The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
-
-**Expected.** The same errors as the other read methods: `Unexpected end of input`, or `String length 1 exceeds remaining bytes 0` as `readString` reports, and never a read past the limit.
-
-**Root cause.** In `schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackReader.scala`: `readChar` (`:180-202`) indexes `buf(pos)`, `buf(pos + 1)` and `buf(pos + 2)` after `readStringHeader` without comparing with `limit` (`:183`, `:187-188`, `:194-196`). `readFieldNameEquals` (`:148-178`) compares `buf(pos + i)` up to the header's length without a limit check (`:162-169`) and catches only `MessagePackCodecError` (`:173-176`), so the `ArrayIndexOutOfBoundsException` escapes to `decode`. `skipValue` (`:267-306`) adds str and bin lengths to `pos` unchecked (`:271`, `:284-286`, `:297-299`), and the fixed-width cases `0xca`-`0xd3` add 1, 2, 4 or 8 unchecked (`:287-296`).
-
-**Impact.** Medium. A `ByteBuffer` that is a window onto a larger array (a slice of a network buffer, a frame inside a file) can decode a `Char` from the next frame's bytes; error messages leak JDK exception text; a custom codec that skips unknown fields silently runs past truncated input.
-
-**Test gap.** `MessagePackFormatSpec` "error handling" checks truncated strings, arrays, maps, floats and doubles (`schema-messagepack/src/test/scala/zio/blocks/schema/msgpack/MessagePackFormatSpec.scala:727-741`), but not `Char`, the map-shaped `java.time` types or `skipValue`; `roundTrip`'s heap buffer (`MessagePackTestUtils.scala:110`) always spans its whole array, and its direct buffer (`:112-113`), whose limit is below its capacity, is copied by `decode`, which respects the limit, so no test decodes a heap buffer with a short limit.
-
-**Suggested fix.** Check `len > limit - pos` before the reads in `readChar` and `readFieldNameEquals` (failing with `endOfInputError()` in `readChar`, returning `false` or failing in `readFieldNameEquals`), and in `skipValue` before each `pos +=`, fixed-width cases included. Add truncation tests for `Char`, `Duration` and `skipValue` (a string and a `float32`), and one decoding from a buffer whose limit is below its capacity.
-
-### schema-messagepack: `readChar` accepts malformed UTF-8, checking only the first byte
-
-Found 2026-11-05 by the fact-check review of the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
-
-**Summary.** `MessagePackReader#readChar` (behind `Schema[Char]` and `MessagePackCodec.charCodec`) checks only that the first byte of a 2- or 3-byte string starts a sequence of that length. It never checks that the following bytes are continuation bytes (`10xxxxxx`), and it never rejects overlong encodings. Bytes that are not one UTF-8 char decode as a char, with `Right`, while `readString` reads the same bytes as two chars.
-
-**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false CharContinuation.scala`):
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema:0.0.56
-//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
-import zio.blocks.schema._
-import zio.blocks.schema.msgpack.{MessagePackCodec, MessagePackFormat}
-
-object CharContinuation {
-  def hex(s: String): Array[Byte] = s.split(" ").map(Integer.parseInt(_, 16).toByte)
-  def code(c: Char): String = "U+%04X".format(c.toInt)
-
-  def main(args: Array[String]): Unit = {
-    val char = Schema[Char].derive(MessagePackFormat)
-    // c3 41 is not UTF-8 (41 is not a continuation byte); the string codec reads it as two chars
-    println(MessagePackCodec.stringCodec.decode(hex("a2 c3 41")).map(_.map(code).mkString(" ")))
-    // Right(U+FFFD U+0041)
-    // the Char codec accepts it as one char
-    println(char.decode(hex("a2 c3 41")).map(code))
-    // Right(U+00C1)
-    println(char.decode(hex("a3 e2 41 41")).map(code))
-    // Right(U+2041)
-    // an overlong encoding of NUL is accepted too
-    println(char.decode(hex("a2 c0 80")).map(code))
-    // Right(U+0000)
-    // only a bad lead byte is rejected
-    println(char.decode(hex("a2 41 41")))
-    // Left(zio.blocks.schema.SchemaError: Invalid 2-byte UTF-8 sequence at: .)
-  }
-}
-```
-
-The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
-
-**Expected.** `Left(... Invalid 2-byte UTF-8 sequence ...)` (or `Invalid 3-byte ...`) for a continuation byte outside `0x80`-`0xbf` and for overlong forms (`c0`, `c1`, `e0 80`-`e0 9f`), as for a bad lead byte.
-
-**Root cause.** `schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackReader.scala:180-202`: the 2-byte branch tests only `(b1 & 0xe0) == 0xc0` (`:189`), and the 3-byte branch tests only `(b1 & 0xf0) == 0xe0` (`:197`), before combining the bits of `b2` and `b3`.
-
-**Impact.** Low. Corrupt or foreign bytes decode silently as some other char, while a `String` field holding the same bytes gets replacement chars, so the two disagree.
-
-**Test gap.** `MessagePackFormatSpec` "Char" (`schema-messagepack/src/test/scala/zio/blocks/schema/msgpack/MessagePackFormatSpec.scala:372-374`) only round-trips chars through the module's own writer. No test in `schema-messagepack/src/test` mentions `readChar` or the `Invalid 2-byte` message.
-
-**Suggested fix.** Check `(b2 & 0xc0) == 0x80` (and `b3`), and reject `b1 < 0xc2` in the 2-byte branch and `b1 == 0xe0 && b2 < 0xa0` in the 3-byte branch. Fix the missing limit check (see "`MessagePackReader` reads past the input's end in `readChar`, `readFieldNameEquals` and `skipValue`") in the same change.
-
-### schema-messagepack: decoding a `Byte` from `uint8` above 127 wraps to a negative value
-
-Found 2026-11-05 while writing the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
-
-**Summary.** `readByteValue` accepts the `uint8` format and casts it to `Byte`, so 200 (`cc c8`) decodes as `-56` with no error. The `Short`, `Int` and `Long` readers reject unsigned values out of their range (`Value 40000 exceeds Short range`). The module's own writer never writes `uint8` for a `Byte`, but other MessagePack writers use it for 128 to 255.
-
-**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false ByteWrap.scala`):
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema:0.0.56
-//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
-import zio.blocks.schema._
-import zio.blocks.schema.msgpack.MessagePackFormat
-
-object ByteWrap {
-  def hex(s: String): Array[Byte] = s.split(" ").map(Integer.parseInt(_, 16).toByte)
-
-  def main(args: Array[String]): Unit = {
-    // uint8 200 (cc c8), as other MessagePack writers produce for 200
-    println(Schema[Byte].derive(MessagePackFormat).decode(hex("cc c8")))
-    // Right(-56)
-    // the wider codecs reject unsigned values out of their range
-    println(Schema[Short].derive(MessagePackFormat).decode(hex("cd 9c 40")))
-    // Left(zio.blocks.schema.SchemaError: Value 40000 exceeds Short range at: .)
-    println(Schema[Int].derive(MessagePackFormat).decode(hex("ce ff ff ff ff")))
-    // Left(zio.blocks.schema.SchemaError: Value 4294967295 exceeds Int range at: .)
-  }
-}
-```
-
-The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
-
-**Expected.** `Left(... Value 200 exceeds Byte range ...)`, as the wider readers do.
-
-**Root cause.** `schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackReader.scala:62`: `else if (b == UINT8) (readByte() & 0xff).toByte`, with no range check (compare `readShortValue` `:74-77` and `readIntValue` `:91-94`).
-
-**Impact.** Low. A `Byte` field fed by another producer silently changes sign for values 128 to 255.
-
-**Test gap.** `MessagePackFormatSpec` "Byte" (`schema-messagepack/src/test/scala/zio/blocks/schema/msgpack/MessagePackFormatSpec.scala:354-356`) only round-trips `Gen.byte` through the module's own writer, which never emits `uint8` for a `Byte`.
-
-**Suggested fix.** Check `v > Byte.MaxValue` and fail with `Value <v> exceeds Byte range`; add a decode test for `cc 7f` (127) and `cc 80` (128).
 
 ### http-model-schema: `java.time`, `Currency` and `Unit` values never decode, and a derived codec with such a field throws on encode
 
@@ -15117,88 +14009,6 @@ The span id has no closing quote, and the stack-trace attribute sits outside the
 **Test gap.** `LogFormatterSpec.scala:344-385` and `telemetry/jvm/src/test/scala/zio/blocks/telemetry/BranchCoverageSpec.scala:585` test the stack trace with no trace ids, or check fragments with `.contains`; no test parses a line that has an exception and a span id.
 
 **Suggested fix.** Write the `exception.stacktrace` attribute into the attributes array before appending `traceId` and `spanId` (or collect the attributes first and close the array once). Add a test that parses the full line for a record with attributes, both ids and a throwable, through `format` and `formatRecord`.
-
-### telemetry (Scala 3): `log.error("...", e)` does not compile when `e`'s static type is a subclass of `Throwable`
-
-Found 2026-11-06 while writing the Scaladoc of the `log.*` methods (telemetry Scaladoc rollout, Task 1), on `main` at `121cb1024`. Same at tag `v0.0.56`. Verified by running against the published 0.0.56. Not filed on GitHub yet.
-
-**Summary.** The `log.*` macros promise that a `Throwable` argument attaches an exception. On Scala 3, an argument whose static type is `IOException`, `RuntimeException` or any other subclass fails to compile with "No LogEnrichment instance found". Only a value typed exactly `Throwable` compiles, and it takes the slower `LogEnrichment` fallback path rather than the macro's own branch. `catch { case e: java.io.IOException => log.error("write failed", e) }`, the usual way to log a caught exception, does not compile.
-
-**Reproduction** (Scala 3.9.0, `zio-blocks-next-telemetry` 0.0.56, JDK 25, `scala-cli compile --server=false Repro.scala`):
-
-```scala
-//> using scala 3.9.0
-//> using options -experimental
-//> using dep dev.zio::zio-blocks-next-telemetry:0.0.56
-package shop
-
-import zio.blocks.telemetry._
-
-object Repro {
-  def main(args: Array[String]): Unit = {
-    val asThrowable: Throwable = new IllegalStateException("card declined")
-    log.error("charge failed", asThrowable)
-
-    val asRuntime: RuntimeException = new IllegalStateException("card declined")
-    log.error("charge failed", asRuntime)
-
-    try throw new java.io.IOException("disk full")
-    catch { case e: java.io.IOException => log.error("write failed", e) }
-  }
-}
-// -- Error: .../Repro.scala:14:31
-// 14 |    log.error("charge failed", asRuntime)
-//    |                               ^^^^^^^^^
-//    |No LogEnrichment instance found for type java.lang.RuntimeException. Provide an implicit LogEnrichment[java.lang.RuntimeException] instance.
-// -- Error: .../Repro.scala:17:69
-// 17 |    catch { case e: java.io.IOException => log.error("write failed", e) }
-//    |                                                                     ^
-//    |No LogEnrichment instance found for type java.io.IOException. Provide an implicit LogEnrichment[java.io.IOException] instance.
-// 2 errors found
-```
-
-The `Throwable`-typed call compiles but takes the `LogEnrichment` fallback rather than the fast path. With a `ConsoleLogRecordProcessor` subclass as the only processor, a plain `log.info` never calls its `onEmit` (the fast path formats the line itself), while `log.error` with a `Throwable`-typed value does (Scala 3.9.0, `zio-blocks-next-telemetry` 0.0.56, JDK 25, `scala-cli run --server=false ThrowablePath.scala`):
-
-```scala
-//> using scala 3.9.0
-//> using options -experimental
-//> using dep dev.zio::zio-blocks-next-telemetry:0.0.56
-package shop
-
-import zio.blocks.telemetry._
-
-object ThrowablePath {
-  final class CountingConsole extends ConsoleLogRecordProcessor {
-    var count = 0
-    override def onEmit(record: LogRecord): Unit = count += 1
-  }
-
-  def main(args: Array[String]): Unit = {
-    val counting = new CountingConsole
-    log.install(LoggerProvider.builder.addLogRecordProcessor(counting).build().get("shop"))
-    val failure: Throwable = new IllegalStateException("card declined")
-    log.info("plain")
-    println("onEmit calls: " + counting.count)
-    log.error("charge failed", failure)
-    println("onEmit calls: " + counting.count)
-  }
-}
-// 2026-11-06T20:04:58.350Z INFO  [(shop.ThrowablePath$,5,19).main:18] plain
-// onEmit calls: 0
-// onEmit calls: 1
-```
-
-The first line comes from the fast path (its bracket shows a separate known bug); the error line goes to the overriding `onEmit`, which prints nothing. Pairs, `Severity`, `Attributes` and `String` arguments all take the fast path.
-
-**Expected.** Any argument whose type conforms to `Throwable` compiles and is handled by the macro's `ThrowableKind` branch, as on Scala 2.13 (where the check is `argType <:< throwableType`, `scala-2/.../LogMacros.scala:223`).
-
-**Root cause.** The Scala 3 classifier tests for a throwable with `case '[_] if tpe <:< TypeRepr.of[Throwable] => ThrowableKind(idx)` inside `tpe.asType match` (`telemetry/shared/src/main/scala-3/zio/blocks/telemetry/LogMacros.scala:170`). The run shows that this case never matches, so every throwable reaches the `case '[t]` fallback (`:174-183`), which summons `LogEnrichment[t]`. `LogEnrichment` is invariant and has an instance only for `Throwable`, so any subclass fails.
-
-**Impact.** On Scala 3 the documented way to log an exception fails for nearly every real exception, whose static type is a subclass. Users must ascribe `e: Throwable` at every call. The reference page's example works only because it catches `case e: Throwable`.
-
-**Test gap.** `LogSpec.scala:184-185` passes a value declared `val ex: Throwable`; no test passes an argument whose static type is a subclass.
-
-**Suggested fix.** Test `tpe <:< TypeRepr.of[Throwable]` in a plain `if` before the `asType` match (or match `'[t]` and check `TypeRepr.of[t] <:< TypeRepr.of[Throwable]`), and add a test that logs a `java.io.IOException`-typed value on both Scala versions.
 
 ### telemetry: `log.withMinSeverity` undoes every logging change made inside its block
 
@@ -18657,50 +17467,6 @@ object Repro {
 
 Expected: `sealed abstract class Entity(...)`, `case Circle(radius: Double) extends Round` in Scala 3 and `case class Circle(...) extends Shape with Round` in Scala 2. Root cause: `emitAbstractClass` writes `"abstract class "` unconditionally (`codegen/src/main/scala/zio/blocks/codegen/emit/ScalaEmitter.scala:584`) and never reads `isSealed` (declared at `codegen/src/main/scala/zio/blocks/codegen/ir/TypeDefinition.scala:204`); both enum paths match `EnumCase.ParameterizedCase(n, fields, _)` and drop the third field (`ScalaEmitter.scala:405`, `:420`; declared at `TypeDefinition.scala:324`). Test gap: `ScalaEmitterAbstractClassSpec.scala:107` is named "sealed abstract class (isSealed flag not yet emitted)", so the gap is known in the tests but not documented; no enum test sets a case's `extendsTypes` (the `extendsTypes` in `ScalaEmitterEnumSpec.scala:88`, `:147`, `:210` are on the enum). Suggested fix: prefix `sealed ` when `ac.isSealed`; append `extends` + the case's `extendsTypes` in `emitEnumScala3` and pass them to the `CaseClass` built in `emitEnumAsSealed`.
 
-### Avro bytes from one type decode silently as a different type
-
-Found 2026-10-27 while writing the how-to guide `docs/guides/encode-and-decode-records-with-avro.md` (backlog H-13), on `main` at `b6c0c30e4`. Same at v0.0.56.
-
-**Summary.** Avro binary carries no schema or type name. A reader decodes whatever bytes it is given with its own schema. Bytes written for `Shipped(orderId: Long, carrier: String)` decode without error as `Priority(orderId: Long, priority: Int)` and return wrong values.
-
-**Reproduction.** File `CrossType.scala`, run with `scala-cli run --server=false CrossType.scala -M CrossType`:
-
-```scala
-//> using scala 3.9.0
-//> using options -experimental
-//> using dep dev.zio::zio-blocks-next-schema-avro:0.0.56
-
-import zio.blocks.schema._
-import zio.blocks.schema.avro._
-
-case class Shipped(orderId: Long, carrier: String)
-case class Priority(orderId: Long, priority: Int)
-
-object CrossType {
-  def main(args: Array[String]): Unit = {
-    implicit val shippedSchema: Schema[Shipped] = Schema.derived
-    implicit val prioritySchema: Schema[Priority] = Schema.derived
-
-    val shippedBytes = shippedSchema.derive(AvroFormat).encode(Shipped(7L, "DHL"))
-
-    println(prioritySchema.derive(AvroFormat).decode(shippedBytes))
-  }
-}
-// Right(Priority(7,3))
-```
-
-**Expected.** Either an error, or the codec exposes a way to check the writer's schema (a fingerprint or a name check). If neither is planned, the behaviour is documented as the caller's responsibility.
-
-**Root cause.** Avro's binary format has no type information, so this is inherent to the format. zio-blocks adds no check at `schema-avro/src/main/scala/zio/blocks/schema/avro/AvroCodec.scala:82-84`: `decode` trusts the codec's own schema and never compares it with anything in the bytes. The record fields are read in order, so the length prefix of `DHL` is read as the `int` for `priority` (`0x06` is `3`).
-
-**Impact.** Wrong values with no error, in any service that reads a topic or a file with the wrong type. The failure is found later, if at all.
-
-**Test gap.** No spec in `schema-avro/src/test` decodes bytes written by a different type and expects a result. `grep -n "mismatch\|wrong schema\|different schema" AvroFormatSpec.scala` returns nothing.
-
-**Suggested fix.** Document it on the Avro reference page as a caller responsibility, with a pointer to a registry or a version field. Do not add framing in this codec; registry framing is backlog item X-09.
-
-**Addition (2026-11-05, schema-avro/bson/csv/thrift Scaladoc rollout).** Add at the end: "Thrift, checked 2026-11-05 at `c2e4a39fd` (= v0.0.56): the same `Shipped`/`Priority` pair fails on Thrift (`Left(... Thrift protocol error: Unrecognized type 68 at: .)`), because the wrong-sized read desynchronises the stream, but a same-sized type change decodes silently; see "Thrift: decoding ignores the Thrift type written before each field". Unlike Avro, Thrift has the type on the wire, so there it is a codec bug, not a property of the format."
-
 ### openapi: an OpenAPI 3.0 document decodes without a warning, but `SchemaObject#toJsonSchema` ignores `nullable: true` and drops a boolean `exclusiveMinimum` or `exclusiveMaximum`
 
 Found 2026-10-27 while writing the how-to guide `docs/guides/generate-scala-types-from-openapi.md` (backlog H-44), on `main` at `202578f27` (the openapi and schema sources are unchanged at `9d5ca8f91`). Same at v0.0.56. Verified by running.
@@ -20307,56 +19073,6 @@ Other values seen on 0.0.56: "Bad signature length: got 3 but was expecting 256"
 
 **Suggested fix.** Add a `reason` (or `detail`) field, or pass `alg.name` from the backends and put the cause elsewhere; use the JWT name in `validateHmacKeyOrThrow` on the JVM.
 
-### schema-messagepack: `decode` ignores bytes after the value
-
-Found 2026-11-05 while writing the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
-
-**Summary.** `MessagePackCodec#decode` reads one value from the start of the input and returns it without checking that the input is used up. Garbage after a value, or two values glued together, decode as the first value with `Right`. The JSON codec rejects trailing input (`expected end of input`). (The same file also shows that a read-only heap buffer is copied, so `decode` moves its position, as the new Scaladoc now says.)
-
-**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false TrailingBytes.scala`):
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema:0.0.56
-//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
-import zio.blocks.schema._
-import zio.blocks.schema.msgpack.MessagePackFormat
-
-case class Reading(sensor: String, celsius: Int)
-object Reading { implicit val schema: Schema[Reading] = Schema.derived }
-
-object TrailingBytes {
-  def main(args: Array[String]): Unit = {
-    val codec = Schema[Reading].derive(MessagePackFormat)
-    val bytes = codec.encode(Reading("t1", 21))
-    println(codec.decode(bytes ++ Array[Byte](1, 2, 3)))
-    // Right(Reading(t1,21))
-    // two values glued together decode as the first one
-    println(codec.decode(bytes ++ codec.encode(Reading("t2", 22))))
-    // Right(Reading(t1,21))
-    // the JSON codec rejects trailing input
-    println(Schema[Reading].jsonCodec.decode("""{"sensor":"t1","celsius":21} 7"""))
-    // Left(zio.blocks.schema.SchemaError: expected end of input at: .)
-    // read-only heap buffer: copied, so its position moves (a writable heap buffer keeps it)
-    val ro = java.nio.ByteBuffer.wrap(bytes).asReadOnlyBuffer()
-    println(codec.decode(ro).toString + " position " + ro.position())
-    // Right(Reading(t1,21)) position 20
-  }
-}
-```
-
-The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
-
-**Expected.** Either `Left` for trailing bytes (as JSON does), or a documented decode that returns the number of bytes used so callers can frame messages.
-
-**Root cause.** `schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackCodec.scala:90` (`ByteBuffer`) and `:130` (`Array[Byte]`) return `new Right(decodeValue(reader))` without checking `reader.hasRemaining`.
-
-**Impact.** Medium. Framing errors (a length prefix off by one, two messages in one buffer) go unnoticed; a corrupted tail is accepted.
-
-**Test gap.** No test in `schema-messagepack/src/test` decodes input with extra bytes.
-
-**Suggested fix.** Fail with `Unexpected trailing bytes` when `reader.hasRemaining` after `decodeValue`, or keep the lenient behaviour and add a `decodePrefix` that returns the bytes consumed. The Scaladoc now documents the current behaviour.
-
 ### http-model-schema: `encodeToQueryParams`/`encodeToHeaders` called inside another codec's `encode` corrupts the outer output
 
 Not filed on GitHub yet.
@@ -21420,36 +20136,6 @@ Seen 2026-10-30 in CI on #1913 (Scaladoc comments and docs only), run 4105297432
 **Cause.** Not investigated. The name suggests a race between an interrupt and a failing `close` when an async reader is bridged to a blocking one: which exception ends up primary may depend on thread timing.
 
 **Suggested fix.** Run it in a loop under load (`streamsJVM/testOnly *AsyncReader* -- -t "toSync interrupted close"`) to reproduce, then make the ordering deterministic in the test (latch the interrupt before triggering close) or in `toSync` itself if the primary-exception rule really depends on timing.
-
-### schema-avro: the `TrafficLight` variant test discards its schema and round-trip assertions (missing `&&`)
-
-Found 2026-11-05 while reading `schema-avro/src/test/scala/zio/blocks/schema/avro/AvroFormatSpec.scala` for the Scaladoc of `AvroCodecDeriver` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56. Verified by reading.
-
-**Summary.** In the "constant values" test, the line `roundTrip[TrafficLight](TrafficLight.Red, 1)` has no trailing `&&`, so the test block holds two statements. The value of the block is only the last one, `decodeError[TrafficLight](...)`. The `avroSchema[TrafficLight](...)` check and the three `roundTrip` checks above it run, but their `TestResult` is discarded: if they fail, the test still passes.
-
-**Reproduction.** `AvroFormatSpec.scala:729-737`:
-
-```scala
-      test("constant values") {
-        avroSchema[TrafficLight](
-          "[{\"type\":\"record\",\"name\":\"Red\", ... }]"
-        ) &&
-        roundTrip[TrafficLight](TrafficLight.Green, 1) &&
-        roundTrip[TrafficLight](TrafficLight.Yellow, 1) &&
-        roundTrip[TrafficLight](TrafficLight.Red, 1)
-        decodeError[TrafficLight](Array[Byte](6), "Expected enum index from 0 to 2, got 3 at: .")
-      },
-```
-
-**Expected.** One `&&`-chained expression, so every assertion counts.
-
-**Root cause.** A missing `&&` at the end of `AvroFormatSpec.scala:735`. Neither Scala 2.13 nor Scala 3 warns, because the discarded expression is a method call, not a pure expression.
-
-**Impact.** The Avro schema and the round trip of case-object unions are not really tested; a regression in them would pass CI.
-
-**Test gap.** This is the gap itself. I found no other assertion chain without `&&` in `AvroFormatSpec.scala` by reading its suites; the Thrift specs use `assertTrue` blocks and were not affected in what I read.
-
-**Suggested fix.** Add `&&` at the end of line 735. Consider `-Wnonunit-statement` (Scala 2.13.9+ and 3.3+) in test scopes to catch discarded `TestResult`s.
 
 ### CI: Build Docs fails in `sbt/setup-sbt`'s AMPEL verify step on every branch since 2026-11-05
 
@@ -23653,3 +22339,1372 @@ object Repro {
 **Test gap.** `ContextSpec` "update modifies existing service" (`ContextSpec.scala:202-206`) updates `Config` under its own type only.
 
 **Suggested fix.** Have `ContextEntries` return the matching key with the value, and replace that entry; add a supertype `update` test.
+
+### `Schema.fromJsonSchema` treats every property as required, ignoring `"required"`
+
+**Status.** Fixed by #2141: optional properties may be absent in both `jsonCodec` and `fromDynamicValue`, and `toJsonSchema` keeps their schemas. This entry is historical pre-fix analysis.
+
+Filed as [zio/zio-blocks#1776](https://github.com/zio/zio-blocks/issues/1776).
+
+Found 2026-10-20 while writing the how-to guide `docs/guides/generate-json-schema-and-validate-payloads.md` (backlog H-05), on `main` at `32866f71`. The code is the same at tag `v0.0.56`.
+
+**Summary.** The JSON decoder of the `Schema[Json]` returned by `Schema.fromJsonSchema` rejects any object that leaves out a property listed in `"properties"`, even when `"required"` does not list it. A payload that conforms to the JSON Schema (`JsonSchema#check` returns `None`) fails to decode with `missing required field`.
+
+**Reproduction** (Scala 3.9.0, `zio-blocks-next-schema` 0.0.56):
+
+```scala
+import zio.blocks.schema._
+import zio.blocks.schema.json._
+
+val jsonSchema: JsonSchema = JsonSchema
+  .parse("""{
+    "type": "object",
+    "properties": {
+      "title": { "type": "string" },
+      "isbn":  { "type": "string" },
+      "tags":  { "type": "array", "items": { "type": "string" } }
+    },
+    "required": ["title"]
+  }""")
+  .fold(e => throw e, identity)
+
+val payload = """{"title":"Zionomicon"}"""
+
+println(jsonSchema.check(Json.parse(payload).toOption.get))
+// None  (the payload conforms)
+
+println(Schema.fromJsonSchema(jsonSchema).jsonCodec.decode(payload))
+// Left(zio.blocks.schema.SchemaError: missing required field "isbn" at: .wrapped)
+
+println(Schema.fromJsonSchema(jsonSchema).jsonCodec.decode("""{"title":"Zionomicon","isbn":"x"}"""))
+// Left(zio.blocks.schema.SchemaError: missing required field "tags" at: .wrapped)
+```
+
+**Expected.** `decode(payload)` returns `Right(json)`: properties that `"required"` does not list may be absent. Only `title` should be required.
+
+**Root cause.** `JsonSchemaToReflect.buildRecord` receives the `required` set but never uses it — the parameter is marked `@scala.annotation.unused` (`schema/shared/src/main/scala/zio/blocks/schema/json/JsonSchemaToReflect.scala:311`). Every property becomes a plain `Term` with no default value and no optional wrapper (`:316-318`), so the derived JSON codec treats each one as a required field. The record constructor already turns a missing register into `DynamicValue.Null` (`:327-328`), but the codec fails with `missing required field` before the constructor runs.
+
+**Impact.** `Schema.fromJsonSchema` is unusable for most real-world schemas, which almost always have optional properties. Valid values are rejected before the JSON Schema check runs. Since #1841 the `Schema.fromJsonSchema` Scaladoc documents this (a property missing from `"required"` fails with `missing required field`); the code is unchanged.
+
+**Test gap.** `SchemaFromJsonSchemaSpec` only decodes objects that contain every listed property, so it never covers an absent optional property.
+
+**Suggested fix.** In `buildRecord`, make each property outside `required` optional, so that the codec accepts its absence: give the term a default value, or wrap it as an optional field. Leave it out of the rebuilt `Json` object when it was absent, so that `Json.fromDynamicValue` does not produce `"isbn": null` and fail `check` against `{"type":"string"}`. Add a `SchemaFromJsonSchemaSpec` test that decodes an object without an optional property.
+
+**Related (minor, same code path).** Errors raised by the `JsonSchema#check` inside `fromJsonSchema` end with ` at: .wrapped`, which exposes the internal wrapper's name in the path (for example `String length 0 is less than minLength 1 at: .title at: .wrapped`).
+
+### schema-toon: `ArrayFormat.Tabular` with a non-primitive field writes output it cannot decode
+
+**Status.** Fixed by #2143: records with non-tabular-eligible fields fall back to list form, and tabular cells are quoted against the configured delimiter. This entry is historical pre-fix analysis.
+
+Filed as #1778. Found 2026-10-20 while writing H-12 (`docs/guides/llm-data-with-toon.md`). Verified on 0.0.56 before the fix.
+
+**Summary.** With `withArrayFormat(ArrayFormat.Tabular)`, a record list whose records have a non-primitive field (for example `tags: List[String]`) does not fall back to list form, as the `Tabular` Scaladoc says (`ArrayFormat.scala:34-37`). The writer emits a hybrid row such as `Zionomicon,...,2024,[2]:` followed by `- zio` lines. Decoding it fails with `Array count mismatch: expected 2 items but got 0 at: .books.at(0).tags`.
+
+**Root cause.** `deriveSequence` chooses tabular from `element.isRecord` alone (`ToonCodecDeriver.scala:832-835`), not from `hasOnlyPrimitiveFields` (`:845-846`), and `writeTabularValue` (`:1496-1507`) then writes the non-primitive field as a multi-line block inside the row.
+
+**Fix.** Fall back to list form when any field is not tabular-eligible (primitive, string-valued enumeration, or wrapper of an eligible value), as documented. Add a round-trip test.
+
+### schema-toon: a top-level tabular list cannot be decoded
+
+**Status.** Fixed by #2145: top-level tabular, inline and list forms decode according to the header syntax whatever the deriver setting. This entry is historical pre-fix analysis.
+
+Filed as #1779. Found 2026-10-20 while writing H-12. Verified on 0.0.56.
+
+**Summary.** A top-level list written in tabular form (`[N]{f1,f2}:`), including one the codec itself wrote, fails to decode with `Expected key:value, no colon found at: .at(0)`. The same table as a record field (`books[N]{...}:`) decodes fine, so encode then decode is not a round trip for a top-level `List[Record]`.
+
+**Root cause.** `deriveSequence.decodeValue` (`ToonCodecDeriver.scala:873-884`) decodes only `values(0)` of each row. No test covers the top-level case.
+
+**Fix.** Decode the whole row for top-level tables. Add a round-trip test for `List[Record]` with `ArrayFormat.Tabular`.
+
+**Addition (2026-11-05, Task 2b of the schema-toon Scaladoc, commit `a7014433f`, same at 0.0.56).** The top-level decoder also rejects the inline and list forms it does not write itself. Under `ArrayFormat.Auto` (and `Inline`) a top-level `List[Int]` decodes `[2]: 3,7` but fails on `[2]:` followed by `- 3` and `- 7`; under `ArrayFormat.List` (and `Tabular`) it is the other way round. As a record field, both forms decode with either codec.
+
+Reproduction (Scala 2.13.18, `zio-blocks-schema-toon` 0.0.56; `r4/TopLevelForms.scala`, run with `scala-cli run --server=false TopLevelForms.scala`):
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema-toon:0.0.56
+
+import zio.blocks.schema._
+import zio.blocks.schema.toon._
+
+object TopLevelForms {
+  case class Codes(codes: List[Int])
+  object Codes { implicit val schema: Schema[Codes] = Schema.derived }
+
+  def main(args: Array[String]): Unit = {
+    val auto = Schema[List[Int]].derive(ToonFormat)
+    val list = Schema[List[Int]].derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.List))
+    println(auto.decode("[2]: 3,7"))
+    println(auto.decode("[2]:\n  - 3\n  - 7"))
+    println(list.decode("[2]:\n  - 3\n  - 7"))
+    println(list.decode("[2]: 3,7"))
+    // The same two forms as a record field decode with either codec
+    val codes = Codes.schema.derive(ToonFormat)
+    println(codes.decode("codes[2]: 3,7"))
+    println(codes.decode("codes[2]:\n  - 3\n  - 7"))
+  }
+}
+// Right(List(3, 7))
+// Left(zio.blocks.schema.SchemaError: Array count mismatch: expected 2 items but got 0 at: .)
+// Right(List(3, 7))
+// Left(zio.blocks.schema.SchemaError: Array count mismatch: expected 2 items but got 0 at: .)
+// Right(Codes(List(3, 7)))
+// Right(Codes(List(3, 7)))
+```
+
+Root cause: `deriveSequence`'s `decodeValue` (`ToonCodecDeriver.scala:860-930`) chooses the reading path from its own setting: with `useInlineFormat` it calls `in.parseArrayHeader(true)` and reads only the rest of the header line (`:867-869`), so list items below are never read; otherwise `parseArrayHeader(false)` advances past the header line (`ToonReader.scala:341-342`), dropping inline values on it. A record field instead dispatches on the syntax it finds (`FieldInfo.readArrayFieldValue`, `ToonCodecDeriver.scala:1350-1403`). Suggested fix: make the top-level path dispatch on the header the way `readArrayFieldValue` does (braces: table; text after the colon: inline; nothing: list), which also fixes the table case. Test gap: no test decodes a top-level sequence in a form its codec does not write.
+
+### schema-toon: `withFieldNameMapper` is ignored in tabular headers
+
+**Status.** Fixed by #2147: tabular array headers use `fieldNameMapper` and honour `@Modifier.rename`. This entry is historical pre-fix analysis.
+
+Filed as #1780. Found 2026-10-20 while writing H-12. Verified on 0.0.56.
+
+**Summary.** `withFieldNameMapper(NameMapper.SnakeCase)` has no effect on tabular headers: `{title,firstAuthor,...}` is printed unchanged.
+
+**Root cause.** The header is built with `caseNameMapper` instead of `fieldNameMapper` (`ToonCodecDeriver.scala:855`).
+
+
+### scope: `Resource.from` never reports a dependency cycle (E10); the macro crashes instead
+
+**Status.** Fixed by #2140: `Resource.from` checks the dependency chain before the alias early return and reports E10 for direct and aliased cycles; user-facing docs and tests updated. This entry is historical pre-fix analysis.
+
+Filed: [zio/zio-blocks#1767](https://github.com/zio/zio-blocks/issues/1767).
+
+Found 2026-10-20 while writing the how-to guide `docs/guides/fix-scope-and-wire-compile-errors.md` (backlog H-31), on `main` at `64b2f666`. Reproduced against the published `0.0.56`.
+
+**Summary.** `ErrorMessages.renderDependencyCycle` (E10) draws a cycle diagram, but `Resource.from` can never reach it. A constructor cycle crashes the macro with `java.util.NoSuchElementException: key not found` and a long compiler stack trace instead.
+
+**Reproduction** (`scala-cli run .`; Scala 3.9.0, `zio-blocks-next-scope` 0.0.56):
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-next-scope:0.0.56
+//> using options -experimental
+
+import zio.blocks.scope.*
+
+class InventoryRepo(prices: PriceService)
+class PriceService(inventory: InventoryRepo)
+class Catalog(inventory: InventoryRepo)
+
+@main def cycle(): Unit = {
+  val catalog = Resource.from[Catalog]()
+  println(catalog)
+}
+// -- Error: Cycle.scala:12:38
+// 12 |  val catalog = Resource.from[Catalog]()
+//    |                ^^^^^^^^^^^^^^^^^^^^^^^^
+//    |Exception occurred while executing macro expansion.
+//    |java.util.NoSuchElementException: key not found: InventoryRepo
+//    |	at scala.collection.immutable.Map$EmptyMap$.apply(Map.scala:270)
+//    |	at scala.collection.immutable.Map$EmptyMap$.apply(Map.scala:270)
+//    |	at zio.blocks.scope.ResourceMacros$.buildDepAcquisition$1(ResourceMacros.scala:515)
+//    |	at zio.blocks.scope.ResourceMacros$.createResourceExpr$1$$anonfun$5$$anonfun$1(ResourceMacros.scala:529)
+//    |	... (about 40 more compiler frames)
+```
+
+**Expected.** The E10 error: `Dependency cycle detected`, with a diagram of `InventoryRepo ──► PriceService` and the hints "Introducing an interface/trait", "Using lazy initialization" and "Restructuring dependencies".
+
+**Root cause.** `resolveWire` runs two checks in this order: `if (aliasMap.contains(requiredKey)) return`, then `if (chain.contains(requiredKey)) abortDependencyCycle(...)`. It records a type in `aliasMap` *before* it recurses into that type's dependencies, so every key on `chain` is already in `aliasMap`, and the early return always wins. The cycle check is dead code. Resolution then "succeeds" with a cyclic wire map, the topological sort visits each node once, and code generation looks up a dependency value that was never produced. Both macros have the bug: Scala 3 `scope/shared/src/main/scala-3/zio/blocks/scope/ResourceMacros.scala:248-259`, Scala 2 `scope/shared/src/main/scala-2/zio/blocks/scope/ResourceVersionSpecific.scala:350-361`.
+
+**Impact.** Every dependency cycle, the most common wiring mistake, produces an unreadable macro crash. `scope-examples/.../CircularDependencyDemoExample.scala`, `docs/reference/resource-management/wire.md` and `index.md` all promise compile-time cycle detection.
+
+**Test gap.** No test triggers E10 through the macro. `ErrorMessagesSpec` only tests the string renderer.
+
+**Suggested fix.** Run the cycle check before the `aliasMap` early return, in both macros. Diamonds still work, because a shared dependency reached through two branches is never on the current `chain`. Add a `typeCheck` test to `WireMacroErrorSpec`.
+
+
+### html: `html"..."` escapes interpolated attribute values twice
+
+**Status.** Fixed by #2126: the interpolator substitutes attribute values after parsing and decodes entities once, so each value is escaped once. This entry is historical pre-fix analysis.
+
+Filed as #1764. Found 2026-10-20 while writing T-09. Verified on 0.0.56. `&` renders as `&amp;amp;`, which breaks URLs with query strings.
+
+**Addition (2026-11-05, html Scaladoc rollout).** Found while writing the Scaladoc for `TemplateInterpolators.html` and `ToAttrValue`, 2026-11-05, base `a7014433f`. Same at v0.0.56: yes, sources identical.
+
+The double escaping is not limited to interpolated string values. Entities written in the template itself are escaped again (the parser never decodes them, and rendering escapes the stored text), in text and in attribute values, and a `Js` value in an attribute position is escaped twice too. `ToAttrValue`'s Scaladoc claimed "proper escaping".
+
+`Repro.scala`, run with `scala-cli run --server=false Repro.scala`:
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-html:0.0.56
+import zio.blocks.html._
+
+object Repro {
+  def main(args: Array[String]): Unit = {
+    println(html"<p>Fish &amp; chips</p>".render)
+    println(html"""<a title="Fish &amp; chips">menu</a>""".render)
+    println(html"<a onclick=${Js("add('tea')")}>add</a>".render)
+    println(p("Fish & chips").render)
+  }
+}
+// <p>Fish &amp;amp; chips</p>
+// <a title="Fish &amp;amp; chips">menu</a>
+// <a onclick="add(&amp;#x27;tea&amp;#x27;)">add</a>
+// <p>Fish &amp; chips</p>
+```
+
+**Root cause addition.** `parseHtml` stores text and attribute values verbatim (`html/shared/src/main/scala/zio/blocks/html/InterpolatorRuntime.scala:207`, `:416`, `:421`); `Dom.Text` and `StringValue` are escaped on render (`Text.renderTo` calls `Escape.htmlTo` at `html/shared/src/main/scala/zio/blocks/html/Dom.scala:764`; the `StringValue` branch at `:997`). `ToAttrValue` instances escape first (`html/shared/src/main/scala/zio/blocks/html/ToAttrValue.scala:31`).
+
+**Test gap addition.** The attribute tests use values without escapable characters (`"my-class"`, `"main"`, `"foo bar"`), so the second escape is never visible; no test writes an entity in a template.
+
+**Suggested fix addition.** Decode entities in `parseHtml` text and attribute values, and make `ToAttrValue` return raw text (the renderer escapes once).
+
+### html: `selector"..."` never matches in `Dom#select`
+
+**Status.** Fixed by #2137: `CssSelector.Raw` is parsed and matched by `Dom#select`. This entry is historical pre-fix analysis.
+
+Filed as #1765. Found 2026-10-20 while writing T-09. Verified on 0.0.56. The interpolator builds `CssSelector.Raw`, which `select` never matches (`DomSelection.scala:296`; `DomSelectionSpec` asserts this).
+
+
+### telemetry (Scala 3): `log.error("...", e)` does not compile when `e`'s static type is a subclass of `Throwable`
+
+**Status.** Fixed by #2142: the log macro classifies concrete `Throwable` subtypes before quote-pattern matching. This entry is historical pre-fix analysis.
+
+Filed as [zio/zio-blocks#1560](https://github.com/zio/zio-blocks/issues/1560).
+
+Found 2026-11-06 while writing the Scaladoc of the `log.*` methods (telemetry Scaladoc rollout, Task 1), on `main` at `121cb1024`. Same at tag `v0.0.56`. Verified by running against the published 0.0.56.
+
+**Summary.** The `log.*` macros promise that a `Throwable` argument attaches an exception. On Scala 3, an argument whose static type is `IOException`, `RuntimeException` or any other subclass fails to compile with "No LogEnrichment instance found". Only a value typed exactly `Throwable` compiles, and it takes the slower `LogEnrichment` fallback path rather than the macro's own branch. `catch { case e: java.io.IOException => log.error("write failed", e) }`, the usual way to log a caught exception, does not compile.
+
+**Reproduction** (Scala 3.9.0, `zio-blocks-next-telemetry` 0.0.56, JDK 25, `scala-cli compile --server=false Repro.scala`):
+
+```scala
+//> using scala 3.9.0
+//> using options -experimental
+//> using dep dev.zio::zio-blocks-next-telemetry:0.0.56
+package shop
+
+import zio.blocks.telemetry._
+
+object Repro {
+  def main(args: Array[String]): Unit = {
+    val asThrowable: Throwable = new IllegalStateException("card declined")
+    log.error("charge failed", asThrowable)
+
+    val asRuntime: RuntimeException = new IllegalStateException("card declined")
+    log.error("charge failed", asRuntime)
+
+    try throw new java.io.IOException("disk full")
+    catch { case e: java.io.IOException => log.error("write failed", e) }
+  }
+}
+// -- Error: .../Repro.scala:14:31
+// 14 |    log.error("charge failed", asRuntime)
+//    |                               ^^^^^^^^^
+//    |No LogEnrichment instance found for type java.lang.RuntimeException. Provide an implicit LogEnrichment[java.lang.RuntimeException] instance.
+// -- Error: .../Repro.scala:17:69
+// 17 |    catch { case e: java.io.IOException => log.error("write failed", e) }
+//    |                                                                     ^
+//    |No LogEnrichment instance found for type java.io.IOException. Provide an implicit LogEnrichment[java.io.IOException] instance.
+// 2 errors found
+```
+
+The `Throwable`-typed call compiles but takes the `LogEnrichment` fallback rather than the fast path. With a `ConsoleLogRecordProcessor` subclass as the only processor, a plain `log.info` never calls its `onEmit` (the fast path formats the line itself), while `log.error` with a `Throwable`-typed value does (Scala 3.9.0, `zio-blocks-next-telemetry` 0.0.56, JDK 25, `scala-cli run --server=false ThrowablePath.scala`):
+
+```scala
+//> using scala 3.9.0
+//> using options -experimental
+//> using dep dev.zio::zio-blocks-next-telemetry:0.0.56
+package shop
+
+import zio.blocks.telemetry._
+
+object ThrowablePath {
+  final class CountingConsole extends ConsoleLogRecordProcessor {
+    var count = 0
+    override def onEmit(record: LogRecord): Unit = count += 1
+  }
+
+  def main(args: Array[String]): Unit = {
+    val counting = new CountingConsole
+    log.install(LoggerProvider.builder.addLogRecordProcessor(counting).build().get("shop"))
+    val failure: Throwable = new IllegalStateException("card declined")
+    log.info("plain")
+    println("onEmit calls: " + counting.count)
+    log.error("charge failed", failure)
+    println("onEmit calls: " + counting.count)
+  }
+}
+// 2026-11-06T20:04:58.350Z INFO  [(shop.ThrowablePath$,5,19).main:18] plain
+// onEmit calls: 0
+// onEmit calls: 1
+```
+
+The first line comes from the fast path (its bracket shows a separate known bug); the error line goes to the overriding `onEmit`, which prints nothing. Pairs, `Severity`, `Attributes` and `String` arguments all take the fast path.
+
+**Expected.** Any argument whose type conforms to `Throwable` compiles and is handled by the macro's `ThrowableKind` branch, as on Scala 2.13 (where the check is `argType <:< throwableType`, `scala-2/.../LogMacros.scala:223`).
+
+**Root cause.** The Scala 3 classifier tests for a throwable with `case '[_] if tpe <:< TypeRepr.of[Throwable] => ThrowableKind(idx)` inside `tpe.asType match` (`telemetry/shared/src/main/scala-3/zio/blocks/telemetry/LogMacros.scala:170`). The run shows that this case never matches, so every throwable reaches the `case '[t]` fallback (`:174-183`), which summons `LogEnrichment[t]`. `LogEnrichment` is invariant and has an instance only for `Throwable`, so any subclass fails.
+
+**Impact.** On Scala 3 the documented way to log an exception fails for nearly every real exception, whose static type is a subclass. Users must ascribe `e: Throwable` at every call. The reference page's example works only because it catches `case e: Throwable`.
+
+**Test gap.** `LogSpec.scala:184-185` passes a value declared `val ex: Throwable`; no test passes an argument whose static type is a subclass.
+
+**Suggested fix.** Test `tpe <:< TypeRepr.of[Throwable]` in a plain `if` before the `asType` match (or match `'[t]` and check `TypeRepr.of[t] <:< TypeRepr.of[Throwable]`), and add a test that logs a `java.io.IOException`-typed value on both Scala versions.
+
+
+### Avro: `Array[Byte]` encodes as an Avro array of `int`, not `bytes`
+
+**Fixed in #2134.**
+
+Found 2026-10-27 while writing the how-to guide `docs/guides/encode-and-decode-records-with-avro.md` (backlog H-13), on `main` at `b6c0c30e4`. Same at v0.0.56.
+
+**Summary.** `Schema[Array[Byte]]` and `Chunk[Byte]` derive the Avro schema `{"type":"array","items":"int"}`. Avro has a `bytes` type for this. Each byte is written as a zig-zag varint inside an array block, so the output is larger than the payload. `BigInt` in the same module already maps to `bytes`.
+
+**Reproduction.** File `ArrayByte.scala`, run with `scala-cli run --server=false ArrayByte.scala -M ArrayByte`:
+
+```scala
+//> using scala 3.9.0
+//> using options -experimental
+//> using dep dev.zio::zio-blocks-next-schema-avro:0.0.56
+
+import zio.blocks.schema._
+import zio.blocks.schema.avro._
+
+object ArrayByte {
+  def main(args: Array[String]): Unit = {
+    implicit val bytesSchema: Schema[Array[Byte]] = Schema.derived
+
+    val payload = Array.fill[Byte](100)(1)
+    val codec   = bytesSchema.derive(AvroFormat)
+
+    println(codec.avroSchema.toString)
+    println(s"Array[Byte] of 100 bytes encodes to ${codec.encode(payload).length} bytes")
+    println(Schema[BigInt].derive(AvroFormat).avroSchema.toString)
+    println(s"BigInt of 2^700 encodes to ${Schema[BigInt].derive(AvroFormat).encode(BigInt(2).pow(700)).length} bytes")
+  }
+}
+// {"type":"array","items":"int"}
+// Array[Byte] of 100 bytes encodes to 103 bytes
+// "bytes"
+// BigInt of 2^700 encodes to 90 bytes
+```
+
+**Expected.** `Array[Byte]` and `Chunk[Byte]` map to Avro `bytes`, the same way `BigInt` does. Output is then about the payload size and a non-Scala reader sees a byte string.
+
+**Root cause.** The specialised `Col[Byte]` codec, `schema-avro/src/main/scala/zio/blocks/schema/avro/AvroCodecDeriver.scala:291-297`, takes `elementCodec = codec.asInstanceOf[AvroCodec[Byte]]` and builds its schema with `AvroSchema.createArray(elementCodec.avroSchema)` (line 297). The element codec is `AvroCodec.byteCodec` (`AvroCodecDeriver.scala:46`), whose schema is `AvroSchema.create(AvroSchema.Type.INT)` (`AvroCodec.scala:147`). For contrast, `bigIntCodec` at `AvroCodec.scala:214-219` uses `AvroSchema.Type.BYTES`.
+
+**Impact.** Non-Scala readers see an array of `int` where they expect bytes. Payloads are bigger on the wire: a value below 64 takes one byte per element, a value outside -64..63 takes two, plus array block headers. Here 100 bytes become 103 bytes, and random data is about twice its size.
+
+**Test gap.** `schema-avro/src/test/scala/zio/blocks/schema/avro/AvroFormatSpec.scala:498` asserts `avroSchema[Array[Byte]]("{\"type\":\"array\",\"items\":\"int\"}")`, so the mapping is pinned as if deliberate. No spec checks `Array[Byte]` against Avro `bytes`.
+
+**Suggested fix.** Add a bytes codec for `Col[Byte]` (`AvroSchema.create(AvroSchema.Type.BYTES)`, with `encoder.writeBytes` and `decoder.readBytes`), mirroring `bigIntCodec`. Change the pinned assertion at line 498 in the same change, and note the schema change in the Avro reference. This changes the wire format for existing `Array[Byte]` users, so it needs a release note. If the team keeps the int array on purpose, the reference should say so and give the size cost.
+
+### schema-bson: `Option` is stored as a `{"Some": ...}` / `{"None": {}}` sub-document; `null` and missing fields don't decode
+
+**Fixed in #2134.**
+
+Found 2026-10-27 while writing the how-to guide `docs/guides/store-case-classes-in-mongodb.md` (backlog H-14), on `main` at `efc51f19b`. Same at v0.0.56 (`git diff v0.0.56 -- schema-bson/src/main` is empty).
+
+**Summary.** `BsonCodecDeriver` derives `Option[A]` like any other sealed trait, so an `Option` field is written as a variant: `Some("x")` becomes `{"Some": {"value": "x"}}` and `None` becomes `{"None": {}}` (with a codec-wide `DiscriminatorField("type")`, `{"value": "x", "type": "Some"}` and `{"type": "None"}`). A document where the field is BSON `null`, a plain value, or missing (without a Scala default) fails to decode. `schema-bson/README.md:177` promises "`Option` (Null or missing)". As an `_id`, `Option[ObjectId] = None` is stored as the id `{"None": {}}`, so the second such insert fails with E11000.
+
+**Reproduction 1** (no MongoDB). File `ReproOption.scala`, run `scala-cli run --server=false ReproOption.scala`:
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
+//> using options -experimental
+
+import org.bson.BsonDocument
+import zio.blocks.schema._
+import zio.blocks.schema.bson._
+import zio.blocks.schema.bson.BsonSchemaCodec.{Config, SumTypeHandling}
+
+final case class Ticket(title: String, customerEmail: Option[String])
+object Ticket { implicit val schema: Schema[Ticket] = Schema.derived }
+
+object ReproOption {
+  def main(args: Array[String]): Unit = {
+    val codec = Schema[Ticket].derive(BsonCodecDeriver)
+    println(codec.encoder.toBsonValue(Ticket("a", Some("kim@example.com"))).asDocument().toJson)
+    // {"title": "a", "customerEmail": {"Some": {"value": "kim@example.com"}}}
+    println(codec.encoder.toBsonValue(Ticket("a", None)).asDocument().toJson)
+    // {"title": "a", "customerEmail": {"None": {}}}
+    println(codec.decoder.fromBsonValue(BsonDocument.parse("""{"title": "a"}""")))
+    // Left(zio.blocks.schema.bson.BsonDecoder$Error: Path: , error: Missing required field: customerEmail)
+    println(codec.decoder.fromBsonValue(BsonDocument.parse("""{"title": "a", "customerEmail": null}""")))
+    // Left(zio.blocks.schema.bson.BsonDecoder$Error: Path: .customerEmail, error: Expected DOCUMENT but got NULL)
+    println(codec.decoder.fromBsonValue(BsonDocument.parse("""{"title": "a", "customerEmail": "kim@example.com"}""")))
+    // Left(zio.blocks.schema.bson.BsonDecoder$Error: Path: .customerEmail, error: Expected DOCUMENT but got STRING)
+    val typed = BsonSchemaCodec.bsonCodec(Schema[Ticket], Config.withSumTypeHandling(SumTypeHandling.DiscriminatorField("type")))
+    println(typed.encoder.toBsonValue(Ticket("a", None)).asDocument().toJson)
+    // {"title": "a", "customerEmail": {"type": "None"}}
+  }
+}
+```
+
+**Reproduction 2** (`_id`, needs MongoDB: `docker run --rm -d -p 27017:27017 --name mongo mongo:7`). File `ReproOptionId.scala`, run `scala-cli run --server=false ReproOptionId.scala`:
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
+//> using dep org.mongodb:mongodb-driver-sync:5.13.0
+//> using options -experimental
+// Needs: docker run --rm -d -p 27017:27017 --name mongo mongo:7
+
+import com.mongodb.client.MongoClients
+import org.bson.BsonDocument
+import org.bson.types.ObjectId
+import zio.blocks.schema._
+import zio.blocks.schema.bson._
+
+final case class Draft(@Modifier.rename("_id") id: Option[ObjectId], title: String)
+object Draft {
+  import ObjectIdSupport.objectIdSchema
+  implicit val schema: Schema[Draft] = Schema.derived
+}
+
+object ReproOptionId {
+  def main(args: Array[String]): Unit = {
+    val codec  = Schema[Draft].derive(BsonCodecDeriver)
+    val client = MongoClients.create("mongodb://localhost:27017/?serverSelectionTimeoutMS=2000")
+    try {
+      val drafts = client.getDatabase("repro").getCollection("drafts", classOf[BsonDocument])
+      drafts.drop()
+      drafts.insertOne(codec.encoder.toBsonValue(Draft(None, "first")).asDocument())
+      drafts.find().forEach(d => println(d.toJson))
+      // {"_id": {"None": {}}, "title": "first"}
+      try drafts.insertOne(codec.encoder.toBsonValue(Draft(None, "second")).asDocument())
+      catch { case e: Exception => println(e.getMessage) }
+      // Write operation error on MongoDB server localhost:27017. Write error: WriteError{code=11000, message='E11000 duplicate key error collection: repro.drafts index: _id_ dup key: { _id: { None: {} } }', details={}}.
+    } finally client.close()
+  }
+}
+```
+
+(The driver also prints an SLF4J "not found on the classpath" warning to stderr; omitted.)
+
+**Expected.** `None` is stored as BSON `null` or the field is left out, `Some(x)` as `x` itself, as `schema-bson/README.md:177` says and as `JsonCodecDeriver` does for JSON. A missing field and a `null` field decode to `None`; a plain value decodes to `Some`. The sum-type setting doesn't apply to `Option`.
+
+**Root cause.** `BsonCodecDeriver.deriveVariant` (`schema-bson/src/main/scala/zio/blocks/schema/bson/BsonCodecDeriver.scala:561-579`) special-cases only `Json`; it has no `typeId.isOption` branch, so `Option` gets the generic variant codec with the configured `sumTypeHandling`. `JsonCodecDeriver` has that branch (`schema/shared/src/main/scala/zio/blocks/schema/json/JsonCodecDeriver.scala:894-895`) and treats `Option` record fields as optional (`:579`). On decode, a missing field falls back only to the field's Scala default value (`BsonCodecDeriver.scala:252-257`), so an `Option` field without `= None` is "Missing required field".
+
+**Impact.** Documents don't look like MongoDB documents written by any other tool: queries for "no email" must match `{"None": {}}` instead of `null`, documents written by other programs (null / plain value / absent field) fail to decode, and `Option[ObjectId]` cannot be used to let the driver generate the `_id`. The H-14 guide works around it with a hand-written `BsonCodec[Option[String]]` installed through `Schema#deriving(BsonCodecDeriver).instance(TypeId.of[Option[String]], ...)` and documents the bug.
+
+**Test gap.** `schema-bson/src/test/scala/zio/blocks/schema/bson/BsonCodecOptionEitherSpec.scala` only round-trips `Some`/`None` through the same codec; nothing asserts the encoded BSON shape or decodes a `null`/missing/plain-value field.
+
+**Suggested fix.** Add an `Option` (and `Maybe`) branch to `BsonCodecDeriver.deriveVariant`, as in `JsonCodecDeriver`: encode `None` as `BsonNull` (or omit the field, behind a config flag), `Some(x)` with the inner codec; decode `null` to `None`, anything else through the inner codec; make missing `Option` fields decode to `None` in `deriveRecord`. Add shape assertions to `BsonCodecOptionEitherSpec`. The change is wire-incompatible with documents 0.0.56 already wrote, so call it out in the release notes (or accept the old wrapper shape on decode).
+
+### schema-bson: `BsonSchemaCodec.Config#withNativeObjectId` has no effect; its Scaladoc and the README describe behaviour that doesn't exist
+
+**Fixed in #2176.**
+
+Found 2026-10-27 while writing the how-to guide `docs/guides/store-case-classes-in-mongodb.md` (backlog H-14), on `main` at `efc51f19b`. Same at v0.0.56.
+
+**Summary.** `withNativeObjectId(false)` and `withNativeObjectId(true)` produce the same codec: an `ObjectId` field (with `ObjectIdSupport.objectIdSchema` in scope) is always stored as BSON `OBJECT_ID`. The Scaladoc (`BsonSchemaCodec.scala:55-61`) says that with `false` "ObjectId will be treated as a regular wrapper and encoded as a string"; `schema-bson/README.md:74` and `:122` say the flag "treats `org.bson.types.ObjectId` wrappers as native" / lets you "force specific wrappers to be treated as ObjectIds". Neither is true. (The reference page `docs/reference/schema/built-in-codecs/bson.md` Pattern 4 presented `withNativeObjectId(true)` as the switch; fixed in PR #1867 (H-14), commit `a8c4f7c7a`. README lines 74 and 122 are not fixed there.)
+
+**Reproduction.** File `ReproNativeObjectId.scala`, run `scala-cli run --server=false ReproNativeObjectId.scala`:
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
+//> using options -experimental
+
+import org.bson.types.ObjectId
+import zio.blocks.schema._
+import zio.blocks.schema.bson._
+import zio.blocks.schema.bson.BsonSchemaCodec.Config
+
+final case class Doc(id: ObjectId)
+object Doc {
+  import ObjectIdSupport.objectIdSchema
+  implicit val schema: Schema[Doc] = Schema.derived
+}
+
+object ReproNativeObjectId {
+  def main(args: Array[String]): Unit = {
+    val id = new ObjectId("6720f1a2b3c4d5e6f7a8b9c0")
+    for (native <- List(false, true)) {
+      val codec = BsonSchemaCodec.bsonCodec(Schema[Doc], Config.withNativeObjectId(native))
+      val value = codec.encoder.toBsonValue(Doc(id)).asDocument().get("id")
+      println(s"withNativeObjectId($native): ${value.getBsonType}")
+    }
+    // withNativeObjectId(false): OBJECT_ID
+    // withNativeObjectId(true): OBJECT_ID
+  }
+}
+```
+
+**Expected.** Either the flag changes the encoding as documented (false → hex string), or the flag is deprecated/removed and the docs say the `ObjectIdSupport` import alone selects the native type.
+
+**Root cause.** `schema-bson/src/main/scala/zio/blocks/schema/bson/BsonCodecDeriver.scala:1032`: `if (isObjectId || (config.useNativeObjectId && isObjectId))` — the second disjunct implies the first, so `useNativeObjectId` is never consulted; `isObjectId` (`:1027`) is true for every schema with `ObjectIdSupport`'s `TypeId`. `useNativeObjectId` is read nowhere else.
+
+**Impact.** Readers following the README or Scaladoc set a flag that does nothing, and anyone who wants ObjectIds stored as hex strings (the documented `false` behaviour) cannot get it through the config.
+
+**Test gap.** `schema-bson/src/test/scala/zio/blocks/schema/bson/BsonCodecObjectIdSpec.scala:223-284` only tests `withNativeObjectId(true)` (which matches the default), and `:286-288` only asserts the default value is `false`; no test encodes with `false` and checks for a string.
+
+**Suggested fix.** Decide the semantics. Simplest: deprecate `withNativeObjectId`/`useNativeObjectId`, drop the dead disjunct, and fix the Scaladoc and README:74/122 to say `ObjectIdSupport` selects the native type. Alternatively implement `false` as "encode as the hex string" — but that changes the default output, so it would need the default flipped to `true`.
+
+**Addition (2026-11-05, schema-avro/bson/csv/thrift Scaladoc rollout).** Append to the summary: the false documentation is now fixed in both places. `schema-bson/README.md` says the flag has no effect (`:83`, `:135`; fixed in #1878/#1883, last README commit `0f2b31d5d`), and with commit `dc7e45059` (branch `schema-formats-scaladoc`) the Scaladoc of `Config` (`useNativeObjectId`), `Config#withNativeObjectId` and `BsonCodecDeriver#withNativeObjectId` says so too. The library bug (the dead `useNativeObjectId` disjunct at `BsonCodecDeriver.scala:1032`) was fixed in #2176, with `useNativeObjectId` now defaulting to `true` and `false` using the hex-string wrapper. In **Suggested fix**, the part "fix the Scaladoc and README:74/122" is done; the title's "its Scaladoc and the README describe behaviour that doesn't exist" no longer holds and can be shortened to "has no effect".
+
+### Thrift: a struct field missing from the input decodes as `null`, `0` or `false`, not as an error
+
+**Fixed in #2134.**
+
+Found 2026-11-05 while writing the Scaladoc of `ThriftCodecDeriver` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at v0.0.56 = `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
+
+**Summary.** The Thrift record decoder reads the fields that are present and then builds the record from its registers, without checking that every field was set. A field that is absent from the bytes gets the register's initial value: `null` for a reference type (including `Option`, so a missing optional field is `null`, not `None`), `0` for numbers and `false` for `Boolean`. `decode` returns `Right` with a record that breaks its own types. This is the common case when an older writer meets a newer reader, which is the schema-evolution story that the codec's skip-unknown-fields logic is written for.
+
+**Reproduction.** File `MissingField.scala`, run with `scala-cli run --server=false MissingField.scala`:
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
+
+import zio.blocks.schema._
+import zio.blocks.schema.thrift._
+
+case class LogEvent(service: String, level: Int, traceId: Option[String])
+object LogEvent { implicit val schema: Schema[LogEvent] = Schema.derived }
+
+case class LogEventV1(service: String)
+object LogEventV1 { implicit val schema: Schema[LogEventV1] = Schema.derived }
+
+object MissingField {
+  def main(args: Array[String]): Unit = {
+    val codec = LogEvent.schema.derive(ThriftFormat)
+    // A struct with no fields at all: only the STOP byte
+    println(codec.decode(Array[Byte](0)))
+    // Bytes from an older writer that has only field 1
+    val old = LogEventV1.schema.derive(ThriftFormat).encode(LogEventV1("billing"))
+    println(codec.decode(old))
+  }
+}
+// Right(LogEvent(null,0,null))
+// Right(LogEvent(billing,0,null))
+```
+
+**Expected.** `Left` with an error such as `Missing field at: .level`, or the field's default value when the schema has one, and `None` for a missing `Option` field.
+
+**Root cause.** `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodecDeriver.scala:125-158`: `decodeValue` creates `Registers(usedRegisters)` (line 126), loops over the field headers until STOP (lines 127-156) and calls `constructor.construct(regs, 0)` (line 157). Nothing records which field ids were seen, so unset registers go into the constructor as `null`/`0`.
+
+**Impact.** Silent `null`s in Scala values (an `Option` that is `null` throws `NullPointerException` on the first `map`), and wrong zeros that look like real data. Any service that adds a field to a Thrift record and still receives messages from an older producer is affected.
+
+**Test gap.** `schema-thrift/src/test/scala/zio/blocks/schema/thrift/ThriftErrorHandlingSpec.scala:91-100` ("decode with only STOP field") decodes a STOP-only struct into `RecordWithOption` and asserts only `result.isRight`; the decoded value is `RecordWithOption(null)`. `ThriftCodecSpec.scala:489` has the comment "Simply omitting a field does not produce None - it produces null" but no assertion on it.
+
+**Suggested fix.** Track the seen field ids in a bit set during `decodeValue`; after STOP, fill a missing field from its default value (`Reflect`'s default, as the JSON deriver does), use `None` for an `Option` field, and otherwise fail with `error(...)` naming the field. Change the "only STOP field" test to assert the value.
+
+### Thrift: decoding ignores the Thrift type written before each field, so a changed field type decodes silently as a wrong value
+
+**Fixed in #2134.**
+
+Found 2026-11-05 while writing the Scaladoc of `ThriftCodecDeriver` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at v0.0.56 = `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
+
+**Summary.** Thrift binary data, unlike Avro, carries a type byte before every struct field. The derived record decoder looks only at the field id and reads the value with the reader's codec, whatever type the writer put on the wire. When a field changes type between versions (here `Long` to `Double`, both eight bytes), the old bytes decode without an error into a wrong value. When the sizes differ, decoding fails later with an unrelated message (for example `Thrift protocol error: Unrecognized type 68`).
+
+**Reproduction.** File `FieldType.scala`, run with `scala-cli run --server=false FieldType.scala`:
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
+
+import zio.blocks.schema._
+import zio.blocks.schema.thrift._
+
+// Version 1 of a metric writes its reading as an i64 (Thrift type 10) ...
+case class MetricV1(reading: Long, zone: Int)
+object MetricV1 { implicit val schema: Schema[MetricV1] = Schema.derived }
+// ... version 2 changed it to a double (Thrift type 4), keeping field id 1.
+case class MetricV2(reading: Double, zone: Int)
+object MetricV2 { implicit val schema: Schema[MetricV2] = Schema.derived }
+
+object FieldType {
+  def main(args: Array[String]): Unit = {
+    val bytes = MetricV1.schema.derive(ThriftFormat).encode(MetricV1(4614253070214989087L, 2))
+    println(s"field 1 header type byte: ${bytes(0)}")
+    println(MetricV2.schema.derive(ThriftFormat).decode(bytes))
+  }
+}
+// field 1 header type byte: 10
+// Right(MetricV2(3.14,2))
+```
+
+`4614253070214989087L` is the bit pattern of `3.14`, so the `i64` field is read as a `double` with no error.
+
+**Expected.** `Left` with an error such as `Expected Thrift type double (4), got i64 (10) at: .reading`; or, for schema evolution, skip the field (as for an unknown id) and fall back to its default.
+
+**Root cause.** `ThriftCodecDeriver.scala:127-136`: `field.id` selects the `FieldInfo` (line 129) and `fieldInfo.typeTag` picks the register setter (line 136), but `field.type` is never compared with `fieldInfo.tType`, which the encoder writes (`getThriftType`). Same in `deriveVariant` (`:214-219`), which ignores the case field's type.
+
+**Impact.** Wrong values with no error after a field type change, which is exactly the kind of change Thrift's per-field type bytes exist to catch. Messages from mismatched services are misread rather than rejected.
+
+**Test gap.** No spec in `schema-thrift/src/test` writes a field with a type that differs from the reader's (`grep -rn -i "mismatch\|wrong type" schema-thrift/src/test` returns nothing). The "skip unknown ..." specs in `ThriftErrorHandlingSpec.scala` use unknown ids only.
+
+**Suggested fix.** In `deriveRecord`'s `decodeValue`, when `field.type != fieldInfo.tType`, either `TProtocolUtil.skip` the field (treat it as unknown) or fail with `error(...)`. Do the same for the variant's case field. Add a spec per choice.
+
+### Thrift `decode` accepts input with trailing bytes and returns the first value
+
+**Fixed in #2134.**
+
+Found 2026-11-05 while writing the Scaladoc of `ThriftCodec` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at v0.0.56 = `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
+
+**Summary.** Like the Avro codec (see "Avro `decode` accepts input with trailing bytes and returns the first record"), `ThriftCodec#decode` decodes one value and returns `Right` without checking that the input is used up, both for a byte array and for a `ByteBuffer`.
+
+**Reproduction.** File `ThriftTrailing.scala`, run with `scala-cli run --server=false ThriftTrailing.scala`:
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
+
+import zio.blocks.schema._
+import zio.blocks.schema.thrift._
+
+object ThriftTrailing {
+  def main(args: Array[String]): Unit = {
+    val codec = Schema[Int].derive(ThriftFormat)
+    val one   = codec.encode(42)               // 4 bytes: 00 00 00 2a
+    val extra = one ++ Array[Byte](0x01, 0x02) // two more bytes
+    println(codec.decode(one))
+    println(codec.decode(extra))
+    println(codec.decode(java.nio.ByteBuffer.wrap(extra)))
+  }
+}
+// Right(42)
+// Right(42)
+// Right(42)
+```
+
+**Expected.** `Left` for `extra`, as for the Avro entry; or the behaviour documented as the contract.
+
+**Root cause.** `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodec.scala:85-93`: `decode(input: Array[Byte])` wraps the array in a `TMemoryTransport` and calls `decodeValue` once, never checking `transport.getBytesRemainingInBuffer` (or equivalent). `decode(ByteBuffer)` (`:67-78`) copies the bytes and calls the same method.
+
+**Impact.** Framing mistakes go unnoticed: padding or two messages in one buffer read as one value.
+
+**Test gap.** `grep -rn -i "trailing\|remaining\|isEnd" schema-thrift/src/test` returns nothing.
+
+**Suggested fix.** After `decodeValue`, fail when the transport has bytes left. Fix it together with the Avro entry so the two binary codecs agree.
+
+### Avro and Thrift: `decode(ByteBuffer)` reads the wrong bytes from a heap buffer that does not start at index 0 of its array
+
+**Fixed in #2134.**
+
+Found 2026-11-05 while writing the Scaladoc of `AvroCodec` and `ThriftCodec` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at v0.0.56 = `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
+
+**Summary.** For a heap `ByteBuffer`, both codecs take `input.array()` and use `input.position` as the index into it. That is right only when `arrayOffset` is 0. A buffer made by `slice()`, `duplicate()` after `slice()`, or `ByteBuffer.wrap(array, offset, length).slice()` has a non-zero `arrayOffset`, so the codec reads bytes that are before the buffer's content and returns `Left` with a misleading error (or, with unlucky bytes, a wrong value).
+
+**Reproduction.** File `SlicedBuffer.scala`, run with `scala-cli run --server=false SlicedBuffer.scala` (same output with `//> using scala 3.9.0`):
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema-avro:0.0.56
+//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
+
+import java.nio.ByteBuffer
+import zio.blocks.schema._
+import zio.blocks.schema.avro._
+import zio.blocks.schema.thrift._
+
+case class Reading(sensorId: String, celsius: Double)
+object Reading { implicit val schema: Schema[Reading] = Schema.derived }
+
+object SlicedBuffer {
+  // A heap buffer whose content starts 3 bytes into its backing array, as `slice()` makes
+  def sliced(header: Array[Byte], payload: Array[Byte]): ByteBuffer = {
+    val whole = ByteBuffer.wrap(header ++ payload)
+    whole.position(header.length)
+    whole.slice()
+  }
+
+  def main(args: Array[String]): Unit = {
+    val avro   = Reading.schema.derive(AvroFormat)
+    val thrift = Reading.schema.derive(ThriftFormat)
+    val value  = Reading("t-01", 21.5)
+    val a      = sliced(Array[Byte](9, 9, 9), avro.encode(value))
+    val t      = sliced(Array[Byte](9, 9, 9), thrift.encode(value))
+    println(s"arrayOffset=${a.arrayOffset} position=${a.position}")
+    println(avro.decode(a))
+    println(thrift.decode(t))
+    println(avro.decode(ByteBuffer.wrap(avro.encode(value))))
+  }
+}
+// arrayOffset=3 position=0
+// Left(zio.blocks.schema.SchemaError: Malformed data. Length is negative: -5 at: .sensorId)
+// Left(zio.blocks.schema.SchemaError: Thrift protocol error: Unrecognized type 9 at: .)
+// Right(Reading(t-01,21.5))
+```
+
+**Expected.** `Right(Reading(t-01,21.5))` for both sliced buffers, the same as for the unsliced one.
+
+**Root cause.** `schema-avro/src/main/scala/zio/blocks/schema/avro/AvroCodec.scala:57-67`: `pos = input.position` (line 58), `bs = input.array()` (line 61), then `binaryDecoder(bs, pos, len, null)` (line 67); `input.arrayOffset` is never added. Same in `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodec.scala:67-77` (`copyOfRange(bs, pos, pos + len)` at line 77).
+
+**Impact.** Decoding a message from a slice of a larger network or file buffer, a common zero-copy pattern, fails or misreads. The error message points at the data, not at the buffer handling.
+
+**Test gap.** `AvroTestUtils.scala` and the Thrift specs decode heap buffers made by `ByteBuffer.wrap(bytes)` and `allocate` only (`grep -rn -i "slice\|arrayOffset" schema-avro/src schema-thrift/src` returns nothing).
+
+**Suggested fix.** Use `input.arrayOffset + input.position` as the start index in both codecs, and add a sliced-buffer case to `AvroTestUtils.roundTrip`/`decodeError` and to the Thrift round-trip helpers. `MessagePackCodec.decode(ByteBuffer)` (`schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackCodec.scala:79-83`) and `ToonCodec` (`schema-toon/src/main/scala/zio/blocks/schema/toon/ToonCodec.scala:221-225`) already add `input.arrayOffset()`; copy that.
+
+### Thrift: the `DynamicValue` codec encodes but can never decode, and its bytes are not valid Thrift for generic readers
+
+**Fixed in #2176.**
+
+Found 2026-11-05 while writing the Scaladoc of `ThriftCodecDeriver` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at v0.0.56 = `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
+
+**Summary.** `Schema[DynamicValue].derive(ThriftFormat)` returns a codec whose `decodeValue` always fails with `Cannot decode DynamicValue without schema`. Its encoder writes every record field and variant case with the field type `struct` (`0c`), even when the value is a primitive, so the bytes cannot be read back by a generic Thrift reader either (`0c 00 01` is followed by the `i32` `3`, not by a struct). Any record with a `DynamicValue` field (or a `DynamicSchema`) therefore encodes but never round-trips through Thrift.
+
+**Reproduction.** File `ThriftDynamic.scala`, run with `scala-cli run --server=false ThriftDynamic.scala`:
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
+
+import zio.blocks.chunk.Chunk
+import zio.blocks.schema._
+import zio.blocks.schema.thrift._
+
+object ThriftDynamic {
+  def main(args: Array[String]): Unit = {
+    val codec = Schema[DynamicValue].derive(ThriftFormat)
+    val value = DynamicValue.Record(Chunk("level" -> DynamicValue.Primitive(PrimitiveValue.Int(3))))
+    val bytes = codec.encode(value)
+    println(bytes.map(b => f"${b & 0xff}%02x").mkString(" "))
+    println(codec.decode(bytes))
+  }
+}
+// 0c 00 01 00 00 00 03 00
+// Left(zio.blocks.schema.SchemaError: Cannot decode DynamicValue without schema at: .)
+```
+
+**Expected.** A self-describing encoding that decodes (the Avro codec uses a tagged union for `DynamicValue` and round-trips), or a derivation-time error that says `DynamicValue` is not supported by Thrift.
+
+**Root cause.** `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodecDeriver.scala:436-437`: `dynamicValueCodec.decodeValue` is `error("Cannot decode DynamicValue without schema")`. The encoder writes `new TField(name, TType.STRUCT, ...)` for every record field (`:477`) and variant (`:483`), and list and map headers with element type `STRUCT` (`:488-492`), whatever the values are.
+
+**Impact.** Users who keep a `DynamicValue` field (for extensions, or a stored `DynamicSchema`) get a codec that silently writes data nobody can read. The failure shows only at decode time.
+
+**Test gap.** `schema-thrift/src/test/scala/zio/blocks/schema/thrift/ThriftCodecSpec.scala:770-777` ("dynamic value encoding") encodes generated values and asserts only `buffer.limit() >= buffer.position()`; it never decodes.
+
+**Suggested fix.** Encode `DynamicValue` as a Thrift union struct with one field per kind (as the Avro codec does with its `zio.blocks.schema.DynamicValue` record), with correct field types, and implement `decodeValue`. Until then, document it on the Thrift reference page and in the deriver's Scaladoc (done in this rollout).
+
+### Thrift: a wrapper or `Unit` field is written with the wrong Thrift field type, so readers cannot skip it
+
+**Fixed in #2176.**
+
+Found 2026-11-05 while reviewing the Scaladoc of `ThriftCodec` and `ThriftCodecDeriver` (schema formats Scaladoc rollout, Task 1 review 1; reproducer re-run by Task 1 on 2026-11-05), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
+
+**Summary.** Each Thrift struct field, list and map header carries the Thrift type of what follows, so that a reader can skip data it does not know. The deriver computes that type with `getThriftType`, which returns `struct` for every type that is not a primitive, sequence or map, wrappers included, and `void` for `Unit`. A field of a `Schema#transform` wrapper over `Long` is written as the header "struct" followed by an 8-byte `i64`. A reader that does not know the field skips it as a struct and fails, or misreads the rest of the message. libthrift cannot skip `void` at all. So the skip-unknown-fields logic, which is how the codec supports schema evolution, fails for exactly these fields, and other Thrift libraries cannot read the data. With a small wrapped value the skip can happen to land on zero bytes and succeed, which hides the bug.
+
+**Reproduction.** File `ThriftWrapperType.scala`, run with `scala-cli run --server=false ThriftWrapperType.scala` (same output with `//> using scala 2.13.18`):
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
+
+import org.apache.thrift.protocol.{TBinaryProtocol, TProtocolUtil, TType}
+import org.apache.thrift.transport.TMemoryInputTransport
+import zio.blocks.schema._
+import zio.blocks.schema.thrift._
+
+// A wrapper built with Schema#transform: encoded as the Long it wraps
+case class TraceId(value: Long)
+object TraceId { implicit val schema: Schema[TraceId] = Schema[Long].transform[TraceId](TraceId(_), _.value) }
+
+// Version 2 of an event adds a TraceId field; version 1 does not know it
+case class EventV2(service: String, traceId: TraceId)
+object EventV2 { implicit val schema: Schema[EventV2] = Schema.derived }
+case class EventV1(service: String)
+object EventV1 { implicit val schema: Schema[EventV1] = Schema.derived }
+
+// A Unit field is written with the field type void (01), which readers cannot skip
+case class PingV2(host: String, ack: Unit)
+object PingV2 { implicit val schema: Schema[PingV2] = Schema.derived }
+case class PingV1(host: String)
+object PingV1 { implicit val schema: Schema[PingV1] = Schema.derived }
+
+object ThriftWrapperType {
+  def hex(bs: Array[Byte]) = bs.map(b => f"${b & 0xff}%02x").mkString(" ")
+  def main(args: Array[String]): Unit = {
+    val bytes = EventV2.schema.derive(ThriftFormat).encode(EventV2("billing", TraceId(Long.MaxValue)))
+    println(hex(bytes))
+    // The older reader skips field 2 as a struct, because its header says struct (0c)
+    println(EventV1.schema.derive(ThriftFormat).decode(bytes))
+    // A generic Thrift reader that skips the whole message fails the same way
+    val protocol = new TBinaryProtocol(new TMemoryInputTransport(bytes))
+    println(scala.util.Try(TProtocolUtil.skip(protocol, TType.STRUCT)))
+    // A list of wrappers declares its element type as struct (0c) too
+    println(hex(Schema[List[TraceId]].derive(ThriftFormat).encode(List(TraceId(1L)))))
+    val ping = PingV2.schema.derive(ThriftFormat).encode(PingV2("api-1", ()))
+    println(hex(ping))
+    println(PingV1.schema.derive(ThriftFormat).decode(ping))
+  }
+}
+// 0b 00 01 00 00 00 07 62 69 6c 6c 69 6e 67 0c 00 02 7f ff ff ff ff ff ff ff 00
+// Left(zio.blocks.schema.SchemaError: Thrift protocol error: Unrecognized type 127 at: .)
+// Failure(org.apache.thrift.protocol.TProtocolException: Unrecognized type 127)
+// 0c 00 00 00 01 00 00 00 00 00 00 00 01
+// 0b 00 01 00 00 00 05 61 70 69 2d 31 01 00 02 00
+// Left(zio.blocks.schema.SchemaError: Thrift protocol error: Unrecognized type 1 at: .)
+```
+
+Field 2 of `EventV2` has the header `0c 00 02` (struct, id 2), but its body is the `i64` `7f ff ... ff`. The skip reads `7f` as a field type.
+
+**Expected.** A wrapper field gets the Thrift type of the type it wraps (`0a`, `i64`, here), so `EventV1` decodes `Right(EventV1(billing))` and generic readers can skip it. A `Unit` field is either left out of the struct or written with a type that libthrift can skip (for example an empty struct).
+
+**Root cause.** `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodecDeriver.scala:407-429`: `getThriftType` checks `isPrimitive`, `isSequence` and `isMap`, and otherwise returns `TType.STRUCT` (`:429`). It does not unwrap a `Reflect.Wrapper`, and it maps `Unit` to `TType.VOID` (`:411`). The result is used for record field headers (`:113`, written at `:167`), list element types (`:264`), map key and value types (`:315-316`) and variant case headers (`:212`). libthrift's `TProtocolUtil.skip` has no case for `VOID` and throws `Unrecognized type 1`.
+
+**Impact.** Adding a wrapper-typed field (an ID or a unit type built with `transform`) to a Thrift record breaks every older reader, which is the case the codec's skip logic exists for. The failure depends on the wrapped value's bytes, so it can pass tests with small values and fail in production. Other Thrift libraries cannot read such messages.
+
+**Test gap.** `schema-thrift/src/test/scala/zio/blocks/schema/thrift/ThriftWrapperSpec.scala:151-156` ("wrapper in record") and `:159-160` (list of wrappers) only round-trip with the same codec (`roundTrip` at `:116-121` asserts `decode(encode(x)) == Right(x)`). The skip specs in `ThriftErrorHandlingSpec.scala:102-244` and `ThriftCodecSpec.scala:391-660` write the unknown fields by hand with correct types. No spec decodes a derived wrapper or `Unit` field with a reader that does not know it, or checks the header byte.
+
+**Suggested fix.** In `getThriftType`, unwrap wrappers (`reflect.asWrapperUnknown` → the wrapped reflect, recursively) and resolve `Reflect.Deferred` before matching. For `Unit`, either write no field (and treat a missing `Unit` field as `()`) or use `TType.STRUCT` with an empty struct body. Add specs that decode `EventV2`/`PingV2` bytes with `EventV1`/`PingV1`, and that check the header byte of a wrapper field.
+
+### Thrift: decoding a `BigDecimal` rounds it to its `MathContext` precision
+
+**Fixed in #2176.**
+
+Found 2026-11-05 while reviewing the Scaladoc of `ThriftCodec.bigDecimalCodec` (schema formats Scaladoc rollout, Task 1 review 1; reproducer re-run by Task 1 on 2026-11-05), on `main` at `c2e4a39fd`. Same at v0.0.56 (the module sources are identical; lines below are at `c2e4a39fd`). Verified by running on Scala 2.13.18 and 3.9.0 (same output).
+
+**Summary.** The Thrift codec writes a `BigDecimal` as its unscaled value, scale, and the precision and rounding mode of its `MathContext`. On decode it passes that `MathContext` to the `java.math.BigDecimal` constructor, which rounds. A Scala `BigDecimal` can carry more digits than its context's precision: `BigDecimal(javaBigDecimal)` keeps all digits and sets `MathContext.DECIMAL128` (34 digits). Such a value decodes as a different, rounded number, with no error. The Avro codec keeps it.
+
+**Reproduction.** File `ThriftBigDecimal.scala`, run with `scala-cli run --server=false ThriftBigDecimal.scala` (same output with `//> using scala 2.13.18`):
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-schema-thrift:0.0.56
+//> using dep dev.zio::zio-blocks-schema-avro:0.0.56
+
+import zio.blocks.schema._
+import zio.blocks.schema.avro._
+import zio.blocks.schema.thrift._
+
+object ThriftBigDecimal {
+  def main(args: Array[String]): Unit = {
+    // 41 significant digits; BigDecimal(java.math.BigDecimal) keeps them all and sets MathContext.DECIMAL128 (34 digits)
+    val amount = BigDecimal(new java.math.BigDecimal("1234567890123456789012345678901234567890.5"))
+    println(amount.mc)
+    val thrift = Schema[BigDecimal].derive(ThriftFormat)
+    val avro   = Schema[BigDecimal].derive(AvroFormat)
+    println(thrift.decode(thrift.encode(amount)))
+    println(avro.decode(avro.encode(amount)))
+  }
+}
+// precision=34 roundingMode=HALF_EVEN
+// Right(1.234567890123456789012345678901235E+39)
+// Right(1234567890123456789012345678901234567890.5)
+```
+
+**Expected.** `Right(1234567890123456789012345678901234567890.5)`, the value that was encoded, as from the Avro codec.
+
+**Root cause.** `schema-thrift/src/main/scala/zio/blocks/schema/thrift/ThriftCodec.scala:213-215` (in `bigDecimalCodec.decodeValue`, `:200-216`): `new BigDecimal(new java.math.BigDecimal(mantissa, scale, new MathContext(precision, RoundingMode.valueOf(roundingMode))))`. The three-argument Java constructor rounds the unscaled value to `precision` digits. `schema-avro/src/main/scala/zio/blocks/schema/avro/AvroCodec.scala:238` builds the exact `java.math.BigDecimal` first and attaches the context with `new BigDecimal(bd, mc)`, which does not round.
+
+**Impact.** Silent loss of digits for amounts, IDs or measurements held as `BigDecimal` with more digits than their context, for example values read from a database or another library as `java.math.BigDecimal` and wrapped with `BigDecimal(...)`. The value passes through Avro unchanged, so the two binary codecs disagree.
+
+**Test gap.** `schema-thrift/src/test/scala/zio/blocks/schema/thrift/ThriftBigDecimalSpec.scala:93-146` (the "BigDecimal precision" suite, `:93-109`, and the "BigDecimal rounding modes" suite, `:110-146`) round-trips only values whose digit count fits their `MathContext`: the longest default-context value, `:95`, has 27 digits under 34; the `DECIMAL32`/`DECIMAL64`/`DECIMAL128` cases (`:97-108`) use 7, 16 and 29 digits; the rounding-mode cases use the 9-digit `123.456789` under a 10-digit context. No case has more digits than its context's precision.
+
+**Suggested fix.** Decode as the Avro codec does: `new BigDecimal(new java.math.BigDecimal(mantissa, scale), new MathContext(precision, RoundingMode.valueOf(roundingMode)))`. Add a spec with `BigDecimal(new java.math.BigDecimal("<41 digits>"))`.
+
+### schema-bson: `BsonDecoder#fromBsonValue` and `#decode` throw instead of returning `Left` for malformed strings, and `decode` throws on a wrong BSON type
+
+**Fixed in #2117.**
+
+Found 2026-11-05 while writing the `schema-bson` Scaladoc (branch `schema-formats-scaladoc`), at `c2e4a39fd`. Same at `v0.0.56`. Verified on Scala 2.13.18 and 3.9.0.
+
+**Summary.** `BsonDecoder#fromBsonValue` and `BsonDecoder#decode` return `Either[BsonDecoder.Error, A]`, but they catch only `BsonDecoder.Error`. The string-based built-in codecs (`UUID`, `Currency`, `ZoneId`, `ZoneOffset`, `Year`, `YearMonth`, `DayOfWeek`, `Month`, and the `java.time` codecs that go through the JSON raw codecs) call their parser without a `try`, so a stored string the parser rejects escapes as `IllegalArgumentException`, `DateTimeException` or one of its subclasses (`DateTimeParseException` for `Year` and `YearMonth`, `ZoneRulesException` for `ZoneId`), or `SchemaError`. `DayOfWeek` and `Month` accept only the upper-case name, so `"friday"` is such a string. On the `decode` (reader) path the primitive and record codecs don't check the BSON type before calling `readString`/`readInt32`/`readStartDocument`, so a value of the wrong type throws the driver's `BsonInvalidOperationException`, and a `Char` string that is not exactly one character long throws a plain `RuntimeException`; the same documents through `fromBsonValue` give a `Left` with a path.
+
+**Reproduction.** File `BsonDecodeThrows.scala`, run `scala-cli run --server=false BsonDecodeThrows.scala`:
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
+
+import java.util.UUID
+import org.bson.{BsonDocument, BsonDocumentReader}
+import zio.blocks.schema._
+import zio.blocks.schema.bson._
+import scala.util.Try
+
+final case class Delivery(orderId: UUID, day: java.time.DayOfWeek, at: java.time.Instant)
+object Delivery { implicit val schema: Schema[Delivery] = Schema.derived }
+
+object BsonDecodeThrows {
+  def main(args: Array[String]): Unit = {
+    val decoder = Schema[Delivery].derive(BsonCodecDeriver).decoder
+    def doc(json: String) = BsonDocument.parse(json)
+    println(Try(decoder.fromBsonValue(doc("""{"orderId": "not-a-uuid", "day": "FRIDAY", "at": "2026-11-05T10:15:30Z"}"""))))
+    // Failure(java.lang.IllegalArgumentException: Invalid UUID string: not-a-uuid)
+    println(Try(decoder.fromBsonValue(doc("""{"orderId": "123e4567-e89b-12d3-a456-426614174000", "day": "friday", "at": "2026-11-05T10:15:30Z"}"""))))
+    // Failure(java.lang.IllegalArgumentException: No enum constant java.time.DayOfWeek.friday)
+    println(Try(decoder.fromBsonValue(doc("""{"orderId": "123e4567-e89b-12d3-a456-426614174000", "day": "FRIDAY", "at": "yesterday"}"""))))
+    // Failure(zio.blocks.schema.SchemaError: expected '-' or '+' or digit at: .)
+    // Through a BsonReader, a value of the wrong BSON type throws the driver's exception:
+    println(Try(decoder.decode(new BsonDocumentReader(doc("""{"orderId": 42, "day": "FRIDAY", "at": "2026-11-05T10:15:30Z"}""")))))
+    // Failure(org.bson.BsonInvalidOperationException: readString can only be called when CurrentBSONType is STRING, not when CurrentBSONType is INT32.)
+    // The same document through fromBsonValue returns Left, as expected:
+    println(decoder.fromBsonValue(doc("""{"orderId": 42, "day": "FRIDAY", "at": "2026-11-05T10:15:30Z"}""")))
+    // Left(zio.blocks.schema.bson.BsonDecoder$Error: Path: .orderId, error: Expected STRING but got INT32)
+  }
+}
+```
+
+**Expected.** Every malformed or mistyped value gives `Left(BsonDecoder.Error(...))` with the path to the field, for example `Path: .orderId, error: Invalid UUID string: not-a-uuid`, on both paths.
+
+**Root cause.** `BsonDecoder#decode` and `#fromBsonValue` catch only `BsonDecoder.Error` (`schema-bson/src/main/scala/zio/blocks/schema/bson/BsonTypes.scala:112-122`). `BsonCodec.stringBased` calls `fromString` unguarded on both paths (`BsonTypes.scala:219-229`, calls at `:225` and `:227`); `dayOfWeek` and `month` pass `DayOfWeek.valueOf` / `Month.valueOf` (`:445`, `:495`), and the `java.time` codecs rethrow the raw codec's `SchemaError` (`throw err`, for example `:462`). The reader-path lambdas of `BsonCodec.primitive` call `r.readString()`, `r.readInt32()` etc. without checking `reader.getCurrentBsonType` (`:225`, `:243`, `:261`, ...), and the record decoder calls `reader.readStartDocument()` directly (`BsonCodecDeriver.scala:199`). `BsonCodec.char` throws `new RuntimeException` on the reader path (`BsonTypes.scala:300`) but `BsonDecoder.Error` on the value path (`:306`). A sibling on both paths: the wrapper decoder catches only `SchemaError` from `wrap` (`BsonCodecDeriver.scala:1052`, `:1060`), so a `Schema#transform` function that throws any other exception escapes `fromBsonValue` too. Verified on 2.13.18 and 3.9.0 (same imports and run command as the reproducer above, plus `final case class Sku private (code: String)`, `object Sku { implicit val schema: Schema[Sku] = Schema[String].transform(s => if (s.nonEmpty) new Sku(s) else throw new IllegalArgumentException("empty SKU"), _.code) }`, `final case class Line(sku: Sku, qty: Int)` with a derived schema): `Try(Schema[Line].derive(BsonCodecDeriver).decoder.fromBsonValue(BsonDocument.parse("""{"sku": "", "qty": 1}""")))` prints `Failure(java.lang.IllegalArgumentException: empty SKU)`.
+
+**Impact.** One bad document in a MongoDB collection (a hand-edited `_id` string, a lower-case weekday written by another service) crashes the caller instead of producing an error it can log and skip. Code that pattern-matches on the `Either` is not enough; callers must also wrap the call in `Try`. The reference page `bson.md` promises "Precise error reporting with location traces".
+
+**Test gap.** `BsonCodecPrimitivesSpec` has only round-trip tests (`test("... round-trip")`, `:36`–`:257`); none decodes a malformed string. The `isLeft` checks in `BsonCodecDeriverSpec.scala:203-209` and `:276` use `fromBsonValue` with documents of the wrong shape, never a malformed string or the reader path with a wrong type.
+
+**Suggested fix.** In `BsonDecoder#decode`/`#fromBsonValue` (or better, in `stringBased`), catch `NonFatal` parser exceptions and rethrow `BsonDecoder.Error(trace, e.getMessage)` so the path is kept. In the reader-path lambdas, check `reader.getCurrentBsonType` against the expected type and throw `BsonDecoder.Error(trace, s"Expected X but got ...")`, as the value path does. Make `char` throw `BsonDecoder.Error` on both paths. Add negative tests for each string-based primitive on both paths.
+
+### schema-bson: `Byte` and `Short` fields decode out-of-range `INT32` values by truncating them
+
+**Fixed in #2117.**
+
+Found 2026-11-05 while writing the `schema-bson` Scaladoc, at `c2e4a39fd`. Same at `v0.0.56`. Verified on Scala 2.13.18 and 3.9.0.
+
+**Summary.** `BsonCodec.byte` and `BsonCodec.short` store their value as BSON `INT32` and decode with `.toByte` / `.toShort`, with no range check. A document written by another program with `300` in a `Byte` field decodes as `44`, and `70000` in a `Short` field as `4464`, silently.
+
+**Reproduction.** File `BsonByteTruncates.scala`, run `scala-cli run --server=false BsonByteTruncates.scala`:
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
+
+import org.bson.BsonDocument
+import zio.blocks.schema._
+import zio.blocks.schema.bson._
+
+final case class Shelf(level: Byte, slots: Short)
+object Shelf { implicit val schema: Schema[Shelf] = Schema.derived }
+
+object BsonByteTruncates {
+  def main(args: Array[String]): Unit = {
+    val decoder = Schema[Shelf].derive(BsonCodecDeriver).decoder
+    println(decoder.fromBsonValue(BsonDocument.parse("""{"level": 300, "slots": 70000}""")))
+    // Right(Shelf(44,4464))
+  }
+}
+```
+
+**Expected.** `Left(BsonDecoder.Error)` such as `Path: .level, error: INT32 value 300 is out of range for Byte`, as the JSON codec rejects `300` for a `Byte`.
+
+**Root cause.** `schema-bson/src/main/scala/zio/blocks/schema/bson/BsonTypes.scala:243` and `:245` (`readInt32().toByte`, `getValue.toByte`), `:252` and `:254` (`.toShort`).
+
+**Impact.** Silent data corruption on decode when documents come from other writers or from a schema change that narrowed a field.
+
+**Test gap.** `BsonCodecPrimitivesSpec` "Byte round-trip" and "Short round-trip" (`:56`, `:66`) only round-trip in-range values generated for the type; no test decodes an out-of-range `INT32`.
+
+**Suggested fix.** Check the range before narrowing and throw `BsonDecoder.Error(trace, ...)` on both paths (the reader path needs the `trace`, which the `primitive` helper's `readValue` doesn't get today).
+
+### schema-messagepack: a repeated key in a record's map silently gives another field `0` or `null`
+
+**Fixed in #2117.**
+
+Found 2026-11-05 while writing the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
+
+**Summary.** A derived record codec checks only that the map has as many entries as the record has fields. A map that repeats one field's key and leaves another out passes that check: the repeated field takes the last value, and the missing field is built from an untouched register, so it is `null` for a reference type and `0` (or `false`) for a primitive. `decode` returns `Right`, even for a non-`Option` `String` field.
+
+**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false DuplicateKey.scala`):
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema:0.0.56
+//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
+import zio.blocks.schema._
+import zio.blocks.schema.msgpack.MessagePackFormat
+
+case class Reading(sensor: String, celsius: Int)
+object Reading { implicit val schema: Schema[Reading] = Schema.derived }
+
+case class Station(a: Int, b: Int, c: Int, d: Int, e: Int)
+object Station { implicit val schema: Schema[Station] = Schema.derived }
+
+object DuplicateKey {
+  def hex(s: String): Array[Byte] = s.split(" ").map(Integer.parseInt(_, 16).toByte)
+
+  def main(args: Array[String]): Unit = {
+    val codec = Schema[Reading].derive(MessagePackFormat)
+    // {"celsius": 21, "celsius": 22}: two entries, as the record has two fields, but no "sensor"
+    println(codec.decode(hex("82 a7 63 65 6c 73 69 75 73 15 a7 63 65 6c 73 69 75 73 16")))
+    // Right(Reading(null,22))
+    // the same map without the repeated entry is rejected
+    println(codec.decode(hex("81 a7 63 65 6c 73 69 75 73 15")))
+    // Left(zio.blocks.schema.SchemaError: Expected 2 fields, got: 1 at: .)
+
+    // records of more than 4 fields look names up in a hash map; same result
+    val station = Schema[Station].derive(MessagePackFormat)
+    println(station.decode(hex("85 a1 61 01 a1 61 02 a1 62 03 a1 63 04 a1 64 05")))
+    // Right(Station(2,3,4,5,0))
+  }
+}
+```
+
+The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
+
+**Expected.** `Left` naming the repeated key or the missing field, as for a map with a missing key (`Expected 2 fields, got: 1`).
+
+**Root cause.** `MessagePackCodecDeriver#deriveRecord`'s decoder (`schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackCodecDeriver.scala:139-169`) compares the map size with the field count (`:143`), then for each entry looks the name up (hash map for more than 4 fields `:147-150`, linear scan otherwise `:151-160`) and writes the value into its register (`:162`). Nothing records which fields were seen, so `constructor.construct(regs, 0)` (`:168`) reads the default register contents for a field that never came.
+
+**Impact.** Medium. Bytes from another MessagePack producer, or tampered input, decode into values that break the record's types (`null` in a `String` field), and the error shows up later as a `NullPointerException` far from the decoder. JSON's derived codec reports duplicate keys.
+
+**Test gap.** `MessagePackFormatSpec` "error handling" has "record with wrong field count" (`Expected 1 fields, got: 0`) and "record with wrong field name" (`Unknown field: wrong`) (`schema-messagepack/src/test/scala/zio/blocks/schema/msgpack/MessagePackFormatSpec.scala:750-756`); no test sends a repeated key.
+
+**Suggested fix.** Track the fields seen in a bit set (one `Long` for up to 64 fields, an array beyond), fail with `Duplicate field: <name>` on a second occurrence, and check that every field was seen before `construct`. Add tests for both record sizes (linear and hash lookup).
+
+### schema-messagepack: a derived variant is written as two MessagePack values, so other readers misread the bytes
+
+**Fixed in #2134.**
+
+Found 2026-11-05 while writing the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
+
+**Summary.** A derived codec writes a sealed-trait or enum value (any variant except `Option` and `Either`) as the case index followed by the case's value, two top-level MessagePack values with nothing around them. Inside a record or a list, every other MessagePack reader then sees one more value than the enclosing map or array declares: the record `Sensor(1, Online)` becomes a map `{id: 1, status: 0}` followed by a stray empty map. The module's own `DynamicValue` codec reads it that way, drops the case's value, and a list of variants comes back with the wrong elements. Round trips through the same derived codec still work, which is why the tests pass.
+
+**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false VariantTwoValues.scala`):
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema:0.0.56
+//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
+import zio.blocks.schema._
+import zio.blocks.schema.msgpack.MessagePackFormat
+
+sealed trait Status
+object Status {
+  case object Online                 extends Status
+  case class Offline(reason: String) extends Status
+  implicit val schema: Schema[Status] = Schema.derived
+}
+
+case class Sensor(id: Int, status: Status)
+object Sensor { implicit val schema: Schema[Sensor] = Schema.derived }
+
+object VariantTwoValues {
+  def hex(bytes: Array[Byte]): String = bytes.map(b => "%02x".format(b & 0xff)).mkString(" ")
+
+  def main(args: Array[String]): Unit = {
+    val sensor = Schema[Sensor].derive(MessagePackFormat)
+    val bytes  = sensor.encode(Sensor(1, Status.Online))
+    println(hex(bytes))
+    // 82 a2 69 64 01 a6 73 74 61 74 75 73 00 80
+    // map of 2: "id" -> 1, "status" -> 0, and then a stray empty map (80), the case's value
+    println(sensor.decode(bytes))
+    // Right(Sensor(1,Online))
+
+    // Any other MessagePack reader sees the stray value; the module's own DynamicValue codec is one
+    val dynamic = Schema[DynamicValue].derive(MessagePackFormat)
+    println(dynamic.decode(bytes).map(_.toString.replaceAll("\\s+", " ")))
+    // Right({ id: 1, status: 0 })
+
+    val list = Schema[List[Status]].derive(MessagePackFormat)
+    val two  = list.encode(List(Status.Offline("battery"), Status.Online))
+    println(hex(two))
+    // 92 01 81 a6 72 65 61 73 6f 6e a7 62 61 74 74 65 72 79 00 80
+    println(dynamic.decode(two).map(_.toString.replaceAll("\\s+", " ")))
+    // Right([ 1, { reason: "battery" } ])
+  }
+}
+```
+
+The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
+
+**Expected.** Each value is one MessagePack value, so generic MessagePack tools (and `Schema[DynamicValue]`) read the same structure the codec wrote: for example a two-element array `[index, value]` or a one-entry map `{caseName: value}`.
+
+**Root cause.** `MessagePackCodecDeriver#deriveVariant`, general case (`schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackCodecDeriver.scala:313-332`): `encodeValue` calls `out.writeInt(idx)` and then the case codec (`:327-331`) with no array or map header; `decodeValue` reads `in.readIntValue()` and then the case (`:317-325`). `Option` (`:207-262`, an array of 0 or 1) and `Either` (`:269-302`, a map of 1) are wrapped correctly.
+
+**Impact.** High for interop: MessagePack is chosen to exchange data with other languages, and any payload that contains a sealed trait or enum is not readable by them (msgpack libraries report an extra value or misalign every following key). It also breaks `MessagePackReader#skipValue` on such data and makes `Schema[DynamicValue]` useless for inspecting derived bytes.
+
+**Test gap.** The variant tests in `MessagePackFormatSpec` (`schema-messagepack/src/test/scala/zio/blocks/schema/msgpack/MessagePackFormatSpec.scala:611-631`, "variants (sealed traits)") and the sum-type cases elsewhere only `roundTrip` through the same codec; no test reads derived bytes with another reader, such as the `DynamicValue` codec or `skipValue`.
+
+**Suggested fix.** Wrap the two parts in a fixarray of 2 (`[index, value]`), or write a one-entry map keyed by the case name like `Either`. Either is a wire-format change, so note it in the release notes. Add a test that decodes derived bytes with `Schema[DynamicValue]` and with `skipValue`, and checks that `hasRemaining` is `false` afterwards.
+
+### schema-messagepack: `MessagePackReader` reads past the input's end in `readChar`, `readFieldNameEquals` and `skipValue`
+
+**Fixed in #2117.**
+
+Found 2026-11-05 while writing the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
+
+**Summary.** Three reader methods use a length from the input without checking it against the reader's limit. `readChar` (behind `Schema[Char]` and `MessagePackCodec.charCodec`) reads the char's bytes past the limit: decoding a heap `ByteBuffer` whose limit cuts the string short returns the byte beyond the limit, while `readString` on the same buffer reports the truncation. On a truncated array, `readChar` and `readFieldNameEquals` (behind `Duration`, `MonthDay`, `Period`, `YearMonth` and `BigDecimal`) fail with a JDK `ArrayIndexOutOfBoundsException` message instead of `Unexpected end of input`. `skipValue` moves past the end of a truncated string, `bin` or fixed-width number (`float32` cut short, for example) without any error. On a heap `ByteBuffer`, `readFieldNameEquals` also compares the bytes past the limit and can return `true`.
+
+**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false ReaderBounds.scala`):
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema:0.0.56
+//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
+import zio.blocks.schema._
+import zio.blocks.schema.msgpack._
+import java.nio.ByteBuffer
+
+object ReaderBounds {
+  def hex(s: String): Array[Byte] = s.split(" ").map(Integer.parseInt(_, 16).toByte)
+
+  def main(args: Array[String]): Unit = {
+    // readChar reads past the buffer's limit: only the header a1 is inside the limit
+    val window = ByteBuffer.wrap(hex("a1 41"))
+    window.limit(1)
+    println(MessagePackCodec.charCodec.decode(window))
+    // Right(A)
+    val window2 = ByteBuffer.wrap(hex("a1 41"))
+    window2.limit(1)
+    println(MessagePackCodec.stringCodec.decode(window2))
+    // Left(zio.blocks.schema.SchemaError: String length 1 exceeds remaining bytes 0 at: .)
+
+    // readChar and readFieldNameEquals on truncated arrays: an index-out-of-bounds message
+    println(MessagePackCodec.charCodec.decode(hex("a1")))
+    // Left(zio.blocks.schema.SchemaError: Index 1 out of bounds for length 1 at: .)
+    println(MessagePackCodec.durationCodec.decode(hex("82 a7 73")))
+    // Left(zio.blocks.schema.SchemaError: Index 3 out of bounds for length 3 at: .)
+
+    // skipValue moves past the end without an error
+    val skipThenCheck = new MessagePackCodec[Boolean] {
+      def decodeValue(in: MessagePackReader): Boolean = { in.skipValue(); in.hasRemaining }
+      def encodeValue(x: Boolean, out: MessagePackWriter): Unit = ()
+    }
+    println(skipThenCheck.decode(hex("a5 41")))
+    // Right(false)
+    // the same for a cut-short fixed-width value: a float32 with 1 of its 4 bytes
+    println(skipThenCheck.decode(hex("ca 01")))
+    // Right(false)
+
+    // readFieldNameEquals compares the bytes past a heap buffer's limit
+    val nameIsId = new MessagePackCodec[Boolean] {
+      def decodeValue(in: MessagePackReader): Boolean = in.readFieldNameEquals("id".getBytes("UTF-8"))
+      def encodeValue(x: Boolean, out: MessagePackWriter): Unit = ()
+    }
+    val window3 = ByteBuffer.wrap(hex("a2 69 64"))
+    window3.limit(1)
+    println(nameIsId.decode(window3))
+    // Right(true)
+  }
+}
+```
+
+The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
+
+**Expected.** The same errors as the other read methods: `Unexpected end of input`, or `String length 1 exceeds remaining bytes 0` as `readString` reports, and never a read past the limit.
+
+**Root cause.** In `schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackReader.scala`: `readChar` (`:180-202`) indexes `buf(pos)`, `buf(pos + 1)` and `buf(pos + 2)` after `readStringHeader` without comparing with `limit` (`:183`, `:187-188`, `:194-196`). `readFieldNameEquals` (`:148-178`) compares `buf(pos + i)` up to the header's length without a limit check (`:162-169`) and catches only `MessagePackCodecError` (`:173-176`), so the `ArrayIndexOutOfBoundsException` escapes to `decode`. `skipValue` (`:267-306`) adds str and bin lengths to `pos` unchecked (`:271`, `:284-286`, `:297-299`), and the fixed-width cases `0xca`-`0xd3` add 1, 2, 4 or 8 unchecked (`:287-296`).
+
+**Impact.** Medium. A `ByteBuffer` that is a window onto a larger array (a slice of a network buffer, a frame inside a file) can decode a `Char` from the next frame's bytes; error messages leak JDK exception text; a custom codec that skips unknown fields silently runs past truncated input.
+
+**Test gap.** `MessagePackFormatSpec` "error handling" checks truncated strings, arrays, maps, floats and doubles (`schema-messagepack/src/test/scala/zio/blocks/schema/msgpack/MessagePackFormatSpec.scala:727-741`), but not `Char`, the map-shaped `java.time` types or `skipValue`; `roundTrip`'s heap buffer (`MessagePackTestUtils.scala:110`) always spans its whole array, and its direct buffer (`:112-113`), whose limit is below its capacity, is copied by `decode`, which respects the limit, so no test decodes a heap buffer with a short limit.
+
+**Suggested fix.** Check `len > limit - pos` before the reads in `readChar` and `readFieldNameEquals` (failing with `endOfInputError()` in `readChar`, returning `false` or failing in `readFieldNameEquals`), and in `skipValue` before each `pos +=`, fixed-width cases included. Add truncation tests for `Char`, `Duration` and `skipValue` (a string and a `float32`), and one decoding from a buffer whose limit is below its capacity.
+
+### schema-messagepack: `readChar` accepts malformed UTF-8, checking only the first byte
+
+**Fixed in #2117.**
+
+Found 2026-11-05 by the fact-check review of the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
+
+**Summary.** `MessagePackReader#readChar` (behind `Schema[Char]` and `MessagePackCodec.charCodec`) checks only that the first byte of a 2- or 3-byte string starts a sequence of that length. It never checks that the following bytes are continuation bytes (`10xxxxxx`), and it never rejects overlong encodings. Bytes that are not one UTF-8 char decode as a char, with `Right`, while `readString` reads the same bytes as two chars.
+
+**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false CharContinuation.scala`):
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema:0.0.56
+//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
+import zio.blocks.schema._
+import zio.blocks.schema.msgpack.{MessagePackCodec, MessagePackFormat}
+
+object CharContinuation {
+  def hex(s: String): Array[Byte] = s.split(" ").map(Integer.parseInt(_, 16).toByte)
+  def code(c: Char): String = "U+%04X".format(c.toInt)
+
+  def main(args: Array[String]): Unit = {
+    val char = Schema[Char].derive(MessagePackFormat)
+    // c3 41 is not UTF-8 (41 is not a continuation byte); the string codec reads it as two chars
+    println(MessagePackCodec.stringCodec.decode(hex("a2 c3 41")).map(_.map(code).mkString(" ")))
+    // Right(U+FFFD U+0041)
+    // the Char codec accepts it as one char
+    println(char.decode(hex("a2 c3 41")).map(code))
+    // Right(U+00C1)
+    println(char.decode(hex("a3 e2 41 41")).map(code))
+    // Right(U+2041)
+    // an overlong encoding of NUL is accepted too
+    println(char.decode(hex("a2 c0 80")).map(code))
+    // Right(U+0000)
+    // only a bad lead byte is rejected
+    println(char.decode(hex("a2 41 41")))
+    // Left(zio.blocks.schema.SchemaError: Invalid 2-byte UTF-8 sequence at: .)
+  }
+}
+```
+
+The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
+
+**Expected.** `Left(... Invalid 2-byte UTF-8 sequence ...)` (or `Invalid 3-byte ...`) for a continuation byte outside `0x80`-`0xbf` and for overlong forms (`c0`, `c1`, `e0 80`-`e0 9f`), as for a bad lead byte.
+
+**Root cause.** `schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackReader.scala:180-202`: the 2-byte branch tests only `(b1 & 0xe0) == 0xc0` (`:189`), and the 3-byte branch tests only `(b1 & 0xf0) == 0xe0` (`:197`), before combining the bits of `b2` and `b3`.
+
+**Impact.** Low. Corrupt or foreign bytes decode silently as some other char, while a `String` field holding the same bytes gets replacement chars, so the two disagree.
+
+**Test gap.** `MessagePackFormatSpec` "Char" (`schema-messagepack/src/test/scala/zio/blocks/schema/msgpack/MessagePackFormatSpec.scala:372-374`) only round-trips chars through the module's own writer. No test in `schema-messagepack/src/test` mentions `readChar` or the `Invalid 2-byte` message.
+
+**Suggested fix.** Check `(b2 & 0xc0) == 0x80` (and `b3`), and reject `b1 < 0xc2` in the 2-byte branch and `b1 == 0xe0 && b2 < 0xa0` in the 3-byte branch. Fix the missing limit check (see "`MessagePackReader` reads past the input's end in `readChar`, `readFieldNameEquals` and `skipValue`") in the same change.
+
+### schema-messagepack: decoding a `Byte` from `uint8` above 127 wraps to a negative value
+
+**Fixed in #2117.**
+
+Found 2026-11-05 while writing the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
+
+**Summary.** `readByteValue` accepts the `uint8` format and casts it to `Byte`, so 200 (`cc c8`) decodes as `-56` with no error. The `Short`, `Int` and `Long` readers reject unsigned values out of their range (`Value 40000 exceeds Short range`). The module's own writer never writes `uint8` for a `Byte`, but other MessagePack writers use it for 128 to 255.
+
+**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false ByteWrap.scala`):
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema:0.0.56
+//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
+import zio.blocks.schema._
+import zio.blocks.schema.msgpack.MessagePackFormat
+
+object ByteWrap {
+  def hex(s: String): Array[Byte] = s.split(" ").map(Integer.parseInt(_, 16).toByte)
+
+  def main(args: Array[String]): Unit = {
+    // uint8 200 (cc c8), as other MessagePack writers produce for 200
+    println(Schema[Byte].derive(MessagePackFormat).decode(hex("cc c8")))
+    // Right(-56)
+    // the wider codecs reject unsigned values out of their range
+    println(Schema[Short].derive(MessagePackFormat).decode(hex("cd 9c 40")))
+    // Left(zio.blocks.schema.SchemaError: Value 40000 exceeds Short range at: .)
+    println(Schema[Int].derive(MessagePackFormat).decode(hex("ce ff ff ff ff")))
+    // Left(zio.blocks.schema.SchemaError: Value 4294967295 exceeds Int range at: .)
+  }
+}
+```
+
+The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
+
+**Expected.** `Left(... Value 200 exceeds Byte range ...)`, as the wider readers do.
+
+**Root cause.** `schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackReader.scala:62`: `else if (b == UINT8) (readByte() & 0xff).toByte`, with no range check (compare `readShortValue` `:74-77` and `readIntValue` `:91-94`).
+
+**Impact.** Low. A `Byte` field fed by another producer silently changes sign for values 128 to 255.
+
+**Test gap.** `MessagePackFormatSpec` "Byte" (`schema-messagepack/src/test/scala/zio/blocks/schema/msgpack/MessagePackFormatSpec.scala:354-356`) only round-trips `Gen.byte` through the module's own writer, which never emits `uint8` for a `Byte`.
+
+**Suggested fix.** Check `v > Byte.MaxValue` and fail with `Value <v> exceeds Byte range`; add a decode test for `cc 7f` (127) and `cc 80` (128).
+
+### Avro bytes from one type decode silently as a different type
+
+**Already documented on main before this PR (verified in #2176).**
+
+Found 2026-10-27 while writing the how-to guide `docs/guides/encode-and-decode-records-with-avro.md` (backlog H-13), on `main` at `b6c0c30e4`. Same at v0.0.56.
+
+**Summary.** Avro binary carries no schema or type name. A reader decodes whatever bytes it is given with its own schema. Bytes written for `Shipped(orderId: Long, carrier: String)` decode without error as `Priority(orderId: Long, priority: Int)` and return wrong values.
+
+**Reproduction.** File `CrossType.scala`, run with `scala-cli run --server=false CrossType.scala -M CrossType`:
+
+```scala
+//> using scala 3.9.0
+//> using options -experimental
+//> using dep dev.zio::zio-blocks-next-schema-avro:0.0.56
+
+import zio.blocks.schema._
+import zio.blocks.schema.avro._
+
+case class Shipped(orderId: Long, carrier: String)
+case class Priority(orderId: Long, priority: Int)
+
+object CrossType {
+  def main(args: Array[String]): Unit = {
+    implicit val shippedSchema: Schema[Shipped] = Schema.derived
+    implicit val prioritySchema: Schema[Priority] = Schema.derived
+
+    val shippedBytes = shippedSchema.derive(AvroFormat).encode(Shipped(7L, "DHL"))
+
+    println(prioritySchema.derive(AvroFormat).decode(shippedBytes))
+  }
+}
+// Right(Priority(7,3))
+```
+
+**Expected.** Either an error, or the codec exposes a way to check the writer's schema (a fingerprint or a name check). If neither is planned, the behaviour is documented as the caller's responsibility.
+
+**Root cause.** Avro's binary format has no type information, so this is inherent to the format. zio-blocks adds no check at `schema-avro/src/main/scala/zio/blocks/schema/avro/AvroCodec.scala:82-84`: `decode` trusts the codec's own schema and never compares it with anything in the bytes. The record fields are read in order, so the length prefix of `DHL` is read as the `int` for `priority` (`0x06` is `3`).
+
+**Impact.** Wrong values with no error, in any service that reads a topic or a file with the wrong type. The failure is found later, if at all.
+
+**Test gap.** No spec in `schema-avro/src/test` decodes bytes written by a different type and expects a result. `grep -n "mismatch\|wrong schema\|different schema" AvroFormatSpec.scala` returns nothing.
+
+**Suggested fix.** Document it on the Avro reference page as a caller responsibility, with a pointer to a registry or a version field. Do not add framing in this codec; registry framing is backlog item X-09.
+
+**Addition (2026-11-05, schema-avro/bson/csv/thrift Scaladoc rollout).** Add at the end: "Thrift, checked 2026-11-05 at `c2e4a39fd` (= v0.0.56): the same `Shipped`/`Priority` pair fails on Thrift (`Left(... Thrift protocol error: Unrecognized type 68 at: .)`), because the wrong-sized read desynchronises the stream, but a same-sized type change decodes silently; see "Thrift: decoding ignores the Thrift type written before each field". Unlike Avro, Thrift has the type on the wire, so there it is a codec bug, not a property of the format."
+
+### schema-messagepack: `decode` ignores bytes after the value
+
+**Fixed in #2176.**
+
+Found 2026-11-05 while writing the `schema-messagepack` Scaladoc (branch `msgpack-http-schema-scaladoc`, base `aa8164217`). The module's main sources at `aa8164217` are byte-identical to tag `v0.0.56`, so the lines below are at v0.0.56 (= `aa8164217`). Verified on Scala 2.13.18 (`zio-blocks-*` 0.0.56) and 3.9.0 (`zio-blocks-next-*` 0.0.56, `-experimental`) with identical output. Not filed on GitHub.
+
+**Summary.** `MessagePackCodec#decode` reads one value from the start of the input and returns it without checking that the input is used up. Garbage after a value, or two values glued together, decode as the first value with `Right`. The JSON codec rejects trailing input (`expected end of input`). (The same file also shows that a read-only heap buffer is copied, so `decode` moves its position, as the new Scaladoc now says.)
+
+**Reproduction** (Verified; Scala 2.13.18, `zio-blocks-schema` and `zio-blocks-schema-messagepack` 0.0.56, run with `scala-cli run --server=false TrailingBytes.scala`):
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema:0.0.56
+//> using dep dev.zio::zio-blocks-schema-messagepack:0.0.56
+import zio.blocks.schema._
+import zio.blocks.schema.msgpack.MessagePackFormat
+
+case class Reading(sensor: String, celsius: Int)
+object Reading { implicit val schema: Schema[Reading] = Schema.derived }
+
+object TrailingBytes {
+  def main(args: Array[String]): Unit = {
+    val codec = Schema[Reading].derive(MessagePackFormat)
+    val bytes = codec.encode(Reading("t1", 21))
+    println(codec.decode(bytes ++ Array[Byte](1, 2, 3)))
+    // Right(Reading(t1,21))
+    // two values glued together decode as the first one
+    println(codec.decode(bytes ++ codec.encode(Reading("t2", 22))))
+    // Right(Reading(t1,21))
+    // the JSON codec rejects trailing input
+    println(Schema[Reading].jsonCodec.decode("""{"sensor":"t1","celsius":21} 7"""))
+    // Left(zio.blocks.schema.SchemaError: expected end of input at: .)
+    // read-only heap buffer: copied, so its position moves (a writable heap buffer keeps it)
+    val ro = java.nio.ByteBuffer.wrap(bytes).asReadOnlyBuffer()
+    println(codec.decode(ro).toString + " position " + ro.position())
+    // Right(Reading(t1,21)) position 20
+  }
+}
+```
+
+The Scala 3 run uses the same file with the header changed to `//> using scala 3.9.0`, `//> using options -experimental` and the `zio-blocks-next-*` artifacts (same version), and prints exactly the same lines.
+
+**Expected.** Either `Left` for trailing bytes (as JSON does), or a documented decode that returns the number of bytes used so callers can frame messages.
+
+**Root cause.** `schema-messagepack/src/main/scala/zio/blocks/schema/msgpack/MessagePackCodec.scala:90` (`ByteBuffer`) and `:130` (`Array[Byte]`) return `new Right(decodeValue(reader))` without checking `reader.hasRemaining`.
+
+**Impact.** Medium. Framing errors (a length prefix off by one, two messages in one buffer) go unnoticed; a corrupted tail is accepted.
+
+**Test gap.** No test in `schema-messagepack/src/test` decodes input with extra bytes.
+
+**Suggested fix.** Fail with `Unexpected trailing bytes` when `reader.hasRemaining` after `decodeValue`, or keep the lenient behaviour and add a `decodePrefix` that returns the bytes consumed. The Scaladoc now documents the current behaviour.
+
+### schema-avro: the `TrafficLight` variant test discards its schema and round-trip assertions (missing `&&`)
+
+**Fixed in #2176.**
+
+Found 2026-11-05 while reading `schema-avro/src/test/scala/zio/blocks/schema/avro/AvroFormatSpec.scala` for the Scaladoc of `AvroCodecDeriver` (schema formats Scaladoc rollout, Task 1), on `main` at `c2e4a39fd`. Same at v0.0.56. Verified by reading.
+
+**Summary.** In the "constant values" test, the line `roundTrip[TrafficLight](TrafficLight.Red, 1)` has no trailing `&&`, so the test block holds two statements. The value of the block is only the last one, `decodeError[TrafficLight](...)`. The `avroSchema[TrafficLight](...)` check and the three `roundTrip` checks above it run, but their `TestResult` is discarded: if they fail, the test still passes.
+
+**Reproduction.** `AvroFormatSpec.scala:729-737`:
+
+```scala
+      test("constant values") {
+        avroSchema[TrafficLight](
+          "[{\"type\":\"record\",\"name\":\"Red\", ... }]"
+        ) &&
+        roundTrip[TrafficLight](TrafficLight.Green, 1) &&
+        roundTrip[TrafficLight](TrafficLight.Yellow, 1) &&
+        roundTrip[TrafficLight](TrafficLight.Red, 1)
+        decodeError[TrafficLight](Array[Byte](6), "Expected enum index from 0 to 2, got 3 at: .")
+      },
+```
+
+**Expected.** One `&&`-chained expression, so every assertion counts.
+
+**Root cause.** A missing `&&` at the end of `AvroFormatSpec.scala:735`. Neither Scala 2.13 nor Scala 3 warns, because the discarded expression is a method call, not a pure expression.
+
+**Impact.** The Avro schema and the round trip of case-object unions are not really tested; a regression in them would pass CI.
+
+**Test gap.** This is the gap itself. I found no other assertion chain without `&&` in `AvroFormatSpec.scala` by reading its suites; the Thrift specs use `assertTrue` blocks and were not affected in what I read.
+
+**Suggested fix.** Add `&&` at the end of line 735. Consider `-Wnonunit-statement` (Scala 2.13.9+ and 3.3+) in test scopes to catch discarded `TestResult`s.
+

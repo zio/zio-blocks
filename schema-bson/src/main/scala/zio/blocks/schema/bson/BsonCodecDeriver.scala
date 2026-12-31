@@ -23,6 +23,7 @@ import zio.blocks.schema.binding.{Binding, HasBinding, Register, RegisterOffset,
 import zio.blocks.schema.derive.Deriver
 import zio.blocks.schema.json.Json
 import zio.blocks.typeid.TypeId
+import scala.util.control.NonFatal
 
 /**
  * The deriver with the default [[BsonSchemaCodec.Config]]: pass it to
@@ -90,8 +91,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
     new BsonCodecDeriver(config.withIgnoreExtraFields(value))
 
   /**
-   * Returns a deriver with `useNativeObjectId` set, which has no effect (a
-   * known bug); see [[BsonSchemaCodec.Config]].
+   * Returns a deriver whose `useNativeObjectId` is `value`: with `true` (the
+   * default) an `ObjectId` of [[ObjectIdSupport.objectIdSchema]] is stored as
+   * BSON `OBJECT_ID`; with `false` it is stored as its hex string.
    */
   def withNativeObjectId(value: Boolean): BsonCodecDeriver =
     new BsonCodecDeriver(config.withNativeObjectId(value))
@@ -1130,10 +1132,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
     // ObjectIdSupport uses this exact TypeId to request BSON's native ObjectId representation.
     val isObjectId = typeId.name == "ObjectId" && typeId.owner.asString == "org.bson.types"
 
-    // Use native ObjectId codec if:
-    // 1. It's detected as ObjectId by typename (from ObjectIdSupport), OR
-    // 2. Config explicitly enables native ObjectId support AND it's actually an ObjectId type
-    if (isObjectId || (config.useNativeObjectId && isObjectId)) {
+    // Use native ObjectId codec when ObjectIdSupport's type id is configured for
+    // native ObjectIds; with useNativeObjectId=false the hex-string wrapper is used.
+    if (isObjectId && config.useNativeObjectId) {
       // Use this module's BsonCodec.objectId, which writes BSON OBJECT_ID
       BsonCodec.objectId.asInstanceOf[BsonCodec[A]]
     } else {
@@ -1149,20 +1150,22 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
       }
 
       val decoder = new BsonDecoder[A] {
+        private def wrapValue(unwrapped: Any, trace: List[BsonTrace]): A =
+          try binding.wrap(unwrapped.asInstanceOf[B])
+          catch {
+            case error: BsonDecoder.Error => throw error
+            case error: SchemaError       => throw BsonDecoder.Error(trace, s"Failed to wrap value: ${error.message}")
+            case error if NonFatal(error) => throw BsonDecoder.Error(trace, BsonDecoder.errorMessage(error))
+          }
+
         def decodeUnsafe(reader: BsonReader, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): A = {
           val unwrapped = wrappedCodec.decoder.decodeUnsafe(reader, trace, ctx)
-          try binding.wrap(unwrapped)
-          catch {
-            case error: SchemaError => throw BsonDecoder.Error(trace, s"Failed to wrap value: ${error.message}")
-          }
+          wrapValue(unwrapped, trace)
         }
 
         def fromBsonValueUnsafe(value: BsonValue, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): A = {
           val unwrapped = wrappedCodec.decoder.fromBsonValueUnsafe(value, trace, ctx)
-          try binding.wrap(unwrapped)
-          catch {
-            case error: SchemaError => throw BsonDecoder.Error(trace, s"Failed to wrap value: ${error.message}")
-          }
+          wrapValue(unwrapped, trace)
         }
       }
 

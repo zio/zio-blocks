@@ -176,7 +176,7 @@ val codec = BsonSchemaCodec.bsonCodec(Status.schema, discriminatorConfig)
 
 ### Pattern 4: Use ObjectId with Native BSON Encoding
 
-ObjectId fields are encoded using BSON's native ObjectId type for compatibility with MongoDB. Importing `ObjectIdSupport._` is all it takes; `BsonSchemaCodec.Config#withNativeObjectId` is not needed and has no effect in 0.0.56.
+ObjectId fields are encoded using BSON's native ObjectId type for compatibility with MongoDB. Importing `ObjectIdSupport._` is all it takes; `BsonSchemaCodec.Config#withNativeObjectId` defaults to `true` and can be set to `false` to store the hex string instead.
 
 To derive a codec that stores an `ObjectId` field natively:
 
@@ -360,7 +360,7 @@ val customConfig = defaultConfig
   .withSumTypeHandling(BsonSchemaCodec.SumTypeHandling.DiscriminatorField("_type"))
   .withClassNameMapping(_.toLowerCase)
   .withIgnoreExtraFields(false)
-  .withNativeObjectId(true) // no effect in 0.0.56, see Pattern 4
+  .withNativeObjectId(true) // the default; use false to store ObjectIds as hex strings
 ```
 
 ### Sum Type Handling Options
@@ -499,4 +499,4 @@ object MongoDocument {
 
 ### ObjectId and Configuration
 
-When ObjectIdSupport is imported, ObjectId automatically uses native BSON encoding regardless of the `useNativeObjectId` configuration setting.
+When `ObjectIdSupport` is imported, ObjectId uses native BSON encoding by default (`useNativeObjectId` is `true`). Set `withNativeObjectId(false)` to store and read the 24-character hex string instead.
