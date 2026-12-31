@@ -1,0 +1,216 @@
+/*
+ * Copyright 2024-2026 John A. De Goes and the ZIO Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package zio.blocks.async
+
+import zio._
+import zio.test._
+
+import java.util.concurrent.{CountDownLatch, TimeUnit}
+import java.util.concurrent.atomic.AtomicInteger
+
+import scala.concurrent.{Await, ExecutionContext}
+import scala.concurrent.duration._
+import scala.util.Try
+
+/**
+ * One raw pending `Async` may be driven by one consumer at a time. A second
+ * concurrent driver fails fast with `IllegalStateException` instead of racing
+ * the pollable and hanging. A shared `Async.Running` and a raw `Completer`
+ * remain fan-out safe; sequential drivers after settlement are allowed.
+ */
+object AsyncDriverGuardSpec extends ZIOSpecDefault {
+
+  private implicit val ec: ExecutionContext = ExecutionContext.global
+
+  private final class ManualPending[A](value: A) extends Pollable[A] {
+    private val lock             = new AnyRef
+    private var waiter: Runnable = null
+    private var done             = false
+    private val started          = new CountDownLatch(1)
+    private val polls            = new AtomicInteger(0)
+
+    def awaitStarted(timeoutMillis: Long = 5000L): Boolean = started.await(timeoutMillis, TimeUnit.MILLISECONDS)
+
+    def pollsCount: Int = polls.get()
+
+    def complete(): Unit = lock.synchronized {
+      done = true
+      val w = waiter
+      waiter = null
+      if (w ne null) w.run()
+    }
+
+    def poll(onComplete: Runnable): Async[A] = {
+      val immediate = lock.synchronized {
+        if (done) true
+        else {
+          waiter = onComplete
+          false
+        }
+      }
+      polls.incrementAndGet()
+      started.countDown()
+      if (immediate) Async.succeed(value) else this
+    }
+  }
+
+  private final class BlockRunner[A](fa: Async[A]) {
+    private val out = new java.util.concurrent.atomic.AtomicReference[Any]()
+    private val t   = new Thread(() => {
+      out.set(
+        try Right(fa.block)
+        catch { case e: Throwable => Left(e) }
+      )
+    })
+    t.setDaemon(true)
+    t.start()
+
+    def join(timeoutMillis: Long = 5000L): Unit = t.join(timeoutMillis)
+
+    def result: Either[Throwable, A] = out.get().asInstanceOf[Either[Throwable, A]]
+  }
+
+  private def alreadyDriven(error: Option[Throwable]): Boolean = error match {
+    case Some(e: IllegalStateException) =>
+      e.getMessage.contains("already being driven") && e.getMessage.contains("Async.start")
+    case _ => false
+  }
+
+  def spec = suite("AsyncDriverGuardSpec")(
+    test("two concurrent block calls on one raw Async fail fast instead of hanging") {
+      val pending = new ManualPending(42)
+      val first   = new BlockRunner(pending)
+      val started = pending.awaitStarted()
+      val second  = Try(pending.block).failed.toOption
+      pending.complete()
+      first.join()
+      assertTrue(
+        started,
+        alreadyDriven(second),
+        first.result == Right(42)
+      )
+    },
+    test("toFuture and block on one raw Async fail fast; the first driver still completes") {
+      val pending = new ManualPending(42)
+      val future  = pending.toFuture
+      val started = pending.awaitStarted()
+      val second  = Try(pending.block).failed.toOption
+      pending.complete()
+      val value = Await.result(future, 5.seconds)
+      assertTrue(started, alreadyDriven(second), value == 42)
+    },
+    test("block then toFuture on one raw Async fails fast; the blocked consumer still completes") {
+      val pending = new ManualPending(42)
+      val first   = new BlockRunner(pending)
+      val started = pending.awaitStarted()
+      val second  = Try(pending.toFuture).failed.toOption
+      pending.complete()
+      first.join()
+      assertTrue(started, alreadyDriven(second), first.result == Right(42))
+    },
+    test("two start calls on one raw Async fail fast; the shared Running handle completes") {
+      val pending = new ManualPending(42)
+      val running = pending.start
+      val started = pending.awaitStarted()
+      val second  = Try(pending.start).failed.toOption
+      pending.complete()
+      assertTrue(started, alreadyDriven(second), running.block == 42)
+    },
+    test("toCompletableFuture while toFuture drives one raw Async fails fast") {
+      val pending = new ManualPending(42)
+      val future  = pending.toFuture
+      val started = pending.awaitStarted()
+      val second  = Try(pending.toCompletableFuture).failed.toOption
+      pending.complete()
+      assertTrue(started, alreadyDriven(second), Await.result(future, 5.seconds) == 42)
+    },
+    test("block, toFuture and start all fail fast while toCompletableFuture drives one raw Async") {
+      val pending     = new ManualPending(42)
+      val completable = pending.toCompletableFuture
+      val started     = pending.awaitStarted()
+      val blockErr    = Try(pending.block).failed.toOption
+      val futureErr   = Try(pending.toFuture).failed.toOption
+      val startErr    = Try(pending.start).failed.toOption
+      pending.complete()
+      assertTrue(
+        started,
+        alreadyDriven(blockErr),
+        alreadyDriven(futureErr),
+        alreadyDriven(startErr),
+        completable.get(5, TimeUnit.SECONDS) == 42
+      )
+    },
+    test("shared Running supports concurrent toFuture and block consumers") {
+      val gate    = new Completer[Int]
+      val running = gate.peek.map(_ + 1).start
+      val future  = running.toFuture
+      gate.succeed(41)
+      val blocked = running.block
+      val value   = Await.result(future, 5.seconds)
+      assertTrue(blocked == 42, value == 42)
+    },
+    test("raw Completer fan-out keeps supporting two concurrent block calls") {
+      val completer = new Completer[Int]
+      val first     = new BlockRunner(completer.peek)
+      val second    = new BlockRunner(completer.peek)
+      Thread.sleep(20L)
+      completer.succeed(7)
+      first.join()
+      second.join()
+      assertTrue(first.result == Right(7), second.result == Right(7))
+    },
+    test("sequential drivers after the first settles are allowed") {
+      val gate = new Completer[Int]
+      val fa   = gate.peek.map(_ + 1)
+      val fut  = fa.toFuture
+      gate.succeed(41)
+      assertTrue(Await.result(fut, 5.seconds) == 42)
+      assertTrue(fa.block == 42)
+      assertTrue(Await.result(fa.toFuture, 5.seconds) == 42)
+    },
+    test("rapid sequential start/block calls on one pollable never race the claim release") {
+      val fa                 = AsyncTestSupport.succeedAfter(1, 0)
+      var i                  = 0
+      var failure: Throwable = null
+      while (i < 2000 && (failure eq null)) {
+        try {
+          val running = fa.start
+          if (running.block != 1) failure = new AssertionError("unexpected value")
+        } catch { case t: Throwable => failure = t }
+        i += 1
+      }
+      assertTrue(failure == null)
+    },
+    test("repeated block calls on a memoizing pollable are allowed") {
+      val fa = AsyncTestSupport.succeedAfter(7, 1)
+      assertTrue(fa.block == 7, fa.block == 7)
+    },
+    test("cancelling a run releases the driver claim for the next consumer") {
+      val pending = new ManualPending(9)
+      val running = pending.start
+      val started = pending.awaitStarted()
+      running.cancel()
+      val next     = new BlockRunner(pending)
+      val deadline = java.lang.System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+      while (pending.pollsCount < 2 && java.lang.System.nanoTime() < deadline) Thread.sleep(1L)
+      val polled = pending.pollsCount >= 2
+      pending.complete()
+      next.join()
+      assertTrue(started, polled, next.result == Right(9))
+    }
+  ) @@ TestAspect.timeout(30.seconds)
+}

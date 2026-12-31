@@ -37,7 +37,9 @@ private[async] trait AsyncCompanionPlatformSpecific {
    * a JavaScript promise rejected with `null`) becomes a `null` cause.
    *
    * Cancelling a run of this `Async` stops waiting for `future` but cannot stop
-   * it: a `Future` has no cancel operation.
+   * it: a `Future` has no cancel operation, so `fromFuture` is non-cancellable
+   * by design. Use [[Async.cancellable]] when the callback source returns a
+   * cancel handle, or [[Async.fromCompletionStage]] for a cancellable stage.
    *
    * {{{
    * import scala.concurrent.Future
@@ -70,7 +72,10 @@ private[async] trait AsyncCompanionPlatformSpecific {
    * (`CompletableFuture` ignores `mayInterruptIfRunning`). A custom
    * `CompletionStage` whose `toCompletableFuture` returns a separate future may
    * not cancel its source. A stage that has already completed gives a ready
-   * `Async`, so there is nothing to cancel.
+   * `Async`, so there is nothing to cancel. `fromFuture` and `Async.promise`
+   * are non-cancellable by design, because `Future` and `Completer` expose no
+   * cancel operation; use [[Async.cancellable]] for callbacks that return a
+   * cancel handle.
    *
    * {{{
    * import java.util.concurrent.CompletableFuture

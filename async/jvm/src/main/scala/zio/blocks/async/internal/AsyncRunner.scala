@@ -75,10 +75,14 @@ private[async] object AsyncRunner {
       register(run)
       run
     } else if (AsyncEncoding.isSuspended(any)) {
-      val run = new SuspendedRunning[A](any.asInstanceOf[Pollable[A]], executionOwner, cancellationBatch)
-      register(run)
-      if (driveInline) run.kickInline() else run.kick()
-      run
+      val pollable = any.asInstanceOf[Pollable[A]]
+      Async.claimDriver(pollable)
+      try {
+        val run = new SuspendedRunning[A](pollable, executionOwner, cancellationBatch, pollable)
+        register(run)
+        if (driveInline) run.kickInline() else run.kick()
+        run
+      } catch { case t: Throwable => Async.releaseDriver(pollable); throw t }
     } else if (any.isInstanceOf[AsyncEncoding.WrappedPollable]) {
       // A depth-1 ready success whose value is the user pollable itself: drive
       // it for its effects on the background worker — `start` must not block
@@ -92,14 +96,19 @@ private[async] object AsyncRunner {
         register(run)
         run
       } else {
-        val run = new SuspendedRunning[A](
-          Async.slowPath.observe(w.value.asInstanceOf[Pollable[A]], w.value.asInstanceOf[A]),
-          executionOwner,
-          cancellationBatch
-        )
-        register(run)
-        if (driveInline) run.kickInline() else run.kick()
-        run
+        val pollable = w.value.asInstanceOf[Pollable[A]]
+        Async.claimDriver(pollable)
+        try {
+          val run = new SuspendedRunning[A](
+            Async.slowPath.observe(pollable, w.value.asInstanceOf[A]),
+            executionOwner,
+            cancellationBatch,
+            pollable
+          )
+          register(run)
+          if (driveInline) run.kickInline() else run.kick()
+          run
+        } catch { case t: Throwable => Async.releaseDriver(pollable); throw t }
       }
     } else {
       val run = new CompletedRunning[A](any)
@@ -154,8 +163,12 @@ private[async] object AsyncRunner {
   /** Sentinel in `active` after cancellation has claimed its pending leaf. */
   private val ActiveCancelled: AnyRef = new AnyRef
 
-  private final class SuspendedRunning[A](initial: Pollable[A], executionOwner: AnyRef, cancellationBatch: AnyRef)
-      extends Async.Running[A]
+  private final class SuspendedRunning[A](
+    initial: Pollable[A],
+    executionOwner: AnyRef,
+    cancellationBatch: AnyRef,
+    claimed: Pollable[?]
+  ) extends Async.Running[A]
       with Runnable {
 
     private[blocks] def isDriverThread: Boolean = Thread.currentThread() eq driverThread
@@ -189,6 +202,8 @@ private[async] object AsyncRunner {
     // True once `terminal` holds a real settled outcome (not pending, not
     // cancelled).
     private def settled(t: Any): Boolean = (t != null) && (t.asInstanceOf[AnyRef] ne Cancelled)
+
+    private def releaseClaim(): Unit = if (claimed ne null) Async.releaseDriver(claimed)
 
     // `start` on a pool worker drives the new run inline up to its first
     // suspension, even inside another driver: that nesting is bounded by the
@@ -292,6 +307,12 @@ private[async] object AsyncRunner {
     // True if this publication won; the caller then runs `wakeAll`.
     private def publish(value0: Any): Boolean = {
       val value = if (value0 == null) NullTerminal else value0
+      // Release the raw-driver claim before publishing the terminal outcome:
+      // a concurrent cancel/close observing the terminal must not let another
+      // driver claim the pollable while this driver is still releasing it.
+      // The driver has finished polling at this point, so a new driver can
+      // safely observe the raw pollable only after its final poll.
+      releaseClaim()
       // CAS fails if cancel already won. Clear active only after publication
       // wins, so a concurrent winning cancel can always see and signal a leaf.
       val won = terminal.compareAndSet(null, value)
@@ -324,6 +345,7 @@ private[async] object AsyncRunner {
           cancellationCleanup = joined
           cancellationEffect = joined.effect
           val current = active.getAndSet(ActiveCancelled)
+          releaseClaim()
           (joined.effect, current.asInstanceOf[Pollable[A]], joined, polling.get() != 0L)
         } else {
           val effect = cancellationEffect

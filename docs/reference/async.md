@@ -363,7 +363,7 @@ object Async {
   def succeed[A](a: A): Async[A]
   def fail(cause: Throwable): Async[Nothing]
   def attempt[A](body: => A): Async[A]
-  def promise[A](body: Completer[A] => Unit): Async[A]  // shape differs on Scala 3; see Completer
+  inline def promise[A](inline body: Completer[A] ?=> Unit): Async[A]
   inline def cancellable[A](inline body: Completer[A] ?=> (() => Unit)): Async[A]
   def start[A](body: => A): Async.Running[A]
   val never: Async[Nothing]
@@ -548,6 +548,8 @@ val result: Int = Async.succeed(42).map(_ + 1).block  // => 43
 
 Two limits apply. On the JVM, never call `block` from inside a `poll` — you would be putting to sleep the very thread that has to deliver your result, which deadlocks the loop. Keep it at the edge of your program: `main`, a test, the boundary with synchronous code.
 
+A pending raw `Async` may be driven by one consumer at a time. If another driver of the same value is active — `block` racing `toFuture`, `start`, `toCompletableFuture` or `toJsPromise`, or two `start` calls — the second driver fails fast with `IllegalStateException` ("this Async is already being driven; use Async.start and share the Async.Running it returns") instead of racing the pollable and hanging. Share the `Async.Running` from `start` to serve several consumers; a raw [`Completer`](#completer) also accepts several drivers directly. Sequential re-use after an earlier drive has settled is allowed.
+
 On Scala.js there is no thread to park at all. A ready value returns as usual, but a *pending* one gets a single chance to complete synchronously, and if it has not, `block` throws `IllegalStateException`. Scala.js code should reach for `toFuture` or `toJsPromise` and let the event loop deliver the result, or stay inside `Async.async { … }` and use `await`.
 
 `start` hands whatever is still waiting to a *driver* and returns an `Async.Running[A]` immediately, without blocking. The driver is the thing that keeps asking a pending value for its result. On the JVM it is a chain of serialized tasks on `ForkJoinPool.commonPool()`; on Scala.js it is the microtask queue. Neither holds a thread for the duration: a task exits as soon as its current pollable is still pending, and the waker that `poll` registered submits the next task when there is something new to see.
@@ -626,7 +628,7 @@ val result: String = async.block  // waits for the callback; this stub already f
 
 The two lines inside `legacyApi` are the whole bridge: whichever callback fires, it completes `c`, and completing `c` completes the `Async[String]`. Note what has been gained — `async` is an ordinary value. You can return it, store it, or chain `map` and `flatMap` onto it, and the callback API is no longer visible to anything downstream.
 
-The bridge is also safe against a callback that fires more than once — see [`Completer`](#completer).
+The bridge is also safe against a callback that fires more than once — see [`Completer`](#completer). On Scala 2 (in releases that cross-build 2.13), the body is a plain function instead of a context function: bind the completer explicitly as `{ implicit c => succeed(v) }` or call `{ c => c.succeed(v) }`. The bare `succeed(v)` / `fail(e)` helpers need an `implicit` binding on Scala 2, so `{ succeed(v) }` does not compile there; `Async.cancellable` takes the same body shape on each Scala version.
 
 When the callback API returns a cancel handle, use `Async.cancellable` instead of `Async.promise`. Its body still receives the `Completer` and runs at once, and it returns a `() => Unit` callback that a cancelled run calls once:
 
@@ -737,6 +739,12 @@ The rewrite is performed by `dotty-cps-async`, and it does not ask you to add an
 
 Scala.js takes a hybrid route, decided per call site. An `await` in direct position compiles to JavaScript's own `async`/`await`, which is the fastest path available; an `await` sitting under a lambda, a by-name argument, or a nested method falls back to the `dotty-cps-async` transform, because the native primitive is not legal in those positions. Nothing about this is yours to configure — the wider `Async.async` surface works either way.
 
+:::warning[Cancellation on Scala.js direct position]
+On Scala.js, an `Async.async` block whose awaits are all in direct position is compiled to native `js.async`/`js.await` over a `js.Promise`. That promise transport has no cancellation path to the awaited leaves: cancelling the returned `Async` (or a `Running` started on it) stops waiting for the result but cannot call `Pollable.cancel` on an awaited `Async.cancellable` or `Async.fromCompletionStage` leaf. This is an accepted platform limitation; rewriting the Scala.js direct-position runtime is out of scope.
+
+Cancellation does reach leaves through explicit `map`/`flatMap` chains on Scala.js, through the `dotty-cps-async` fallback (an await under a lambda, by-name argument or nested method), and through `Async.async` on the JVM. If you need to cancel a callback source on Scala.js, compose the cancellable step with `map`/`flatMap` rather than putting it inside a direct-position `Async.async` block, or keep the source's own cancel handle and call it directly.
+:::
+
 ### Bracket and Ensuring
 
 Some work has to happen no matter what: closing a file, releasing a connection, deleting a temporary directory. In ordinary code you write that in a `finally` block. `ensuring` is the same idea for `Async`: you attach a cleanup value, and its *outcome* is applied once the computation settles, whether that produced a value or a failure. Note "value", not "thunk" — `ensuring` takes an `Async`, and under the [evaluation model](#evaluation-model) building one runs its synchronous part immediately:
@@ -829,9 +837,9 @@ val b: String = labelled.block  // "got 42" — heavyComputation ran once, not t
 
 Both consumers see the same settled outcome, because they share one running computation rather than one recipe. `Async.Running[A]` is a subtype of `Async[A]`, so it works with `map`, `flatMap`, and `zipWith` without conversion, and `running.cancel()` stops the driver, which is [less than it sounds](#cancelable).
 
-Sharing the handle is not merely tidier than the alternative — the alternative is unsafe. Driving the same raw `Async` from two places at once is **undefined behaviour**: two `fa.start` calls on the same `fa`, or an `fa.start` racing an `fa.block`. On the JVM that polls the same combinator concurrently, so a function you passed to `map`, `flatMap`, or `tap` may run more than once, and a `collectAll` may read its drain buffer mid-update. Start once, share the `Running`.
+Sharing the handle is not merely tidier than the alternative — the alternative fails fast. Driving the same raw `Async` from two places at once — two `fa.start` calls, an `fa.start` racing an `fa.block`, or `toFuture` racing `block`/`toCompletableFuture`/`toJsPromise` — throws `IllegalStateException` ("this Async is already being driven; use Async.start and share the Async.Running it returns") from the second driver, on both the JVM and Scala.js, instead of racing the pollable and hanging. Start once, share the `Running`.
 
-Sequential re-use is fine — polling or composing a value again after an earlier drive has settled is well defined. Only *concurrent* driving of the same raw value is not, and single-threaded Scala.js cannot hit it at all.
+A raw [`Completer`](#completer) is the exception: it registers every driver's callback and wakes them all, so several consumers can drive it directly. A value composed with `map`/`flatMap` over a `Completer` is a raw `Async` again, so share one `Running` for it. Sequential re-use is fine — driving or composing a value again after an earlier drive has settled is allowed. Only *concurrent* driving of the same raw value is rejected.
 
 Take care to start the work the right way round, because the wrong version looks almost identical:
 
@@ -934,7 +942,7 @@ Handing a value out to `Future` or `CompletableFuture` needs an `ExecutionContex
 
 Failures survive the trip. That takes some care on the Java side: when a `CompletionStage` fails, Java wraps your exception in a `CompletionException` before handing it over (and a stage may also carry a producer's own `ExecutionException`). `fromCompletionStage` unwraps one such wrapper, whether the stage failed before or after the conversion, so the `Async` fails with the exception you actually threw rather than with Java's wrapper — which means `catchAll` sees what you expect.
 
-Cancellation also reaches `fromCompletionStage`'s source: cancelling a pending `Async` built from a stage calls `stage.toCompletableFuture.cancel(false)` when cancellation wins the race against completion, so a `CompletableFuture` is cancelled (`CancellationException`). It does not interrupt a task already running for the stage, and a custom `CompletionStage` whose `toCompletableFuture` returns a separate future may not cancel its source. `fromFuture` and `fromJsPromise` cannot cancel their source, because a `Future` and a `js.Promise` have no cancel operation; for callbacks that return a cancel handle, use `Async.cancellable`.
+Cancellation also reaches `fromCompletionStage`'s source: cancelling a pending `Async` built from a stage calls `stage.toCompletableFuture.cancel(false)` when cancellation wins the race against completion, so a `CompletableFuture` is cancelled (`CancellationException`). It does not interrupt a task already running for the stage, and a custom `CompletionStage` whose `toCompletableFuture` returns a separate future may not cancel its source. `fromFuture`, `fromJsPromise` and `Async.promise` are non-cancellable by platform design: `scala.concurrent.Future`, `js.Promise` and `Completer` expose no cancellation operation, so cancelling stops waiting but leaves the source running. For callbacks that return a cancel handle, use `Async.cancellable`; for stages, use `Async.fromCompletionStage`.
 
 Two further integration points are worth knowing about:
 
@@ -1134,7 +1142,7 @@ val fetched: Async[Int] = Async.promise[Int] { c ?=>
 Naming it, as the examples below do, is equally valid and reads better when the callback is registered several lines away from where it fires.
 
 :::warning[Do not write a typed binder]
-`Async.promise[Int] { (c: Completer[Int]) => ... }` compiles. The typed binder turns the body into an ordinary function value, which the context function discards, so its statements never run. The `Async` never completes, and the only sign is compiler warning E190 at the call site. Write `{ c ?=> ... }`, as in the example below.
+`Async.promise[Int] { (c: Completer[Int]) => ... }` is rejected at compile time: the explicit binder is a function value, not a context-function body (it would be discarded and never complete the `Async`). Write `{ c ?=> ... }`, call `succeed`/`fail` directly, or use `summon[Completer[Int]]`, as in the examples below. The same applies to `Async.cancellable`.
 :::
 
 ```scala mdoc:compile-only
@@ -1318,7 +1326,7 @@ Be precise about what it stops. Cancellation does two things, and they reach dif
 The second point is the part to get right, because the default hook is a **no-op**. A leaf that does not override `cancel()` is not aborted by cancelling the run: its socket read stays outstanding, its timer still fires, its `js.Promise` still settles. Whether cancellation reaches the work is a property of the leaf, not of the handle you called `cancel()` on.
 
 :::warning[Which bridges cancel their source]
-`Async.cancellable` forwards cancellation to the callback API's cancel handle, and `Async.fromCompletionStage` cancels the stage (`toCompletableFuture.cancel(false)`). The other bridges cannot: `Async.promise` only hands the body a `Completer`, which has no cancel handle; `Async.fromFuture` and `Async.fromJsPromise` wrap types (`Future`, `js.Promise`) that have no cancel operation. Cancelling an `Async` built on those stops the driver and leaves the source running. To stop a callback's underlying work, use `Async.cancellable` or keep the source's own handle and cancel it yourself.
+`Async.cancellable` forwards cancellation to the callback API's cancel handle, and `Async.fromCompletionStage` cancels the stage (`toCompletableFuture.cancel(false)`). The other bridges are non-cancellable by platform design: `Async.promise` only hands the body a `Completer`, which has no cancel handle; `Async.fromFuture` and `Async.fromJsPromise` wrap types (`Future`, `js.Promise`) that expose no cancel operation. Cancelling an `Async` built on those stops the driver and leaves the source running. To stop a callback's underlying work, use `Async.cancellable`, or keep the source's own handle and cancel it yourself; `fromCompletionStage` gives a `CompletableFuture` cancellation for stages.
 :::
 
 Cancellation is also **cooperative**, never preemptive. It does not wait for an already-running `poll` invocation to return, and it interrupts no thread. Calling `cancel()` publishes the signal and returns; whatever teardown that triggers is driven afterwards, on whichever party wins the claim.

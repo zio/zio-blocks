@@ -54,7 +54,7 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/async/#completer Completer]]
  */
-final class Completer[A] extends Pollable[A] {
+final class Completer[A] extends Pollable[A] with FanOutSafe {
   import Completer.{NullValue, WaitingMarker}
 
   // null = empty; WaitingMarker = waiting; anything else = the value (or Failure)

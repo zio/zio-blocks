@@ -222,7 +222,7 @@ A rejected promise becomes a failed `Async`, and `Async#toJsPromise` hands an `A
 
 The [callback bridging section of the tutorial](./async-getting-started.md#7-callback-bridging-asyncpromise-and-completer) completes a `Completer` with `Completer#succeed`. Real callbacks also report failures. Call `Completer#fail` on the error branch, and the failure travels through `Async` like any other: `Async#either`, `Async#catchAll`, and a rethrow from `Async#block` all see it.
 
-To wrap `InventoryClient#stock`, whose callback receives an `Either`, the body takes the `Completer` as `c =>` on Scala 2 and `c ?=>` on Scala 3:
+To wrap `InventoryClient#stock`, whose callback receives an `Either`, the body takes the `Completer` as `c =>` on Scala 2 and `c ?=>` on Scala 3. On Scala 2 the bare `succeed`/`fail` helpers need the completer bound as implicit (`{ implicit c => succeed(v) }`); calling `c.succeed`/`c.fail` works with plain `c =>`. On Scala 3 a typed binder `(c: Completer[Int]) => ...` is rejected at compile time; write `c ?=>`.
 
 <Tabs groupId="scala-version" defaultValue="scala2">
 <TabItem value="scala2" label="Scala 2">
@@ -338,7 +338,9 @@ println(cancellableStockOf(inventory, "Programming in Scala").block)
 Cancellation reaches the helper through `Async#map` and through `Async.async` blocks too, because each combinator forwards the cancel signal to the computation it is waiting on.
 
 :::warning
-`Async.fromFuture` and `Async.fromJsPromise` cannot cancel their source: a `Future` and a `js.Promise` have no cancel operation, so cancelling the `Async` stops it from waiting while the future or promise keeps running. `Async.fromCompletionStage` *does* forward cancellation to a pending `CompletableFuture` via `cancel(false)`. For other callback APIs, use the library's `Async.cancellable` helper (the runnable example in this guide spells out the same helper inline because it targets the published artifacts): its body receives the `Completer` and returns the API's cancel function.
+`Async.fromFuture` and `Async.fromJsPromise` are non-cancellable by platform design: a `Future` and a `js.Promise` expose no cancel operation, so cancelling the `Async` stops it from waiting while the future or promise keeps running. `Async.promise` is likewise non-cancellable, because its `Completer` has no cancel handle. `Async.fromCompletionStage` *does* forward cancellation to a pending `CompletableFuture` via `cancel(false)`. For other callback APIs, use the library's `Async.cancellable` helper (the runnable example in this guide spells out the same helper inline because it targets the published artifacts): its body receives the `Completer` and returns the API's cancel function.
+
+On Scala.js, remember the direct-position limitation: an `Async.async` block whose awaits are all in direct position runs over a `js.Promise` and cannot propagate cancellation to an awaited `Async.cancellable` leaf; compose with `map`/`flatMap` (as in the custom `Pollable` below) when you need cancellation there.
 :::
 
 ## Putting It Together

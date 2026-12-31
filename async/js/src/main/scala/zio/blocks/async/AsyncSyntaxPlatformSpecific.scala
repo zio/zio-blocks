@@ -40,9 +40,11 @@ private[async] trait AsyncSyntaxPlatformSpecific {
      * caller and the later ones run on `ec` (after a long run of ready steps,
      * on a `setTimeout` macrotask).
      *
-     * Hand each pending `Async` to one consumer. On the JVM, driving it from
-     * two, such as `toFuture` and `block`, can hang forever, a known bug. Call
-     * `start` once and share the `Async.Running` instead.
+     * A pending raw `Async` may be driven by one consumer at a time. If another
+     * driver, such as `block`, `start` or `toJsPromise`, already owns it,
+     * `toFuture` throws `IllegalStateException` instead of racing the pollable.
+     * Call `start` once and share the `Async.Running` instead; a raw
+     * `Completer` also accepts several drivers.
      *
      * {{{
      * import scala.concurrent.{ExecutionContext, Future}
@@ -67,7 +69,9 @@ private[async] trait AsyncSyntaxPlatformSpecific {
      * `null`). It needs no `ExecutionContext`: a pending `Async` takes its
      * first step in the caller and the later ones on `JSExecutionContext.queue`
      * (after a long run of ready steps, on a `setTimeout` macrotask). Hand each
-     * pending `Async` to one consumer, as with `toFuture`.
+     * pending raw `Async` to one consumer, as with `toFuture`: a second
+     * concurrent driver throws `IllegalStateException`. Share an
+     * `Async.Running` from `start` to serve several consumers.
      *
      * {{{
      * // no-check: Scala.js only

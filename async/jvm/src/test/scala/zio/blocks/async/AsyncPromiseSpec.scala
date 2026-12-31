@@ -39,6 +39,21 @@ object AsyncPromiseSpec extends ZIOSpecDefault {
       val thrown = scala.util.Try(a.block).failed.toOption
       assertTrue(thrown.contains(Boom))
     },
+    test("promise with an explicit context-function binder completes") {
+      val r = Async.promise[String](c ?=> c.succeed("bound")).block
+      assertTrue(r == "bound")
+    },
+    test("promise with a later callback through the context-function binder completes") {
+      val a = Async.promise[String] { c ?=>
+        val t = new Thread(() => {
+          Thread.sleep(20)
+          c.succeed("later")
+        })
+        t.setDaemon(true)
+        t.start()
+      }
+      assertTrue(a.block == "later")
+    },
     test("promise + succeed from another thread via summon") {
       val a = Async.promise[String] {
         val c = summon[Completer[String]]

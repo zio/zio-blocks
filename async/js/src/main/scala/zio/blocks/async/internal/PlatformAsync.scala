@@ -45,6 +45,25 @@ private[async] object PlatformAsync {
   private var continuationScratch2: AnyRef  = null
   private var bracketCancellationDepth: Int = 0
   private var bracketPollDepth: Int         = 0
+  private val activeDrivers                 = new java.util.IdentityHashMap[AnyRef, AnyRef]
+  private val ClaimedDriver                 = new AnyRef
+
+  /**
+   * Claims `pollable` for one driver. Returns false when another driver
+   * currently owns it.
+   */
+  def tryClaimDriver(pollable: AnyRef): Boolean =
+    if (activeDrivers.containsKey(pollable)) false
+    else {
+      activeDrivers.put(pollable, ClaimedDriver)
+      true
+    }
+
+  /** Releases a driver claim. */
+  def releaseDriver(pollable: AnyRef): Unit = {
+    val _ = activeDrivers.remove(pollable)
+    ()
+  }
 
   def currentExecutionOwner: AnyRef    = executionOwner
   def currentCancellationBatch: AnyRef = cancellationBatch

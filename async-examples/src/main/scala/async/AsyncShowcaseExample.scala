@@ -173,6 +173,8 @@ object AsyncShowcaseExample extends App {
   }
 
   // Eager completion demonstrates `succeed`/`fail` sugar; wire `legacyHttpGet` for real callbacks.
+  // On Scala 3 the Completer arrives as a context function, so bare `succeed` finds it.
+  // On Scala 2 bind it as implicit: `Async.promise[String] { implicit c => succeed(...) }`.
   val fromCallback: String =
     Async.promise[String](succeed(s"""{"id":42,"name":"Ada"}""")).block
 

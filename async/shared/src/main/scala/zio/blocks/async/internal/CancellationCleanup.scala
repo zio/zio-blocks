@@ -37,7 +37,7 @@ private[async] final class CancellationCleanup {
   private var started                  = false
 
   /** The joined cleanup, as the `Async` that `cancelWithCleanup` returns. */
-  val effect: Async[Unit] = new Pollable[Unit] {
+  val effect: Async[Unit] = new Pollable[Unit] with FanOutSafe {
     def poll(onComplete: Runnable): Async[Unit] = {
       val cleanups = CancellationCleanup.this.synchronized {
         observed = true

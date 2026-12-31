@@ -58,10 +58,12 @@ package object async extends AsyncSyntaxVersionSpecific with AsyncSyntaxPlatform
    * value that is itself an `Async` is carried as data, one level at a time;
    * `flatten` removes one level.
    *
-   * Drive a pending value from one consumer only. Driving the same pending
-   * `Async` from two consumers at once, for example `toFuture` and `block`, is
-   * undefined and can hang (a known bug); call `start` once and share the
-   * `Async.Running` it returns instead.
+   * Drive a pending value from one consumer at a time. Driving the same pending
+   * raw `Async` from two consumers at once, for example `toFuture` and `block`
+   * or two `start` calls, fails fast with an `IllegalStateException` instead of
+   * hanging. Call `start` once and share the `Async.Running` it returns to
+   * serve several consumers; a raw `Completer` also accepts several drivers
+   * directly.
    *
    * {{{
    * def fetchPrice(symbol: String): Async[BigDecimal] =

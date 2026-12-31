@@ -109,11 +109,17 @@ private[async] object AsyncInterop {
       // captured by an earlier suspension still resumes the current state.
       // A depth-1 pollable-as-value carrier is driven for effects through an
       // observing pollable that settles to the user pollable itself.
+      val claimed: Pollable[?] =
+        if (any.isInstanceOf[AsyncEncoding.WrappedPollable])
+          any.asInstanceOf[AsyncEncoding.WrappedPollable].value.asInstanceOf[Pollable[A]]
+        else any.asInstanceOf[Pollable[A]]
+      Async.claimDriver(claimed)
       var current: Pollable[A] =
         if (any.isInstanceOf[AsyncEncoding.WrappedPollable]) {
           val w = any.asInstanceOf[AsyncEncoding.WrappedPollable]
           Async.slowPath.observe(w.value.asInstanceOf[Pollable[A]], w.value.asInstanceOf[A])
         } else any.asInstanceOf[Pollable[A]]
+      def releaseClaim(): Unit = Async.releaseDriver(claimed)
       // `settled` makes resumption idempotent: a pollable may fire its waker
       // more than once (a legitimate spurious / multi-source wakeup), scheduling
       // several resumption microtasks. Without this guard a redundant `step`
@@ -166,13 +172,17 @@ private[async] object AsyncInterop {
               case t: Throwable =>
                 polling = false
                 settled = true
+                releaseClaim()
                 failPromise(p, Failure.unwindCause(t))
                 return
             }
           polling = false
           val nany = next.asInstanceOf[Any]
-          if (nany.isInstanceOf[Failure]) { settled = true; failPromise(p, nany.asInstanceOf[Failure].cause) }
-          else if (nany.isInstanceOf[Pollable[?]]) {
+          if (nany.isInstanceOf[Failure]) {
+            settled = true
+            releaseClaim()
+            failPromise(p, nany.asInstanceOf[Failure].cause)
+          } else if (nany.isInstanceOf[Pollable[?]]) {
             val replacement = nany.asInstanceOf[Pollable[A]]
             if (replacement ne current) {
               current = replacement
@@ -181,7 +191,12 @@ private[async] object AsyncInterop {
               // first poll rather than waiting for a wake it never promised.
               requestStep()
             } else if (wakePending) requestStep()
-          } else { settled = true; p.success(AsyncEncoding.deliverSuccess[A](nany)); () }
+          } else {
+            settled = true
+            releaseClaim()
+            p.success(AsyncEncoding.deliverSuccess[A](nany))
+            ()
+          }
         }
       step()
     } else
