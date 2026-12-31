@@ -273,7 +273,7 @@ object SchemaEvolution {
    * source schema matches the store's saved schema hash, and its target schema
    * matches `currentHash`. Adds a column for each added field, named in
    * snake_case and typed from `A` (or `TEXT` when the field is not a column of
-   * `A`), and saves `currentHash`.
+   * `A`), and saves `currentHash` once every column has been added.
    *
    * The new columns hold `NULL` in the existing rows, which read back as `None`
    * or `Maybe.absent`; the defaults of the migration are not written. A field
@@ -282,8 +282,12 @@ object SchemaEvolution {
    *
    * Returns `false`, changing nothing, when there is no such migration, when an
    * added field is not optional, when the store has no saved hash, or when
-   * either hash does not match. A column that cannot be added is logged and
-   * skipped, and the result is still `true`.
+   * either hash does not match. It also returns `false` when `addColumn` or
+   * saving the hash fails: the failure is logged, the saved hash stays as it
+   * was, and the columns added before it remain, so the caller must do a full
+   * rebuild. If the process stops between two columns, the hash is still the
+   * old one, and the next call adds the remaining columns; `addColumn`
+   * therefore has to succeed for a column that is already there.
    */
   @scala.annotation.nowarn
   def tryMigrationShortcut[A: Schema: EntityPath](
@@ -315,13 +319,7 @@ object SchemaEvolution {
                     case Some(meta) => SqlDialect.SQLite.typeName(meta.dbValue)
                     case None       => "TEXT"
                   }
-                  store
-                    .addColumn(snake, sqlType)
-                    .catchAll(e =>
-                      ZIO.logWarning(
-                        s"SchemaEvolution migration shortcut addColumn $snake failed: ${e.getMessage}"
-                      ) *> ZIO.unit
-                    )
+                  store.addColumn(snake, sqlType)
                 }
                 .zipRight(store.updateSchemaHash(currentHash))
                 .as(true)

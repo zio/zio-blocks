@@ -234,6 +234,11 @@ trait ProjectionStore[A] {
    * Adds the column `columnName`, if the rows do not have it yet. The migration
    * shortcut calls it for each field that a migration adds.
    *
+   * It must succeed when the column is already there, because the shortcut runs
+   * again if the process stopped before the schema hash was saved. If it fails,
+   * the hash is not saved and the engine does a full rebuild instead, which
+   * starts with [[recreateTable]].
+   *
    * The default does nothing. [[SQLiteProjectionStore]] fails if the name is
    * not made of ASCII letters, digits and `_`, or starts with a digit, and
    * otherwise runs `ALTER TABLE ... ADD COLUMN` when the column is missing.

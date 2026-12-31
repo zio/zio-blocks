@@ -98,7 +98,8 @@ Build the migration with `Migration.newBuilder[Old, New]`, one `addField` for ea
 - The engine keeps it under the projection's name, so registering another one replaces it.
 - It is used only when every step of the migration adds a top-level field. Any other step, such as a rename, means a full rebuild.
 - Every added field must be an `Option` or a `Maybe` in the new row type. A migration that adds a field of another type, such as a `String` or an `Int`, means a full rebuild, also when its other fields are optional.
-- Each new field becomes a column added with `ALTER TABLE ... ADD COLUMN`. The fingerprint is saved, the watermark is kept, and no event is replayed.
+- Each new field becomes a column added with `ALTER TABLE ... ADD COLUMN`. The watermark is kept, and no event is replayed.
+- The fingerprint is saved only after every column is there. If a column cannot be added, the engine logs the failure and does a full rebuild instead. If the application stops between two columns, the next `start` finds the old fingerprint and adds the missing ones.
 
 The old rows get no value in the new columns: the default given to `addField` is not written. They read back as `None` or `Maybe.absent`, whatever the default was. If old rows need a real value, rebuild them instead: [rebuild on demand](#rebuilding-on-demand), or register no migration.
 
@@ -356,7 +357,7 @@ object SchemaEvolution {
 - `needsRebuild` is `true` when a fingerprint is stored and differs from the current one. It is `false` for a new store.
 - `rebuild` does the [full rebuild](#full-rebuild) from one event store, attributed to the projection's first source, saves the fingerprint you pass, and resets all declared source watermarks to 0; the sources not replayed stay at 0 so the next catch-up replays them. `rebuildAll` rebuilds from every `(sourceName, eventStore)` pair, resetting and saving each source's watermark, and does nothing for an empty list; `rebuildWithHash` computes the fingerprint from `A` and calls `rebuild`.
 - `isSimpleAddFieldMigration` checks the steps of a migration: it is not empty, and every step adds a top-level field. It is useful in a test. It does not check that the added fields are optional, which the shortcut also requires.
-- `tryMigrationShortcut` runs the shortcut and returns `true`, or returns `false` when there is no migration, it does not qualify, an added field is not an `Option` or a `Maybe` in `A`, the store has no saved schema hash, or the migration's source or target schema does not match the stored and current hashes.
+- `tryMigrationShortcut` runs the shortcut and returns `true`, or returns `false` when there is no migration, it does not qualify, an added field is not an `Option` or a `Maybe` in `A`, the store has no saved schema hash, or the migration's source or target schema does not match the stored and current hashes. It also returns `false`, leaving the saved hash as it was, when a column cannot be added; call `rebuild` or `rebuildAll` then.
 - `checkAndRebuild` compares the fingerprints, then runs the shortcut or a single-store rebuild, like the engine does on `start` for one source. On `start` with several sources the engine calls `rebuildAll`, so it replays every source. It returns `true` when it changed the store.
 
 `SchemaEvolutionConfig` configures these helpers, not the engine:

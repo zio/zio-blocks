@@ -24,7 +24,7 @@ import zio.test.*
 
 object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
 
-  import SchemaEvolutionSpec.InMemEventStore
+  import SchemaEvolutionSpec.{AddColumnStore, InMemEventStore}
 
   case class Registered(name: String, age: Int, nick: String)
   object Registered { implicit val schema: Schema[Registered] = Schema.derived[Registered] }
@@ -112,14 +112,15 @@ object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
   private def migrate[A: Schema](
     spec: Projection[A],
     migration: Migration[V1.User, A],
-    lazyRebuild: Boolean = false
+    lazyRebuild: Boolean = false,
+    wrap: SQLiteProjectionStore[A] => ProjectionStore[A] = (store: SQLiteProjectionStore[A]) => store
   )(implicit ep: EntityPath[A]): Task[(Option[A], Option[A], Option[String])] =
     ZIO.scoped {
       for {
         cache  <- TransactorCache.make()
         path   <- tempDb
         _      <- seedV1(path, cache)
-        store  <- SQLiteProjectionStore.make[A](path, cache)
+        store  <- SQLiteProjectionStore.make[A](path, cache).map(wrap)
         source <- events
         engine <- ProjectionEngine.makeWithStores(
                     List(spec),
@@ -204,7 +205,77 @@ object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
       } yield (alice, orphan, hash)
     }
 
+  // Adds the first column, then runs `onSecond` instead of adding the second one
+  private def stopAtSecondColumn[A](
+    onSecond: Task[Unit]
+  ): SQLiteProjectionStore[A] => ProjectionStore[A] = { store =>
+    var calls = 0
+    new AddColumnStore[A](
+      store,
+      (name, sqlType) =>
+        ZIO.suspend {
+          calls += 1
+          if (calls == 1) store.addColumn(name, sqlType) else onSecond
+        }
+    )
+  }
+
+  /**
+   * Starts an engine that dies between the two columns of `optionMigration`,
+   * then starts a second one on the same file.
+   */
+  private val migrateAfterCrash
+    : Task[(Boolean, Option[String], Option[WithOption.User], Option[WithOption.User], Option[String])] =
+    ZIO.scoped {
+      for {
+        cache  <- TransactorCache.make()
+        path   <- tempDb
+        _      <- seedV1(path, cache)
+        store  <- SQLiteProjectionStore.make[WithOption.User](path, cache)
+        source <- events
+        engine  = (s: ProjectionStore[WithOption.User]) =>
+                   ProjectionEngine
+                     .makeWithStores(
+                       List(optionSpec),
+                       Map(optionSpec.name -> s),
+                       Map("users"         -> (source: EventStore[?])),
+                       cache
+                     )
+                     .tap(_.registerMigration(optionSpec, optionMigration))
+        first   <- engine(stopAtSecondColumn[WithOption.User](ZIO.die(new RuntimeException("crash")))(store))
+        crashed <- ZIO.scoped(first.start).exit
+        between <- store.getSchemaHash
+        second  <- engine(store)
+        _       <- second.start
+        alice   <- second.query(optionSpec, "u1")
+        orphan  <- second.query(optionSpec, "orphan")
+        hash    <- store.getSchemaHash
+      } yield (crashed.isFailure, between, alice, orphan, hash)
+    }
+
   def spec: Spec[Any, Any] = suite("SQLiteMigrationShortcutSpec")(
+    test("a column that cannot be added means a full rebuild") {
+      val fail = ZIO.fail(new RuntimeException("database is locked"))
+      migrate(optionSpec, optionMigration, wrap = stopAtSecondColumn[WithOption.User](fail)).map {
+        case (alice, orphan, hash) =>
+          assertTrue(
+            alice.contains(WithOption.User("u1", "Alice", Some(30), Some("Al"))),
+            orphan.isEmpty,
+            hash.contains(SchemaHash.compute[WithOption.User])
+          )
+      }
+    },
+    test("the next start finishes a shortcut that crashed between two columns") {
+      migrateAfterCrash.map { case (crashed, between, alice, orphan, hash) =>
+        assertTrue(
+          crashed,
+          between.contains(SchemaHash.compute[V1.User]),
+          alice.contains(WithOption.User("u1", "Alice", None, None)),
+          orphan.contains(WithOption.User("orphan", "Orphan", None, None)),
+          hash.contains(SchemaHash.compute[WithOption.User])
+        )
+      }
+    },
     test("an added Int field is filled by a full rebuild") {
       migrate(intSpec, intMigration).map { case (alice, orphan, hash) =>
         assertTrue(

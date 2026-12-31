@@ -83,6 +83,35 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
   private def literal[A: Schema](value: A): SchemaExpr[Any, A] = SchemaExpr.literal(value)
 
   // ---------------------------------------------------------------------------
+  // A custom store: delegates to another store, with its own addColumn
+  // ---------------------------------------------------------------------------
+
+  final class AddColumnStore[A](
+    underlying: ProjectionStore[A],
+    onAddColumn: (String, String) => Task[Unit]
+  ) extends ProjectionStore[A] {
+    def insert(a: A): Task[Unit]                                                                 = underlying.insert(a)
+    def upsert(a: A): Task[Unit]                                                                 = underlying.upsert(a)
+    def updateFields(entityId: String, updates: zio.blocks.chunk.Chunk[FieldUpdate]): Task[Unit] =
+      underlying.updateFields(entityId, updates)
+    def delete(entityId: String): Task[Unit]                                      = underlying.delete(entityId)
+    def truncate: Task[Unit]                                                      = underlying.truncate
+    def findById(entityId: String): Task[Option[A]]                               = underlying.findById(entityId)
+    def getLastProcessedSeq: Task[Long]                                           = underlying.getLastProcessedSeq
+    def updateLastProcessedSeq(seq: Long): Task[Unit]                             = underlying.updateLastProcessedSeq(seq)
+    def getSchemaHash: Task[Option[String]]                                       = underlying.getSchemaHash
+    def updateSchemaHash(hash: String): Task[Unit]                                = underlying.updateSchemaHash(hash)
+    override def getLastProcessedSeqFor(source: String): Task[Long]               = underlying.getLastProcessedSeqFor(source)
+    override def updateLastProcessedSeqFor(source: String, seq: Long): Task[Unit] =
+      underlying.updateLastProcessedSeqFor(source, seq)
+    override def migrateLegacyWatermark(sources: List[String]): Task[Unit] =
+      underlying.migrateLegacyWatermark(sources)
+    override def recreateTable(): Task[Unit]                                = underlying.recreateTable()
+    override def addColumn(columnName: String, sqlType: String): Task[Unit] =
+      onAddColumn(columnName, sqlType)
+  }
+
+  // ---------------------------------------------------------------------------
   // InMem EventStore stub
   // ---------------------------------------------------------------------------
 
@@ -394,6 +423,17 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
           r   <- store.findById("u1")
           h   <- store.getSchemaHash
         } yield assertTrue(res, r.exists(_.email.contains("old@old.com")), h.contains(cur))
+      },
+      test("migration shortcut keeps the old schema hash when a custom store cannot add a column") {
+        for {
+          memory <- InMemoryProjectionStore.make[UserV2Optional]
+          store   = new AddColumnStore(memory, (_, _) => ZIO.fail(new RuntimeException("database is locked")))
+          _      <- store.updateSchemaHash(SchemaHash.compute[UserV1])
+          mig     =
+            Migration.newBuilder[UserV1, UserV2Optional].addField(_.email, literal(Option.empty[String])).build
+          res <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), SchemaHash.compute[UserV2Optional])
+          h   <- store.getSchemaHash
+        } yield assertTrue(!res, h.contains(SchemaHash.compute[UserV1]))
       },
       test("migration shortcut refuses an added field that is not optional") {
         for {
