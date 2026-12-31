@@ -20,8 +20,8 @@ package zio.blocks.schema.derive
  * Evidence that a value of type `D` provides a `Deriver[TC]`. It lets
  * `Schema#derive` take either a deriver or a format such as `JsonFormat`, whose
  * default deriver is then used: every `Deriver[TC]` has one
- * (`deriverDerivable`), and every `BinaryFormat` and `TextFormat` brings one as
- * its `derivable` member.
+ * (`deriverDerivable`), and every `Format` brings one as its `derivable`
+ * member.
  */
 trait Derivable[-D, TC[_]] {
 

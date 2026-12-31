@@ -29,9 +29,8 @@ import scala.collection.{IterableOnce, MapFactory, mutable}
  * the map; for frequent lookups in a larger map, `indexed` adds a hash index.
  * Reading by position (`atIndex`, `keyAtIndex`, `valueAtIndex`) reads the
  * chunks directly. Equality ignores order, as for other Scala maps: a
- * `ChunkMap` equals any `scala.collection.Map` with the same entries. Its
- * `hashCode` differs from that of a standard `Map` with the same entries (a
- * known bug), so do not mix the two as keys of one hash-based collection.
+ * `ChunkMap` equals any `scala.collection.Map` with the same entries, and the
+ * two have the same `hashCode`.
  *
  * {{{
  * val ports = ChunkMap("http" -> 80, "https" -> 443)
@@ -238,17 +237,14 @@ final class ChunkMap[K, +V] private (
 
   /**
    * Retrieves the key-value pair at the specified index in the map, counting
-   * entries in insertion order from 0. An out-of-range `idx` usually throws an
-   * `IndexOutOfBoundsException`, but on a map returned by `removed` it can
-   * return a removed entry instead (a known bug).
+   * entries in insertion order from 0, and throws `IndexOutOfBoundsException`
+   * when `idx` is out of range.
    */
   def atIndex(idx: Int): (K, V) = (_keys(idx), _values(idx))
 
   /**
-   * Returns the key at position `idx`, counting entries in insertion order from 0.
-   * An out-of-range `idx` usually throws an `IndexOutOfBoundsException`, but on
-   * a map returned by `removed` it can return a removed entry instead (a known
-   * bug).
+   * Returns the key at position `idx`, counting entries in insertion order from
+   * 0, and throws `IndexOutOfBoundsException` when `idx` is out of range.
    *
    * {{{
    * val ports = ChunkMap("http" -> 80, "https" -> 443)
@@ -259,9 +255,8 @@ final class ChunkMap[K, +V] private (
 
   /**
    * Retrieves the value at the specified index in the map, counting entries in
-   * insertion order from 0. An out-of-range `idx` usually throws an
-   * `IndexOutOfBoundsException`, but on a map returned by `removed` it can
-   * return a removed entry instead (a known bug).
+   * insertion order from 0, and throws `IndexOutOfBoundsException` when `idx`
+   * is out of range.
    */
   def valueAtIndex(idx: Int): V = _values(idx)
 
@@ -409,16 +404,11 @@ final class ChunkMap[K, +V] private (
   }
 
   /**
-   * Computes the hash code for the ChunkMap instance.
-   *
-   * The hash code is generated using the MurmurHash3 algorithm, which computes
-   * an unordered hash of the object based on its contents and a predefined hash
-   * seed. This implementation ensures that equivalent ChunkMap instances
-   * produce the same hash code. It differs from the hash code of a standard
-   * `Map` with the same entries, although `equals` reports the two as equal (a
-   * known bug).
+   * Computes the hash code for the ChunkMap instance. It equals the hash code
+   * of a standard `Map` with the same entries, so a `ChunkMap` and an equal
+   * `Map` can be mixed as keys of one hash-based collection.
    */
-  override def hashCode(): Int = scala.util.hashing.MurmurHash3.unorderedHash(this, "ChunkMap".hashCode)
+  override def hashCode(): Int = scala.util.hashing.MurmurHash3.mapHash(this)
 
   /**
    * Converts the ChunkMap object to its string representation.
@@ -507,8 +497,7 @@ object ChunkMap extends MapFactory[ChunkMap] {
    *   - `knownSize`: Returns the current size of the map being built.
    *   - `result`: Finalizes the construction and produces an immutable
    *     `ChunkMap` instance.
-   *   - `sizeHint`: Meant to reserve room for a number of entries; see its own
-   *     comment for a known bug.
+   *   - `sizeHint`: Reserves room for a number of entries.
    *
    * @tparam K
    *   The type of keys in the map.
@@ -583,14 +572,12 @@ object ChunkMap extends MapFactory[ChunkMap] {
     )
 
     /**
-     * Meant to grow the internal storage to hold `hint` entries. When `hint`
-     * exceeds the current capacity, it instead shrinks the storage to the
-     * current number of entries (a known bug); no entry is lost, but the next
-     * `add` has to grow the storage again.
+     * Grows the internal storage to hold `hint` entries when `hint` exceeds the
+     * current capacity.
      */
     override def sizeHint(hint: Int): Unit = if (hint > keysBuffer.length) {
-      keysBuffer = java.util.Arrays.copyOf(keysBuffer, size)
-      valsBuffer = java.util.Arrays.copyOf(valsBuffer, size)
+      keysBuffer = java.util.Arrays.copyOf(keysBuffer, hint)
+      valsBuffer = java.util.Arrays.copyOf(valsBuffer, hint)
     }
   }
 

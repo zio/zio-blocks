@@ -276,6 +276,7 @@ object ChunkSpec extends ChunkBaseSpec {
         assert(c1.equals(c2))(equalTo(c1.toList.equals(c2.toList))) &&
         assert(c1.equals(c2.toVector))(equalTo(c1.toVector.equals(c2))) &&
         assert(c1.equals(c2.toList))(equalTo(c1.toList.equals(c2))) &&
+        assert(c1.equals(mutable.ArrayBuffer.from(c2)))(equalTo(mutable.ArrayBuffer.from(c1).equals(c2))) &&
         assertTrue(!c1.equals("c1"))
       } &&
       assert(Chunk(1, 2, 3, 4, 5))(Assertion.not(equalTo(Chunk(1, 2, 3, 4, 5, 6))))
@@ -573,6 +574,30 @@ object ChunkSpec extends ChunkBaseSpec {
       val c2 = List()
       val c3 = Vector()
       assert(c1 == c2 && c1 == c3 && c1.hashCode == c2.hashCode && c1.hashCode == c3.hashCode)(Assertion.isTrue)
+    },
+    test("mutable seq consistency") {
+      val chunk  = Chunk(1, 2, 3)
+      val buffer = mutable.ArrayBuffer(1, 2, 3)
+      val list   = mutable.ListBuffer(1, 2, 3)
+      assertTrue(
+        chunk.equals(buffer),
+        buffer.equals(chunk),
+        chunk.equals(list),
+        list.equals(chunk),
+        chunk.hashCode == buffer.hashCode,
+        !chunk.equals(mutable.ArrayBuffer(1, 2)),
+        !chunk.equals(mutable.ListBuffer(1, 2, 3, 4))
+      )
+    },
+    test("empty mutable seq consistency") {
+      val buffer = mutable.ArrayBuffer.empty[Int]
+      assertTrue(
+        Chunk.empty.equals(buffer),
+        buffer.equals(Chunk.empty),
+        Chunk.empty.equals(mutable.ListBuffer.empty[Int]),
+        Chunk.empty.hashCode == buffer.hashCode,
+        !Chunk.empty.equals(mutable.ArrayBuffer(1))
+      )
     },
     test("nullArrayBug") {
       val c = Chunk.fromArray(Array(1, 2, 3, 4, 5))

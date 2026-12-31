@@ -288,10 +288,12 @@ object SchemaError {
 
   /**
    * The value at `source` has the wrong shape; `expectation` says what was
-   * expected, as in `Expected a record`.
+   * expected, as in `Expected a record`. `suffix` is optional extra text
+   * appended after the path, such as the source position that `Json.parse`
+   * adds.
    */
-  case class ExpectationMismatch(source: DynamicOptic, expectation: String) extends Single {
-    override def message: String = s"$expectation at: ${source.toScalaString}"
+  case class ExpectationMismatch(source: DynamicOptic, expectation: String, suffix: String = "") extends Single {
+    override def message: String = s"$expectation at: ${source.toScalaString}$suffix"
   }
 
   /** The variant at `source` has no case named `caseName`. */
@@ -398,7 +400,7 @@ object SchemaError {
 
     /**
      * Making an optional field mandatory failed. No built-in migration action
-     * raises it: `MandateField` uses its default for `None`.
+     * raises it: `MandateField` uses its default for `None` or `Absent`.
      */
     case class MandateFailed(reason: String) extends MigrationErrorKind
   }

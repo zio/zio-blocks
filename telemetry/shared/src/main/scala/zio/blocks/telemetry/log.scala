@@ -36,14 +36,12 @@ import scala.util.control.NonFatal
  * outputs, and `log.install` replaces the whole backend. The configuration is
  * global: it applies to every thread of the program.
  *
- * Three known bugs: on Scala 2.13 the level methods (`log.info` and the others)
+ * Two known bugs: on Scala 2.13 the level methods (`log.info` and the others)
  * do not compile outside the package `zio.blocks.telemetry`, because their
- * expansion refers to internal objects (the configuration methods work); on
- * Scala 3 an argument whose static type is a subclass of `Throwable`, such as
- * `java.io.IOException`, fails to compile with "No LogEnrichment instance
- * found", so ascribe it as `Throwable`; and the default text output prints the
- * full class name and two numbers in the location bracket, as in
- * `[(shop.Checkout,5,13).placeOrder:12]`, when the class is in a package.
+ * expansion refers to internal objects (the configuration methods work); and
+ * the default text output prints the full class name and two numbers in the
+ * location bracket, as in `[(shop.Checkout,5,13).placeOrder:12]`, when the
+ * class is in a package.
  *
  * {{{
  * // scala-3-only

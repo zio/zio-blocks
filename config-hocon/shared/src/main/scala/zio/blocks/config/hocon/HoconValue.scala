@@ -61,27 +61,34 @@ object HoconValue {
    * are recursively flattened. Arrays are indexed numerically (e.g. "arr.0",
    * "arr.1"). Null values are omitted.
    */
-  def flatten(value: HoconValue): Map[String, String] =
-    flattenRec(value, "")
+  def flatten(value: HoconValue): Map[String, String] = {
+    val builder = scala.collection.mutable.Map.empty[String, String]
+    flattenRec(value, "", builder)
+    builder.toMap
+  }
 
-  private def flattenRec(value: HoconValue, prefix: String): Map[String, String] =
+  private def flattenRec(
+    value: HoconValue,
+    prefix: String,
+    builder: scala.collection.mutable.Map[String, String]
+  ): Unit =
     value match {
       case Obj(fields) =>
-        fields.foldLeft(Map.empty[String, String]) { case (acc, (key, v)) =>
+        fields.foreach { case (key, v) =>
           val newKey = if (prefix.isEmpty) key else s"$prefix.$key"
-          acc ++ flattenRec(v, newKey)
+          flattenRec(v, newKey, builder)
         }
       case Arr(elements) =>
-        elements.zipWithIndex.foldLeft(Map.empty[String, String]) { case (acc, (v, idx)) =>
+        elements.zipWithIndex.foreach { case (v, idx) =>
           val newKey = if (prefix.isEmpty) idx.toString else s"$prefix.$idx"
-          acc ++ flattenRec(v, newKey)
+          flattenRec(v, newKey, builder)
         }
-      case Str(s) => Map(prefix -> s)
+      case Str(s) => builder(prefix) = s
       case Num(n) =>
         val s = if (n == n.toLong && !n.isInfinite) n.toLong.toString else n.toString
-        Map(prefix -> s)
-      case Bool(b) => Map(prefix -> b.toString)
-      case Null    => Map.empty
+        builder(prefix) = s
+      case Bool(b) => builder(prefix) = b.toString
+      case Null    => ()
     }
 
   /**

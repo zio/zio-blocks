@@ -21,9 +21,8 @@ import zio.blocks.docs.Doc
 import zio.blocks.maybe.Maybe
 import zio.blocks.schema.binding.{Binding, HasBinding, Register, SeqConstructor}
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
-import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.derive.{BindingInstance, Deriver}
-import zio.blocks.schema.{DynamicOptic, Lazy, Modifier, PrimitiveType, Reflect, SchemaError, Term}
+import zio.blocks.schema.{DynamicOptic, Lazy, Modifier, PrimitiveType, Reflect, SchemaError, Term, Validation}
 import zio.blocks.typeid.TypeId
 
 import scala.annotation.switch
@@ -153,7 +152,7 @@ private[schema] object ParamCodecDeriver {
     register: Register[Any]
   ): Option[(Int, RegisterOffset, PrimitiveType[Any])] =
     fieldCodec match {
-      case SinglePrimitive(primitiveType) =>
+      case SinglePrimitive(primitiveType) if primitiveType.validation == Validation.None =>
         if (register.isInstanceOf[Register.Int] && primitiveType.isInstanceOf[PrimitiveType.Int])
           Some((1, register.asInstanceOf[Register.Int].offset, null))
         else if (register.isInstanceOf[Register.Long] && primitiveType.isInstanceOf[PrimitiveType.Long])
@@ -181,8 +180,8 @@ private[schema] object ParamCodecDeriver {
   /**
    * Object-tagged primitives the fast path renders and parses without boxing:
    * every `String`-wire primitive except the unboxed eight above. Any other
-   * primitive (timestamps, `Unit`, ...) keeps the boxed path with its current
-   * throw-on-encode / fail-on-decode behavior.
+   * primitive (`java.time` types, `Currency`, `Unit`) keeps the boxed path,
+   * which renders and parses its string form and applies its `Validation`.
    */
   private def isScalarObjectPrimitive(primitiveType: PrimitiveType[?]): Boolean =
     primitiveType.isInstanceOf[PrimitiveType.String] ||
@@ -207,6 +206,11 @@ private[schema] object ParamCodecDeriver {
       case Nil          => throw new IllegalStateException("combineFailures requires at least one failure")
     }
   }
+}
+
+private[schema] trait ParamCodec[In, Out, A] {
+  def encode(value: A, output: Out): Unit
+  def decode(input: In): Either[SchemaError, A]
 }
 
 private[schema] trait DecodeErrorFactory {
@@ -254,7 +258,7 @@ private[schema] final case class MaybeValue(inner: FieldCodec) extends FieldCode
     rawValues match {
       case None                           => Right(Maybe.absent[Any])
       case Some(values) if values.isEmpty => Right(Maybe.absent[Any])
-      case Some(values)                   => inner.decodeAny(fieldName, Some(Chunk.single(values(0))), errorFactory).map(Maybe.present(_))
+      case Some(values)                   => inner.decodeAny(fieldName, Some(values), errorFactory).map(Maybe.present(_))
     }
 }
 
@@ -273,7 +277,7 @@ private[schema] final case class OptionalValue(inner: FieldCodec) extends FieldC
     rawValues match {
       case None                           => Right(None)
       case Some(values) if values.isEmpty => Right(None)
-      case Some(values)                   => inner.decodeAny(fieldName, Some(Chunk.single(values(0))), errorFactory).map(Some(_))
+      case Some(values)                   => inner.decodeAny(fieldName, Some(values), errorFactory).map(Some(_))
     }
 }
 
@@ -346,7 +350,7 @@ private[schema] final case class WrappedValue[A, B](wrap: B => A, unwrap: A => B
  * the field name in its path. See [[SchemaError.atField]] for how paths
  * compose.
  */
-private[schema] abstract class ParamCodecDeriver[In, Out, TC[A] <: Codec[In, Out, A]](
+private[schema] abstract class ParamCodecDeriver[In, Out, TC[A] <: ParamCodec[In, Out, A]](
   codecName: String,
   malformedMessage: (String, String, String) => String
 ) extends Deriver[TC] {
@@ -519,6 +523,8 @@ private[schema] abstract class ParamCodecDeriver[In, Out, TC[A] <: Codec[In, Out
       val constructor   = binding.constructor
       val deconstructor = binding.deconstructor
       val factory       = ErrorFactory
+      val defaultOf     = (reflect: Reflect[F, Any]) =>
+        reflect.asInstanceOf[Reflect[Binding, Any]].getDefaultValue(using Binding.bindingHasBinding)
       // Scalar fast-path layout per field, mirroring JsonCodecDeriver's
       // type-tag + unboxed-register design: `scalarTags` holds the JSON tag
       // mapping (0 = object, 1 = int, 2 = long, 3 = float, 4 = double,
@@ -589,12 +595,17 @@ private[schema] abstract class ParamCodecDeriver[In, Out, TC[A] <: Codec[In, Out
               val key = fieldKeys(idx)
               if (tag < 0) {
                 val rawValues = readField(input, key)
-                fieldCodecs(idx).decodeAny(key, rawValues, factory) match {
-                  case Right(decoded) => fieldRegs(idx).set(registers, 0L, decoded)
-                  case Left(error)    =>
-                    if (failures eq null) failures = new Array[SchemaError](fieldRegs.length)
-                    failures(failureCount) = error
-                    failureCount += 1
+                val default   = if (rawValues.isEmpty) defaultOf(fieldReflects(idx)) else None
+                if (default.isDefined) {
+                  fieldRegs(idx).set(registers, 0L, default.get)
+                } else {
+                  fieldCodecs(idx).decodeAny(key, rawValues, factory) match {
+                    case Right(decoded) => fieldRegs(idx).set(registers, 0L, decoded)
+                    case Left(error)    =>
+                      if (failures eq null) failures = new Array[SchemaError](fieldRegs.length)
+                      failures(failureCount) = error
+                      failureCount += 1
+                  }
                 }
               } else {
                 val raw = readFieldFirst(input, fieldReadKeys(idx))
@@ -623,9 +634,14 @@ private[schema] abstract class ParamCodecDeriver[In, Out, TC[A] <: Codec[In, Out
                       failureCount += 1
                   }
                 } else {
-                  if (failures eq null) failures = new Array[SchemaError](fieldRegs.length)
-                  failures(failureCount) = SchemaError.missingField(Nil, key)
-                  failureCount += 1
+                  val default = defaultOf(fieldReflects(idx))
+                  if (default.isDefined) {
+                    fieldRegs(idx).set(registers, 0L, default.get)
+                  } else {
+                    if (failures eq null) failures = new Array[SchemaError](fieldRegs.length)
+                    failures(failureCount) = SchemaError.missingField(Nil, key)
+                    failureCount += 1
+                  }
                 }
               }
               idx += 1

@@ -147,7 +147,12 @@ object SeqConstructor {
     def empty[A](implicit ct: ClassTag[A]): Vector[A] = Vector.empty
   }
 
-  private[binding] abstract class PrimitiveArraySeqConstructor[C[_]] extends SeqConstructor[C] {
+  /**
+   * Base for sequence constructors that store elements in an array of the
+   * element type, so the primitive `add` methods write without boxing. Public
+   * because the Scala 3 deriver expands to subclasses of it in user packages.
+   */
+  abstract class PrimitiveArraySeqConstructor[C[_]] extends SeqConstructor[C] {
     type Builder[A] = ArrayBuilder[A]
 
     def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =

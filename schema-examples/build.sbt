@@ -11,15 +11,15 @@ scalacOptions ++= (if (scalaVersion.value.startsWith("3."))
                    else
                      Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
 
-// Scala 3.8+ artifacts are published with `@experimental` APIs, which consumers must opt into.
+// Published Scala 3 artifacts may carry `@experimental` APIs, which consumers must opt into.
 scalacOptions ++= {
   CrossVersion.partialVersion(scalaVersion.value) match {
-    case Some((3, minor)) if minor >= 8 => Seq("-experimental")
+    case Some((3, minor)) if minor >= 9 => Seq("-experimental")
     case _                              => Seq.empty
   }
 }
 
-val zioBlocksVersion = "0.0.56"
+val zioBlocksVersion = "0.0.58"
 
 // For Scala 3.10+, artifacts are published as `zio-blocks-next-*`; older Scala versions use `zio-blocks-*`.
 def zioBlocks(module: String) = Def.setting {
@@ -45,9 +45,9 @@ libraryDependencies ++= Seq(
   zioBlocks("schema-thrift").value,
   zioBlocks("schema-bson").value,
   "com.lihaoyi" %% "sourcecode"     % "0.4.4",
-  "dev.zio"     %% "zio-sbt-source" % "0.8.10",
+  "dev.zio"     %% "zio-sbt-source" % "0.8.17",
   // MongoDB Java driver for the store-case-classes-in-mongodb guide; 5.13.0 matches the bson 5.13.0 that schema-bson uses
-  "org.mongodb" % "mongodb-driver-sync" % "5.16.0"
+  "org.mongodb" % "mongodb-driver-sync" % "5.17.0"
 )
 
 // Examples written in Scala 3-only syntax (`@main`, `derives`, `enum`, `given`/`using`, context functions `?=>`,

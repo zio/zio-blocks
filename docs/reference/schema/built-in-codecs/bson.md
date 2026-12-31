@@ -16,7 +16,7 @@ BSON is the native wire format for MongoDB and appears widely across modern appl
 - Configurable sum type handling (discriminator fields, wrapper types, or no discriminator)
 - Flexible field name mapping for compatibility with MongoDB conventions
 - Native ObjectId support with automatic detection and encoding
-- Error reporting with location traces showing the path to errors, with a known bug in 0.0.56: a malformed string (such as a bad `UUID`) and, through `decode`, a BSON value of the wrong type throw instead of returning a `Left`
+- Error reporting with location traces showing the path to errors; malformed strings (such as a bad `UUID`), wrong BSON types, out-of-range `Byte`/`Short` values and over-deep recursive values return a `Left`
 - Recursive type support with automatic cycle detection
 - JVM support (not available for Scala.js)
 
@@ -176,7 +176,7 @@ val codec = BsonSchemaCodec.bsonCodec(Status.schema, discriminatorConfig)
 
 ### Pattern 4: Use ObjectId with Native BSON Encoding
 
-ObjectId fields are encoded using BSON's native ObjectId type for compatibility with MongoDB. Importing `ObjectIdSupport._` is all it takes; `BsonSchemaCodec.Config#withNativeObjectId` is not needed and has no effect in 0.0.56.
+ObjectId fields are encoded using BSON's native ObjectId type for compatibility with MongoDB. Importing `ObjectIdSupport._` is all it takes; `BsonSchemaCodec.Config#withNativeObjectId` defaults to `true` and can be set to `false` to store the hex string instead.
 
 To derive a codec that stores an `ObjectId` field natively:
 
@@ -360,7 +360,7 @@ val customConfig = defaultConfig
   .withSumTypeHandling(BsonSchemaCodec.SumTypeHandling.DiscriminatorField("_type"))
   .withClassNameMapping(_.toLowerCase)
   .withIgnoreExtraFields(false)
-  .withNativeObjectId(true) // no effect in 0.0.56, see Pattern 4
+  .withNativeObjectId(true) // the default; use false to store ObjectIds as hex strings
 ```
 
 ### Sum Type Handling Options
@@ -425,6 +425,10 @@ Record-level `Modifier.fieldNaming` and `Modifier.noExtraFields` annotations ove
 ### Semantic Json Values
 
 `zio.blocks.schema.json.Json` objects, arrays, scalars, and nulls map directly to their semantic BSON equivalents. Finite BSON doubles other than signed zero retain their exact value when converted through `Json`; BSON signed zero is normalized to JSON zero because `Json.Number` does not retain its sign. Duplicate `Json.Object` field names are rejected because `BsonDocument` cannot represent them without data loss.
+
+### Language Mapping Notes
+
+`Option` follows MongoDB conventions: `None` is stored as BSON `null`, `Some(x)` as the encoded `x`, and a missing or `null` field decodes as `None`. `BsonSchemaCodec.SumTypeHandling` applies to other sealed traits only. The decoder rejects values nested deeper than `BsonDecoder.MaxNestingDepth` (100 levels, MongoDB's limit) with `Maximum recursion depth exceeded`.
 
 ---
 
@@ -495,4 +499,4 @@ object MongoDocument {
 
 ### ObjectId and Configuration
 
-When ObjectIdSupport is imported, ObjectId automatically uses native BSON encoding regardless of the `useNativeObjectId` configuration setting.
+When `ObjectIdSupport` is imported, ObjectId uses native BSON encoding by default (`useNativeObjectId` is `true`). Set `withNativeObjectId(false)` to store and read the 24-character hex string instead.

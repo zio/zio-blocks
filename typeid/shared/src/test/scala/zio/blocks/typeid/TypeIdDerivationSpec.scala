@@ -62,6 +62,16 @@ object TypeIdDerivationSpec extends ZIOSpecDefault {
     type StringMap[V] = Map[String, V]
   }
 
+  trait Functor[F[_]]
+  class Bounded[A <: AnyVal]
+
+  object UserNamed {
+    final case class Either[A, B](left: A, right: B)
+    final case class Option(flag: String)
+    trait Set
+    final class Tags extends Set
+  }
+
   // Hierarchy for subtyping tests
   trait Animal
   trait Mammal         extends Animal
@@ -685,6 +695,102 @@ object TypeIdDerivationSpec extends ZIOSpecDefault {
           ageId.isEquivalentTo(intId),
           ageId.isSubtypeOf(intId),
           intId.isSubtypeOf(ageId)
+        )
+      },
+      test("parameterized alias keeps its own parameters, arguments and normalization") {
+        val strMap: TypeId[_]     = TypeId.of[TypeAliases.StringMap[Int]]
+        val strMapLong: TypeId[_] = TypeId.of[TypeAliases.StringMap[Long]]
+        val map: TypeId[_]        = TypeId.of[Map[String, Int]]
+
+        val normalizedStrMap: TypeId[_] = TypeId.normalize(strMap)
+
+        assertTrue(
+          strMap.typeParams.map(_.name) == List("V"),
+          strMap.typeArgs == List(TypeRepr.Ref(TypeId.int)),
+          TypeId.structurallyEqual(normalizedStrMap, map),
+          TypeId.structurallyEqual(strMap, map),
+          !TypeId.structurallyEqual(strMap, strMapLong)
+        )
+      },
+      test("alias without parameters has no type parameters") {
+        type Names = List[String]
+        val names: TypeId[_]           = TypeId.of[Names]
+        val normalizedNames: TypeId[_] = TypeId.normalize(names)
+        val listString: TypeId[_]      = TypeId.of[List[String]]
+
+        assertTrue(
+          names.typeParams.isEmpty,
+          names.typeArgs.isEmpty,
+          TypeId.structurallyEqual(normalizedNames, listString)
+        )
+      },
+      test("alias of a tuple normalizes to the tuple type") {
+        type Coords = (Int, Int)
+        val coords: TypeId[_]           = TypeId.of[Coords]
+        val normalizedCoords: TypeId[_] = TypeId.normalize(coords)
+
+        assertTrue(
+          coords.typeParams.isEmpty,
+          coords.isTuple,
+          normalizedCoords.name == "Tuple2"
+        )
+      },
+      test("applied standard aliases keep their type arguments") {
+        val list: TypeId[_] = TypeId.of[scala.List[Int]]
+        val seq: TypeId[_]  = TypeId.of[scala.Seq[Int]]
+
+        assertTrue(
+          list.typeArgs == List(TypeRepr.Ref(TypeId.int)),
+          seq.typeArgs == List(TypeRepr.Ref(TypeId.int))
+        )
+      }
+    ),
+    suite("Derived TypeParam metadata")(
+      test("higher-kinded parameter records its kind") {
+        val f = TypeId.of[Functor[List]].typeParams.head
+
+        assertTrue(
+          f.kind == Kind.Star1,
+          f.isTypeConstructor,
+          !f.isProperType
+        )
+      },
+      test("bounded parameter records its upper bound") {
+        val b = TypeId.of[Bounded[Int]].typeParams.head
+
+        assertTrue(
+          b.hasUpperBound,
+          b.bounds.upper.exists {
+            case TypeRepr.Ref(id) => id.name == "AnyVal"
+            case _                => false
+          }
+        )
+      }
+    ),
+    suite("User types named like standard library types")(
+      test("applied user type does not take the standard library identity") {
+        val id = TypeId.of[UserNamed.Either[Int, String]]
+
+        assertTrue(
+          id.name == "Either",
+          id.owner != Owner.fromPackagePath("scala.util"),
+          id.fullName != "scala.util.Either"
+        )
+      },
+      test("type argument named like a standard type keeps its own identity") {
+        val arg = TypeId.of[List[UserNamed.Option]].typeArgs
+
+        assertTrue(arg == List(TypeRepr.Ref(TypeId.of[UserNamed.Option])))
+      },
+      test("parent named like a standard type keeps its own identity") {
+        val tags = TypeId.of[UserNamed.Tags]
+
+        assertTrue(
+          tags.parents.exists {
+            case TypeRepr.Ref(id) => id.name == "Set" && id.owner != Owner.fromPackagePath("scala.collection.immutable")
+            case _                => false
+          },
+          tags.isSubtypeOf(TypeId.of[UserNamed.Set])
         )
       }
     ),

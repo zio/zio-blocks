@@ -104,12 +104,14 @@ object ScalaEmitterAbstractClassSpec extends ZIOSpecDefault {
         val result             = ScalaEmitter.emitTypeDefinition(ac, EmitterConfig.default)
         assertTrue(result == "abstract class Base")
       },
-      test("sealed abstract class (isSealed flag not yet emitted)") {
+      test("sealed abstract class writes the sealed modifier") {
         val ac     = AbstractClass("Entity", fields = List(Field("id", TypeRef.Long)), isSealed = true)
         val result = ScalaEmitter.emitAbstractClass(ac, EmitterConfig.default)
         assertTrue(
-          result.contains("abstract class Entity("),
-          result.contains("id: Long")
+          result ==
+            """|sealed abstract class Entity(
+               |  id: Long,
+               |)""".stripMargin
         )
       },
       test("sealed abstract class with type params") {
@@ -119,7 +121,7 @@ object ScalaEmitterAbstractClassSpec extends ZIOSpecDefault {
           isSealed = true
         )
         val result = ScalaEmitter.emitAbstractClass(ac, EmitterConfig.default)
-        assertTrue(result.contains("abstract class Container[+A]"))
+        assertTrue(result == "sealed abstract class Container[+A]")
       },
       test("sealed abstract class with fields and members") {
         val ac = AbstractClass(
@@ -132,7 +134,7 @@ object ScalaEmitterAbstractClassSpec extends ZIOSpecDefault {
         )
         val result = ScalaEmitter.emitAbstractClass(ac, EmitterConfig.default)
         assertTrue(
-          result.contains("abstract class Entity("),
+          result.contains("sealed abstract class Entity("),
           result.contains("id: Long"),
           result.contains("def name: String")
         )

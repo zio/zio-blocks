@@ -17,7 +17,7 @@
 package zio.blocks.schema.msgpack
 
 import zio.blocks.chunk.Chunk
-import zio.blocks.schema.{DynamicValue, PrimitiveValue, Schema}
+import zio.blocks.schema.{DynamicSchema, DynamicValue, PrimitiveValue, Schema}
 import zio.blocks.schema.DynamicValue.{Primitive, Record, Sequence, Variant}
 import zio.blocks.schema.DynamicValueGen.genDynamicValue
 import zio.test._
@@ -30,24 +30,23 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
     suite("DynamicValue roundtrip")(
       test("arbitrary DynamicValue roundtrips") {
         check(genDynamicValue) { value =>
-          val encoded    = codec.encode(value)
-          val decoded    = codec.decode(encoded)
-          val normalized = normalize(value)
-          assertTrue(decoded == Right(normalized))
+          val encoded = codec.encode(value)
+          val decoded = codec.decode(encoded)
+          assertTrue(decoded == Right(value))
         }
       },
       test("Primitive Unit") {
         val value   = Primitive(PrimitiveValue.Unit)
         val encoded = codec.encode(value)
         val decoded = codec.decode(encoded)
-        assertTrue(decoded == Right(normalize(value)))
+        assertTrue(decoded == Right(value))
       },
       test("Primitive Boolean") {
         check(Gen.boolean) { b =>
           val value   = Primitive(PrimitiveValue.Boolean(b))
           val encoded = codec.encode(value)
           val decoded = codec.decode(encoded)
-          assertTrue(decoded == Right(normalize(value)))
+          assertTrue(decoded == Right(value))
         }
       },
       test("Primitive Long") {
@@ -55,7 +54,7 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
           val value   = Primitive(PrimitiveValue.Long(l))
           val encoded = codec.encode(value)
           val decoded = codec.decode(encoded)
-          assertTrue(decoded == Right(normalize(value)))
+          assertTrue(decoded == Right(value))
         }
       },
       test("Primitive String") {
@@ -63,7 +62,7 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
           val value   = Primitive(PrimitiveValue.String(s))
           val encoded = codec.encode(value)
           val decoded = codec.decode(encoded)
-          assertTrue(decoded == Right(normalize(value)))
+          assertTrue(decoded == Right(value))
         }
       },
       test("Primitive Float") {
@@ -71,7 +70,7 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
           val value   = Primitive(PrimitiveValue.Float(f))
           val encoded = codec.encode(value)
           val decoded = codec.decode(encoded)
-          assertTrue(decoded == Right(normalize(value)))
+          assertTrue(decoded == Right(value))
         }
       },
       test("Primitive Double") {
@@ -79,7 +78,7 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
           val value   = Primitive(PrimitiveValue.Double(d))
           val encoded = codec.encode(value)
           val decoded = codec.decode(encoded)
-          assertTrue(decoded == Right(normalize(value)))
+          assertTrue(decoded == Right(value))
         }
       },
       test("Primitive BigInt") {
@@ -87,7 +86,7 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
           val value   = Primitive(PrimitiveValue.BigInt(bi))
           val encoded = codec.encode(value)
           val decoded = codec.decode(encoded)
-          assertTrue(decoded == Right(normalize(value)))
+          assertTrue(decoded == Right(value))
         }
       },
       test("Primitive BigDecimal") {
@@ -95,7 +94,7 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
           val value   = Primitive(PrimitiveValue.BigDecimal(bd))
           val encoded = codec.encode(value)
           val decoded = codec.decode(encoded)
-          assertTrue(decoded == Right(normalize(value)))
+          assertTrue(decoded == Right(value))
         }
       },
       test("Record") {
@@ -107,7 +106,7 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
         )
         val encoded = codec.encode(value)
         val decoded = codec.decode(encoded)
-        assertTrue(decoded == Right(normalize(value)))
+        assertTrue(decoded == Right(value))
       },
       test("Sequence") {
         val value = Sequence(
@@ -119,13 +118,13 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
         )
         val encoded = codec.encode(value)
         val decoded = codec.decode(encoded)
-        assertTrue(decoded == Right(normalize(value)))
+        assertTrue(decoded == Right(value))
       },
       test("Variant") {
         val value   = Variant("SomeCase", Primitive(PrimitiveValue.String("inner")))
         val encoded = codec.encode(value)
         val decoded = codec.decode(encoded)
-        assertTrue(decoded == Right(normalize(value)))
+        assertTrue(decoded == Right(value))
       },
       test("Map with string keys") {
         val value = DynamicValue.Map(
@@ -136,7 +135,7 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
         )
         val encoded = codec.encode(value)
         val decoded = codec.decode(encoded)
-        assertTrue(decoded == Right(normalize(value)))
+        assertTrue(decoded == Right(value))
       },
       test("Map with int keys") {
         val value = DynamicValue.Map(
@@ -147,7 +146,7 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
         )
         val encoded = codec.encode(value)
         val decoded = codec.decode(encoded)
-        assertTrue(decoded == Right(normalize(value)))
+        assertTrue(decoded == Right(value))
       },
       test("nested Record") {
         val value = Record(
@@ -164,7 +163,7 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
         )
         val encoded = codec.encode(value)
         val decoded = codec.decode(encoded)
-        assertTrue(decoded == Right(normalize(value)))
+        assertTrue(decoded == Right(value))
       },
       test("nested Sequence") {
         val value = Sequence(
@@ -175,102 +174,20 @@ object MessagePackDynamicValueSpec extends ZIOSpecDefault {
         )
         val encoded = codec.encode(value)
         val decoded = codec.decode(encoded)
-        assertTrue(decoded == Right(normalize(value)))
+        assertTrue(decoded == Right(value))
+      },
+      test("DynamicSchema round-trips with its primitive types and variants intact") {
+        final case class Two(a: Int, b: String)
+        object Two {
+          implicit val schema: Schema[Two] = Schema.derived
+        }
+        val stored      = Schema[Two].toDynamicSchema
+        val schemaCodec = Schema[DynamicSchema].derive(MessagePackFormat)
+        val encoded     = schemaCodec.encode(stored)
+        val decoded     = schemaCodec.decode(encoded)
+        assertTrue(decoded == Right(stored))
       }
     )
   )
 
-  def normalize(value: DynamicValue): DynamicValue = value match {
-    case Primitive(PrimitiveValue.Unit)     => Record(Chunk.empty)
-    case Primitive(PrimitiveValue.Byte(b))  => Primitive(PrimitiveValue.Long(b.toLong))
-    case Primitive(PrimitiveValue.Short(s)) => Primitive(PrimitiveValue.Long(s.toLong))
-    case Primitive(PrimitiveValue.Int(i))   => Primitive(PrimitiveValue.Long(i.toLong))
-
-    case Primitive(PrimitiveValue.Char(c)) => Primitive(PrimitiveValue.String(c.toString))
-
-    case Primitive(PrimitiveValue.BigDecimal(bd)) =>
-      Record(
-        Chunk(
-          ("unscaled", Primitive(PrimitiveValue.BigInt(bd.underlying().unscaledValue()))),
-          ("precision", Primitive(PrimitiveValue.Long(bd.precision.toLong))),
-          ("scale", Primitive(PrimitiveValue.Long(bd.scale.toLong)))
-        )
-      )
-
-    case Primitive(PrimitiveValue.DayOfWeek(d)) => Primitive(PrimitiveValue.Long(d.getValue.toLong))
-    case Primitive(PrimitiveValue.Month(m))     => Primitive(PrimitiveValue.Long(m.getValue.toLong))
-    case Primitive(PrimitiveValue.Year(y))      => Primitive(PrimitiveValue.Long(y.getValue.toLong))
-
-    case Primitive(PrimitiveValue.Duration(d)) =>
-      Record(
-        Chunk(
-          ("seconds", Primitive(PrimitiveValue.Long(d.getSeconds))),
-          ("nanos", Primitive(PrimitiveValue.Long(d.getNano.toLong)))
-        )
-      )
-
-    case Primitive(PrimitiveValue.Period(p)) =>
-      Record(
-        Chunk(
-          ("years", Primitive(PrimitiveValue.Long(p.getYears.toLong))),
-          ("months", Primitive(PrimitiveValue.Long(p.getMonths.toLong))),
-          ("days", Primitive(PrimitiveValue.Long(p.getDays.toLong)))
-        )
-      )
-
-    case Primitive(PrimitiveValue.MonthDay(m)) =>
-      Record(
-        Chunk(
-          ("month", Primitive(PrimitiveValue.Long(m.getMonthValue.toLong))),
-          ("day", Primitive(PrimitiveValue.Long(m.getDayOfMonth.toLong)))
-        )
-      )
-
-    case Primitive(PrimitiveValue.YearMonth(y)) =>
-      Record(
-        Chunk(
-          ("year", Primitive(PrimitiveValue.Long(y.getYear.toLong))),
-          ("month", Primitive(PrimitiveValue.Long(y.getMonthValue.toLong)))
-        )
-      )
-
-    case Primitive(PrimitiveValue.Instant(i))        => Primitive(PrimitiveValue.String(i.toString))
-    case Primitive(PrimitiveValue.LocalDate(d))      => Primitive(PrimitiveValue.String(d.toString))
-    case Primitive(PrimitiveValue.LocalDateTime(d))  => Primitive(PrimitiveValue.String(d.toString))
-    case Primitive(PrimitiveValue.LocalTime(t))      => Primitive(PrimitiveValue.String(t.toString))
-    case Primitive(PrimitiveValue.OffsetDateTime(d)) => Primitive(PrimitiveValue.String(d.toString))
-    case Primitive(PrimitiveValue.OffsetTime(t))     => Primitive(PrimitiveValue.String(t.toString))
-    case Primitive(PrimitiveValue.ZoneId(z))         => Primitive(PrimitiveValue.String(z.getId))
-    case Primitive(PrimitiveValue.ZoneOffset(z))     => Primitive(PrimitiveValue.Long(z.getTotalSeconds.toLong))
-    case Primitive(PrimitiveValue.ZonedDateTime(z))  => Primitive(PrimitiveValue.String(z.toString))
-    case Primitive(PrimitiveValue.Currency(c))       => Primitive(PrimitiveValue.String(c.getCurrencyCode))
-    case Primitive(PrimitiveValue.UUID(u))           => Primitive(PrimitiveValue.String(u.toString))
-
-    case Variant(caseName, inner) =>
-      Record(
-        Chunk(
-          ("_case", Primitive(PrimitiveValue.String(caseName))),
-          ("_value", normalize(inner))
-        )
-      )
-
-    case DynamicValue.Map(entries) =>
-      val allStringKeys = entries.forall { case (k, _) =>
-        k.isInstanceOf[DynamicValue.Primitive] &&
-        k.asInstanceOf[DynamicValue.Primitive].value.isInstanceOf[PrimitiveValue.String]
-      }
-      if (allStringKeys) {
-        Record(entries.map { case (k, v) =>
-          val key = k.asInstanceOf[DynamicValue.Primitive].value.asInstanceOf[PrimitiveValue.String].value
-          (key, normalize(v))
-        })
-      } else {
-        DynamicValue.Map(entries.map { case (k, v) => (normalize(k), normalize(v)) })
-      }
-
-    case Record(fields)  => Record(fields.map { case (k, v) => (k, normalize(v)) })
-    case Sequence(elems) => Sequence(elems.map(normalize))
-
-    case other => other
-  }
 }

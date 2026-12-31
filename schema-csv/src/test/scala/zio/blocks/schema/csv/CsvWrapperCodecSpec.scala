@@ -19,7 +19,7 @@ package zio.blocks.schema.csv
 import zio.blocks.schema._
 import zio.test._
 
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 
 object CsvWrapperCodecSpec extends SchemaBaseSpec {
 
@@ -39,10 +39,8 @@ object CsvWrapperCodecSpec extends SchemaBaseSpec {
     s.derive(CsvFormat)
 
   private def roundTrip[A](codec: CsvCodec[A], value: A): Either[SchemaError, A] = {
-    val buf = CharBuffer.allocate(1024)
-    codec.encode(value, buf)
-    buf.flip()
-    codec.decode(buf)
+    val bytes = codec.encode(value)
+    codec.decode(bytes)
   }
 
   def spec = suite("CsvWrapperCodecSpec")(

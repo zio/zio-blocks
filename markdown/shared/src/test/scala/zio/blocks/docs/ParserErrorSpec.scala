@@ -16,6 +16,7 @@
 
 package zio.blocks.docs
 
+import zio.blocks.chunk.Chunk
 import zio.test._
 
 object ParserErrorSpec extends MarkdownBaseSpec {
@@ -38,6 +39,28 @@ object ParserErrorSpec extends MarkdownBaseSpec {
         val input  = "# Title\n\n---\n\nContent"
         val result = Parser.parse(input)
         assertTrue(result.isRight)
+      },
+      test("allows a leading thematic break when the lines between are not YAML") {
+        val input  = "---\n\ntext\n\n---"
+        val result = Parser.parse(input)
+        assertTrue(
+          result == Right(Doc(Chunk(ThematicBreak, Paragraph(Chunk(Text("text"))), ThematicBreak)))
+        )
+      },
+      test("rejects frontmatter with YAML list content") {
+        val input  = "---\ntags:\n  - one\n  - two\n---\n# Hello"
+        val result = Parser.parse(input)
+        assertTrue(result.isLeft, result.swap.toOption.get.message.contains("Frontmatter"))
+      },
+      test("rejects frontmatter that is a top-level YAML list") {
+        val input  = "---\n- one\n- two\n---\n# Hello"
+        val result = Parser.parse(input)
+        assertTrue(result.isLeft, result.swap.toOption.get.message.contains("Frontmatter"))
+      },
+      test("rejects frontmatter with a quoted key") {
+        val input  = "---\n\"tags\": one\n---\n# Hello"
+        val result = Parser.parse(input)
+        assertTrue(result.isLeft, result.swap.toOption.get.message.contains("Frontmatter"))
       }
     ),
     suite("Invalid heading level")(

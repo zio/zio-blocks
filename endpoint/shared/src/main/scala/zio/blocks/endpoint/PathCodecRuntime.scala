@@ -50,8 +50,8 @@ private[endpoint] object PathCodecRuntime {
 
   /**
    * Expands every `Fallback` into its alternatives, one codec per combination
-   * across a `Concat` (a cross product). An empty alternative is dropped (a
-   * known bug), and a `Fallback` branch that is not a single literal, such as
+   * across a `Concat` (a cross product). An empty path is one alternative, and
+   * a `Fallback` branch that is not a single literal or the empty path, such as
    * two literals or a transformed literal, throws `IllegalStateException`.
    */
   def expand(codec: PathCodec[?]): List[PathCodec[?]] =
@@ -62,7 +62,7 @@ private[endpoint] object PathCodecRuntime {
             case Nil          => result
             case head :: tail =>
               head match {
-                case PathCodec.Segment(SegmentCodec.Empty)            => loop(tail, result)
+                case PathCodec.Segment(SegmentCodec.Empty)            => loop(tail, result :+ head)
                 case PathCodec.Fallback(left, right)                  => loop(left :: right :: tail, result)
                 case PathCodec.Ignored(inner)                         => loop(expand(inner) ::: tail, result)
                 case PathCodec.Segment(SegmentCodec.Literal(_, _, _)) => loop(tail, result :+ head)
@@ -93,8 +93,7 @@ private[endpoint] object PathCodecRuntime {
         )
       case PathCodec.Ignored(inner) =>
         expand(inner).map(wrapped => PathCodec.Ignored(wrapped.asInstanceOf[PathCodec[Any]]))
-      case PathCodec.Segment(SegmentCodec.Empty) => Nil
-      case other                                 => List(other)
+      case other => List(other)
     }
 
   /**

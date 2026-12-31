@@ -56,6 +56,29 @@ object QueryCodecSpec extends ZIOSpecDefault {
     implicit val schema: Schema[MaybeFields] = Schema.derived[MaybeFields]
   }
 
+  final case class OptionalMulti(tags: Option[List[String]], ids: Maybe[Chunk[Int]])
+  object OptionalMulti {
+    implicit val schema: Schema[OptionalMulti] = Schema.derived[OptionalMulti]
+  }
+
+  final case class Paging(
+    limit: Int = 20,
+    offset: Int = 0,
+    label: Option[String] = Some("all"),
+    tags: List[String] = List("default")
+  )
+  object Paging {
+    implicit val schema: Schema[Paging] = Schema.derived[Paging]
+  }
+
+  // Deriving the codec during companion initialization must not force the
+  // field default accessors before the companion has finished initializing.
+  final case class CompanionDefaults(limit: Int = 20)
+  object CompanionDefaults {
+    implicit val schema: Schema[CompanionDefaults] = Schema.derived[CompanionDefaults]
+    val codec: QueryCodec[CompanionDefaults]       = Schema[CompanionDefaults].derive(DefaultQueryFormat)
+  }
+
   final case class UserId(value: String) extends AnyVal
   object UserId {
     implicit val schema: Schema[UserId] = Schema[String].transform(UserId(_), _.value)
@@ -202,6 +225,39 @@ object QueryCodecSpec extends ZIOSpecDefault {
         codec.decode(encoded) == Right(42)
       )
     },
+    test("nested encodeToQueryParams does not corrupt the outer builder") {
+      val pageCodec   = Schema[Int].derive(DefaultQueryFormat)
+      val searchCodec = new QueryCodec[Int] {
+        def encode(value: Int, output: QueryParamsBuilder): Unit = {
+          output.add("status", "open")
+          val page = pageCodec.encodeToQueryParams(value)
+          output.add("page", page.getFirst("value").toOption.get)
+        }
+        def decode(input: QueryParams): Either[SchemaError, Int] = Left(SchemaError("unused"))
+      }
+      val failingCodec = new QueryCodec[Int] {
+        def encode(value: Int, output: QueryParamsBuilder): Unit = throw new RuntimeException("boom")
+        def decode(input: QueryParams): Either[SchemaError, Int] = Left(SchemaError("unused"))
+      }
+      val failure = Try(failingCodec.encodeToQueryParams(1))
+      assertTrue(
+        searchCodec.encodeToQueryParams(2) == QueryParams("status" -> "open", "page" -> "2"),
+        failure.isFailure,
+        searchCodec.encodeToQueryParams(3) == QueryParams("status" -> "open", "page" -> "3")
+      )
+    },
+    test("round-trips delimiter and plus characters safely") {
+      val codec    = Schema[Simple].derive(DefaultQueryFormat)
+      val value    = Simple(1, "a&b=c#d%20+e", active = false)
+      val encoded  = codec.encodeToQueryParams(value)
+      val reparsed = QueryParams.fromEncoded(encoded.encode)
+      assertTrue(
+        encoded.size == 3,
+        encoded.get("name") == Maybe.present(Chunk("a&b=c#d%20+e")),
+        reparsed == encoded,
+        codec.decode(reparsed) == Right(value)
+      )
+    },
     test("respects custom child codec for record fields") {
       val customIntCodec = new QueryCodec[Int] {
         def encode(value: Int, output: QueryParamsBuilder): Unit =
@@ -298,6 +354,36 @@ object QueryCodecSpec extends ZIOSpecDefault {
       assertTrue(
         codec.decode(QueryParams("value" -> "too-long")).swap.exists(_.message.contains("Expected single character"))
       )
+    },
+    test("decodes every value of an Option or Maybe of a sequence") {
+      val codec   = Schema[OptionalMulti].derive(DefaultQueryFormat)
+      val value   = OptionalMulti(Some(List("gift", "rush")), Maybe.present(Chunk(1, 2, 3)))
+      val encoded = codec.encodeToQueryParams(value)
+      assertTrue(
+        encoded == QueryParams("tags" -> "gift", "tags" -> "rush", "ids" -> "1", "ids" -> "2", "ids" -> "3"),
+        codec.decode(encoded) == Right(value),
+        codec.decode(QueryParams("tags" -> "one")) == Right(OptionalMulti(Some(List("one")), Maybe.absent))
+      )
+    },
+    test("decodes a top-level Option of a sequence from all values") {
+      val codec = Schema[Option[List[Int]]].derive(DefaultQueryFormat)
+      assertTrue(
+        codec.decode(QueryParams("value" -> "1", "value" -> "2")) == Right(Some(List(1, 2))),
+        codec.decode(QueryParams.empty) == Right(None)
+      )
+    },
+    test("applies field defaults when a parameter is absent") {
+      val codec = Schema[Paging].derive(DefaultQueryFormat)
+      assertTrue(
+        codec.decode(QueryParams.empty) == Right(Paging()),
+        codec.decode(QueryParams("limit" -> "5")) == Right(Paging(limit = 5)),
+        codec.decode(QueryParams("limit" -> "5", "offset" -> "2", "label" -> "x", "tags" -> "a", "tags" -> "b")) ==
+          Right(Paging(5, 2, Some("x"), List("a", "b"))),
+        codec.decode(QueryParams("limit" -> "abc")).isLeft
+      )
+    },
+    test("derives a defaulted codec during companion initialization") {
+      assertTrue(CompanionDefaults.codec.decode(QueryParams.empty) == Right(CompanionDefaults()))
     },
     test("query derivation keeps identity keys, so case-distinct field names do not collide") {
       val codec = Schema[CaseDistinctFields].derive(DefaultQueryFormat)

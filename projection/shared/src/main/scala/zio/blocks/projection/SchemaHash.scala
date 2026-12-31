@@ -38,9 +38,11 @@ object SchemaHash {
    * Computes the hash of `A`'s schema, as 64 lowercase hex characters. The same
    * schema always gives the same hash.
    */
-  def compute[A: Schema]: String = {
-    val schema = summon[Schema[A]]
-    val sb     = new StringBuilder
+  def compute[A: Schema]: String = computeForSchema(summon[Schema[A]])
+
+  /** Computes the hash of `schema`, as [[compute]] does for a type's schema. */
+  private[projection] def computeForSchema(schema: Schema[?]): String = {
+    val sb = new StringBuilder
     appendSchema(sb, schema.reflect, 0)
     val md    = MessageDigest.getInstance("SHA-256")
     val bytes = md.digest(sb.toString.getBytes(java.nio.charset.StandardCharsets.UTF_8))

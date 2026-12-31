@@ -309,7 +309,7 @@ The matching rules are:
 
 1. **Wildcard matching** — `"*"` in either `mainType` or `subType` matches any value
 2. **Case-insensitive** — `"APPLICATION/JSON"` matches `"application/json"`
-3. **Parameter subset** — when `ignoreParameters = false` (the default), all parameters in `this` must exist in `other` with matching values (case-insensitive). Extra parameters in `other` are allowed.
+3. **Parameter subset** — when `ignoreParameters = false` (the default), all parameters in `this` must exist in `other` with matching names and values (both case-insensitive). Extra parameters in `other` are allowed.
 
 ```scala mdoc:compile-only
 import zio.blocks.mediatype._
@@ -374,7 +374,7 @@ object MediaType {
 }
 ```
 
-When the parsed type matches a predefined instance, that instance is returned (preserving reference equality and all metadata). Parameters from the input string are merged into the result:
+When the parsed type matches a predefined instance and has no parameters, that instance itself is returned (preserving reference equality and all metadata); when parameters are present, a copy of the predefined instance is returned with the parsed parameters merged in:
 
 ```scala mdoc:compile-only
 import zio.blocks.mediatype.{MediaType, MediaTypes}
@@ -394,7 +394,13 @@ val custom = MediaType.parse("custom/x-my-format")
 // Malformed parameters (no "=") are silently ignored
 val partial = MediaType.parse("text/html; charset=utf-8; malformed")
 // Right(MediaType(..., parameters = Map("charset" -> "utf-8")))
+
+// Double-quoted values are unquoted and backslash escapes resolved
+val quoted = MediaType.parse("multipart/form-data; boundary=\"a;b\"")
+// Right(MediaType(..., parameters = Map("boundary" -> "a;b")))
 ```
+
+`parse` rejects input containing control characters (including CR and LF), invalid type or subtype tokens, unterminated quoted values, and invalid parameter names or unquoted values. Parameter names are lowercased and duplicates keep the last value.
 
 ### `unsafeFromString`
 

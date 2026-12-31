@@ -65,6 +65,8 @@ transactor.transact {
 2. `Table#createTable(dialect)` converts schema columns to `ColumnDef` using `dialect.typeName`.
 3. `Ddl.createTable` receives the `ColumnDef` list and generates the SQL fragment.
 
+Table and column names are checked as SQL identifiers and double-quoted in the generated SQL, so SQL keywords such as `order` and mixed-case names work, matching [`Repo`](./repo.md) and the upsert statements. Each `sqlType` is checked as a type name with optional precision/scale and a `[]` array suffix (for example `TEXT[]`, `NUMERIC(10, 2)`, `DOUBLE PRECISION`). Constraint keywords and statement or comment delimiters are rejected with `IllegalArgumentException`, so DDL metadata cannot inject extra SQL clauses.
+
 The generated statement declares no `PRIMARY KEY` or `UNIQUE` constraint. This is a known bug in 0.0.56: the ID column that [`Repo#insertOrUpdate`](./repo.md) relies on needs one, so until the bug is fixed, write the `CREATE TABLE` statement yourself with [`Frag.literal`](./frag.md).
 
 You call `Ddl` directly only when you need custom DDL that doesn't fit the `Table` abstraction.

@@ -107,7 +107,7 @@ object ChunkBuilder {
           if (array eq null) {
             implicit val ct: ClassTag[A] = Chunk.classTagOf(that)
             array = new Array[A](Math.max(hint, newLen))
-          } else if (newLen > array.length) array = Array.copyOf(array, newLen)
+          } else if (newLen > array.length) array = Array.copyOf(array, Math.max(newLen, array.length << 1))
           try that.toArray(0, array, len1, len2)
           catch {
             case _: ClassCastException =>
@@ -283,7 +283,7 @@ object ChunkBuilder {
         if (len2 > 0) {
           val len1   = this.len
           val newLen = len1 + len2
-          if (newLen > array.length) array = util.Arrays.copyOf(array, newLen)
+          if (newLen > array.length) array = util.Arrays.copyOf(array, Math.max(newLen, array.length << 1))
           that.toArray(0, array, len1, len2)
           this.len = newLen
         }
@@ -318,7 +318,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SByte] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Byte"
 
@@ -338,7 +338,7 @@ object ChunkBuilder {
         if (len2 > 0) {
           val len1   = this.len
           val newLen = len1 + len2
-          if (newLen > array.length) array = util.Arrays.copyOf(array, newLen)
+          if (newLen > array.length) array = util.Arrays.copyOf(array, Math.max(newLen, array.length << 1))
           that.toArray(0, array, len1, len2)
           this.len = newLen
         }
@@ -373,7 +373,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SChar] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Char"
 
@@ -394,7 +394,7 @@ object ChunkBuilder {
         if (len2 > 0) {
           val len1   = this.len
           val newLen = len1 + len2
-          if (newLen > array.length) array = util.Arrays.copyOf(array, newLen)
+          if (newLen > array.length) array = util.Arrays.copyOf(array, Math.max(newLen, array.length << 1))
           that.toArray(0, array, len1, len2)
           this.len = newLen
         }
@@ -429,7 +429,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SDouble] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Double"
 
@@ -449,7 +449,7 @@ object ChunkBuilder {
         if (len2 > 0) {
           val len1   = this.len
           val newLen = len1 + len2
-          if (newLen > array.length) array = util.Arrays.copyOf(array, newLen)
+          if (newLen > array.length) array = util.Arrays.copyOf(array, Math.max(newLen, array.length << 1))
           that.toArray(0, array, len1, len2)
           this.len = newLen
         }
@@ -484,7 +484,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SFloat] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Float"
 
@@ -504,7 +504,7 @@ object ChunkBuilder {
         if (len2 > 0) {
           val len1   = this.len
           val newLen = len1 + len2
-          if (newLen > array.length) array = util.Arrays.copyOf(array, newLen)
+          if (newLen > array.length) array = util.Arrays.copyOf(array, Math.max(newLen, array.length << 1))
           that.toArray(0, array, len1, len2)
           this.len = newLen
         }
@@ -539,7 +539,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SInt] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Int"
 
@@ -559,7 +559,7 @@ object ChunkBuilder {
         if (len2 > 0) {
           val len1   = this.len
           val newLen = len1 + len2
-          if (newLen > array.length) array = util.Arrays.copyOf(array, newLen)
+          if (newLen > array.length) array = util.Arrays.copyOf(array, Math.max(newLen, array.length << 1))
           that.toArray(0, array, len1, len2)
           this.len = newLen
         }
@@ -594,7 +594,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SLong] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Long"
 
@@ -614,7 +614,7 @@ object ChunkBuilder {
         if (len2 > 0) {
           val len1   = this.len
           val newLen = len1 + len2
-          if (newLen > array.length) array = util.Arrays.copyOf(array, newLen)
+          if (newLen > array.length) array = util.Arrays.copyOf(array, Math.max(newLen, array.length << 1))
           that.toArray(0, array, len1, len2)
           this.len = newLen
         }
@@ -649,7 +649,7 @@ object ChunkBuilder {
      */
     def result(): Chunk[SShort] = Chunk.fromArray(util.Arrays.copyOf(array, len))
 
-    override def sizeHint(n: SInt): Unit = if (n >= array.length) array = util.Arrays.copyOf(array, n)
+    override def sizeHint(n: SInt): Unit = if (n > array.length) array = util.Arrays.copyOf(array, n)
 
     override def toString: String = "ChunkBuilder.Short"
 
@@ -695,19 +695,13 @@ private[chunk] trait ChunkFactory extends StrictOptimizedSeqFactory[Chunk] {
  * accessors such as `int` and `double` read a JVM array-backed chunk without
  * boxing.
  *
- * `flatMap` and `flatten` fail with a `ClassCastException` when the first
- * non-empty collection they join holds primitive values, such as `Int` values,
- * and a later one holds another type, such as `Long` or `String` values (a
- * known bug). On Scala.js this happens only when that first collection is a
- * chunk backed by a primitive array, such as one made by `Chunk.fromArray` or
- * `ChunkBuilder.Int`, and a development build stops with an
- * `UndefinedBehaviorError` instead.
- *
+ * `flatMap` and `flatten` work when the joined collections hold different
+ * types, such as `Int` values in one and `Long` or `String` values in another.
  * On a chunk made by `take`, `drop` or `slice`, and on a chunk of bits made by
  * `&`, `|`, `^`, `negate`, `asBitsByte`, `asBitsInt`, `asBitsLong` or
- * `ChunkBuilder.Boolean`, an out-of-range index can return a value instead of
- * throwing (a known bug). So can `head` on an empty chunk made by `slice`, such
- * as `Chunk(1, 2, 3).slice(1, 1)`.
+ * `ChunkBuilder.Boolean`, an out-of-range index throws an
+ * `IndexOutOfBoundsException`, and `head` on an empty chunk made by `slice`
+ * throws.
  *
  * The balanced concatenation follows "Conc-Trees for Functional and Parallel
  * Programming" by Aleksandar Prokopec and Martin Odersky.
@@ -968,8 +962,7 @@ sealed abstract class Chunk[+A]
   /**
    * Removes every element that equals the element before it, so each run of
    * equal adjacent elements keeps only its first element. Unlike `distinct`, it
-   * keeps equal elements that are not adjacent. Leading `null` elements are
-   * dropped (a known bug).
+   * keeps equal elements that are not adjacent.
    */
   def dedupe: Chunk[A] = {
     val len     = length
@@ -978,7 +971,7 @@ sealed abstract class Chunk[+A]
     var idx     = 0
     while (idx < len) {
       val a = apply(idx)
-      if (a != lastA) builder.addOne(a)
+      if (idx == 0 || a != lastA) builder.addOne(a)
       lastA = a
       idx += 1
     }
@@ -1060,7 +1053,7 @@ sealed abstract class Chunk[+A]
         idx += 1
       }
       true
-    case that: Seq[_] =>
+    case that: collection.Seq[_] =>
       val len       = this.length
       val knownSize = that.knownSize
       if (knownSize >= 0) {
@@ -1134,32 +1127,45 @@ sealed abstract class Chunk[+A]
 
   /**
    * Returns the concatenation of mapping every element into a new chunk using
-   * the specified function. It fails with a `ClassCastException` when the first
-   * non-empty collection that `f` returns holds primitive values, such as `Int`
-   * values, and a later one holds another type, such as `Long` or `String`
-   * values (a known bug). On Scala.js this happens only when that first
-   * collection is a chunk backed by a primitive array, such as one made by
-   * `Chunk.fromArray` or `ChunkBuilder.Int`, and a development build stops with
-   * an `UndefinedBehaviorError` instead.
+   * the specified function, including when the returned collections hold
+   * different types, such as `Int` values and `Long` or `String` values.
    */
   override final def flatMap[B](f: A => IterableOnce[B]): Chunk[B] = {
-    var chunks: List[Chunk[B]]   = Nil
-    implicit var ct: ClassTag[B] = null.asInstanceOf[ClassTag[B]]
-    val len                      = length
-    var offset, idx              = 0
+    var chunks: List[Chunk[B]] = Nil
+    var firstTag: ClassTag[_]  = null
+    var mixedTags              = false
+    val len                    = length
+    var offset, idx            = 0
     while (idx < len) {
       val chunk = Chunk.from(f(apply(idx)))
       val bsLen = chunk.length
       if (bsLen > 0) {
-        if (ct eq null) ct = Chunk.classTagOf(chunk)
+        val tag = Chunk.classTagOf(chunk)
+        if (firstTag == null) firstTag = tag
+        else if (firstTag != tag) mixedTags = true
         chunks = new ::(chunk, chunks)
         offset += bsLen
       }
       idx += 1
     }
-    if (ct eq null) Chunk.empty
-    else {
-      val bs = new Array[B](offset)
+    if (firstTag == null) Chunk.empty
+    else if (mixedTags) {
+      val bs = new Array[AnyRef](offset).asInstanceOf[Array[B]]
+      while (chunks ne Nil) {
+        val chunk = chunks.head
+        val bsLen = chunk.length
+        offset -= bsLen
+        var i = 0
+        while (i < bsLen) {
+          bs(offset + i) = chunk(i)
+          i += 1
+        }
+        chunks = chunks.tail
+      }
+      Chunk.fromArray(bs)
+    } else {
+      implicit val ct: ClassTag[B] = firstTag.asInstanceOf[ClassTag[B]]
+      val bs                       = new Array[B](offset)
       while (chunks ne Nil) {
         val chunk = chunks.head
         val bsLen = chunk.length
@@ -1172,10 +1178,8 @@ sealed abstract class Chunk[+A]
   }
 
   /**
-   * Flattens a chunk of chunks into a single chunk by concatenating all chunks.
-   * It fails like `Chunk#flatMap` when a collection of primitive values, such
-   * as `Int` values, is followed by one of another type, such as `Long` or
-   * `String` values (a known bug).
+   * Flattens a chunk of chunks into a single chunk by concatenating all chunks,
+   * including chunks whose elements have different types.
    */
   override def flatten[B](implicit ev: A => IterableOnce[B]): Chunk[B] = flatMap(ev(_))
 
@@ -1243,11 +1247,9 @@ sealed abstract class Chunk[+A]
 
   /**
    * Returns the first element of this chunk. It throws an exception when the
-   * chunk is empty, except on an empty chunk made by `slice`, such as
-   * `Chunk(1, 2, 3).slice(1, 1)`, where it can return an element from outside
-   * the slice (a known bug). Consider using `headOption` to explicitly handle
-   * the possibility that the chunk is empty or iterating over the elements of
-   * the chunk in lower level, performance sensitive code unless you really only
+   * chunk is empty. Consider using `headOption` to explicitly handle the
+   * possibility that the chunk is empty or iterating over the elements of the
+   * chunk in lower level, performance sensitive code unless you really only
    * need the first element of the chunk.
    */
   override def head: A = apply(0)
@@ -1399,7 +1401,8 @@ sealed abstract class Chunk[+A]
     val len   = length
     val start = Math.min(Math.max(0, from), len)
     val end   = Math.min(Math.max(start, until), len)
-    new Chunk.Slice(chunk, start, end - start)
+    if (end <= start) Chunk.Empty
+    else new Chunk.Slice(chunk, start, end - start)
   }
 
   /**
@@ -2533,7 +2536,9 @@ object Chunk extends ChunkFactory with ChunkPlatformSpecific {
 
     override val depth: Int = chunk.depth + 1
 
-    override def apply(n: Int): A = chunk.apply(offset + n)
+    override def apply(n: Int): A =
+      if (n < 0 || n >= length) throw new IndexOutOfBoundsException(s"Slice chunk access to $n")
+      else chunk.apply(offset + n)
 
     override def drop(n: Int): Chunk[A] =
       if (n <= 0) this
@@ -2795,11 +2800,13 @@ object Chunk extends ChunkFactory with ChunkPlatformSpecific {
 
     override val length: Int = maxBitIndex - minBitIndex
 
-    override def apply(n: Int): Boolean = {
-      val bitIndex = n + minBitIndex
-      val bitsM1   = bits - 1
-      (bytes(bitIndex >> bitsLog2) & (1 << (bitsM1 - (bitIndex & bitsM1)))) != 0
-    }
+    override def apply(n: Int): Boolean =
+      if (n < 0 || n >= length) throw new IndexOutOfBoundsException(s"Bit chunk access to $n")
+      else {
+        val bitIndex = n + minBitIndex
+        val bitsM1   = bits - 1
+        (bytes(bitIndex >> bitsLog2) & (1 << (bitsM1 - (bitIndex & bitsM1)))) != 0
+      }
 
     override protected def elementAt(n: Int): Byte = bytes(n)
 
@@ -2921,11 +2928,13 @@ object Chunk extends ChunkFactory with ChunkPlatformSpecific {
 
     override protected def elementAt(n: Int): Int = respectEndian(endianness, ints(n))
 
-    override def apply(n: Int): Boolean = {
-      val bitIndex = n + minBitIndex
-      val bitsM1   = bits - 1
-      (elementAt(bitIndex >> bitsLog2) & (1 << (bitsM1 - (bitIndex & bitsM1)))) != 0
-    }
+    override def apply(n: Int): Boolean =
+      if (n < 0 || n >= length) throw new IndexOutOfBoundsException(s"Bit chunk access to $n")
+      else {
+        val bitIndex = n + minBitIndex
+        val bitsM1   = bits - 1
+        (elementAt(bitIndex >> bitsLog2) & (1 << (bitsM1 - (bitIndex & bitsM1)))) != 0
+      }
 
     override protected def newBitChunk(chunk: Chunk[Int], min: Int, max: Int): BitChunk[Int] =
       new BitChunkInt(chunk, endianness, min, max)
@@ -2997,11 +3006,13 @@ object Chunk extends ChunkFactory with ChunkPlatformSpecific {
       if (endianness == BitChunk.Endianness.BigEndian) longs(n)
       else java.lang.Long.reverse(longs(n))
 
-    def apply(n: Int): Boolean = {
-      val bitIndex = n + minBitIndex
-      val bitsM1   = bits - 1
-      (elementAt(bitIndex >> bitsLog2) & (1L << (bitsM1 - (bitIndex & bitsM1)))) != 0
-    }
+    def apply(n: Int): Boolean =
+      if (n < 0 || n >= length) throw new IndexOutOfBoundsException(s"Bit chunk access to $n")
+      else {
+        val bitIndex = n + minBitIndex
+        val bitsM1   = bits - 1
+        (elementAt(bitIndex >> bitsLog2) & (1L << (bitsM1 - (bitIndex & bitsM1)))) != 0
+      }
 
     override protected def newBitChunk(longs: Chunk[Long], min: Int, max: Int): BitChunk[Long] =
       new BitChunkLong(longs, endianness, min, max)
@@ -3158,8 +3169,8 @@ object Chunk extends ChunkFactory with ChunkPlatformSpecific {
     override def apply(n: Int): Nothing = throw new ArrayIndexOutOfBoundsException(s"Empty chunk access to $n")
 
     override def equals(that: Any): Boolean = that match {
-      case seq: Seq[_] => seq.isEmpty
-      case _           => false
+      case seq: collection.Seq[_] => seq.isEmpty
+      case _                      => false
     }
 
     override def foreach[B](f: Nothing => B): Unit = {
@@ -4175,17 +4186,14 @@ final class NonEmptyChunk[+A] private[chunk] (chunk: Chunk[A]) extends Serializa
 
   /**
    * Maps each element of this `NonEmptyChunk` to a new `NonEmptyChunk` and then
-   * concatenates them together. It fails like `Chunk#flatMap` when a collection
-   * of primitive values, such as `Int` values, is followed by one of another
-   * type, such as `Long` or `String` values (a known bug).
+   * concatenates them together, including when the chunks hold different
+   * element types.
    */
   def flatMap[B](f: A => NonEmptyChunk[B]): NonEmptyChunk[B] = new NonEmptyChunk(chunk.flatMap(a => f(a).toChunk))
 
   /**
    * Flattens a `NonEmptyChunk` of `NonEmptyChunk` values to a single
-   * `NonEmptyChunk`. It fails like `Chunk#flatMap` when a collection of
-   * primitive values, such as `Int` values, is followed by one of another type,
-   * such as `Long` or `String` values (a known bug).
+   * `NonEmptyChunk`, including when the chunks hold different element types.
    */
   def flatten[B](implicit ev: A <:< NonEmptyChunk[B]): NonEmptyChunk[B] = flatMap(ev)
 
@@ -4297,23 +4305,18 @@ final class NonEmptyChunk[+A] private[chunk] (chunk: Chunk[A]) extends Serializa
    * when the result type differs from the element type and has no natural
    * starting value.
    *
-   * If `map` or `reduce` returns `null`, the next element starts the reduction
-   * again with `map` (a known bug), so do not return `null` from either.
-   *
    * {{{
    * val words = NonEmptyChunk("a", "bb", "ccc")
    * words.reduceMapLeft(_.length)(_ + _.length) // 6
    * }}}
    */
   def reduceMapLeft[B](map: A => B)(reduce: (B, A) => B): B = {
-    var b   = null.asInstanceOf[B]
     val as  = chunk
     val len = as.length
-    var idx = 0
+    var b   = map(as.apply(0))
+    var idx = 1
     while (idx < len) {
-      val a = as.apply(idx)
-      if (b == null) b = map(a)
-      else b = reduce(b, a)
+      b = reduce(b, as.apply(idx))
       idx += 1
     }
     b
@@ -4323,21 +4326,15 @@ final class NonEmptyChunk[+A] private[chunk] (chunk: Chunk[A]) extends Serializa
    * Reduces the elements of this `NonEmptyChunk` from right to left using the
    * function `map` to transform the last value to the type `B` and then the
    * function `reduce` to combine each earlier `A` value with the `B` value.
-   *
-   * If `map` or `reduce` returns `null`, the next element starts the reduction
-   * again with `map` (a known bug), so do not return `null` from either.
    */
   def reduceMapRight[B](map: A => B)(reduce: (A, B) => B): B = {
-    var b   = null.asInstanceOf[B]
     val as  = chunk
-    var idx = as.length
-    while ({
+    var idx = as.length - 1
+    var b   = map(as.apply(idx))
+    idx -= 1
+    while (idx >= 0) {
+      b = reduce(as.apply(idx), b)
       idx -= 1
-      idx >= 0
-    }) {
-      val a = as.apply(idx)
-      if (b == null) b = map(a)
-      else b = reduce(a, b)
     }
     b
   }

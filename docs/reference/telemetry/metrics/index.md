@@ -35,7 +35,7 @@ latency.record(12.5, "route" -> "/orders")
 
 val snapshots = metric.reader.collectAllMetrics()
 snapshots.foreach {
-  case MetricData.SumData(points)       => points.foreach(p => println(p.value))
+  case MetricData.SumData(points, _, _) => points.foreach(p => println(p.value))
   case MetricData.HistogramData(points) => points.foreach(p => println(p.count))
   case MetricData.GaugeData(points)     => points.foreach(p => println(p.value))
 }
@@ -111,7 +111,7 @@ import zio.blocks.telemetry._
 
 val snapshots: Seq[MetricData] = metric.reader.collectAllMetrics()
 snapshots.foreach {
-  case MetricData.SumData(points)       => points.foreach(p => println(p.value))
+  case MetricData.SumData(points, _, _) => points.foreach(p => println(p.value))
   case MetricData.HistogramData(points) => points.foreach(p => println(p.count))
   case MetricData.GaugeData(points)     => points.foreach(p => println(p.value))
 }

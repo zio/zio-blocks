@@ -21,7 +21,7 @@ object CompleteExample {
     Response.text(Status.NotFound, s"No route for ${request.method.name} ${request.path.encode}")
 
   def listBooks(request: Request): Response =
-    request.queryParams.getFirst("limit") match {
+    request.queryParams.getFirst("limit").toOption match {
       case None      => Response.json(bookListJson.encodeToString(books))
       case Some(raw) =>
         raw.toIntOption.filter(_ >= 0) match {

@@ -219,6 +219,43 @@ object SpscRingBufferSpec extends ZIOSpecDefault {
         rb.offer("a")
         val n = rb.drain(_ => (), 0)
         assertTrue(n == 0, rb.size == 1)
+      },
+      test("drain with null consumer throws without removing any element") {
+        val rb = new SpscRingBuffer[String](4)
+        rb.offer("a")
+        val limitRejected  = throwsNPE(rb.drain(null, 10))
+        val sizeAfterLimit = rb.size
+        val zeroRejected   = throwsNPE(rb.drain(null, 0))
+        val sizeAfterZero  = rb.size
+        val taken          = rb.take()
+        assertTrue(limitRejected, zeroRejected, sizeAfterLimit == 1, sizeAfterZero == 1, taken == "a")
+      },
+      test("drain callback throwing leaves later elements in FIFO order") {
+        val rb = new SpscRingBuffer[String](4)
+        List("a", "b", "c").foreach(rb.offer)
+        val boom              = new RuntimeException("boom")
+        var caught: Throwable = null
+        val seen              = scala.collection.mutable.ArrayBuffer.empty[String]
+        try
+          rb.drain(
+            e => {
+              if (e == "b") throw boom
+              seen += e
+            },
+            10
+          )
+        catch { case t: Throwable => caught = t }
+        val sizeAfter = rb.size
+        val rest      = scala.collection.mutable.ArrayBuffer.empty[String]
+        val n         = rb.drain(e => { rest += e; () }, 10)
+        assertTrue(
+          caught eq boom,
+          seen.toVector == Vector("a"),
+          sizeAfter == 1,
+          n == 1,
+          rest.toVector == Vector("c"),
+          rb.isEmpty
+        )
       }
     ),
     suite("fill")(
@@ -248,6 +285,46 @@ object SpscRingBufferSpec extends ZIOSpecDefault {
       test("fill rejects null from supplier") {
         val rb = new SpscRingBuffer[String](4)
         assertTrue(throwsNPE(rb.fill(() => null, 1)))
+      },
+      test("fill with null supplier throws without appending any element") {
+        val rb           = new SpscRingBuffer[String](4)
+        val oneRejected  = throwsNPE(rb.fill(null, 1))
+        val zeroRejected = throwsNPE(rb.fill(null, 0))
+        assertTrue(oneRejected, zeroRejected, rb.isEmpty, rb.size == 0)
+      },
+      test("fill after supplier throws keeps the appended elements and stays usable") {
+        val rb                     = new SpscRingBuffer[String](4)
+        val boom                   = new RuntimeException("supplier boom")
+        var calls                  = 0
+        val supplier: () => String = () => {
+          calls += 1
+          if (calls == 3) throw boom else s"v$calls"
+        }
+        var caught: Throwable = null
+        try rb.fill(supplier, 5)
+        catch { case t: Throwable => caught = t }
+        val sizeAfter = rb.size
+        val appended  = List(rb.take(), rb.take())
+        val offered   = rb.offer("after")
+        val taken     = rb.take()
+        assertTrue(
+          caught eq boom,
+          calls == 3,
+          sizeAfter == 2,
+          appended == List("v1", "v2"),
+          offered,
+          taken == "after",
+          rb.isEmpty
+        )
+      },
+      test("fill does not call the supplier once the buffer is full") {
+        val rb                     = new SpscRingBuffer[String](4)
+        var calls                  = 0
+        val supplier: () => String = () => { calls += 1; s"v$calls" }
+        val filled                 = rb.fill(supplier, 100)
+        val callsAtFull            = calls
+        val secondFill             = rb.fill(supplier, 1)
+        assertTrue(filled == 4, callsAtFull == 4, secondFill == 0, calls == 4, rb.isFull)
       }
     )
   )

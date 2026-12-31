@@ -16,11 +16,12 @@
 
 package zio.blocks.schema.json
 
+import zio.blocks.bytes.{ByteSink, ByteSource}
 import zio.blocks.chunk.{Chunk, ChunkBuilder, NonEmptyChunk}
 import zio.blocks.schema.SchemaError.ExpectationMismatch
 import zio.blocks.schema.{DynamicOptic, DynamicValue, PrimitiveValue, SchemaError}
 import zio.blocks.schema.binding.Registers
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets.UTF_8
 import java.time._
@@ -41,6 +42,12 @@ import scala.util.control.NonFatal
  * `missing required field "year" at: .`. The `encode` methods throw a
  * [[JsonCodecError]] for a value they cannot write, such as NaN.
  *
+ * `ReaderConfig#maxDepth` bounds the recursion of the built-in codecs and of
+ * codecs derived from a `Schema`, including recursive types. A hand-written
+ * codec that decodes a recursive type by calling its own `decodeValue` is
+ * responsible for bounding its own recursion, for example with a depth counter
+ * that calls `error` before the stack can overflow.
+ *
  * {{{
  * import zio.blocks.schema.json._
  *
@@ -59,7 +66,15 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/json/ JSON]]
  */
-abstract class JsonCodec[A] extends BinaryCodec[A] {
+abstract class JsonCodec[A] extends Codec[A] {
+
+  /**
+   * Whether decoding errors of this codec append the reader's byte offset and,
+   * when available, line and column to the error message. Only `Json.jsonCodec`
+   * enables it, so `Json.parse` reports positions while derived codecs keep the
+   * bare messages.
+   */
+  protected def includeErrorPosition: Boolean = false
 
   /**
    * Attempts to decode a value of type `A` from the specified `JsonReader`, but
@@ -153,7 +168,7 @@ abstract class JsonCodec[A] extends BinaryCodec[A] {
    *   `Either` where the `Left` contains a `SchemaError` if decoding fails, or
    *   the `Right` contains the successfully decoded value of type `A`
    */
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = decode(input, ReaderConfig)
+  def decode(input: ByteBuffer): Either[SchemaError, A] = decode(input, ReaderConfig)
 
   /**
    * Writes `value` as compact UTF-8 JSON into `output`, from its position.
@@ -165,7 +180,7 @@ abstract class JsonCodec[A] extends BinaryCodec[A] {
    * @throws java.nio.BufferOverflowException
    *   when the JSON does not fit; `output` then holds part of it (a known bug)
    */
-  override def encode(value: A, output: ByteBuffer): Unit = encode(value, output, WriterConfig)
+  def encode(value: A, output: ByteBuffer): Unit = encode(value, output, WriterConfig)
 
   /**
    * Decodes a value of type `A` from the given `ByteBuffer` using the specified
@@ -217,12 +232,11 @@ abstract class JsonCodec[A] extends BinaryCodec[A] {
    *   `Either` where the `Left` contains a `SchemaError` if decoding fails, or
    *   the `Right` contains the successfully decoded value of type `A`
    */
-  def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, ReaderConfig)
+  override def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, ReaderConfig)
 
   /**
-   * Decodes a value of type `A` from the provided byte array using the
-   * specified `from` and `to` slice indices. If decoding fails, an error of
-   * type `SchemaError` is returned.
+   * Decodes a value of type `A` from the validated range `[from, to)` of
+   * `input`, using the default `ReaderConfig`.
    *
    * @param input
    *   the byte array containing the binary data to be decoded
@@ -234,7 +248,21 @@ abstract class JsonCodec[A] extends BinaryCodec[A] {
    *   `Either` where the `Left` contains a `SchemaError` if decoding fails, or
    *   the `Right` contains the successfully decoded value of type `A`
    */
-  def decode(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] = decode(input, from, to, ReaderConfig)
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+    decodeRange(input, from, to, ReaderConfig)
+
+  /**
+   * Decodes a value from the current region of `source`, or from its stream
+   * adapter when the input spans multiple regions. A single-region source is
+   * decoded in place and its position is not advanced. When more regions
+   * follow, decoding reads through `source.asInputStream` and advances the
+   * source; trailing whitespace is accepted and trailing non-whitespace bytes
+   * return a `SchemaError`, so several values must not share one multi-region
+   * source.
+   */
+  override def decodeFrom(source: ByteSource): Either[SchemaError, A] =
+    if (source.isLast) decodeRange(source.unsafeArray, source.position, source.limit, ReaderConfig)
+    else decode(source.asInputStream)
 
   /**
    * Encodes the specified value of type `A` into a binary format using the
@@ -245,7 +273,31 @@ abstract class JsonCodec[A] extends BinaryCodec[A] {
    * @return
    *   an array of bytes representing the binary-encoded data
    */
-  def encode(value: A): Array[Byte] = encode(value, WriterConfig)
+  override def encode(value: A): Array[Byte] = encode(value, WriterConfig)
+
+  /**
+   * Encodes `value` as compact UTF-8 JSON directly into `sink` using the
+   * default `WriterConfig`. The writer borrows the sink's backing array,
+   * writing into its current region and asking the sink to grow only when
+   * needed, then commits the written position.
+   *
+   * If encoding fails, positions already committed to `sink` stay committed and
+   * the sink position is never moved back: the sink may hold a partial JSON
+   * value. Callers that need all-or-nothing encoding must discard or restore
+   * the sink's contents themselves.
+   *
+   * @param value
+   *   the value of type `A` to be serialized into binary format
+   * @param sink
+   *   the sink that receives the encoded bytes
+   * @throws JsonCodecError
+   *   when the value cannot be encoded as JSON
+   */
+  override def encodeTo(value: A, sink: ByteSink): Unit = {
+    var writer = JsonCodec.writerPool.get
+    if (writer.isInUse) writer = jsonWriter(WriterConfig)
+    writer.write(this, value, sink, WriterConfig)
+  }
 
   /**
    * Decodes a value of type `A` from the provided byte array using the
@@ -271,8 +323,9 @@ abstract class JsonCodec[A] extends BinaryCodec[A] {
 
   /**
    * Decodes a value of type `A` from the provided byte array using the
-   * specified `from` and `to` slice indices and `ReaderConfig`. If decoding
-   * fails, an error of type `SchemaError` is returned.
+   * specified `from` and `to` slice indices and `ReaderConfig`. An invalid
+   * range, or a null input, is reported as a `Left`; other decoding failures
+   * are reported as a `Left` of type `SchemaError`.
    *
    * @param input
    *   the byte array containing the binary data to be decoded
@@ -287,6 +340,22 @@ abstract class JsonCodec[A] extends BinaryCodec[A] {
    *   the `Right` contains the successfully decoded value of type `A`
    */
   def decode(input: Array[Byte], from: Int, to: Int, config: ReaderConfig): Either[SchemaError, A] =
+    if (input eq null) Left(SchemaError.expectationMismatch(Nil, "Input array must not be null"))
+    else if (from < 0 || to > input.length || from > to)
+      Left(
+        SchemaError.expectationMismatch(
+          Nil,
+          "Invalid byte range [" + from + ", " + to + ") for array of length " + input.length
+        )
+      )
+    else decodeRange(input, from, to, config)
+
+  private[this] def decodeRange(
+    input: Array[Byte],
+    from: Int,
+    to: Int,
+    config: ReaderConfig
+  ): Either[SchemaError, A] =
     try {
       var reader = JsonCodec.readerPool.get
       if (reader.isInUse) reader = jsonReader(input, config)
@@ -569,7 +638,16 @@ abstract class JsonCodec[A] extends BinaryCodec[A] {
           var msg = error.getMessage
           if (msg eq null) msg = s"${error.getClass.getName}: (no message)"
           msg
-        }
+        },
+        if (includeErrorPosition) {
+          error match {
+            case e: JsonCodecError if e.offset >= 0L =>
+              if (e.line > 0 && e.column > 0)
+                s" (line ${e.line}, column ${e.column}, byte offset ${e.offset})"
+              else s" (byte offset ${e.offset})"
+            case _ => ""
+          }
+        } else ""
       ),
       Nil
     )
@@ -1604,28 +1682,32 @@ object JsonCodec {
           } else new PrimitiveValue.BigDecimal(n)
         })
       } else if (b == '[') {
-        if (in.isNextToken(']')) emptyArrayValue
-        else {
-          in.rollbackToken()
-          val builder = ChunkBuilder.make[DynamicValue]()
-          while ({
-            builder.addOne(decodeValue(in))
-            in.isNextToken(',')
-          }) ()
-          if (in.isCurrentToken(']')) new DynamicValue.Sequence(builder.result())
-          else in.arrayEndOrCommaError()
+        in.nested[DynamicValue] {
+          if (in.isNextToken(']')) emptyArrayValue
+          else {
+            in.rollbackToken()
+            val builder = ChunkBuilder.make[DynamicValue]()
+            while ({
+              builder.addOne(decodeValue(in))
+              in.isNextToken(',')
+            }) ()
+            if (in.isCurrentToken(']')) new DynamicValue.Sequence(builder.result())
+            else in.arrayEndOrCommaError()
+          }
         }
       } else if (b == '{') {
-        if (in.isNextToken('}')) emptyObjectValue
-        else {
-          in.rollbackToken()
-          val builder = ChunkBuilder.make[(String, DynamicValue)]()
-          while ({
-            builder.addOne((in.readKeyAsString(), decodeValue(in)))
-            in.isNextToken(',')
-          }) ()
-          if (in.isCurrentToken('}')) new DynamicValue.Record(builder.result())
-          else in.objectEndOrCommaError()
+        in.nested[DynamicValue] {
+          if (in.isNextToken('}')) emptyObjectValue
+          else {
+            in.rollbackToken()
+            val builder = ChunkBuilder.make[(String, DynamicValue)]()
+            while ({
+              builder.addOne((in.readKeyAsString(), decodeValue(in)))
+              in.isNextToken(',')
+            }) ()
+            if (in.isCurrentToken('}')) new DynamicValue.Record(builder.result())
+            else in.objectEndOrCommaError()
+          }
         }
       } else {
         in.rollbackToken()

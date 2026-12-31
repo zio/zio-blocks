@@ -66,7 +66,7 @@ We use these imports throughout the guide:
 ```scala mdoc:silent
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import zio.blocks.html._
-import zio.blocks.schema.json.{Json, WriterConfig}
+import zio.blocks.schema.json.Json
 import zio.http._
 import zio.http.htmx._
 import zio.http.htmx.headers._
@@ -314,8 +314,8 @@ In a browser, the button changes to "In cart (1)" and the header's badge changes
 
 `HxSwapOob.True` replaces the whole element with the same `id`. `HxSwapOob.using(HxSwap.InnerHTML)` swaps only its content, and `HxSwapOob.using(HxSwap.InnerHTML, HxTarget.css("#cart-count"))` names the target explicitly, so the element in the response can have another `id` or none.
 
-:::warning
-Keep the `HxSwap` you pass to `HxSwapOob.using` bare, without modifiers such as `swap(...)` or `settle(...)`. In 0.0.56, `HxSwapOob.using(HxSwap.InnerHTML.swap(10.millis))` renders `hx-swap-oob="innerHTML swap:10ms"`, which htmx 2 reads as the strategy `innerHTML swap` and the selector `10ms`. In the browser this raised `htmx:swapError`, and htmx swapped nothing from that response, not even the main fragment.
+:::note
+`HxSwapOob.using` accepts only a bare `HxSwap` strategy and a CSS target. Modifiers on the `HxSwap`, such as `swap(...)` or `settle(...)`, and relative targets such as `HxTarget.closest` are rejected with an `IllegalArgumentException`, because htmx 2 reads `hx-swap-oob` as `true`, a bare strategy, or `strategy:CSS-selector` and cannot parse a modifier or resolve a relative selector there.
 :::
 
 ## Tell the Page Something Happened
@@ -353,28 +353,26 @@ show(cartSummaryFragment)
 
 In a browser, one click on "Add to cart" sends the `POST`, the button and the badge update, the summary sends `GET /cart/summary` with `HX-Trigger: cart-summary` (the requesting element's id) and swaps in the new totals, and `#message` shows "Added Assam".
 
-The JSON payload must be an object. `HxEventPayload.JsonValue` also accepts other JSON values, such as an array, but htmx then treats the whole header as a comma-separated list of event names: in the browser, `HX-Trigger: ["cart-updated"]` fired no `cart-updated` event. To send several plain events, write them as one name list, `HxEventPayload.Event("cart-updated, show-banner")`, or use several keys in one JSON object.
+The JSON payload must be an object. htmx reads the header as JSON only when it starts with `{`; anything else is a comma-separated list of event names. `HxEventPayload.JsonValue` therefore accepts only `Json.Object`, and `HxEventPayload.parse` treats a leading `[` as a plain event name. To send several plain events, write them as one name list, `HxEventPayload.Event("cart-updated, show-banner")`, or use several keys in one JSON object.
 
-:::warning
-`HxEventPayload.JsonValue` and `HxLocation` print their JSON with `Json#print`, which writes characters outside ASCII as they are. HTTP header values are meant to be ASCII. With the JDK HTTP server from the companion examples, a value with a character above `U+00FF`, such as `✓`, makes the server drop the connection without a response, and characters such as `é` are sent as single ISO-8859-1 bytes. This is a known bug in 0.0.56.
+:::note
+`HxEventPayload.JsonValue` and `HxLocation` render their JSON with non-ASCII characters written as `\u` escapes, so the header value stays ASCII. htmx parses the escaped JSON back into the same text, and the typed header read gives back the original characters.
 :::
 
-Until the module escapes them, write such a payload with the raw header name and escaped JSON. `Json#print` escapes non-ASCII characters when the `WriterConfig` has `withEscapeUnicode(true)`, and `Response#addHeader` accepts the header name and the escaped text:
+Read the header value on the wire back as a typed `HxTriggerHeader`:
 
 ```scala mdoc:silent
 val greeting = Json.Object("show-message" -> Json.Object("text" -> Json.String("Added Sencha ✓")))
 
-val escaped = htmlResponse("").addHeader(HxTriggerHeader.name, greeting.print(WriterConfig.withEscapeUnicode(true)))
+val announced = htmlResponse("").addHeader(HxTriggerHeader(HxEventPayload.JsonValue(greeting)))
 ```
-
-Print the header value on the wire, then read it back as a typed `HxTriggerHeader`:
 
 ```scala mdoc
-println(escaped.headers.rawGet(HxTriggerHeader.name))
-println(escaped.header(HxTriggerHeader).map(_.renderedValue))
+println(announced.headers.rawGet(HxTriggerHeader.name))
+println(announced.header(HxTriggerHeader).map(_.renderedValue))
 ```
 
-The value on the wire is pure ASCII. htmx parses the escaped JSON back into the same text, and the typed `HxTriggerHeader` read gives back the original characters.
+The value on the wire is pure ASCII.
 
 ## Redirect, Navigate or Refresh After a Form Post
 
@@ -454,7 +452,7 @@ show(checkout())
 The first checkout sends `hx-location` with the JSON object htmx expects, and the second one, with the cart now empty, sends `hx-redirect`. In a browser, "Place order" swaps the receipt into `#main`, the header and the summary stay and both drop to 0 items, the address bar shows `/orders/1001`, and Back returns to the cart. The tab title still says "Cart - Tea Shop", because the fragment has no `<title>`. Back shows the cart as htmx saved it in its history cache, with both teas and a badge of 2: a history cache hit restores the saved snapshot without asking the server.
 
 :::warning
-Always give `HxLocation` a target that is a plain CSS selector, such as `HxTarget.css("#main")`. Without a target, htmx swaps the answer into `<body>`; our handler sees `HX-Request: true` without `HX-Boosted` and sends the `#main` fragment, so the header and the summary disappeared in the browser. `HxLocation` also accepts relative targets, such as `HxTarget.closest("main")`, but htmx 2 resolves the `HX-Location` target with `document.querySelector`, so in the browser it raised `htmx:targetError` and nothing happened. This is a known bug in 0.0.56.
+Always give `HxLocation` a target that is a plain CSS selector, such as `HxTarget.css("#main")`. Without a target, htmx swaps the answer into `<body>`; our handler sees `HX-Request: true` without `HX-Boosted` and sends the `#main` fragment, so the header and the summary disappeared in the browser. htmx 2 resolves the `HX-Location` target with `document.querySelector`, so a relative target such as `HxTarget.closest("main")` raised `htmx:targetError` and nothing happened; `HxLocation` now rejects relative targets with an `IllegalArgumentException` instead of rendering them.
 :::
 
 `HX-Redirect`, `HX-Location` and `HX-Refresh` end htmx's handling of the response before the swap. An `HxTriggerHeader` sent with them still fires, but `HxTriggerAfterSwap` and `HxTriggerAfterSettle` don't: in the browser, a response with `HX-Redirect` and `HX-Trigger-After-Settle` fired only the `HX-Trigger` event before the new page loaded.
@@ -519,7 +517,7 @@ def catalogRoute(request: Request): Response = {
 }
 ```
 
-`HxUrlUpdate` is the same type the `hxPushUrl` attribute takes, so `HxUrlUpdate(true)`, `HxUrlUpdate(false)` and a URL work in both places. The handler adds the header only to an htmx fragment, because a full page load already shows its own URL. `catalogUrl` leaves out the default sort, so a sort by name replaces the address with `/?category=Green` and a sort by price with `/?category=Green&sort=price`:
+`HxUrlUpdate` is the same type the `hxPushUrl` attribute takes, but the headers and attributes differ in how htmx reads `true`: on the attribute, `HxUrlUpdate(true)` means the request URL, while `HX-Push-Url` and `HX-Replace-Url` accept only a URL or the literal `false`, and htmx would treat `true` as the relative URL `true`. The header codecs reject `HxUrlUpdate.Enabled`; use `HxUrlUpdate.Disabled` or a URL here. The handler adds the header only to an htmx fragment, because a full page load already shows its own URL. `catalogUrl` leaves out the default sort, so a sort by name replaces the address with `/?category=Green` and a sort by price with `/?category=Green&sort=price`:
 
 ```scala mdoc
 show(catalogRoute(get("/?category=Green&sort=price", HxRequest(true))))

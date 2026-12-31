@@ -47,17 +47,20 @@ object MethodSpec extends HttpModelBaseSpec {
       },
       test("CONNECT has correct name and ordinal") {
         assertTrue(Method.CONNECT.name == "CONNECT", Method.CONNECT.ordinal == 8)
+      },
+      test("QUERY has correct name and ordinal") {
+        assertTrue(Method.QUERY.name == "QUERY", Method.QUERY.ordinal == 9)
       }
     ),
     suite("ordinals")(
-      test("ordinal values are unique and dense (0-8)") {
+      test("ordinal values are unique and dense (0-9)") {
         val ordinals = Method.values.map(_.ordinal).toSet
-        assertTrue(ordinals == Set(0, 1, 2, 3, 4, 5, 6, 7, 8))
+        assertTrue(ordinals == Set(0, 1, 2, 3, 4, 5, 6, 7, 8, 9))
       }
     ),
     suite("values")(
-      test("contains all 9 methods") {
-        assertTrue(Method.values.length == 9)
+      test("contains all 10 methods") {
+        assertTrue(Method.values.length == 10)
       },
       test("values are indexed by ordinal") {
         assertTrue(
@@ -68,6 +71,9 @@ object MethodSpec extends HttpModelBaseSpec {
     suite("fromString")(
       test("returns Some for valid method name") {
         assertTrue(Method.fromString("GET").contains(Method.GET))
+      },
+      test("returns Some for QUERY") {
+        assertTrue(Method.fromString("QUERY").contains(Method.QUERY))
       },
       test("returns None for unknown method") {
         assertTrue(Method.fromString("UNKNOWN").isAbsent)
@@ -85,7 +91,8 @@ object MethodSpec extends HttpModelBaseSpec {
           Method.fromString("HEAD").contains(Method.HEAD),
           Method.fromString("OPTIONS").contains(Method.OPTIONS),
           Method.fromString("TRACE").contains(Method.TRACE),
-          Method.fromString("CONNECT").contains(Method.CONNECT)
+          Method.fromString("CONNECT").contains(Method.CONNECT),
+          Method.fromString("QUERY").contains(Method.QUERY)
         )
       }
     ),
@@ -94,7 +101,8 @@ object MethodSpec extends HttpModelBaseSpec {
         assertTrue(
           Method.render(Method.GET) == "GET",
           Method.render(Method.POST) == "POST",
-          Method.render(Method.DELETE) == "DELETE"
+          Method.render(Method.DELETE) == "DELETE",
+          Method.render(Method.QUERY) == "QUERY"
         )
       }
     ),
@@ -122,12 +130,23 @@ object MethodSpec extends HttpModelBaseSpec {
           combined.matches(Method.POST),
           !combined.matches(Method.DELETE)
         )
+      },
+      test("QUERY matches itself and is matched by ANY") {
+        assertTrue(
+          Method.QUERY.matches(Method.QUERY),
+          Method.ANY.matches(Method.QUERY),
+          !Method.QUERY.matches(Method.GET)
+        )
       }
     ),
     suite("#|")(
       test("combines distinct methods into Methods") {
         val combined = Method.GET #| Method.POST
         assertTrue(combined == Method.Methods(Set(Method.GET, Method.POST)))
+      },
+      test("combines QUERY with another method into Methods") {
+        val combined = Method.QUERY #| Method.GET
+        assertTrue(combined == Method.Methods(Set(Method.QUERY, Method.GET)))
       },
       test("returns ANY when either side is ANY") {
         assertTrue(
@@ -143,7 +162,7 @@ object MethodSpec extends HttpModelBaseSpec {
       test("render formats ANY as wildcard") {
         assertTrue(Method.render(Method.ANY) == "*")
       },
-      test("standardMethods contains all 9 standard methods") {
+      test("standardMethods contains all 10 standard methods") {
         assertTrue(Method.standardMethods == Method.values.iterator.toSet)
       }
     )

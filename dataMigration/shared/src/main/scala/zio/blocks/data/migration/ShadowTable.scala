@@ -16,7 +16,7 @@
 
 package zio.blocks.data.migration
 
-import zio.blocks.sql.{DbCon, Dialect, Frag, Table as SqlTable}
+import zio.blocks.sql.{DbCon, Dialect, Frag, SqlIdentifier, Table as SqlTable}
 
 /**
  * Creates and swaps shadow tables, which `TargetStrategy.ShadowTable` uses: the
@@ -28,7 +28,7 @@ import zio.blocks.sql.{DbCon, Dialect, Frag, Table as SqlTable}
  *
  * {{{
  * ShadowTable.swapPreview("customers", "v2")
- * // List(ALTER TABLE customers RENAME TO customers_old_v2, ALTER TABLE customers_v2 RENAME TO customers)
+ * // List(ALTER TABLE "customers" RENAME TO "customers_old_v2", ALTER TABLE "customers_v2" RENAME TO "customers")
  * }}}
  *
  * @see
@@ -73,8 +73,11 @@ object ShadowTable {
     val oldName    = s"${tblValid}_old_$sfxValid"
 
     // Rename live → old, shadow → live (within same transaction for atomicity)
-    Frag.literal(s"ALTER TABLE $tblValid RENAME TO $oldName").update
-    Frag.literal(s"ALTER TABLE $shadowName RENAME TO $tblValid").update
+    val qTbl    = SqlIdentifier.quote(tblValid)
+    val qOld    = SqlIdentifier.quote(oldName)
+    val qShadow = SqlIdentifier.quote(shadowName)
+    Frag.literal(s"ALTER TABLE $qTbl RENAME TO $qOld").update
+    Frag.literal(s"ALTER TABLE $qShadow RENAME TO $qTbl").update
 
     (oldName, tableName)
   }
@@ -98,9 +101,12 @@ object ShadowTable {
     val sfxValid   = QueueTable.SqlId.validate("suffix", suffix)
     val shadowName = s"${tblValid}_$sfxValid"
     val oldName    = s"${tblValid}_old_$sfxValid"
+    val qTbl       = SqlIdentifier.quote(tblValid)
+    val qOld       = SqlIdentifier.quote(oldName)
+    val qShadow    = SqlIdentifier.quote(shadowName)
     List(
-      s"ALTER TABLE $tblValid RENAME TO $oldName",
-      s"ALTER TABLE $shadowName RENAME TO $tblValid"
+      s"ALTER TABLE $qTbl RENAME TO $qOld",
+      s"ALTER TABLE $qShadow RENAME TO $qTbl"
     )
   }
 }

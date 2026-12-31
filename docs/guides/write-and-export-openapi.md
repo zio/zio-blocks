@@ -324,8 +324,8 @@ This is the file that Swagger UI, Redoc or a client generator reads. Three detai
 - Descriptions are Markdown, and the renderer ends each paragraph with a blank line, so every description ends with `\n\n`. Markdown readers such as Swagger UI ignore the trailing newlines.
 - The empty scope list of `bearerAuth` prints with a line of spaces between its brackets. It is still the empty array `[]` to every JSON reader.
 
-:::warning
-Always encode an `OpenAPI` value through `Json`, as above. In this release, `openAPICodec.encodeToString(api)` and `openAPICodec.encode(api)` throw `NotImplementedError`, and `openAPICodec.decode` on a `String` returns a `Left`, because the codec implements only the conversion to and from `Json`.
+:::note
+`openAPICodec` also implements the `JsonCodec` text and byte methods: `openAPICodec.encodeToString(api)` returns the compact JSON text, `openAPICodec.encode(api)` returns its UTF-8 bytes, and `openAPICodec.decode(text)` reads a document back. Encoding through `Json` as above is still useful when you want to indent the output with `WriterConfig` or convert it to YAML.
 :::
 
 To write the document to a file, print it and save the text with the JDK:
@@ -368,7 +368,7 @@ To print the YAML document:
 println(rawYaml)
 ```
 
-Look at the `$ref` lines. The YAML writer leaves `#/components/schemas/Book` unquoted, and in YAML a `#` after a space starts a comment, so other YAML readers see `$ref:` with no value. Swagger UI and client generators would lose every reference. Until the writer quotes these values, quote them yourself after printing. Every `$ref` value in the output starts with `#`, so one replacement fixes them all:
+Look at the `$ref` lines. The YAML writer quotes `#/components/schemas/Book`, because a `#` starts a comment in YAML, so other YAML readers keep the reference. The helper below is a no-op for the current writer and kept for older versions that left these unquoted:
 
 ```scala mdoc:silent
 def quoteRefs(yaml: String): String =

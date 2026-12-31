@@ -18,7 +18,7 @@ package zio.blocks.schema.toon
 
 import zio.blocks.chunk.{Chunk, ChunkBuilder}
 import zio.blocks.schema.SchemaError.ExpectationMismatch
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.json.{Json, JsonWriter}
 import zio.blocks.schema.{DynamicOptic, DynamicValue, PrimitiveValue, SchemaError}
 import java.nio.ByteBuffer
@@ -36,10 +36,11 @@ import scala.util.control.NonFatal
  *
  * On bad input the `decode` methods return a `Left` with a
  * [[zio.blocks.schema.SchemaError]], instead of throwing; its message ends with
- * the path to the failing value, such as `at: .port`. Each `encode` and
- * `decode` method has an overload that takes a [[WriterConfig]] or a
- * [[ReaderConfig]]; the others use the defaults. The encoded output does not
- * end with a newline.
+ * the path to the failing value, such as `at: .port`, and reader errors also
+ * carry the input line and column where the error was detected, such as
+ * `(line: 2, column: 7)`. Each `encode` and `decode` method has an overload
+ * that takes a [[WriterConfig]] or a [[ReaderConfig]]; the others use the
+ * defaults. The encoded output does not end with a newline.
  *
  * To write a codec by hand, implement `decodeValue` and `encodeValue`.
  *
@@ -63,7 +64,7 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/toon/ TOON]]
  */
-abstract class ToonCodec[A] extends BinaryCodec[A] {
+abstract class ToonCodec[A] extends Codec[A] {
 
   /**
    * Decodes a value of type `A` from `in`, starting at the reader's current
@@ -98,7 +99,7 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    * @param in
    *   the reader that holds the TOON input
    */
-  def decodeKey(in: ToonReader): A = error("decoding as TOON key is not supported")
+  def decodeKey(in: ToonReader): A = error(s"decoding as TOON key is not supported${in.locationSuffix}")
 
   /**
    * Writes `x` to `out` as a TOON key. The default implementation throws
@@ -165,7 +166,7 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    *   the expected length from the array header
    */
   def decodeInlineArray(in: ToonReader, values: Array[String], expectedLength: Int): A =
-    error("decodeInlineArray not supported for this type")
+    error(s"decodeInlineArray not supported for this type${in.locationSuffix}")
 
   /**
    * Decodes a list-format array, where each item starts with `- `. The default
@@ -178,7 +179,7 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    *   the expected number of items from the array header
    */
   def decodeListArray(in: ToonReader, expectedLength: Int): A =
-    error("decodeListArray not supported for this type")
+    error(s"decodeListArray not supported for this type${in.locationSuffix}")
 
   /**
    * Decodes a tabular array, such as `items[2]{sku,qty,price}:` followed by one
@@ -196,7 +197,7 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    *   the delimiter to use for splitting rows
    */
   def decodeTabularArray(in: ToonReader, fieldNames: Array[String], expectedLength: Int, delimiter: Delimiter): A =
-    error("decodeTabularArray not supported for this type")
+    error(s"decodeTabularArray not supported for this type${in.locationSuffix}")
 
   /**
    * Decodes one row of a tabular array into a record. The default
@@ -211,7 +212,7 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    *   the field names from the tabular header
    */
   def decodeTabularRow(in: ToonReader, values: Array[String], fieldNames: Array[String]): A =
-    error("decodeTabularRow not supported for this type")
+    error(s"decodeTabularRow not supported for this type${in.locationSuffix}")
 
   /**
    * Writes `x` as one row of a tabular array: its field values, separated by
@@ -239,7 +240,7 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    *   `Either` where the `Left` contains a `SchemaError` if decoding fails, or
    *   the `Right` contains the successfully decoded value of type `A`
    */
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = decode(input, ReaderConfig)
+  def decode(input: ByteBuffer): Either[SchemaError, A] = decode(input, ReaderConfig)
 
   /**
    * Writes `value` as UTF-8 TOON into `output` at its position, with the
@@ -251,7 +252,7 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    * @param output
    *   the byte buffer to write TOON output to
    */
-  override def encode(value: A, output: ByteBuffer): Unit = encode(value, output, WriterConfig)
+  def encode(value: A, output: ByteBuffer): Unit = encode(value, output, WriterConfig)
 
   /**
    * Decodes a value of type `A` from the remaining bytes of `input`, read as
@@ -315,7 +316,22 @@ abstract class ToonCodec[A] extends BinaryCodec[A] {
    * codec.decode(bytes) // Right(Reading(cellar,12.5))
    * }}}
    */
-  def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, ReaderConfig)
+  def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, 0, input.length)
+
+  /**
+   * Decodes a value of type `A` from the bytes of `input` between `from`
+   * (inclusive) and `to` (exclusive), read as UTF-8, with the default
+   * [[ReaderConfig]].
+   */
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+    try {
+      val reader = ToonReader(ReaderConfig)
+      reader.reset(input, from, to - from)
+      try new Right(decodeValue(reader))
+      finally reader.endUse()
+    } catch {
+      case error if NonFatal(error) => new Left(toError(error))
+    }
 
   /**
    * Encodes `value` as UTF-8 TOON bytes, with the default [[WriterConfig]].
@@ -632,7 +648,7 @@ object ToonCodec {
       in.skipBlankLines()
       val s = in.readString()
       if (s.length == 1) s.charAt(0)
-      else error(s"Expected single char, got: $s")
+      else error(s"Expected single char, got: $s${in.locationSuffix}")
     }
 
     def encodeValue(x: Char, out: ToonWriter): Unit = out.writeChar(x)
@@ -640,7 +656,7 @@ object ToonCodec {
     override def decodeKey(in: ToonReader): Char = {
       val s = in.readString()
       if (s.length == 1) s.charAt(0)
-      else error(s"Expected single char, got: $s")
+      else error(s"Expected single char, got: $s${in.locationSuffix}")
     }
 
     override def encodeKey(x: Char, out: ToonWriter): Unit = out.writeChar(x)
@@ -1017,11 +1033,21 @@ object ToonCodec {
         case _          => new DynamicValue.Primitive(new PrimitiveValue.String(rawString))
       }
 
-    private def parseLengthAndDelimiter(bracketContent: String): (Int, Delimiter) =
-      if (bracketContent.isEmpty) (0, Delimiter.Comma)
-      else if (bracketContent.endsWith("\t")) (bracketContent.dropRight(1).trim.toInt, Delimiter.Tab)
-      else if (bracketContent.endsWith("|")) (bracketContent.dropRight(1).trim.toInt, Delimiter.Pipe)
-      else (bracketContent.trim.toInt, Delimiter.Comma)
+    private def parseLengthAndDelimiter(in: ToonReader, bracketContent: String): (Int, Delimiter) = {
+      val trimmed = ToonReader.trimSpaces(bracketContent)
+      if (trimmed.isEmpty) error(s"Empty array length${in.locationSuffix}")
+      val lastChar = trimmed.charAt(trimmed.length - 1)
+      val delim    =
+        if (lastChar == '\t') Delimiter.Tab
+        else if (lastChar == '|') Delimiter.Pipe
+        else Delimiter.Comma
+      val lengthStr = ToonReader.trimSpaces(if (delim != Delimiter.Comma) trimmed.dropRight(1) else trimmed)
+      val length    =
+        try lengthStr.toInt
+        catch { case _: NumberFormatException => error(s"Invalid array length: $lengthStr${in.locationSuffix}") }
+      if (length < 0) error(s"Invalid array length: $lengthStr${in.locationSuffix}")
+      (length, delim)
+    }
 
     private def parseFieldNames(content: String, delim: Delimiter): Array[String] = {
       val fieldSeparator = delim match {
@@ -1131,21 +1157,50 @@ object ToonCodec {
       }
     }
 
+    private def quotedArrayNotationStart(rawKey: String): Int =
+      if (!rawKey.startsWith("\"")) -1
+      else {
+        var p       = 1
+        var closed  = false
+        var escaped = false
+        while (p < rawKey.length && !closed) {
+          val c = rawKey.charAt(p)
+          if (escaped) {
+            escaped = false
+            p += 1
+          } else if (c == '\\') {
+            escaped = true
+            p += 1
+          } else if (c == '"') {
+            closed = true
+            p += 1
+          } else p += 1
+        }
+        if (closed && p < rawKey.length && rawKey.charAt(p) == '[') p else -1
+      }
+
     private def decodeRecordFields(in: ToonReader): DynamicValue = {
       val builder    = ChunkBuilder.make[((String, Boolean), DynamicValue)]()
       val startDepth = in.getDepth
       in.skipBlankLines()
       while (in.hasMoreLines && in.getDepth >= startDepth && !in.isListItem) {
         val (rawKey, wasQuoted) = in.readKeyWithQuoteInfo()
-        val bracketStart        = rawKey.indexOf('[')
-        val hasArrayNotation    = bracketStart >= 0 && rawKey.indexOf(']', bracketStart) > bracketStart
-        val (fieldName, value)  =
-          if (wasQuoted && bracketStart > 0) {
+        val bracketStart        = if (wasQuoted) quotedArrayNotationStart(rawKey) else rawKey.indexOf('[')
+        if (bracketStart >= 0 && rawKey.indexOf(']', bracketStart) < 0)
+          error(s"Expected closing ] in array header${in.locationSuffix}")
+        if (bracketStart >= 0) {
+          val bracketEnd = rawKey.indexOf(']', bracketStart)
+          val braceStart = rawKey.indexOf('{', bracketEnd)
+          if (braceStart >= 0 && rawKey.indexOf('}', braceStart) < 0)
+            error(s"Expected closing } in field list${in.locationSuffix}")
+        }
+        val hasArrayNotation   = bracketStart >= 0 && rawKey.indexOf(']', bracketStart) > bracketStart
+        val (fieldName, value) =
+          if (wasQuoted && bracketStart >= 0) {
             val quotedPart = rawKey.substring(0, bracketStart)
             val name       =
-              if (quotedPart.startsWith("\"") && quotedPart.endsWith("\"")) {
-                quotedPart.substring(1, quotedPart.length - 1)
-              } else quotedPart
+              if (quotedPart.startsWith("\"") && quotedPart.endsWith("\"")) in.unescapeQuoted(quotedPart)
+              else quotedPart
             (name, decodeArrayFieldValue(in, rawKey.substring(bracketStart)))
           } else if (!wasQuoted && hasArrayNotation) {
             val name =
@@ -1225,7 +1280,7 @@ object ToonCodec {
               // A conflict is when we would overwrite a non-record with a different value
               if (in.isStrict) {
                 error(
-                  s"Path expansion conflict at key '$key': cannot overwrite existing value with new value in strict mode"
+                  s"Path expansion conflict at key '$key': cannot overwrite existing value with new value in strict mode${in.locationSuffix}"
                 )
               }
               value
@@ -1251,18 +1306,19 @@ object ToonCodec {
       val content      = in.peekTrimmedContent
       val bracketStart = content.indexOf('[')
       val bracketEnd   = content.indexOf(']', bracketStart)
-      if (bracketStart < 0 || bracketEnd < 0) error("Expected array header with []")
+      if (bracketStart < 0 || bracketEnd < 0) error(s"Expected array header with []${in.locationSuffix}")
       val bracketContent        = content.substring(bracketStart + 1, bracketEnd)
-      val (length, delim)       = parseLengthAndDelimiter(bracketContent)
+      val (length, delim)       = parseLengthAndDelimiter(in, bracketContent)
       var afterBracket          = bracketEnd + 1
       var fields: Array[String] = null
       if (afterBracket < content.length && content.charAt(afterBracket) == '{') {
         val braceEnd = content.indexOf('}', afterBracket)
-        if (braceEnd < 0) error("Expected closing } in field list")
+        if (braceEnd < 0) error(s"Expected closing } in field list${in.locationSuffix}")
         fields = parseFieldNames(content.substring(afterBracket + 1, braceEnd), delim)
         afterBracket = braceEnd + 1
       }
-      if (afterBracket >= content.length || content.charAt(afterBracket) != ':') error("Expected : after array header")
+      if (afterBracket >= content.length || content.charAt(afterBracket) != ':')
+        error(s"Expected : after array header${in.locationSuffix}")
       val inlineContent = content.substring(afterBracket + 1).trim
       in.advanceLine()
       in.setActiveDelimiter(delim)
@@ -1301,11 +1357,12 @@ object ToonCodec {
       val bracketStart          = rawKey.indexOf('[')
       val bracketEnd            = rawKey.indexOf(']', bracketStart)
       val bracketContent        = rawKey.substring(bracketStart + 1, bracketEnd)
-      val (length, delim)       = parseLengthAndDelimiter(bracketContent)
+      val (length, delim)       = parseLengthAndDelimiter(in, bracketContent)
       var fields: Array[String] = null
       val braceStart            = rawKey.indexOf('{', bracketEnd)
       val braceEnd              = rawKey.indexOf('}', braceStart)
-      if (braceStart > 0 && braceEnd > braceStart) {
+      if (braceStart > 0) {
+        if (braceEnd < braceStart) error(s"Expected closing } in field list${in.locationSuffix}")
         fields = parseFieldNames(rawKey.substring(braceStart + 1, braceEnd), delim)
       }
       val builder    = ChunkBuilder.make[DynamicValue]()

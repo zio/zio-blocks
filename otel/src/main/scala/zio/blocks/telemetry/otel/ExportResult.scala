@@ -16,21 +16,25 @@
 
 package zio.blocks.telemetry.otel
 
+import java.time.Duration
+
 /**
  * The outcome of one export request. [[ExportResult.Success]] means the
- * collector accepted the payload. [[ExportResult.Failure]] carries a short
- * message and whether sending the same payload again can succeed: yes for a
- * throttled or overloaded collector (`429`, `502`, `503`, `504`), no for one
- * that rejected it (any other status, such as `400`). `fromHttpResponse` makes
- * this choice from a status code.
+ * collector accepted the whole payload; [[ExportResult.PartialSuccess]] means a
+ * `2xx` response reported some items rejected through OTLP's `partialSuccess`
+ * object; [[ExportResult.Failure]] carries a short message, whether sending the
+ * same payload again can succeed, and the parsed `Retry-After` delay when the
+ * response gave one. Retryable failures are a throttled or overloaded collector
+ * (`429`, `502`, `503`, `504`); any other non-`2xx` status is not retryable.
+ * `fromHttpResponse` makes these choices.
  *
  * {{{
  * def classify(status: Int): ExportResult =
  *   ExportResult.fromHttpResponse(HttpResponse(status, Array.emptyByteArray, Map.empty))
  *
  * classify(200) // Success
- * classify(503) // Failure(true,HTTP 503)
- * classify(500) // Failure(false,HTTP 500)
+ * classify(503) // Failure(true,HTTP 503,None)
+ * classify(500) // Failure(false,HTTP 500,None)
  * }}}
  *
  * @see
@@ -38,24 +42,47 @@ package zio.blocks.telemetry.otel
  */
 sealed trait ExportResult
 
-/** Holds the two outcomes and `fromHttpResponse`. */
+/** Holds the outcomes and `fromHttpResponse`. */
 object ExportResult {
   private val retryableStatusCodes: Set[Int] = Set(429, 502, 503, 504)
 
   /**
-   * Classifies an HTTP response: `Success` for any `2xx` status, a retryable
-   * `Failure` for `429`, `502`, `503` and `504`, and a non-retryable one for
-   * every other status, including `500` and redirects. The message is
-   * `HTTP <status>`; the body and a `Retry-After` header are not read.
+   * Classifies an HTTP response. Any `2xx` is a success, unless its body holds
+   * a non-empty `partialSuccess` object: then it is a [[PartialSuccess]] whose
+   * `rejected` count is read from `rejectedSpans`, `rejectedLogRecords` or
+   * `rejectedDataPoints` (a number or a quoted number) and whose message is
+   * `errorMessage`. A malformed or oversized body is ignored and yields
+   * [[Success]]. A retryable `Failure` is returned for `429`, `502`, `503` and
+   * `504`, and carries the parsed `Retry-After` header, if any; every other
+   * status, including `500` and redirects, is a non-retryable `Failure`. The
+   * message is `HTTP <status>`.
    */
   def fromHttpResponse(response: HttpResponse): ExportResult =
-    if (response.statusCode >= 200 && response.statusCode < 300) ExportResult.Success
+    if (response.statusCode >= 200 && response.statusCode < 300)
+      OtlpResponseParser.parsePartialSuccess(response.body).getOrElse(ExportResult.Success)
     else if (retryableStatusCodes.contains(response.statusCode))
-      ExportResult.Failure(retryable = true, message = "HTTP " + response.statusCode)
+      ExportResult.Failure(
+        retryable = true,
+        message = "HTTP " + response.statusCode,
+        retryAfter = response.retryAfter
+      )
     else ExportResult.Failure(retryable = false, message = "HTTP " + response.statusCode)
 
-  /** The collector accepted the payload. */
+  /** The collector accepted the whole payload. */
   case object Success extends ExportResult
+
+  /**
+   * The collector accepted the request (`2xx`) but reported partial success:
+   * some items were rejected through the response's `partialSuccess` object.
+   * This is not retryable; resending the same payload would be rejected again.
+   *
+   * @param rejected
+   *   the number of rejected spans, log records or data points reported by the
+   *   collector, or `0` when only an error message was given
+   * @param message
+   *   the collector's `errorMessage`, empty when none was sent
+   */
+  final case class PartialSuccess(rejected: Long, message: String) extends ExportResult
 
   /**
    * The export failed.
@@ -64,6 +91,13 @@ object ExportResult {
    *   whether sending the same payload again can succeed
    * @param message
    *   a short description, such as `HTTP 503`
+   * @param retryAfter
+   *   the server's `Retry-After` delay, when the response carried a valid one;
+   *   a retry loop may wait at least this long before retrying
    */
-  final case class Failure(retryable: Boolean, message: String) extends ExportResult
+  final case class Failure(
+    retryable: Boolean,
+    message: String,
+    retryAfter: Option[Duration] = None
+  ) extends ExportResult
 }

@@ -113,9 +113,8 @@ object Tuples {
 
     /**
      * Splits a combined value back into its two parts, so
-     * `separate(combine(l, r))` is `(l, r)`. On Scala 3, when both sides are
-     * tuples and either one holds a nested tuple, the part comes back flattened
-     * and reading it throws a `ClassCastException` (a known bug).
+     * `separate(combine(l, r))` is `(l, r)`, including tuples nested inside
+     * either side.
      */
     def separate(out: Out): (L, R)
   }
@@ -166,9 +165,14 @@ object Tuples {
     /**
      * Concatenates two non-empty tuples and flattens tuples nested inside
      * either of them: `((1, 2), 3)` with `(4, 5)` is `(1, 2, 3, 4, 5)`.
+     * `separate` rebuilds the original nested shapes.
      */
     inline given tupleTuple[L <: NonEmptyTuple, R <: NonEmptyTuple]: WithOut[L, R, Combined[L, R]] =
-      TupleTupleInstance[L, R](constValue[Tuple.Size[Flatten[L]]])
+      TupleTupleInstance[L, R](
+        constValue[Tuple.Size[Flatten[L]]],
+        tupleShapeOf[L],
+        tupleShapeOf[R]
+      )
 
     /**
      * Appends a non-tuple `R` to a non-empty tuple: `(8080, "localhost")` with
@@ -188,16 +192,21 @@ object Tuples {
     given valueTuple[L, R <: NonEmptyTuple](using NotGiven[L <:< Tuple]): WithOut[L, R, Tuple.Concat[Tuple1[L], R]] =
       ValueTupleInstance[L, R]()
 
-    private[combinators] class TupleTupleInstance[L <: NonEmptyTuple, R <: NonEmptyTuple](flatLeftSize: Int)
-        extends Tuples[L, R] {
+    private[combinators] class TupleTupleInstance[L <: NonEmptyTuple, R <: NonEmptyTuple](
+      flatLeftSize: Int,
+      leftShape: List[Any],
+      rightShape: List[Any]
+    ) extends Tuples[L, R] {
       type Out = Combined[L, R]
 
       def combine(left: L, right: R): Combined[L, R] =
         flattenTuple(left ++ right).asInstanceOf[Combined[L, R]]
 
       def separate(out: Combined[L, R]): (L, R) = {
-        val t      = out.asInstanceOf[Tuple]
-        val (l, r) = t.splitAt(flatLeftSize)
+        val t              = out.asInstanceOf[Tuple]
+        val (lFlat, rFlat) = t.splitAt(flatLeftSize)
+        val (l, _)         = rebuildTuple(leftShape, lFlat, 0)
+        val (r, _)         = rebuildTuple(rightShape, rFlat, 0)
         (l.asInstanceOf[L], r.asInstanceOf[R])
       }
     }
@@ -244,6 +253,45 @@ object Tuples {
     case EmptyTuple            => EmptyTuple
     case (head: Tuple) *: tail => flattenTuple(head) ++ flattenTuple(tail)
     case head *: tail          => head *: flattenTuple(tail)
+  }
+
+  // A nested-tuple shape: `null` is one flattened element, and a `List` is a
+  // nested tuple with the shapes of its elements. Generated inline so
+  // `separate` can rebuild `L` and `R` after `combine` flattens them.
+  private inline def tupleShapeOf[T <: Tuple]: List[Any] =
+    inline scala.compiletime.erasedValue[T] match {
+      case _: EmptyTuple => Nil
+      case _: (h *: t)   =>
+        inline scala.compiletime.erasedValue[h] match {
+          case _: EmptyTuple => (Nil: Any) :: tupleShapeOf[t]
+          case _: (x *: xs)  => (tupleShapeOf[h & Tuple]: Any) :: tupleShapeOf[t]
+          case _             => (null: Any) :: tupleShapeOf[t]
+        }
+    }
+
+  private def rebuildTuple(shape: List[Any], flat: Tuple, start: Int): (Tuple, Int) = {
+    val len = shape.length
+    if (len == 0) (EmptyTuple, start)
+    else {
+      val elems = new Array[Any](len)
+      var idx   = 0
+      var pos   = start
+      var rest  = shape
+      while (rest ne Nil) {
+        rest.head match {
+          case nested: List[?] =>
+            val (tuple, next) = rebuildTuple(nested.asInstanceOf[List[Any]], flat, pos)
+            elems(idx) = tuple
+            pos = next
+          case _ =>
+            elems(idx) = flat.productElement(pos)
+            pos += 1
+        }
+        idx += 1
+        rest = rest.tail
+      }
+      (Tuple.fromArray(elems).asInstanceOf[Tuple], pos)
+    }
   }
 
   /**

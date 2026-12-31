@@ -51,7 +51,7 @@ trait ToDatastarExpr[-A] {
 }
 
 /** Summons and derives [[ToDatastarExpr]] instances. */
-object ToDatastarExpr extends ToDatastarExprLowPriority {
+object ToDatastarExpr extends ToDatastarExprLowPriority with DatastarEndpointInstances {
 
   /** Returns the instance in scope for `A`. */
   def apply[A](implicit ev: ToDatastarExpr[A]): ToDatastarExpr[A] = ev

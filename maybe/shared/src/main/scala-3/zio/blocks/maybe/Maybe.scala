@@ -135,13 +135,9 @@ opaque type Maybe[+A] = A | Absent.type | Present[A]
 object Maybe {
 
   /**
-   * Wraps `a`, treating `null` as absent: `Maybe(null: String)` is absent.
-   *
-   * On Scala 3, an absent `Maybe` passed as `a` is absent too, and a value that
-   * is a `Present` wrapper (a present `Maybe` that holds `null` or an absent
-   * `Maybe`, or a `Present` you built) is stored without a new wrapper, so
-   * `get` removes one level too many (a known bug). On Scala 2 both are
-   * present. Use `Maybe.present` for such values.
+   * Wraps `a`, treating `null` as absent: `Maybe(null: String)` is absent. Any
+   * other value, including an absent `Maybe` or a `Present` wrapper, is
+   * present, and `get` returns `a` unchanged.
    *
    * {{{
    * Maybe("admin").isPresent       // true
@@ -149,7 +145,7 @@ object Maybe {
    * }}}
    */
   inline def apply[A](a: A): Maybe[A] =
-    if (a == null) zio.blocks.maybe.Absent.asInstanceOf[Maybe[A]] else a.asInstanceOf[Maybe[A]]
+    if (a == null) zio.blocks.maybe.Absent.asInstanceOf[Maybe[A]] else present(a)
 
   /**
    * Wraps `a` as a present value, even when `a` is `null` or an absent `Maybe`.
@@ -211,7 +207,7 @@ object Maybe {
    * Converts an `Option` to a `Maybe` implicitly, as `fromOption` does. On
    * Scala 3 it is a `given Conversion` in `Maybe` that applies without an
    * import, and the call site needs `scala.language.implicitConversions` to
-   * avoid a feature warning. On Scala 2 it is `optionToMaybe`, which the
+   * avoid a feature warning. On Scala 2 it is `Maybe.optionToMaybe`, which the
    * compiler finds only after `import Maybe._` (or
    * `import Maybe.optionToMaybe`); the call site needs no language import.
    */

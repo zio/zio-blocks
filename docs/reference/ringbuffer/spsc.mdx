@@ -178,7 +178,7 @@ final class SpscRingBuffer[A <: AnyRef](val capacity: Int) {
 }
 ```
 
-Returns the approximate number of elements currently in the buffer. Under concurrent access, the result may be stale. O(1).
+Returns the approximate number of elements currently in the buffer. Under concurrent access, the result may be stale, but it is always clamped to `0..capacity`. O(1).
 
 Use `SpscRingBuffer#isEmpty` to check if the buffer is empty with this signature:
 
@@ -229,7 +229,7 @@ final class SpscRingBuffer[A <: AnyRef](val capacity: Int) {
 }
 ```
 
-Removes up to `limit` elements from the buffer, passing each to the `consumer` callback. Returns the number of elements actually drained. Raises `IllegalArgumentException` if `limit` is negative. Call only from the consumer thread. O(n) where n is the number of elements drained. If the callback raises an exception, all elements passed to it up to that point remain consumed and the buffer stays in a consistent state.
+Removes up to `limit` elements from the buffer, passing each to the `consumer` callback. Returns the number of elements actually drained. Raises `IllegalArgumentException` if `limit` is negative and `NullPointerException` if `consumer` is `null` (without removing any element). Call only from the consumer thread. O(n) where n is the number of elements drained. If the callback raises an exception, all elements passed to it up to that point remain consumed and the buffer stays in a consistent state.
 
 Use `SpscRingBuffer#fill` to produce up to N elements with this signature:
 
@@ -239,7 +239,7 @@ final class SpscRingBuffer[A <: AnyRef](val capacity: Int) {
 }
 ```
 
-Inserts up to `limit` elements by calling the `supplier` for each new element. Returns the number of elements actually inserted. Raises `IllegalArgumentException` if `limit` is negative. Raises `NullPointerException` if the supplier returns `null`. Call only from the producer thread. O(n) where n is the number of elements inserted.
+Inserts up to `limit` elements by calling the `supplier` for each new element. Returns the number of elements actually inserted. Raises `IllegalArgumentException` if `limit` is negative. Raises `NullPointerException` if the supplier is `null` (without adding any element) or returns `null` (elements appended before stay in the buffer). Call only from the producer thread. O(n) where n is the number of elements inserted.
 
 Batch operations amortize synchronization costs. To drain multiple elements at once:
 

@@ -19,9 +19,9 @@ package zio.blocks.html
 /**
  * Converts a value to attribute text for the attribute positions of
  * `html"..."`. The `String`, `Char`, `Iterable[String]`, [[Js]] and [[Css]]
- * instances HTML-escape the text. The interpolator then parses the text back
- * and rendering escapes it again, so an `&` in a value renders as `&amp;amp;`,
- * which is a known bug.
+ * instances HTML-escape the text. The interpolator parses the template and
+ * decodes that text once before rendering, so each value renders with a single
+ * escape layer.
  */
 trait ToAttrValue[-A] {
 

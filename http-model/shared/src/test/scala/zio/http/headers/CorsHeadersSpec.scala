@@ -266,6 +266,9 @@ object CorsHeadersSpec extends ZIOSpecDefault {
       test("parse POST") {
         assertTrue(AccessControlRequestMethod.parse("POST") == (AccessControlRequestMethod(Method.POST)))
       },
+      test("parse QUERY") {
+        assertTrue(AccessControlRequestMethod.parse("QUERY") == (AccessControlRequestMethod(Method.QUERY)))
+      },
       test("parse unknown returns Left") {
         assertTrue(AccessControlRequestMethod.parse("UNKNOWN").isLeft)
       },

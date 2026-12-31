@@ -240,7 +240,7 @@ object JdbcTransactor {
    * SQLite settings when `dialect` is SQLite, and wraps it; if the settings
    * fail, it closes the connection and rethrows.
    */
-  private def openConnection(
+  private[sql] def openConnection(
     connectionFactory: () => Connection,
     dialect: SqlDialect
   ): JdbcConnection = {

@@ -47,7 +47,7 @@ package zio.blocks.typeid
  * @see
  *   [[https://zioblocks.com/reference/typeid/ TypeId]]
  */
-sealed trait TypeRepr {
+sealed trait TypeRepr extends Serializable {
 
   /**
    * Returns `true` if this type expression contains a [[TypeRepr.ParamRef]] to

@@ -19,15 +19,25 @@ Its three variants line up with the instrument that produced them:
 - `HistogramData` — from a `Histogram`
 - `GaugeData` — from a `Gauge`
 
-So a `match` on `MetricData` tells you both the shape of the numbers and the kind of instrument they came from.
+So a `match` on `MetricData` tells you both the shape of the numbers and the kind of instrument they came from. A `SumData` also records its `isMonotonic` flag and `AggregationTemporality`: a `Counter` or `ObservableCounter` is monotonic, while an `UpDownCounter` or `ObservableUpDownCounter` is not; every instrument here reports cumulative sums since creation, and `AggregationTemporality.Delta` exists for callers who build a sum from per-window changes themselves. The OTLP encoder writes both as `aggregationTemporality` and `isMonotonic`.
 
 To read a counter's total back from `MetricData.SumData` in a test, see [How to Test Code That Logs, Traces and Records Metrics](../../../guides/test-telemetry.md).
 
 ```scala
 sealed trait MetricData
 
+sealed trait AggregationTemporality
+object AggregationTemporality {
+  case object Delta      extends AggregationTemporality
+  case object Cumulative extends AggregationTemporality
+}
+
 object MetricData {
-  final case class SumData(points: List[SumDataPoint])             extends MetricData
+  final case class SumData(
+    points:       List[SumDataPoint],
+    isMonotonic:  Boolean = true,
+    temporality:  AggregationTemporality = AggregationTemporality.Cumulative
+  ) extends MetricData
   final case class HistogramData(points: List[HistogramDataPoint]) extends MetricData
   final case class GaugeData(points: List[GaugeDataPoint])         extends MetricData
 }

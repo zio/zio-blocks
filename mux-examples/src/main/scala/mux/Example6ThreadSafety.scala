@@ -49,13 +49,13 @@ import zio.blocks.mux._
 
   println("\nThread B (Protocol/Read thread): calls takeOutbound() consistently")
   stream2.takeOutbound() match {
-    case Some(msg)   => println(s"  ✓ Extracted from thread B: '$msg'")
-    case None        => println("  (queue empty)")
+    case msg: String => println(s"  ✓ Extracted from thread B: '$msg'")
+    case MuxEmpty    => println("  (queue empty)")
     case e: MuxError => println(s"  ✗ Error: $e")
   }
   stream2.takeOutbound() match {
-    case Some(msg)   => println(s"  ✓ Extracted from thread B: '$msg'")
-    case None        => println("  (queue empty)")
+    case msg: String => println(s"  ✓ Extracted from thread B: '$msg'")
+    case MuxEmpty    => println("  (queue empty)")
     case e: MuxError => println(s"  ✗ Error: $e")
   }
 
@@ -69,18 +69,18 @@ import zio.blocks.mux._
 
   println("\nThread A (back on Application thread): calls receive() consistently")
   stream2.receive() match {
-    case Some(msg)   => println(s"  ✓ Received from thread A: '$msg'")
-    case None        => println("  (queue empty)")
+    case msg: String => println(s"  ✓ Received from thread A: '$msg'")
+    case MuxEmpty    => println("  (queue empty)")
     case e: MuxError => println(s"  ✗ Error: $e")
   }
   stream2.receive() match {
-    case Some(msg)   => println(s"  ✓ Received from thread A: '$msg'")
-    case None        => println("  (queue empty)")
+    case msg: String => println(s"  ✓ Received from thread A: '$msg'")
+    case MuxEmpty    => println("  (queue empty)")
     case e: MuxError => println(s"  ✗ Error: $e")
   }
   stream2.receive() match {
-    case Some(msg)   => println(s"  ✓ Received from thread A: '$msg'")
-    case None        => println("  (queue empty)")
+    case msg: String => println(s"  ✓ Received from thread A: '$msg'")
+    case MuxEmpty    => println("  (queue empty)")
     case e: MuxError => println(s"  ✗ Error: $e")
   }
 

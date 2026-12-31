@@ -10,22 +10,24 @@ Create an `HxSync` by pairing an `HxTarget` (which element to synchronize) with 
 ```scala
 import zio.http.htmx._
 
-// Wait for this element's request to finish before starting a new one
+// Queue requests and send them after the one in flight finishes
 HxSync(HxTarget.This, HxSyncStrategy.Queue)
 
-// Replace a pending request with a new one
+// Abort the request in flight and send the new one
 HxSync(HxTarget.closest("form"), HxSyncStrategy.Replace)
 
 // Drop new requests while one is in flight
 HxSync(HxTarget.This, HxSyncStrategy.Drop)
 
-// Abort the current request and start the new one immediately
+// Drop the new request if one is in flight; otherwise let a later request abort it
 HxSync(HxTarget.This, HxSyncStrategy.Abort)
 ```
 
 ## Sync Strategies
 
-**`HxSyncStrategy.Queue`** queues new requests, executing them after the current request completes. This is the default HTMX behavior when `hx-sync` is not specified. Useful for ensuring requests are processed in order:
+When `hx-sync` is not set, htmx sends requests concurrently. Setting it selects an element whose requests are synchronized and a strategy for conflicts:
+
+**`HxSyncStrategy.Queue`** queues a new request until the request in flight on the synchronized element finishes. A bare `queue` is read by htmx as `queue last`; use `QueueFirst`, `QueueLast` or `QueueAll` to make the queue mode explicit:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -38,7 +40,20 @@ input(
 )
 ```
 
-**`HxSyncStrategy.Replace`** cancels any pending request and immediately sends the new one. Useful for searches and filters where the latest value is all that matters:
+**`HxSyncStrategy.QueueFirst`**, **`HxSyncStrategy.QueueLast`** and **`HxSyncStrategy.QueueAll`** render `queue first`, `queue last` and `queue all`: queue the first event that arrives while a request is in flight, keep only the last, or queue every event and send them in order:
+
+```scala mdoc:compile-only
+import zio.blocks.html._
+import zio.http.htmx._
+
+input(
+  hxPost := "/validate",
+  hxSync := HxSync(HxTarget.closest("form"), HxSyncStrategy.QueueAll),
+  placeholder := "Every change is validated in order"
+)
+```
+
+**`HxSyncStrategy.Replace`** aborts the request in flight and sends the new one. Useful for searches and filters where the latest value is all that matters:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -64,7 +79,7 @@ button(
 )
 ```
 
-**`HxSyncStrategy.Abort`** cancels any in-flight request and immediately sends the new one. The old request's response is discarded. Useful for time-sensitive operations:
+**`HxSyncStrategy.Abort`** drops the new request if one is in flight; if none is in flight, it marks this request abortable, so a later request aborts it. htmx describes this as "abort the current request if another request occurs while it is still in flight"; use `Replace` when the new request should cancel the old one and go out immediately:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -73,7 +88,7 @@ import zio.http.htmx._
 button(
   hxPost := "/time-sensitive-action",
   hxSync := HxSync(HxTarget.This, HxSyncStrategy.Abort),
-  "Execute (cancels previous)"
+  "Execute (drop while one is in flight)"
 )
 ```
 
@@ -83,7 +98,7 @@ The first parameter of `HxSync` is an `HxTarget` specifying which element to syn
 
 **Synchronize the current element:**
 
-Use `HxTarget.This` to synchronize the element that initiates the request:
+Use `HxTarget.This` to synchronize the closest element carrying `hx-sync` (normally the element itself; for an inherited attribute, the ancestor that declares it):
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -150,8 +165,11 @@ HxSync(HxTarget.closest("form"), HxSyncStrategy.Replace).render  // "closest for
 import zio.http.htmx._
 
 HxSync.parse("this:queue")             // Right(HxSync(HxTarget.This, HxSyncStrategy.Queue))
+HxSync.parse("this:queue first")       // Right(HxSync(HxTarget.This, HxSyncStrategy.QueueFirst))
 HxSync.parse("closest form:replace")   // Right(HxSync(HxTarget.closest("form"), HxSyncStrategy.Replace))
 ```
+
+htmx separates the target and the strategy at the first `:`, so a target selector cannot contain a `:` of its own (`input:invalid` cannot be used as a target). The parser rejects such values, and requires a strategy after the colon rather than defaulting to `drop`.
 
 ## Common Patterns
 
@@ -177,7 +195,7 @@ input(
 
 ### Ordered Form Validation
 
-Use `Queue` to validate form fields in the order they were changed, preventing race conditions:
+Use `QueueAll` to validate form fields in the order they were changed, preventing race conditions:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -187,12 +205,12 @@ form(
   input(
     name := "username",
     hxPost := "/validate/username",
-    hxSync := HxSync(HxTarget.closest("form"), HxSyncStrategy.Queue)
+    hxSync := HxSync(HxTarget.closest("form"), HxSyncStrategy.QueueAll)
   ),
   input(
     name := "email",
     hxPost := "/validate/email",
-    hxSync := HxSync(HxTarget.closest("form"), HxSyncStrategy.Queue)
+    hxSync := HxSync(HxTarget.closest("form"), HxSyncStrategy.QueueAll)
   )
 )
 ```
@@ -214,9 +232,9 @@ form(
 )
 ```
 
-### Abort Slow Requests
+### Replace Slow Requests
 
-Use `Abort` for requests that shouldn't queue up, replacing old requests immediately:
+Use `Replace` for requests that shouldn't queue up, aborting the old request and sending the latest immediately:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -224,7 +242,7 @@ import zio.http.htmx._
 
 button(
   hxPost := "/fetch-latest",
-  hxSync := HxSync(HxTarget.This, HxSyncStrategy.Abort),
+  hxSync := HxSync(HxTarget.This, HxSyncStrategy.Replace),
   "Fetch Latest (aborts previous)"
 )
 ```

@@ -160,9 +160,9 @@ final class QueryParams private[http] (
    * Renders the parameters as a query string without the leading `?`: one
    * `key=value` pair per value, joined with `&`, grouped by key in key order.
    * Keys and values are percent-encoded: a space becomes `%20`, `&` becomes
-   * `%26`, `=` is encoded in keys but not in values, and `+`, `/` and `?` stay
-   * as they are. A key without a value is written `key=`. The empty parameters
-   * give the empty string.
+   * `%26`, `+` becomes `%2B`, `=` is encoded in keys but not in values, and `/`
+   * and `?` stay as they are. A key without a value is written `key=`. The
+   * empty parameters give the empty string.
    *
    * {{{
    * QueryParams("q" -> "tea cups", "filter" -> "a&b=c").encode // q=tea%20cups&filter=a%26b=c
@@ -178,9 +178,9 @@ final class QueryParams private[http] (
       var j      = 0
       while (j < values.length) {
         if (sb.nonEmpty) sb.append('&')
-        sb.append(PercentEncoder.encode(keys(i), PercentEncoder.ComponentType.QueryKey))
+        sb.append(PercentEncoder.encode(keys(i), PercentEncoder.ComponentType.QueryKey).replace("+", "%2B"))
         sb.append('=')
-        sb.append(PercentEncoder.encode(values(j), PercentEncoder.ComponentType.QueryValue))
+        sb.append(PercentEncoder.encode(values(j), PercentEncoder.ComponentType.QueryValue).replace("+", "%2B"))
         j += 1
       }
       i += 1
@@ -309,20 +309,17 @@ object QueryParams {
 
   /**
    * Parses a query string without the leading `?` (a leading `?` becomes part
-   * of the first key). It splits at `&`, takes the text before the first `=` as
-   * the key and the rest as the value, and percent-decodes both; a part without
-   * `=` is a key with the empty value. An empty part between two `&` becomes an
-   * empty key with an empty value, while empty parts at the end are dropped.
-   * Nothing is trimmed.
-   *
-   * A `+` stays a plus sign rather than becoming a space, so a query from an
-   * HTML form sent with `GET` (`q=tea+cups`) reads as `tea+cups`; this is a
-   * known bug.
+   * of the first key). It splits at `&`, skips empty parts, takes the text
+   * before the first `=` as the key and the rest as the value, and decodes both
+   * as `application/x-www-form-urlencoded` data: `+` becomes a space and
+   * percent-encoded bytes are decoded as UTF-8. A part without `=` is a key
+   * with the empty value. Nothing is trimmed.
    *
    * {{{
    * QueryParams.fromEncoded("q=tea%20cups&page=2").getFirst("q") // Maybe.present(tea cups)
    * QueryParams.fromEncoded("draft&page=").toList               // List((draft,), (page,))
-   * QueryParams.fromEncoded("q=tea+cups").getFirst("q")         // Maybe.present(tea+cups)
+   * QueryParams.fromEncoded("q=tea+cups").getFirst("q")         // Maybe.present(tea cups)
+   * QueryParams.fromEncoded("a=1&&b=2&").toList                 // List((a,1), (b,2))
    * }}}
    */
   def fromEncoded(s: String): QueryParams = {
@@ -331,19 +328,24 @@ object QueryParams {
     val pairs   = s.split('&')
     var i       = 0
     while (i < pairs.length) {
-      val pair  = pairs(i)
-      val eqIdx = pair.indexOf('=')
-      if (eqIdx >= 0) {
-        val key   = PercentEncoder.decode(pair.substring(0, eqIdx))
-        val value = PercentEncoder.decode(pair.substring(eqIdx + 1))
-        builder.add(key, value)
-      } else {
-        builder.add(PercentEncoder.decode(pair), "")
+      val pair = pairs(i)
+      if (pair.nonEmpty) {
+        val eqIdx = pair.indexOf('=')
+        if (eqIdx >= 0) {
+          val key   = decodeComponent(pair.substring(0, eqIdx))
+          val value = decodeComponent(pair.substring(eqIdx + 1))
+          builder.add(key, value)
+        } else {
+          builder.add(decodeComponent(pair), "")
+        }
       }
       i += 1
     }
     builder.build()
   }
+
+  private def decodeComponent(value: String): String =
+    PercentEncoder.decode(value.replace('+', ' '))
 }
 
 /**

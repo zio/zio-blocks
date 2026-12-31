@@ -32,10 +32,22 @@ object AsyncSoakSpec extends StreamsBaseSpec {
     def reportFailure(cause: Throwable): Unit = throw cause
   }
 
-  private val hours      = sys.env.get("ASYNC_SOAK_MIN_HOURS").fold(0d)(_.toDouble)
-  private val operations = sys.env.get("ASYNC_SOAK_MIN_OPERATIONS").fold(0L)(_.toLong)
-  private val watchdog   = sys.env.get("ASYNC_SOAK_WATCHDOG_SECONDS").fold(60L)(_.toLong)
+  private val hours      = SoakEnv.get("ASYNC_SOAK_MIN_HOURS").fold(0d)(_.toDouble)
+  private val operations = SoakEnv.get("ASYNC_SOAK_MIN_OPERATIONS").fold(0L)(_.toLong)
+  private val watchdog   = SoakEnv.get("ASYNC_SOAK_WATCHDOG_SECONDS").fold(60L)(_.toLong)
   private val batchSize  = 1000
+  private val active     = hours != 0d || operations != 0L
+
+  /**
+   * The soak intentionally runs for hours, so it must not inherit the short
+   * timeout that every other streams spec uses. It also has to run on the live
+   * clock: the default `TestClock` never advances on its own, so
+   * `Clock.nanoTime` would stay at zero forever and the wall-clock floor could
+   * never be met.
+   */
+  override def aspects: zio.Chunk[TestAspectAtLeastR[TestEnvironment]] =
+    if (active) zio.Chunk(TestAspect.withLiveClock, TestAspect.timed, TestAspect.sequential)
+    else super.aspects
 
   private def run[A](effect: Async[A]): Task[A] =
     ZIO
@@ -44,7 +56,7 @@ object AsyncSoakSpec extends StreamsBaseSpec {
 
   def spec = suite("async release soak")(
     test("satisfies both the configured wall-clock and completed-operation floors without leaking resources") {
-      if (hours == 0d && operations == 0L) ZIO.succeed(assertTrue(true))
+      if (!active) ZIO.succeed(assertTrue(true))
       else {
         val live      = new AtomicInteger(0)
         val finalized = new AtomicInteger(0)

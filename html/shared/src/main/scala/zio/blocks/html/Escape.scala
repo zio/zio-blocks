@@ -120,24 +120,91 @@ private[html] object Escape {
   }
 
   private val dangerousUrlSchemes: Array[String] =
-    Array("javascript:", "vbscript:", "data:text/html")
+    Array("javascript:", "vbscript:", "data:text/html", "data:image/svg+xml")
 
   /**
-   * Prefixes `unsafe:` to a URL that starts with a `javascript:`, `vbscript:`
-   * or `data:text/html` scheme. A best-effort check, not a sanitizer.
+   * Prefixes `unsafe:` to a URL that starts with a `javascript:`, `vbscript:`,
+   * `data:text/html` or `data:image/svg+xml` scheme. A best-effort check, not a
+   * sanitizer.
+   *
+   * The check matches the browser URL parser: ASCII tab, LF and CR are removed
+   * anywhere in the URL before the scheme is read, and leading and trailing
+   * controls and spaces are trimmed, so an obfuscated scheme such as
+   * `java\tscript:` is still caught. Letter case is folded with `Locale.ROOT`,
+   * independent of the JVM default locale.
    */
   def sanitizeUrl(url: String): String = {
-    val trimmed = url.trim.toLowerCase
-    var i       = 0
+    if (url.isEmpty) return url
+    val normalized = removeAsciiTabAndNewlines(url).trim.toLowerCase(java.util.Locale.ROOT)
+    var i          = 0
     while (i < dangerousUrlSchemes.length) {
-      if (trimmed.startsWith(dangerousUrlSchemes(i))) return "unsafe:" + url
+      if (normalized.startsWith(dangerousUrlSchemes(i))) return "unsafe:" + url
       i += 1
     }
     url
   }
 
   /**
-   * Escapes `\`, quotes, `<`, `>`, `&` and control characters with CSS escapes.
+   * Applies [[sanitizeUrl]] to each comma-separated candidate of a `srcset`
+   * value, leaving whitespace and descriptors in place.
+   */
+  def sanitizeSrcset(srcset: String): String = {
+    if (srcset.isEmpty) return srcset
+    val len   = srcset.length
+    val sb    = new java.lang.StringBuilder(len + 16)
+    var start = 0
+    var i     = 0
+    while (i <= len) {
+      if (i == len || srcset.charAt(i) == ',') {
+        val candidate = srcset.substring(start, i)
+        appendSanitizedSrcsetCandidate(candidate, sb)
+        if (i < len) sb.append(',')
+        start = i + 1
+      }
+      i += 1
+    }
+    sb.toString
+  }
+
+  private def appendSanitizedSrcsetCandidate(candidate: String, sb: java.lang.StringBuilder): Unit = {
+    val len      = candidate.length
+    var urlStart = 0
+    while (urlStart < len && isHtmlWhitespace(candidate.charAt(urlStart))) urlStart += 1
+    val trimmedCandidate = candidate.substring(urlStart)
+    val sanitized        = sanitizeUrl(trimmedCandidate)
+    if (sanitized == trimmedCandidate) sb.append(candidate)
+    else {
+      sb.append(candidate, 0, urlStart)
+      sb.append(sanitized)
+    }
+  }
+
+  private def isHtmlWhitespace(c: Char): Boolean =
+    c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'
+
+  private def removeAsciiTabAndNewlines(s: String): String = {
+    val len          = s.length
+    var i            = 0
+    var needsRemoval = false
+    while (i < len && !needsRemoval) {
+      val c = s.charAt(i)
+      if (c == '\t' || c == '\n' || c == '\r') needsRemoval = true
+      i += 1
+    }
+    if (!needsRemoval) return s
+    val sb = new java.lang.StringBuilder(len)
+    i = 0
+    while (i < len) {
+      val c = s.charAt(i)
+      if (c != '\t' && c != '\n' && c != '\r') sb.append(c)
+      i += 1
+    }
+    sb.toString
+  }
+
+  /**
+   * Escapes `\`, quotes, `<`, `>`, `&`, C0 and C1 controls (including DEL), and
+   * the Unicode line and paragraph separators with CSS escapes.
    */
   def cssString(s: String): String = {
     val len = s.length
@@ -153,7 +220,7 @@ private[html] object Escape {
       else if (c == '<') sb.append("\\3c ")
       else if (c == '>') sb.append("\\3e ")
       else if (c == '&') sb.append("\\26 ")
-      else if (c < 32) {
+      else if (c < 32 || (c >= 0x7f && c <= 0x9f) || c == '\u2028' || c == '\u2029') {
         sb.append('\\')
         sb.append(Integer.toHexString(c.toInt))
         sb.append(' ')

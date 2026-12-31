@@ -48,6 +48,13 @@ sealed trait Shape {
 
   /** The traits applied to this shape. */
   def traits: List[TraitApplication]
+
+  /**
+   * The mixin shape IDs applied to this shape with `with [...]`, in source
+   * order. The parser records them but does not merge mixin members into the
+   * shape.
+   */
+  def mixins: List[ShapeId]
 }
 
 // ---------------------------------------------------------------------------
@@ -62,7 +69,8 @@ sealed trait Shape {
  * @param traits
  *   the traits applied to this shape
  */
-final case class BlobShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class BlobShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A boolean shape representing true/false values.
@@ -72,7 +80,8 @@ final case class BlobShape(name: String, traits: List[TraitApplication] = Nil) e
  * @param traits
  *   the traits applied to this shape
  */
-final case class BooleanShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class BooleanShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A string shape representing UTF-8 text.
@@ -82,7 +91,8 @@ final case class BooleanShape(name: String, traits: List[TraitApplication] = Nil
  * @param traits
  *   the traits applied to this shape
  */
-final case class StringShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class StringShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A byte shape representing an 8-bit signed integer.
@@ -92,7 +102,8 @@ final case class StringShape(name: String, traits: List[TraitApplication] = Nil)
  * @param traits
  *   the traits applied to this shape
  */
-final case class ByteShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class ByteShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A short shape representing a 16-bit signed integer.
@@ -102,7 +113,8 @@ final case class ByteShape(name: String, traits: List[TraitApplication] = Nil) e
  * @param traits
  *   the traits applied to this shape
  */
-final case class ShortShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class ShortShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * An integer shape representing a 32-bit signed integer.
@@ -112,7 +124,8 @@ final case class ShortShape(name: String, traits: List[TraitApplication] = Nil) 
  * @param traits
  *   the traits applied to this shape
  */
-final case class IntegerShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class IntegerShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A long shape representing a 64-bit signed integer.
@@ -122,7 +135,8 @@ final case class IntegerShape(name: String, traits: List[TraitApplication] = Nil
  * @param traits
  *   the traits applied to this shape
  */
-final case class LongShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class LongShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A float shape representing a single-precision IEEE 754 floating point number.
@@ -132,7 +146,8 @@ final case class LongShape(name: String, traits: List[TraitApplication] = Nil) e
  * @param traits
  *   the traits applied to this shape
  */
-final case class FloatShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class FloatShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A double shape representing a double-precision IEEE 754 floating point
@@ -143,7 +158,8 @@ final case class FloatShape(name: String, traits: List[TraitApplication] = Nil) 
  * @param traits
  *   the traits applied to this shape
  */
-final case class DoubleShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class DoubleShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A bigInteger shape representing an arbitrarily large signed integer.
@@ -153,7 +169,8 @@ final case class DoubleShape(name: String, traits: List[TraitApplication] = Nil)
  * @param traits
  *   the traits applied to this shape
  */
-final case class BigIntegerShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class BigIntegerShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A bigDecimal shape representing an arbitrary-precision decimal number.
@@ -163,7 +180,8 @@ final case class BigIntegerShape(name: String, traits: List[TraitApplication] = 
  * @param traits
  *   the traits applied to this shape
  */
-final case class BigDecimalShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class BigDecimalShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A timestamp shape representing a point in time.
@@ -173,7 +191,8 @@ final case class BigDecimalShape(name: String, traits: List[TraitApplication] = 
  * @param traits
  *   the traits applied to this shape
  */
-final case class TimestampShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class TimestampShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 /**
  * A document shape representing protocol-agnostic open content.
@@ -183,7 +202,8 @@ final case class TimestampShape(name: String, traits: List[TraitApplication] = N
  * @param traits
  *   the traits applied to this shape
  */
-final case class DocumentShape(name: String, traits: List[TraitApplication] = Nil) extends Shape
+final case class DocumentShape(name: String, traits: List[TraitApplication] = Nil, mixins: List[ShapeId] = Nil)
+    extends Shape
 
 // ---------------------------------------------------------------------------
 // Enum shapes
@@ -202,7 +222,8 @@ final case class DocumentShape(name: String, traits: List[TraitApplication] = Ni
 final case class EnumShape(
   name: String,
   traits: List[TraitApplication] = Nil,
-  members: List[EnumMember] = Nil
+  members: List[EnumMember] = Nil,
+  mixins: List[ShapeId] = Nil
 ) extends Shape
 
 /**
@@ -218,7 +239,8 @@ final case class EnumShape(
 final case class IntEnumShape(
   name: String,
   traits: List[TraitApplication] = Nil,
-  members: List[IntEnumMember] = Nil
+  members: List[IntEnumMember] = Nil,
+  mixins: List[ShapeId] = Nil
 ) extends Shape
 
 // ---------------------------------------------------------------------------
@@ -238,7 +260,8 @@ final case class IntEnumShape(
 final case class ListShape(
   name: String,
   traits: List[TraitApplication] = Nil,
-  member: MemberDefinition
+  member: MemberDefinition,
+  mixins: List[ShapeId] = Nil
 ) extends Shape
 
 /**
@@ -257,7 +280,8 @@ final case class MapShape(
   name: String,
   traits: List[TraitApplication] = Nil,
   key: MemberDefinition,
-  value: MemberDefinition
+  value: MemberDefinition,
+  mixins: List[ShapeId] = Nil
 ) extends Shape
 
 /**
@@ -297,7 +321,8 @@ final case class MapShape(
 final case class StructureShape(
   name: String,
   traits: List[TraitApplication] = Nil,
-  members: List[MemberDefinition] = Nil
+  members: List[MemberDefinition] = Nil,
+  mixins: List[ShapeId] = Nil
 ) extends Shape
 
 /**
@@ -313,7 +338,8 @@ final case class StructureShape(
 final case class UnionShape(
   name: String,
   traits: List[TraitApplication] = Nil,
-  members: List[MemberDefinition] = Nil
+  members: List[MemberDefinition] = Nil,
+  mixins: List[ShapeId] = Nil
 ) extends Shape
 
 // ---------------------------------------------------------------------------
@@ -362,7 +388,8 @@ final case class ServiceShape(
   version: Option[String] = None,
   operations: List[ShapeId] = Nil,
   resources: List[ShapeId] = Nil,
-  errors: List[ShapeId] = Nil
+  errors: List[ShapeId] = Nil,
+  mixins: List[ShapeId] = Nil
 ) extends Shape
 
 /**
@@ -410,7 +437,8 @@ final case class OperationShape(
   traits: List[TraitApplication] = Nil,
   input: Option[ShapeId] = None,
   output: Option[ShapeId] = None,
-  errors: List[ShapeId] = Nil
+  errors: List[ShapeId] = Nil,
+  mixins: List[ShapeId] = Nil
 ) extends Shape
 
 /**
@@ -452,7 +480,8 @@ final case class ResourceShape(
   list: Option[ShapeId] = None,
   operations: List[ShapeId] = Nil,
   collectionOperations: List[ShapeId] = Nil,
-  resources: List[ShapeId] = Nil
+  resources: List[ShapeId] = Nil,
+  mixins: List[ShapeId] = Nil
 ) extends Shape
 
 // ---------------------------------------------------------------------------

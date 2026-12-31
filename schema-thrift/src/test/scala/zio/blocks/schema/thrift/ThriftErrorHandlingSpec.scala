@@ -39,6 +39,12 @@ object ThriftErrorHandlingSpec extends SchemaBaseSpec {
     implicit val schema: Schema[RecordWithOption] = Schema.derived
   }
 
+  case class RecordWithDefault(id: Int = 7, name: String = "fallback")
+
+  object RecordWithDefault {
+    implicit val schema: Schema[RecordWithDefault] = Schema.derived
+  }
+
   sealed trait SimpleVariant
 
   object SimpleVariant {
@@ -75,28 +81,73 @@ object ThriftErrorHandlingSpec extends SchemaBaseSpec {
   }
 
   def roundTrip[A](value: A)(implicit schema: Schema[A]): TestResult = {
-    val buffer = ByteBuffer.allocate(8192)
-    schema.encode(ThriftFormat)(buffer)(value)
-    buffer.flip()
-    assertTrue(schema.decode(ThriftFormat)(buffer) == Right(value))
+    val bytes = schema.encode(ThriftFormat)(value)
+    assertTrue(schema.decode(ThriftFormat)(bytes) == Right(value))
   }
 
   def spec = suite("ThriftErrorHandlingSpec")(
     suite("truncated input handling")(
       test("decode with empty input returns error") {
-        val buffer = ByteBuffer.allocate(0)
-        val result = Schema[SimpleRecord].decode(ThriftFormat)(buffer)
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(Array.emptyByteArray)
         assertTrue(result.isLeft)
       },
-      test("decode with only STOP field") {
+      test("decode with only STOP field decodes Option as None and uses defaults") {
         val transport = new TMemoryBuffer(1024)
         val protocol  = new TBinaryProtocol(transport)
         protocol.writeFieldStop()
 
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[RecordWithOption].decode(ThriftFormat)(buffer)
-        assertTrue(result.isRight)
+        val result = Schema[RecordWithOption].decode(ThriftFormat)(bytes)
+        assertTrue(
+          result == Right(RecordWithOption(None)),
+          Schema[RecordWithDefault].decode(ThriftFormat)(bytes) == Right(RecordWithDefault())
+        )
+      },
+      test("rejects a struct that omits a required field") {
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(Array[Byte](0))
+        assertTrue(
+          result.isLeft &&
+            result.left.toOption.exists(_.getMessage.contains("Missing field: id")) &&
+            result.left.toOption.exists(_.getMessage.contains(".id"))
+        )
+      },
+      test("skips a field whose Thrift type does not match") {
+        val transport = new TMemoryBuffer(1024)
+        val protocol  = new TBinaryProtocol(transport)
+        protocol.writeFieldBegin(new TField("id", TType.I64, 1))
+        protocol.writeI64(42L)
+        protocol.writeFieldEnd()
+        protocol.writeFieldBegin(new TField("name", TType.STRING, 2))
+        protocol.writeString("mismatch")
+        protocol.writeFieldEnd()
+        protocol.writeFieldStop()
+        val bytes  = transport.getArray().take(transport.length())
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(bytes)
+        assertTrue(
+          result.isLeft && result.left.toOption.exists(_.getMessage.contains("Missing field: id"))
+        )
+      },
+      test("rejects bytes after the first value") {
+        val codec = Schema[SimpleRecord].derive(ThriftFormat)
+        val bytes = codec.encode(SimpleRecord(1, "x"))
+        val extra = bytes ++ Array[Byte](1, 2)
+        assertTrue(
+          codec.decode(extra).isLeft &&
+            codec.decode(extra).left.toOption.exists(_.getMessage.contains("Trailing bytes after the Thrift value")),
+          codec.decode(ByteBuffer.wrap(extra)).isLeft
+        )
+      },
+      test("rejects a variant field with the wrong Thrift type") {
+        val transport = new TMemoryBuffer(1024)
+        val protocol  = new TBinaryProtocol(transport)
+        protocol.writeFieldBegin(new TField("", TType.I64, 1))
+        protocol.writeI64(42L)
+        protocol.writeFieldStop()
+        val bytes  = transport.getArray().take(transport.length())
+        val result = Schema[SimpleVariant].decode(ThriftFormat)(bytes)
+        assertTrue(
+          result.isLeft && result.left.toOption.exists(_.getMessage.contains("Expected Thrift type"))
+        )
       }
     ),
     suite("skip unknown field types")(
@@ -118,8 +169,7 @@ object ThriftErrorHandlingSpec extends SchemaBaseSpec {
         protocol.writeStructEnd()
 
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[SimpleRecord].decode(ThriftFormat)(buffer)
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(bytes)
 
         assertTrue(result == Right(SimpleRecord(42, "test")))
       },
@@ -141,8 +191,7 @@ object ThriftErrorHandlingSpec extends SchemaBaseSpec {
         protocol.writeStructEnd()
 
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[SimpleRecord].decode(ThriftFormat)(buffer)
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(bytes)
 
         assertTrue(result == Right(SimpleRecord(100, "hello")))
       },
@@ -164,8 +213,7 @@ object ThriftErrorHandlingSpec extends SchemaBaseSpec {
         protocol.writeStructEnd()
 
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[SimpleRecord].decode(ThriftFormat)(buffer)
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(bytes)
 
         assertTrue(result == Right(SimpleRecord(200, "world")))
       },
@@ -187,8 +235,7 @@ object ThriftErrorHandlingSpec extends SchemaBaseSpec {
         protocol.writeStructEnd()
 
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[SimpleRecord].decode(ThriftFormat)(buffer)
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(bytes)
 
         assertTrue(result == Right(SimpleRecord(300, "pi")))
       },
@@ -210,8 +257,7 @@ object ThriftErrorHandlingSpec extends SchemaBaseSpec {
         protocol.writeStructEnd()
 
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[SimpleRecord].decode(ThriftFormat)(buffer)
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(bytes)
 
         assertTrue(result == Right(SimpleRecord(400, "byte-skip")))
       }
@@ -238,8 +284,7 @@ object ThriftErrorHandlingSpec extends SchemaBaseSpec {
         protocol.writeStructEnd()
 
         val bytes  = transport.getArray().take(transport.length())
-        val buffer = ByteBuffer.wrap(bytes)
-        val result = Schema[SimpleRecord].decode(ThriftFormat)(buffer)
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(bytes)
 
         assertTrue(result == Right(SimpleRecord(500, "set-skip")))
       }
@@ -250,21 +295,20 @@ object ThriftErrorHandlingSpec extends SchemaBaseSpec {
         roundTrip(deep)
       }
     ),
-    suite("heap vs direct ByteBuffer")(
-      test("encode/decode with heap ByteBuffer") {
+    suite("byte arrays")(
+      test("encode/decode SimpleRecord") {
         val value  = SimpleRecord(111, "heap")
-        val buffer = ByteBuffer.allocate(1024) // heap buffer
-        Schema[SimpleRecord].encode(ThriftFormat)(buffer)(value)
-        buffer.flip()
-        val result = Schema[SimpleRecord].decode(ThriftFormat)(buffer)
+        val bytes  = Schema[SimpleRecord].encode(ThriftFormat)(value)
+        val result = Schema[SimpleRecord].decode(ThriftFormat)(bytes)
         assertTrue(result == Right(value))
       },
-      test("encode/decode with direct ByteBuffer") {
+      test("decode a slice of the input array") {
         val value  = SimpleRecord(222, "direct")
-        val buffer = ByteBuffer.allocateDirect(1024) // direct buffer
-        Schema[SimpleRecord].encode(ThriftFormat)(buffer)(value)
-        buffer.flip()
-        val result = Schema[SimpleRecord].decode(ThriftFormat)(buffer)
+        val codec  = Schema[SimpleRecord].derive(ThriftFormat)
+        val bytes  = codec.encode(value)
+        val padded = new Array[Byte](bytes.length + 8)
+        System.arraycopy(bytes, 0, padded, 4, bytes.length)
+        val result = codec.decode(padded, 4, 4 + bytes.length)
         assertTrue(result == Right(value))
       }
     )

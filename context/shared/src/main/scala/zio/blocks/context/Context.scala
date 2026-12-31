@@ -44,9 +44,11 @@ package zio.blocks.context
  *
  * Each context caches the values it has looked up, per requested type. On the
  * JVM the cache is a `ConcurrentHashMap`, so several threads can read one
- * context; on Scala.js it is a `mutable.HashMap`. Java serialization of a
- * context fails with a `NotSerializableException`, although the class extends
- * `Serializable` (a known bug).
+ * context; on Scala.js it is a `mutable.HashMap`. A context can be serialized
+ * with Java serialization on the JVM; the cache is rebuilt after
+ * deserialization. Every stored value, and every type key's `TypeId`, must be
+ * serializable; the serialized byte format is not guaranteed to stay compatible
+ * across releases.
  *
  * @tparam R
  *   the stored types, as an intersection such as `Config & Logger`; `Any` for
@@ -54,6 +56,7 @@ package zio.blocks.context
  * @see
  *   [[https://zioblocks.com/reference/context/ Context]]
  */
+@SerialVersionUID(1L)
 final class Context[+R] private (
   private val entries: ContextEntries,
   @transient @volatile private var cache: Cache
@@ -102,8 +105,7 @@ final class Context[+R] private (
    *   the type to look up: a type in `R`, or a supertype of one
    * @throws java.util.NoSuchElementException
    *   if no stored value matches, with the message `Bug in Context: type <A>
-   *   was expected but not found`. The type bound rules this out, except after
-   *   `prune` with a supertype (a known bug).
+   *   was expected but not found`.
    */
   def get[A >: R](implicit ev: IsNominalType[A]): A = {
     val key    = ev.typeIdErased
@@ -178,14 +180,16 @@ final class Context[+R] private (
   }
 
   /**
-   * Returns a new context in which the value for type `A` is replaced by `f`
-   * applied to it. The value is found as `getOption[A]` finds it; if there is
-   * none, the context is returned unchanged.
+   * Returns a new context in which the value stored under exactly `A` is
+   * replaced by `f` applied to it. If no entry is stored under `A`, the context
+   * is returned unchanged.
    *
-   * The result is stored under exactly `A`. When `A` is a supertype of the
-   * stored value's type (`update[Logger]` on a stored `ConsoleLogger`), the old
-   * value stays under its own type and the result is added as a second entry,
-   * so `get[ConsoleLogger]` still returns the old value.
+   * A stored subtype of `A` does not count: `update[Logger]` on a context that
+   * holds only a `ConsoleLogger` is a no-op. Replacing the `ConsoleLogger`
+   * entry with the result of `f: Logger => Logger` could store a value that is
+   * not a `ConsoleLogger`, and `get[ConsoleLogger]` must keep returning a
+   * `ConsoleLogger`. To add a value under a supertype, use `add` (for example
+   * `ctx.add[Logger](FileLogger(path))`).
    *
    * {{{
    * final case class Config(port: Int)
@@ -197,20 +201,20 @@ final class Context[+R] private (
    * @throws java.lang.NullPointerException
    *   if `f` returns `null`
    */
-  def update[A >: R](f: A => A)(implicit ev: IsNominalType[A]): Context[R] =
-    getOption[A] match {
-      case Some(a) =>
-        val result = f(a)
-        if (result == null)
-          throw new NullPointerException(
-            s"Context.update: transform returned null for type ${ev.typeId.fullName}. " +
-              "Context uses null internally as a sentinel for missing entries."
-          )
-        val key        = ev.typeIdErased
-        val newEntries = entries.updated(key, result)
-        new Context(newEntries, null)
-      case None => self
+  def update[A >: R](f: A => A)(implicit ev: IsNominalType[A]): Context[R] = {
+    val key      = ev.typeIdErased
+    val existing = entries.get(key)
+    if (existing == null) self
+    else {
+      val result = f(existing.asInstanceOf[A])
+      if (result == null)
+        throw new NullPointerException(
+          s"Context.update: transform returned null for type ${ev.typeId.fullName}. " +
+            "Context uses null internally as a sentinel for missing entries."
+        )
+      new Context(entries.updated(key, result), null)
     }
+  }
 
   /**
    * Returns a context that holds the entries of both contexts. When both hold a
@@ -239,9 +243,8 @@ final class Context[+R] private (
    * Returns a context that keeps only the entries stored under the types that
    * make up `A`, an intersection of types from `R`.
    *
-   * An entry is kept only when its type is exactly one of the components of
-   * `A`. Pruning to a supertype (`prune[Logger]` on a stored `ConsoleLogger`)
-   * drops that entry, and a later `get[Logger]` throws (a known bug).
+   * An entry is kept when its type is one of the components of `A` or a subtype
+   * of one, matching how `get` finds it.
    *
    * {{{
    * final case class Config(port: Int)

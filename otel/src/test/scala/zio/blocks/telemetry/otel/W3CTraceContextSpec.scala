@@ -85,12 +85,16 @@ object W3CTraceContextSpec extends ZIOSpecDefault {
         val result  = propagator.extract(headers, getter)
         assertTrue(result.isEmpty)
       },
-      test("rejects unknown version") {
+      test("accepts future version and reads the first four fields") {
         val headers = Map(
           "traceparent" -> "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
         )
         val result = propagator.extract(headers, getter)
-        assertTrue(result.isEmpty)
+        assertTrue(
+          result.isDefined &&
+            result.get.traceIdHex == "4bf92f3577b34da6a3ce929d0e0e4736" &&
+            result.get.spanId.toHex == "00f067aa0ba902b7"
+        )
       },
       test("rejects all-zero trace ID") {
         val headers = Map(
@@ -141,16 +145,12 @@ object W3CTraceContextSpec extends ZIOSpecDefault {
         val result = propagator.extract(headers, getter)
         assertTrue(result.isEmpty)
       },
-      test("handles uppercase hex in traceparent") {
+      test("rejects uppercase hex in traceparent") {
         val headers = Map(
           "traceparent" -> "00-4BF92F3577B34DA6A3CE929D0E0E4736-00F067AA0BA902B7-01"
         )
         val result = propagator.extract(headers, getter)
-        assertTrue(
-          result.isDefined &&
-            result.get.traceIdHex == "4bf92f3577b34da6a3ce929d0e0e4736" &&
-            result.get.spanId.toHex == "00f067aa0ba902b7"
-        )
+        assertTrue(result.isEmpty)
       },
       test("parses trace flags with non-sampled bits") {
         val headers = Map(

@@ -419,8 +419,8 @@ println(describe(adminRequest(Some("Bearer eyJhbGciOiJIUzI1NiJ9.e30.c2ln"))))
 println(describe(adminRequest(None)))
 ```
 
-:::warning
-`Header.Authorization.Basic` is a case class, so its `toString` prints the password. Never log the header, the request's headers, or a `Header.Authorization.Basic` value.
+:::note
+`Header.Authorization.Basic#toString` masks the password as `Basic(username,<redacted>)`, and `Headers#toString` (and `Request#toString` and `Response#toString`) masks `authorization`, `proxy-authorization`, `cookie` and `set-cookie` values. Other headers, query parameters and the URL still print in full, and rendering a header with `renderedValue` or `Header.Authorization.render` writes the full wire value, so keep credentials out of logs and error messages.
 :::
 
 If you describe your API with the [endpoint module](../reference/endpoint/index.md), [`AuthType.Basic`](../reference/endpoint/auth-type.md) declares that an endpoint needs Basic credentials and extracts them with the same `Header.Authorization.Basic`. Like `AuthType.Bearer` in the JWT guide, it checks nothing, and its default failure status is `404 Not Found`. Checking the credentials is the code in this guide.

@@ -16,6 +16,7 @@
 
 package zio.blocks.docs
 
+import zio.blocks.chunk.Chunk
 import zio.test._
 
 object RoundTripSpec extends MarkdownBaseSpec {
@@ -122,6 +123,13 @@ object RoundTripSpec extends MarkdownBaseSpec {
       val reparsed = rendered.flatMap(Parser.parse)
       assertTrue(parsed == reparsed)
     },
+    test("link with escaped parentheses, quotes and backslashes round-trips") {
+      val input    = "[text](a\\)b \"t\\\"q\")\n\n"
+      val parsed   = Parser.parse(input)
+      val rendered = parsed.map(Renderer.render)
+      val reparsed = rendered.flatMap(Parser.parse)
+      assertTrue(parsed == reparsed, rendered == Right(input))
+    },
     test("image round-trips") {
       val input    = "![alt](url)\n\n"
       val parsed   = Parser.parse(input)
@@ -184,14 +192,34 @@ val x = 1
       assertTrue(parsed == reparsed)
     },
     test("table round-trips") {
-      val input = """| a | b |
-                     ||:---|---:|
-                     || 1 | 2 |
+      val input = """| a | b | c |
+                     ||:---|---:|:---:|
+                     || 1 | 2 | 3 |
                      |""".stripMargin
       val parsed   = Parser.parse(input)
       val rendered = parsed.map(Renderer.render)
       val reparsed = rendered.flatMap(Parser.parse)
       assertTrue(parsed == reparsed)
+    },
+    test("code span with backticks round-trips") {
+      val input    = "``a`b``\n\n"
+      val parsed   = Parser.parse(input)
+      val rendered = parsed.map(Renderer.render)
+      val reparsed = rendered.flatMap(Parser.parse)
+      assertTrue(parsed == reparsed, rendered == Right("``a`b``\n\n"))
+    },
+    test("code span with surrounding spaces and a backtick round-trips") {
+      val doc      = Doc(Chunk(Paragraph(Chunk(Code(" x`y ")))))
+      val rendered = Renderer.render(doc)
+      val reparsed = Parser.parse(rendered)
+      assertTrue(reparsed == Right(doc), rendered == "``  x`y  ``\n\n")
+    },
+    test("code block containing backtick fences round-trips") {
+      val input    = "````\n```\nnested\n```\n````\n"
+      val parsed   = Parser.parse(input)
+      val rendered = parsed.map(Renderer.render)
+      val reparsed = rendered.flatMap(Parser.parse)
+      assertTrue(parsed == reparsed, rendered == Right(input))
     }
   )
 }

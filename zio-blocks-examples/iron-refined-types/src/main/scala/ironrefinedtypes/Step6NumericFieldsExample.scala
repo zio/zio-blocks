@@ -1,5 +1,5 @@
 //> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-next-schema:0.0.56
+//> using dep dev.zio::zio-blocks-next-schema:0.0.58
 //> using dep io.github.iltotore::iron-zio-blocks-schema:3.4.1,exclude=dev.zio%zio-blocks-schema_3
 //> using options -experimental
 //> using file Model.scala

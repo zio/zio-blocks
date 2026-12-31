@@ -107,12 +107,12 @@ While an in-place backfill runs, the application queues the key of every row it 
 The lifecycle has five steps:
 
 1. `LargeMigrator#init` prepares the target table and, with `captureTriggers = true`, installs the capture triggers.
-2. `LargeMigrator#run` converts batches while the application keeps writing, until a batch writes no rows.
+2. `LargeMigrator#run` converts batches while the application keeps writing, until a claim finds no keys to convert.
 3. `LargeMigrator#fence` moves the migrator into its cutover state. It doesn't block writes: the application stops writing to the source table before calling it.
 4. `LargeMigrator#drain` converts batches until a count finds the queue empty.
 5. `LargeMigrator#complete` swaps the shadow table in and finalizes the migration.
 
-The cutover is the last three steps. In 0.0.56, `LargeMigrator#complete` doesn't check the queue (a known bug; `SmallMigrator#complete` does), so we check `LargeMigrator#pendingCount` right before it:
+The cutover is the last three steps. `LargeMigrator#complete` refuses to run while keys are still queued, so checking `LargeMigrator#pendingCount` right before it gives a clear error if a writer raced the cutover:
 
 ```scala mdoc:silent
 def cutOver(migrator: LargeMigrator[UserV1, UserV2, Long, Long]): Unit = {
@@ -132,7 +132,7 @@ def cutOver(migrator: LargeMigrator[UserV1, UserV2, Long, Long]): Unit = {
 
 `TargetStrategy.InPlace` updates rows in the table that both repositories name. The table needs the new columns before the first batch, for example from a `TinyMigrator`, so it suits changes where the old and new columns can live side by side for a while.
 
-`TargetStrategy.ShadowTable(suffix)` writes migrated rows into `<table>_<suffix>`, where `<table>` is the V2 repository's table, and at completion renames `<table>` to `<table>_old_<suffix>` and the shadow table to `<table>`. `init()` creates the shadow table with `CREATE TABLE IF NOT EXISTS <table>_<suffix> (LIKE <table> INCLUDING ALL)`, a copy of the table's current columns, not of the V2 columns. When the migration changes columns, create the shadow table yourself with the new columns before `init()`; `IF NOT EXISTS` then leaves it alone. Shadow tables need PostgreSQL.
+`TargetStrategy.ShadowTable(suffix)` writes migrated rows into `<table>_<suffix>`, where `<table>` is the V2 repository's table, and at completion renames `<table>` to `<table>_old_<suffix>` and the shadow table to `<table>`. `init()` creates the shadow table with `CREATE TABLE IF NOT EXISTS "<table>_<suffix>" (LIKE "<table>" INCLUDING ALL)`, a copy of the table's current columns, not of the V2 columns. When the migration changes columns, create the shadow table yourself with the new columns before `init()`; `IF NOT EXISTS` then leaves it alone. Shadow tables need PostgreSQL.
 
 With `usersV2` as the V2 repository, the two strategies look like this:
 
@@ -165,7 +165,7 @@ Converts batches until a `COUNT` of the queue table finds it empty, then returns
 
 ### `LargeMigrator#complete` (Completed)
 
-For `TargetStrategy.ShadowTable`, renames the source table to `<table>_old_<suffix>` and the shadow table to `<table>` in one transaction; for `TargetStrategy.InPlace`, it changes no table. In 0.0.56, `complete()` doesn't check the queue (a known bug), so a write that lands after `drain()` returns is missing from the new table: check `LargeMigrator#pendingCount` first. The migrator leaves the old table, the queue table and the trigger function behind; drop them after verifying the result.
+For `TargetStrategy.ShadowTable`, renames the source table to `<table>_old_<suffix>` and the shadow table to `<table>` in one transaction; for `TargetStrategy.InPlace`, it changes no table. `complete()` throws `IllegalArgumentException` if the queue still holds keys (for example a write that landed after `drain()` returned), so the cutover cannot silently lose a queued write; stop all writers and drain again before retrying. The migrator leaves the old table, the queue table and the trigger function behind; drop them after verifying the result.
 
 The protocol converts every key that is in the queue when `drain()` makes its final count. Rows that existed before `init()` are converted only if their keys were queued, and writes that land after `drain()` returns are not converted. The queue table survives a crash, so a restarted worker continues from the keys still queued. The cutover state does not: a new `LargeMigrator` starts in `Initialized` and needs its own `init()`, `fence()`, `drain()` and `complete()`. `init()` is safe to run again, because the shadow table's DDL uses `CREATE TABLE IF NOT EXISTS` and the triggers use `CREATE OR REPLACE TRIGGER`.
 

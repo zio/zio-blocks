@@ -21,11 +21,10 @@ import zio.blocks.async.*
 import scala.quoted.*
 
 /**
- * Direct-style entry points for the cells whose only backend is dotty-cps-async
- * (every Scala 3 JVM build, and Scala 3 < 3.8 on JS): both macros delegate
- * straight to [[AsyncDcaTransform]]. The Scala 3.8+ JS cell has its own
- * [[AsyncDirect]] (under `js/src/main/scala-3.8`) that prefers the native
- * `js.async`/`js.await` primitives and falls back to the same transform.
+ * Direct-style entry points for the JVM DCA backend: both macros delegate
+ * straight to [[AsyncDcaTransform]]. Scala.js has its own [[AsyncDirect]]
+ * (under `js/src/main/scala`) that prefers the native `js.async`/`js.await`
+ * primitives and falls back to the same transform.
  */
 private[async] object AsyncDirect {
 

@@ -9,9 +9,9 @@ import scala.util.Try
 /**
  * How to Map Custom Column Types — Step 9: Make a Custom Column Nullable
  *
- * Shows what a non-optional field reads from SQL NULL, that the derived codec
- * fails on NULL for an `Option` of a newtype and rejects an `Option` of a
- * nested case class, then fixes both fields with `DbCodec.derivedWith`.
+ * Shows a non-optional field failing on SQL NULL, `Option[Isbn]` decoding
+ * NULL as None, and an `Option` of a nested case class fixed with
+ * `DbCodec.derivedWith`.
  *
  * Run with: cd sql-examples && sbt "runMain
  * mapcustomcolumntypes.Step9NullableExample"
@@ -77,8 +77,8 @@ object Step9NullableExample {
     val transactor = JdbcTransactor.fromUrl(s"jdbc:sqlite:$dbFile", SqlDialect.SQLite)
 
     transactor.connect {
-      // Non-optional fields don't fail on NULL
-      println(sql"SELECT CAST(NULL AS TEXT), CAST(NULL AS INTEGER)".query[(String, Int)])
+      // Non-optional fields fail on NULL
+      println(Try(sql"SELECT CAST(NULL AS TEXT), CAST(NULL AS INTEGER)".query[(String, Int)]))
 
       println(Try(DbCodec.derived[Book]).fold(_.getMessage, _ => "derived"))
 
