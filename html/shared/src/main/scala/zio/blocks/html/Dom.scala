@@ -315,7 +315,7 @@ object Dom {
         var i      = 0
         while (i < children.length) {
           children(i) match {
-            case Text(content) if !escape => sb.append(content.replace("</", "<\\/"))
+            case Text(content) if !escape => appendRawText(content, sb)
             case child                    => child.renderTo(sb)
           }
           i += 1
@@ -1146,6 +1146,15 @@ object Dom {
 
   private[html] def requireValidTagName(tag: String): Unit =
     if (!isValidTagName(tag)) throw new IllegalArgumentException(s"Invalid HTML tag name: $tag")
+
+  /**
+   * Appends text of a `script` or `style` element, rewriting `</` as `<\/`,
+   * also when the `<` ends the previous child and the `/` starts this one.
+   */
+  private def appendRawText(content: String, sb: java.lang.StringBuilder): Unit = {
+    if (content.startsWith("/") && sb.charAt(sb.length - 1) == '<') sb.append('\\')
+    sb.append(content.replace("</", "<\\/"))
+  }
 
   private def resolveOrPassthrough(attrs: Chunk[Attribute]): Chunk[Attribute] =
     if (attrs.length <= 1 && (attrs.isEmpty || !attrs(0).isInstanceOf[Attribute.AppendValue])) attrs

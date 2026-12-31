@@ -11038,6 +11038,8 @@ Impact of both: cross-built code that builds a tuple from a single-element tuple
 
 ### html: `html"..."` treats any value after `=` as an attribute value, also in text and scripts
 
+**Fixed** (#2191). The macro takes each value's position from the run-time parser, so `=` in text or in a script no longer makes a value an attribute value. Inside `<script>` and `<style>` a `String` does not compile; use `js"..."` or `css"..."`. The rest of this entry describes 0.0.56.
+
 **Where found.** Writing the Scaladoc for `TemplateInterpolators.html`, 2026-11-05, base `a7014433f`. Same at v0.0.56: yes, sources identical.
 
 **Summary.** The interpolator decides "attribute value or content" only by whether the literal text before the value ends with `=`, `='` or `="` after trimming. It never checks that the position is inside a tag. So `<p>Total = $n</p>` takes the attribute path: the value is HTML-escaped, wrapped in quotes and then escaped again on render; in a script, `var x = $name` gets an HTML-escaped, double-quoted string.

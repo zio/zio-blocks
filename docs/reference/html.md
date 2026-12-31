@@ -764,7 +764,10 @@ The `html""` interpolator scans the template to find each value's position:
 
 **Position detection:**
 - **Attribute position**: a value inside a quoted attribute value, or after `=` in an unquoted one, is treated as an attribute value and uses `ToAttrValue[A]`
+- **Script and style content**: a value between `<script>` and `</script>`, or `<style>` and `</style>`, must already be code (see [Values in `<script>` and `<style>`](#values-in-script-and-style))
 - **Content position**: any other value is treated as element content and uses `ToElements[A]`
+
+The template must be a literal: calling `StringContext#html` on parts that are only known at run time does not compile.
 
 Position-aware interpolation enables safe attribute values and content:
 
@@ -801,6 +804,43 @@ val safe = html"<p>$userInput</p>"
 
 :::danger
 The `html""` interpolator requires a **single root element**. Pure-static templates with multiple roots fail at compile time; for dynamic templates the error occurs at evaluation time. Always wrap multiple elements in a container (e.g., `<div>`).
+:::
+
+#### Values in `<script>` and `<style>`
+
+Text inside `<script>` and `<style>` is not HTML, so it cannot be HTML-escaped. The `html""` interpolator therefore accepts only values that are already code:
+
+| Position   | Accepted types                                                                  |
+|------------|---------------------------------------------------------------------------------|
+| `<script>` | `Js`, `Int`, `Long`, `Double`, `Boolean`, and an `Option` of these              |
+| `<style>`  | `Css`, `CssLength`, `CssColor`, `Int`, `Long`, `Double`, `Boolean`, and an `Option` of these |
+
+A `String`, or any other type, does not compile there. Build the value with `js""` or `css""`:
+
+```scala mdoc:nest
+import zio.blocks.html._
+
+val shopper = "';alert(1);//"
+val accent = CssColor.Rgb(200, 0, 0)
+
+html"<script>var shopper = ${js"$shopper"};</script>".render
+html"<style>a { color: $accent; }</style>".render
+```
+
+A plain string is a compile error:
+
+```scala
+html"<script>var shopper = '$shopper';</script>"
+// error: Cannot interpolate String into <script> content. Use js"...", which quotes
+// and escapes strings: write ${js"$value"} without quotes around it.
+```
+
+`js""` quotes and escapes a string, so write no quotes around the value. `css""` escapes quotes, `<`, `>` and `&` in a string but lets `;`, `{` and `}` through, so do not give it untrusted text. `Js(...)` and `Css.Raw(...)` are inserted as written; pass them only trusted text. Whatever the value, `</` renders as `<\/`, so it cannot close the element.
+
+Attributes of the `script` tag, such as `src` or `data-id`, and event handlers such as `onclick="$code"` are attribute values as everywhere else.
+
+:::note Source compatibility
+Up to 0.0.58, and in later builds before this rule, templates could put a `String`, or another type with a `ToElements` instance, into `<script>` or `<style>`. Such templates no longer compile. Replace `'$value'` or `$value` in a script with `${js"$value"}`, without quotes, and in a style use `${css"$value"}`, a `CssLength` or a `CssColor`. All other positions are unchanged.
 :::
 
 ### `css""` Interpolator
@@ -1363,7 +1403,7 @@ page.render(indent = 2)
 - `Dom#render` uses a pre-allocated `StringBuilder` and while-loop rendering — zero allocations for iteration
 - Indentation strings get cached in an array of pre-built space strings (up to 128 characters) to prevent repeated string allocation
 - Void elements automatically self-close with no children
-- Script and Style elements render their children without escaping (with `</` → `<\/` protection for scripts)
+- Script and Style elements render their text children without escaping (only `</` becomes `<\/`)
 
 ## Security: XSS Protection
 
