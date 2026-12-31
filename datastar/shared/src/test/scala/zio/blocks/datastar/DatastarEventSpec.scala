@@ -272,19 +272,19 @@ object DatastarEventSpec extends ZIOSpecDefault {
         val result = Try(DatastarEvent.patchElements(Dom.Empty).selector(CssSelector.raw("a\nb")))
         assertTrue(result.isFailure) &&
         assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException]) &&
-        assertTrue(result.failed.get.getMessage.contains("SSE selector must not contain CR or LF"))
+        assertTrue(result.failed.get.getMessage.contains("selector must not contain CR or LF"))
       },
       test("namespace with a newline is rejected") {
         val result = Try(DatastarEvent.patchElements(Dom.Empty).namespace("a\nb"))
         assertTrue(result.isFailure) &&
         assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException]) &&
-        assertTrue(result.failed.get.getMessage.contains("SSE namespace must not contain CR or LF"))
+        assertTrue(result.failed.get.getMessage.contains("namespace must not contain CR or LF"))
       },
       test("namespace with a carriage return is rejected") {
         val result = Try(DatastarEvent.patchElements(Dom.Empty).namespace("a\rb"))
         assertTrue(result.isFailure) &&
         assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException]) &&
-        assertTrue(result.failed.get.getMessage.contains("SSE namespace must not contain CR or LF"))
+        assertTrue(result.failed.get.getMessage.contains("namespace must not contain CR or LF"))
       },
       test("removeElements with a carriage return selector is rejected") {
         val result = Try(DatastarEvent.removeElements(CssSelector.raw("a\rb")))
@@ -304,7 +304,7 @@ object DatastarEventSpec extends ZIOSpecDefault {
         )
         assertTrue(result.isFailure) &&
         assertTrue(result.failed.get.isInstanceOf[IllegalArgumentException]) &&
-        assertTrue(result.failed.get.getMessage.contains("SSE namespace must not contain CR or LF"))
+        assertTrue(result.failed.get.getMessage.contains("namespace must not contain CR or LF"))
       }
     ),
     suite("patchSignals special character escaping")(

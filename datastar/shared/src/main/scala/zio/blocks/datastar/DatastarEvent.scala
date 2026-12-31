@@ -148,7 +148,7 @@ object DatastarEvent {
      * selectors from your own code.
      */
     def selector(s: CssSelector): PatchElementsBuilder = {
-      ServerSentEvent.validateSingleLineField(s.render, "selector")
+      requireSingleLine(s.render, "selector")
       new PatchElementsBuilder(elements, Maybe.present(s), mode, useViewTransition, namespace, eventId, retryMillis)
     }
 
@@ -178,7 +178,7 @@ object DatastarEvent {
         selector,
         mode,
         useViewTransition,
-        Maybe.present(ServerSentEvent.validateSingleLineField(ns, "namespace")),
+        Maybe.present(requireSingleLine(ns, "namespace")),
         eventId,
         retryMillis
       )
@@ -562,7 +562,7 @@ object DatastarEvent {
    * }}}
    */
   def removeElements(selector: CssSelector): RemoveElementsBuilder = {
-    ServerSentEvent.validateSingleLineField(selector.render, "selector")
+    requireSingleLine(selector.render, "selector")
     new RemoveElementsBuilder(
       new PatchElementsBuilder(
         Dom.Empty,
@@ -604,7 +604,7 @@ object DatastarEvent {
    * }}}
    */
   def removeComponent(ref: ComponentRef[?], selector: CssSelector): RemoveComponent = {
-    ServerSentEvent.validateSingleLineField(selector.render, "selector")
+    requireSingleLine(selector.render, "selector")
     RemoveComponent(
       ref.tag,
       ref.key,
@@ -641,7 +641,7 @@ object DatastarEvent {
     // with a line break would break the framing. Reject it when the value is
     // supplied, exactly as the `namespace` option always has, rather than when
     // the stream renders.
-    namespace.foreach(ns => ServerSentEvent.validateSingleLineField(ns, "namespace"))
+    namespace.foreach(ns => requireSingleLine(ns, "namespace"))
 
     /**
      * Validates this fragment against the page the receiving client serves.
