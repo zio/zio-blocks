@@ -570,8 +570,9 @@ sealed trait JsonSchema extends Product with Serializable {
    *     with `Unsupported \$ref format`.
    *
    * `\$dynamicRef` is ignored, and annotations such as `title`, `default` and
-   * the `content` keywords are not checked. Recursive schemas via `\$ref` are
-   * not supported; a cyclic `\$ref` fails with a `SchemaError`.
+   * the `content` keywords are not checked. A `\$ref` may recurse when each
+   * step moves to a child value, such as an array item or a property value; a
+   * `\$ref` cycle on the same value is a `Cyclic \$ref` violation.
    *
    * {{{
    * import zio.blocks.schema.json._
@@ -1213,7 +1214,10 @@ object JsonSchema {
 
     /**
      * Internal validation that tracks evaluated properties and items for
-     * unevaluatedProperties/unevaluatedItems support.
+     * unevaluatedProperties/unevaluatedItems support. `activeRefs` holds the
+     * `\$ref`s already being applied to `json`, to cut cycles: keywords applied
+     * to the same value pass it on, and keywords that move to a child value (an
+     * item, a property value or a property name) start with an empty set.
      */
     private[json] def checkWithEvaluation(
       rootSchemaJson: Json,
@@ -1392,7 +1396,7 @@ object JsonSchema {
                     evaluatedIndices += idx
                     val trace_ = new DynamicOptic.Node.AtIndex(idx) :: trace
                     result = result.addErrors(
-                      collectFromSchema(rootSchemaJson, schema, a.value(idx), options, trace_, activeRefs).errors
+                      collectFromSchema(rootSchemaJson, schema, a.value(idx), options, trace_, Set.empty).errors
                     )
                   }
                   idx += 1
@@ -1412,7 +1416,7 @@ object JsonSchema {
                 evaluatedIndices += idx
                 val trace_ = new DynamicOptic.Node.AtIndex(idx) :: trace
                 result = result.addErrors(
-                  collectFromSchema(rootSchemaJson, itemSchema, jsons(idx), options, trace_, activeRefs).errors
+                  collectFromSchema(rootSchemaJson, itemSchema, jsons(idx), options, trace_, Set.empty).errors
                 )
                 idx += 1
               }
@@ -1423,7 +1427,7 @@ object JsonSchema {
             case Some(containsSchema) =>
               val matchCount =
                 a.value.count(item =>
-                  collectFromSchema(rootSchemaJson, containsSchema, item, options, trace, activeRefs).errors.isEmpty
+                  collectFromSchema(rootSchemaJson, containsSchema, item, options, trace, Set.empty).errors.isEmpty
                 )
               val minC = minContains match {
                 case Some(mc) => mc.value
@@ -1476,7 +1480,7 @@ object JsonSchema {
                   new Json.String(key),
                   options,
                   trace,
-                  activeRefs
+                  Set.empty
                 ).toSchemaError match {
                   case Some(e) =>
                     result =
@@ -1496,7 +1500,7 @@ object JsonSchema {
                   localEvaluatedProps.add(propName)
                   val trace_ = new DynamicOptic.Node.Field(propName) :: trace
                   result = result.addErrors(
-                    collectFromSchema(rootSchemaJson, kv._2, propValue, options, trace_, activeRefs).errors
+                    collectFromSchema(rootSchemaJson, kv._2, propValue, options, trace_, Set.empty).errors
                   )
                 }
               }
@@ -1512,7 +1516,7 @@ object JsonSchema {
                         localEvaluatedProps.add(key)
                         val trace_ = new DynamicOptic.Node.Field(key) :: trace
                         result = result.addErrors(
-                          collectFromSchema(rootSchemaJson, propSchema, value, options, trace_, activeRefs).errors
+                          collectFromSchema(rootSchemaJson, propSchema, value, options, trace_, Set.empty).errors
                         )
                       }
                     )
@@ -1535,7 +1539,7 @@ object JsonSchema {
                 if (propValue ne null) {
                   val trace_ = new DynamicOptic.Node.Field(key) :: trace
                   result = result.addErrors(
-                    collectFromSchema(rootSchemaJson, addSchema, propValue, options, trace_, activeRefs).errors
+                    collectFromSchema(rootSchemaJson, addSchema, propValue, options, trace_, Set.empty).errors
                   )
                 }
               }
@@ -1648,7 +1652,7 @@ object JsonSchema {
                 if (!allEvaluated.contains(idx)) {
                   val trace_ = new DynamicOptic.Node.AtIndex(idx) :: trace
                   result = result.addErrors(
-                    collectFromSchema(rootSchemaJson, unevalSchema, jsons(idx), options, trace_, activeRefs).errors
+                    collectFromSchema(rootSchemaJson, unevalSchema, jsons(idx), options, trace_, Set.empty).errors
                   )
                   result = result.withEvaluatedItem(idx)
                 }
@@ -1668,7 +1672,7 @@ object JsonSchema {
                     if (!allEvaluated.contains(key)) {
                       val trace_ = new DynamicOptic.Node.Field(key) :: trace
                       result = result.addErrors(
-                        collectFromSchema(rootSchemaJson, unevalSchema, kv._2, options, trace_, activeRefs).errors
+                        collectFromSchema(rootSchemaJson, unevalSchema, kv._2, options, trace_, Set.empty).errors
                       )
                       result = result.withEvaluatedProperty(key)
                     }
