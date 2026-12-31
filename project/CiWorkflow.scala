@@ -39,6 +39,28 @@ object CiWorkflow {
   // 2.13 is a JVM-only legacy lane (see `BuildHelper.Scala213FoundationVersions`), so Scala.js starts at 3.9.
   private val JsScalas = Scalas.filterNot(_.startsWith("2."))
 
+  // A tag can be moved to other code, and some of these jobs hold the PGP and Sonatype secrets, so every action is
+  // pinned to a commit SHA, with the release it belongs to in the comment. The generator cannot write comments into
+  // the YAML and Dependabot reads neither this file nor the generated ones, so these pins are bumped by hand.
+  // .github/scripts/check-workflows.sh rejects an unpinned action.
+
+  // v7.0.1
+  private val CheckoutAction = ActionRef("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")
+  // v6.3.0
+  private val SetupJavaAction = ActionRef("actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880")
+  // v7.2.0
+  private val SetupNodeAction = ActionRef("actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce")
+  // v7.0.2
+  private val UploadArtifactAction = ActionRef("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9")
+  // v3.1.1
+  private val SetupCoursierAction = ActionRef("coursier/setup-action@6eefb29fad2c9de9f52a5f2cef1154195c9d4609")
+  // v9.0.1
+  private val CacheAction = ActionRef("coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465")
+  // v1.5.14
+  private val SetupSbtAction = ActionRef("sbt/setup-sbt@67d461eba2c4753196c230e02da850757ba4775e")
+  // v4.0.0
+  private val RetryAction = ActionRef("nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60")
+
   // Locale data must be installed before sbt starts, or tests that format dates disagree with the
   // expectations recorded on developer machines.
   private val InstallLocaleData = SingleStep(
@@ -53,7 +75,7 @@ object CiWorkflow {
 
   private val CheckoutCurrentBranch = SingleStep(
     name = "Checkout current branch",
-    uses = Some(ActionRef("actions/checkout@v7")),
+    uses = Some(CheckoutAction),
     parameters = Map("fetch-depth" -> Json.Num(0))
   )
 
@@ -63,7 +85,7 @@ object CiWorkflow {
    */
   private def SetupCoursier(java: String, pinJvmIndex: Boolean = true) = SingleStep(
     name = "Setup Action",
-    uses = Some(ActionRef("coursier/setup-action@v3")),
+    uses = Some(SetupCoursierAction),
     parameters = Map("jvm" -> Json.Str(s"temurin:$java")) ++
       (if (pinJvmIndex)
          Map(
@@ -77,12 +99,16 @@ object CiWorkflow {
 
   private val CacheScalaDependencies = SingleStep(
     name = "Cache scala dependencies",
-    uses = Some(ActionRef("coursier/cache-action@v9.0.1"))
+    uses = Some(CacheAction)
   )
 
   // The plugin's own SetupSBT pins sbt/setup-sbt@v1.5.7, whose AMPEL signature verification fails with
   // "unable to parse a policy, group or policySet from data". v1.5.14 pins the signature policy to the older format.
-  private val SetupSbt = SingleStep(name = "Setup SBT", uses = Some(ActionRef("sbt/setup-sbt@v1.5.14")))
+  private val SetupSbt = SingleStep(name = "Setup SBT", uses = Some(SetupSbtAction))
+
+  // The plugin's steps, with their tags replaced by the pins above.
+  private val PinnedSetupJava         = SetupJava("25").copy(uses = Some(SetupJavaAction))
+  private val PinnedCacheDependencies = CacheDependencies.copy(uses = Some(CacheAction))
 
   private def expr(e: String): Condition = Condition.Expression(e)
 
@@ -131,15 +157,15 @@ object CiWorkflow {
       // mdoc plus the fresh-website check take about 14 minutes; the unified Scaladoc adds several more.
       jobTimeout = Some(30),
       steps = Seq(
-        Checkout.value,
-        SetupJava("25"),
+        Checkout.value.copy(uses = Some(CheckoutAction)),
+        PinnedSetupJava,
         SetupSbt,
-        CacheDependencies,
+        PinnedCacheDependencies,
         ComputeChangedFiles,
         SingleStep(
           name = "Setup Node.js",
           condition = Some(RunDocs),
-          uses = Some(ActionRef("actions/setup-node@v7")),
+          uses = Some(SetupNodeAction),
           parameters = Map("node-version" -> Json.Str("24.12.0"))
         ),
         SingleStep(name = "Install yarn", condition = Some(RunDocs), run = Some("npm install -g yarn")),
@@ -173,7 +199,7 @@ object CiWorkflow {
         ),
         SingleStep(
           name = "Upload website build artifact",
-          uses = Some(ActionRef("actions/upload-artifact@v7")),
+          uses = Some(UploadArtifactAction),
           condition = Some(HasWebsite && IsPullRequest && RunDocs),
           parameters = Map(
             "name"           -> Json.Str("website-artifact"),
@@ -189,7 +215,7 @@ object CiWorkflow {
         ),
         SingleStep(
           name = "Upload PR Metadata",
-          uses = Some(ActionRef("actions/upload-artifact@v7")),
+          uses = Some(UploadArtifactAction),
           condition = Some(IsPullRequest),
           parameters = Map(
             "name"      -> Json.Str("pr-metadata"),
@@ -224,12 +250,12 @@ object CiWorkflow {
       name = "Landing",
       jobTimeout = Some(20),
       steps = Seq(
-        Checkout.value,
+        Checkout.value.copy(uses = Some(CheckoutAction)),
         ComputeChangedFiles,
         SingleStep(
           name = "Setup Node.js",
           condition = Some(RunLanding),
-          uses = Some(ActionRef("actions/setup-node@v7")),
+          uses = Some(SetupNodeAction),
           parameters = Map("node-version" -> Json.Str("24.12.0"))
         ),
         SingleStep(name = "Install yarn", condition = Some(RunLanding), run = Some("npm install -g yarn")),
@@ -288,6 +314,10 @@ object CiWorkflow {
         CheckoutCurrentBranch,
         SetupCoursier("17", pinJvmIndex = false),
         CacheScalaDependencies,
+        SingleStep(
+          name = "Check workflow hardening",
+          run = Some("bash .github/scripts/check-workflows.sh")
+        ),
         // Regenerates the workflows and fails if the result differs from what is committed, so the
         // generated YAML cannot be hand-edited or left behind when this file changes.
         SingleStep(
@@ -578,10 +608,10 @@ object CiWorkflow {
       steps = Seq(
         CheckoutCurrentBranch,
         SetupCoursier("25", pinJvmIndex = false),
-        CacheDependencies,
+        PinnedCacheDependencies,
         SingleStep(
           name = "Release",
-          uses = Some(ActionRef("nick-fields/retry@v4")),
+          uses = Some(RetryAction),
           parameters = Map(
             "timeout_minutes"    -> Json.Num(30),
             "max_attempts"       -> Json.Num(2),
@@ -637,10 +667,10 @@ object CiWorkflow {
       steps = Seq(
         CheckoutCurrentBranch,
         SetupCoursier("25", pinJvmIndex = false),
-        CacheDependencies,
+        PinnedCacheDependencies,
         SingleStep(
           name = "Release",
-          uses = Some(ActionRef("nick-fields/retry@v4")),
+          uses = Some(RetryAction),
           parameters = Map(
             "timeout_minutes"    -> Json.Num(30),
             "max_attempts"       -> Json.Num(2),
@@ -699,13 +729,13 @@ object CiWorkflow {
           expr("github.event_name == 'workflow_dispatch'")
       ),
       steps = Seq(
-        Checkout.value,
-        SetupJava("25"),
+        Checkout.value.copy(uses = Some(CheckoutAction)),
+        PinnedSetupJava,
         SetupSbt,
-        CacheDependencies,
+        PinnedCacheDependencies,
         SingleStep(
           name = "Setup NodeJs",
-          uses = Some(ActionRef("actions/setup-node@v7")),
+          uses = Some(SetupNodeAction),
           parameters = Map(
             "node-version" -> Json.Str("24.12.0"),
             "registry-url" -> Json.Str("https://registry.npmjs.org")

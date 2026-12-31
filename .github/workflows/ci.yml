@@ -36,25 +36,25 @@ jobs:
     continue-on-error: false
     steps:
     - name: Git Checkout
-      uses: actions/checkout@v7.0.1
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: '0'
     - name: Setup Scala
-      uses: actions/setup-java@v6.3.0
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
       with:
         distribution: corretto
         java-version: '25'
         check-latest: true
     - name: Setup SBT
-      uses: sbt/setup-sbt@v1.5.14
+      uses: sbt/setup-sbt@67d461eba2c4753196c230e02da850757ba4775e
     - name: Cache Dependencies
-      uses: coursier/cache-action@v9.0.1
+      uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465
     - name: Compute changed files
       run: bash .github/scripts/ci-changes.sh
       env:
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     - name: Setup Node.js
-      uses: actions/setup-node@v7
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       if: ${{ env.ZIB_RUN_DOCS == 'true' }}
       with:
         node-version: 24.12.0
@@ -77,7 +77,7 @@ jobs:
       if: ${{ (hashFiles('website/yarn.lock') != '') && (env.ZIB_RUN_DOCS == 'true') }}
       run: sbt docs/checkDocsOnFreshWebsite
     - name: Upload website build artifact
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ ((hashFiles('website/yarn.lock') != '') && (github.event_name == 'pull_request')) && (env.ZIB_RUN_DOCS == 'true') }}
       with:
         name: website-artifact
@@ -88,7 +88,7 @@ jobs:
       if: ${{ github.event_name == 'pull_request' }}
       run: echo "${{ github.event.pull_request.number }}" > pr-number.txt
     - name: Upload PR Metadata
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ github.event_name == 'pull_request' }}
       with:
         name: pr-metadata
@@ -106,7 +106,7 @@ jobs:
       contents: read
     steps:
     - name: Git Checkout
-      uses: actions/checkout@v7.0.1
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: '0'
     - name: Compute changed files
@@ -114,7 +114,7 @@ jobs:
       env:
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     - name: Setup Node.js
-      uses: actions/setup-node@v7
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       if: ${{ env.ZIB_RUN_LANDING == 'true' }}
       with:
         node-version: 24.12.0
@@ -150,16 +150,18 @@ jobs:
         sudo apt-get install -y locales
         sudo locale-gen en_US.UTF-8
     - name: Checkout current branch
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
     - name: Setup Action
-      uses: coursier/setup-action@v3
+      uses: coursier/setup-action@6eefb29fad2c9de9f52a5f2cef1154195c9d4609
       with:
         jvm: temurin:17
         apps: sbt
     - name: Cache scala dependencies
-      uses: coursier/cache-action@v9.0.1
+      uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465
+    - name: Check workflow hardening
+      run: bash .github/scripts/check-workflows.sh
     - name: Check if the workflows are up to date
       run: sbt ciCheckGithubWorkflow
     - name: Lint code
@@ -193,20 +195,20 @@ jobs:
         options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
     steps:
     - name: Checkout current branch
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
     - name: Set JVM options for JDK 25+
       if: ${{ matrix.java >= 25 }}
       run: echo "JAVA_TOOL_OPTIONS=-XX:+UseCompactObjectHeaders" >> $GITHUB_ENV
     - name: Setup Action
-      uses: coursier/setup-action@v3
+      uses: coursier/setup-action@6eefb29fad2c9de9f52a5f2cef1154195c9d4609
       with:
         jvm: temurin:${{ matrix.java }}
         jvm-index: https://raw.githubusercontent.com/coursier/jvm-index/refs/heads/master/index.json
         apps: sbt
     - name: Cache scala dependencies
-      uses: coursier/cache-action@v9.0.1
+      uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465
     - name: Compute changed files
       run: bash .github/scripts/ci-changes.sh
       env:
@@ -270,17 +272,17 @@ jobs:
         - 3.10.x
     steps:
     - name: Checkout current branch
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
     - name: Setup Action
-      uses: coursier/setup-action@v3
+      uses: coursier/setup-action@6eefb29fad2c9de9f52a5f2cef1154195c9d4609
       with:
         jvm: temurin:${{ matrix.java }}
         jvm-index: https://raw.githubusercontent.com/coursier/jvm-index/refs/heads/master/index.json
         apps: sbt
     - name: Cache scala dependencies
-      uses: coursier/cache-action@v9.0.1
+      uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465
     - name: Compute changed files
       run: bash .github/scripts/ci-changes.sh
       env:
@@ -294,19 +296,19 @@ jobs:
     continue-on-error: false
     steps:
     - name: Checkout current branch
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
     - name: Set JVM options for JDK 25+
       run: echo "JAVA_TOOL_OPTIONS=-XX:+UseCompactObjectHeaders" >> $GITHUB_ENV
     - name: Setup Action
-      uses: coursier/setup-action@v3
+      uses: coursier/setup-action@6eefb29fad2c9de9f52a5f2cef1154195c9d4609
       with:
         jvm: temurin:25
         jvm-index: https://raw.githubusercontent.com/coursier/jvm-index/refs/heads/master/index.json
         apps: sbt
     - name: Cache scala dependencies
-      uses: coursier/cache-action@v9.0.1
+      uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465
     - name: Compute changed files
       run: bash .github/scripts/ci-changes.sh
       env:
@@ -437,18 +439,18 @@ jobs:
     if: ${{ github.event_name == 'release' && github.event.action == 'published' }}
     steps:
     - name: Checkout current branch
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
     - name: Setup Action
-      uses: coursier/setup-action@v3
+      uses: coursier/setup-action@6eefb29fad2c9de9f52a5f2cef1154195c9d4609
       with:
         jvm: temurin:25
         apps: sbt
     - name: Cache Dependencies
-      uses: coursier/cache-action@v9.0.1
+      uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465
     - name: Release
-      uses: nick-fields/retry@v4
+      uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60
       with:
         timeout_minutes: 30
         max_attempts: 2
@@ -473,18 +475,18 @@ jobs:
     if: ${{ github.event_name == 'push' }}
     steps:
     - name: Checkout current branch
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
     - name: Setup Action
-      uses: coursier/setup-action@v3
+      uses: coursier/setup-action@6eefb29fad2c9de9f52a5f2cef1154195c9d4609
       with:
         jvm: temurin:25
         apps: sbt
     - name: Cache Dependencies
-      uses: coursier/cache-action@v9.0.1
+      uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465
     - name: Release
-      uses: nick-fields/retry@v4
+      uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60
       with:
         timeout_minutes: 30
         max_attempts: 2
@@ -509,18 +511,18 @@ jobs:
     if: ${{ github.event_name == 'push' }}
     steps:
     - name: Checkout current branch
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
     - name: Setup Action
-      uses: coursier/setup-action@v3
+      uses: coursier/setup-action@6eefb29fad2c9de9f52a5f2cef1154195c9d4609
       with:
         jvm: temurin:25
         apps: sbt
     - name: Cache Dependencies
-      uses: coursier/cache-action@v9.0.1
+      uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465
     - name: Release
-      uses: nick-fields/retry@v4
+      uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60
       with:
         timeout_minutes: 30
         max_attempts: 2
@@ -545,18 +547,18 @@ jobs:
     if: ${{ github.event_name == 'push' }}
     steps:
     - name: Checkout current branch
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
     - name: Setup Action
-      uses: coursier/setup-action@v3
+      uses: coursier/setup-action@6eefb29fad2c9de9f52a5f2cef1154195c9d4609
       with:
         jvm: temurin:25
         apps: sbt
     - name: Cache Dependencies
-      uses: coursier/cache-action@v9.0.1
+      uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465
     - name: Release
-      uses: nick-fields/retry@v4
+      uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60
       with:
         timeout_minutes: 30
         max_attempts: 2
@@ -581,21 +583,21 @@ jobs:
     if: ${{ (github.event_name == 'release' && github.event.action == 'published') || (github.event_name == 'workflow_dispatch') }}
     steps:
     - name: Git Checkout
-      uses: actions/checkout@v7.0.1
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: '0'
     - name: Setup Scala
-      uses: actions/setup-java@v6.3.0
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
       with:
         distribution: corretto
         java-version: '25'
         check-latest: true
     - name: Setup SBT
-      uses: sbt/setup-sbt@v1.5.14
+      uses: sbt/setup-sbt@67d461eba2c4753196c230e02da850757ba4775e
     - name: Cache Dependencies
-      uses: coursier/cache-action@v9.0.1
+      uses: coursier/cache-action@ee0650f98295f27a505e4bfd284c9bfaa913a465
     - name: Setup NodeJs
-      uses: actions/setup-node@v7
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 24.12.0
         registry-url: https://registry.npmjs.org
