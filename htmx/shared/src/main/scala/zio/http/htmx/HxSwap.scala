@@ -54,6 +54,9 @@ sealed trait HxSwap extends Product with Serializable {
 
   private[htmx] def strategyName: String = value.strategy.render
 
+  /** Whether this swap carries any modifier beyond its base strategy. */
+  private[htmx] def hasModifiers: Boolean = value.hasModifiers
+
   /**
    * Renders this swap as the literal `hx-swap` attribute value, such as
    * `innerHTML swap:1s`.
@@ -98,24 +101,49 @@ sealed trait HxSwap extends Product with Serializable {
    * Adds `scroll:<target>:top` or `scroll:<target>:bottom`, which tells htmx to
    * scroll the element `target` resolves to (for example an `HxTarget.css`
    * selector) to the given position after the swap.
+   *
+   * htmx splits `hx-swap` on whitespace, then reads `scroll:` up to the next
+   * `:`, so the target must be a single token without whitespace: a CSS
+   * selector such as `HxTarget.css("#panel")` or the bare `HxTarget.next` /
+   * `HxTarget.previous`. Compound forms such as `HxTarget.closest("form")`,
+   * `HxTarget.find("x")`, `HxTarget.next(".item")` and [[HxTarget.This]] are
+   * rejected. htmx resolves the target with its extended selector syntax from
+   * the first settled element (usually the target itself, or the first inserted
+   * element for a replacing swap).
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `target` is [[HxTarget.This]] or renders with whitespace
    */
-  def scroll(target: HxTarget, position: HxSwap.ScrollPosition): HxSwap =
+  def scroll(target: HxTarget, position: HxSwap.ScrollPosition): HxSwap = {
+    HxSwap.requireScrollableTarget(target, "scroll")
     value.copy(scroll = Maybe.present(HxSwap.ScrollPosition.Target(target, position)))
+  }
 
   /**
    * Adds `show:top` or `show:bottom`, which tells htmx to scroll the swapped
    * content into view, aligned at its top or bottom.
+   * [[HxSwap.ShowPosition.None_]] adds `show:none`, which htmx uses to disable
+   * the `show:top` default on boosted links and forms.
    */
   def show(position: HxSwap.ShowPosition): HxSwap = value.copy(show = Maybe.present(position))
 
   /**
-   * Adds `show:<target>:top` or `show:<target>:bottom`, which tells htmx to
-   * scroll the element `target` resolves to into view. htmx also accepts
-   * `window` as the target (`HxTarget.css("window")`), which scrolls the
-   * viewport.
+   * Adds `show:<target>:top`, `show:<target>:bottom` or `show:<target>:none`,
+   * which tells htmx to scroll the element `target` resolves to into view. htmx
+   * also accepts `window` as the target (`HxTarget.css("window")`), which
+   * scrolls the viewport.
+   *
+   * As with the targeted [[scroll]], htmx splits `hx-swap` on whitespace, so
+   * the target must be a single token without whitespace; compound relative
+   * targets and [[HxTarget.This]] are rejected.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `target` is [[HxTarget.This]] or renders with whitespace
    */
-  def show(target: HxTarget, position: HxSwap.ShowPosition): HxSwap =
+  def show(target: HxTarget, position: HxSwap.ShowPosition): HxSwap = {
+    HxSwap.requireScrollableTarget(target, "show")
     value.copy(show = Maybe.present(HxSwap.ShowPosition.Target(target, position)))
+  }
 
   /**
    * Adds `ignoreTitle:true`, so htmx does not update the page title from a
@@ -243,6 +271,12 @@ object HxSwap {
     case object Bottom extends ShowPosition { def render: String = "bottom" }
 
     /**
+     * Renders `none`: disables the `show:top` default that htmx applies to
+     * boosted links and forms.
+     */
+    case object None_ extends ShowPosition { def render: String = "none" }
+
+    /**
      * A targeted show position, rendered `<target>:<position>`, built by
      * [[HxSwap#show(HxTarget, ShowPosition)]].
      */
@@ -270,6 +304,10 @@ object HxSwap {
     focusScroll: Maybe[Boolean] = Maybe.absent
   ) extends HxSwap {
     protected def value: Value = this
+
+    override private[htmx] def hasModifiers: Boolean =
+      swapDelay.isPresent || settleDelay.isPresent || transitionEnabled || scroll.isPresent ||
+        show.isPresent || ignoreTitleEnabled || focusScroll.isPresent
 
     /**
      * Renders the strategy followed by the set modifiers, separated by single
@@ -327,15 +365,17 @@ object HxSwap {
    *
    * Tokens are separated by whitespace, and the first one must be an exact
    * strategy name. A delay is a whole number followed by `ms` or `s`, or a bare
-   * number of milliseconds (`swap:500`); fractions such as `1.5s` and negative
-   * numbers are rejected. `transition:` and `ignoreTitle:` are accepted only
-   * with `true`; `scroll:` and `show:` accept `top` or `bottom`, optionally
-   * preceded by a target and a colon (`scroll:#panel:bottom`,
-   * `show:window:top`) as in [[HxSwap#scroll(HxTarget, ScrollPosition)]] and
+   * number of milliseconds (`swap:500`); fractions such as `1.5s`, the `m`
+   * (minutes) suffix and negative numbers are rejected. `transition:` and
+   * `ignoreTitle:` accept `true` or `false` (a `false` is the default and
+   * renders as no modifier); `scroll:` accepts `top` or `bottom`, and `show:`
+   * accepts `top`, `bottom` or `none`, optionally preceded by a target and a
+   * colon (`scroll:#panel:bottom`, `show:window:top`) as in
+   * [[HxSwap#scroll(HxTarget, ScrollPosition)]] and
    * [[HxSwap#show(HxTarget, ShowPosition)]]; and the focus modifier accepts
    * `focus-scroll:true` or `focus-scroll:false` (the legacy `focusScroll:`
    * spelling is also accepted). Any other input gives a `Left` with a message
-   * such as `Unsupported HTMX swap modifier: transition:false` or
+   * such as `Unsupported HTMX swap modifier: morph:true` or
    * `Empty HTMX swap value`.
    */
   def parse(value: String): Either[String, HxSwap] = {
@@ -346,8 +386,10 @@ object HxSwap {
         Strategy.parse(head).flatMap { strategy =>
           tail.foldLeft[Either[String, Value]](Right(Value(strategy))) { (current, token) =>
             current.flatMap { swap =>
-              if (token == "transition:true") Right(swap.copy(transitionEnabled = true))
-              else if (token == "ignoreTitle:true") Right(swap.copy(ignoreTitleEnabled = true))
+              if (token.startsWith("transition:"))
+                parseBoolean(token.substring(11)).map(v => swap.copy(transitionEnabled = v))
+              else if (token.startsWith("ignoreTitle:"))
+                parseBoolean(token.substring(12)).map(v => swap.copy(ignoreTitleEnabled = v))
               else if (token.startsWith("swap:"))
                 HtmxSupport.parseDuration(token.substring(5)).map(d => swap.copy(swapDelay = Maybe.present(d)))
               else if (token.startsWith("settle:"))
@@ -373,13 +415,27 @@ object HxSwap {
     case other   => Left("Invalid boolean value: " + other)
   }
 
+  private[htmx] def requireScrollableTarget(target: HxTarget, modifier: String): Unit = {
+    val rendered = target.render
+    if (target == HxTarget.This)
+      throw new IllegalArgumentException(
+        s"HTMX hx-swap $modifier target cannot be HxTarget.This; use a single-token CSS selector or bare next/previous"
+      )
+    if (rendered.exists(_.isWhitespace))
+      throw new IllegalArgumentException(
+        s"HTMX hx-swap $modifier target must be a single token without whitespace (htmx splits hx-swap on whitespace): $rendered"
+      )
+  }
+
   private def parseScroll(value: String): Either[String, ScrollPosition] = {
     val colon = value.lastIndexOf(':')
     if (colon < 0) parseScrollBase(value)
     else {
       val targetPart = value.substring(0, colon)
       val position   = value.substring(colon + 1)
-      parseScrollBase(position).flatMap(pos => HxTarget.parse(targetPart).map(t => ScrollPosition.Target(t, pos)))
+      parseScrollBase(position).flatMap(pos =>
+        parseScrollTarget(targetPart, "scroll").map(t => ScrollPosition.Target(t, pos))
+      )
     }
   }
 
@@ -395,15 +451,24 @@ object HxSwap {
     else {
       val targetPart = value.substring(0, colon)
       val position   = value.substring(colon + 1)
-      parseShowBase(position).flatMap(pos => HxTarget.parse(targetPart).map(t => ShowPosition.Target(t, pos)))
+      parseShowBase(position).flatMap(pos =>
+        parseScrollTarget(targetPart, "show").map(t => ShowPosition.Target(t, pos))
+      )
     }
   }
 
   private def parseShowBase(value: String): Either[String, ShowPosition] = value match {
     case "top"    => Right(ShowPosition.Top)
     case "bottom" => Right(ShowPosition.Bottom)
+    case "none"   => Right(ShowPosition.None_)
     case other    => Left("Invalid HTMX show position: " + other)
   }
+
+  private def parseScrollTarget(value: String, modifier: String): Either[String, HxTarget] =
+    HxTarget.parse(value).flatMap {
+      case HxTarget.This => Left(s"Invalid HTMX $modifier target: this")
+      case target        => Right(target)
+    }
 
   /** Renders an [[HxSwap]] with [[HxSwap#render]]. */
   implicit val toHtmxValue: ToHtmxValue[HxSwap] = new ToHtmxValue[HxSwap] {
