@@ -277,7 +277,7 @@ final class HandlerBuilder[E, A] {
 }
 ```
 
-When an event arrives, the projection looks for a handler by the event's class. A handler matches any event that is an instance of its event type, so a handler for a sealed trait also matches each of its cases. If more than one handler matches, the first one added wins. The engine searches the handlers of all the sources together, in the order the sources were added, and it does not narrow the search to the source the event came from. So when two sources have a handler for the same event type, the handler of the source added first handles the events of both.
+When an event arrives, the projection looks for a handler by the event's class. A handler matches any event that is an instance of its event type, so a handler for a sealed trait also matches each of its cases. The engine searches the handlers of the source the event came from, in the order they were added, and the first one that matches wins. When two sources have a handler for the same event type, each handles only the events of its own source.
 
 Handlers describe changes as `ProjectionAction` values and cannot perform effects. The engine applies each returned action to the projection store; the handler only decides which action to produce. This separation makes event replay deterministic: running the same sequence of events through the same handlers always yields the same read-model state.
 
@@ -294,7 +294,7 @@ final case class ProjectionContext(
 )
 ```
 
-`entityId` is the entity the event was recorded under and determines the routing target for `RouteToSelf`. `timestamp` is the wall-clock time at which the event was appended. `seq` is the monotonic sequence number that the engine uses as a resume watermark after a restart. The engine always sets `sourceEntityId` to `Some(entityId)`, the event's own entity ID, also in a cross-entity projection.
+`entityId` is the entity the event was recorded under and determines the routing target for `RouteToSelf`. `timestamp` is the wall-clock time at which the event was appended. `seq` is the monotonic sequence number that the engine uses as that source's resume watermark after a restart. The engine always sets `sourceEntityId` to `Some(entityId)`, the event's own entity ID, also in a cross-entity projection.
 
 ### Inserting and Deleting Rows
 
@@ -597,7 +597,7 @@ final class Projection[A] {
 }
 ```
 
-- `handle` returns the `ProjectionAction` of the first handler that matches the event, or `None` if no handler matches. With `source = Some(name)` it searches only the handlers of that source. With `None`, which is what the engine uses, it searches all handlers, in the order the sources were added. It does not apply the action to a store, so it is a way to unit-test a handler without an engine.
+- `handle` returns the `ProjectionAction` of the first handler that matches the event, or `None` if no handler matches. With `source = Some(name)`, which is what the engine uses, it searches only the handlers of that source; with `None` it searches all handlers, in the order the sources were added. It does not apply the action to a store, so it is a way to unit-test a handler without an engine.
 - `routingKey` returns the key for an event in the named source: `ctx.entityId` for `routeToSelf`, the extracted key for `routedBy`, and `None` for `routeToAll` or when there is no source with that name. See [Binding Event Sources](#sources-and-routing).
 
 The snippet below shows both methods on a projection with an `"orders"` source that is routed by customer. It is a fragment: `OrderPlaced`, `OrderShipped` and `Refunded` are event case classes, and `ctx` is a `ProjectionContext` for an event recorded under `"order-1"`:

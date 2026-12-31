@@ -26,9 +26,10 @@ import zio.blocks.sql.SqlNameMapper
  * A [[zio.blocks.projection.ProjectionStore]] kept in memory, for tests.
  * `TestEngine` creates one for each projection.
  *
- * The rows are kept in a map from entity ID to row, and the watermark and the
- * schema hash in two `Ref`s. Nothing is written to disk, so everything is lost
- * when the program ends.
+ * The rows are kept in a map from entity ID to row, the per-source watermarks
+ * in a `Ref[Map[String, Long]]`, and the legacy single-source watermark and the
+ * schema hash in two more `Ref`s. Nothing is written to disk, so everything is
+ * lost when the program ends.
  *
  * `insert` fails if the ID is already taken. `updateFields` changes the row as
  * a `DynamicValue`. When there is no row yet, it starts from a default one, in
@@ -54,7 +55,8 @@ import zio.blocks.sql.SqlNameMapper
 class InMemoryProjectionStore[A: Schema: EntityPath] private (
   private val mapRef: Ref[Map[String, A]],
   private val seqRef: Ref[Long],
-  private val hashRef: Ref[Option[String]]
+  private val hashRef: Ref[Option[String]],
+  private val sourceSeqRef: Ref[Map[String, Long]]
 ) extends ProjectionStore[A] {
 
   private val schema: Schema[A]                    = summon[Schema[A]]
@@ -395,13 +397,62 @@ class InMemoryProjectionStore[A: Schema: EntityPath] private (
   def findById(entityId: String): Task[Option[A]] =
     mapRef.get.map(_.get(entityId))
 
-  /** Reads the watermark, `0` in a new store. */
+  /** Reads the legacy single-source watermark, `0` in a new store. */
   def getLastProcessedSeq: Task[Long] =
     seqRef.get
 
-  /** Sets the watermark to `seq`. */
+  /** Sets the legacy single-source watermark to `seq`. */
   def updateLastProcessedSeq(seq: Long): Task[Unit] =
     seqRef.set(seq)
+
+  /**
+   * Reads the watermark of `source`, `0` if that source has not been tracked.
+   * While no source has been tracked yet, it falls back to the legacy
+   * single-source watermark.
+   */
+  override def getLastProcessedSeqFor(source: String): Task[Long] =
+    sourceSeqRef.get.flatMap { tracked =>
+      tracked.get(source) match {
+        case Some(seq) => ZIO.succeed(seq)
+        case None      => if (tracked.isEmpty) seqRef.get else ZIO.succeed(0L)
+      }
+    }
+
+  /**
+   * Sets the watermark of `source` to `seq`, and mirrors it in the legacy
+   * single-source watermark so direct `getLastProcessedSeq` callers keep seeing
+   * progress on single-source projections.
+   */
+  override def updateLastProcessedSeqFor(source: String, seq: Long): Task[Unit] =
+    sourceSeqRef.update(_ + (source -> seq)) *> seqRef.set(seq)
+
+  /**
+   * Attributes a legacy single-source watermark to the sole source of the
+   * projection when no source has been tracked yet. With several sources the
+   * legacy value is ambiguous, so each source starts at `0` and the engine
+   * replays its events instead of skipping any. When a legacy watermark was
+   * set, the rows are cleared too, matching the SQLite upgrade for old
+   * multi-source metadata.
+   */
+  override def migrateLegacyWatermark(sources: List[String]): Task[Unit] = {
+    val distinct = sources.distinct
+    if (distinct.isEmpty) ZIO.unit
+    else
+      seqRef.get.flatMap { legacy =>
+        sourceSeqRef.get.flatMap { tracked =>
+          val existing = distinct.count(tracked.contains)
+          // InMemory has no separate legacy-row marker, so a nonzero legacy watermark stands in for one.
+          val clearRows = existing == 0 && distinct.size > 1 && legacy != 0L
+          (if (clearRows) mapRef.set(Map.empty[String, A]) else ZIO.unit) *> sourceSeqRef.update { current =>
+            val stillExisting = distinct.count(current.contains)
+            val missing       = distinct.filterNot(current.contains)
+            if (missing.isEmpty) current
+            else if (stillExisting == 0 && distinct.size == 1) current + (missing.head -> legacy)
+            else current ++ missing.map(_ -> 0L)
+          }
+        }
+      }
+  }
 
   /** Reads the schema hash, `None` in a new store. */
   def getSchemaHash: Task[Option[String]] =
@@ -420,19 +471,20 @@ object InMemoryProjectionStore {
    */
   def make[A: Schema: EntityPath]: Task[InMemoryProjectionStore[A]] =
     for {
-      map  <- Ref.make(Map.empty[String, A])
-      seq  <- Ref.make(0L)
-      hash <- Ref.make(Option.empty[String])
-    } yield new InMemoryProjectionStore[A](map, seq, hash)
+      map       <- Ref.make(Map.empty[String, A])
+      seq       <- Ref.make(0L)
+      hash      <- Ref.make(Option.empty[String])
+      sourceSeq <- Ref.make(Map.empty[String, Long])
+    } yield new InMemoryProjectionStore[A](map, seq, hash, sourceSeq)
 
   /**
-   * Creates a store that already holds rows, a watermark and a schema hash, for
-   * a test that starts from a known state.
+   * Creates a store that already holds rows, a legacy single-source watermark
+   * and a schema hash, for a test that starts from a known state.
    *
    * @param map
    *   the rows, keyed by entity ID
    * @param seq
-   *   the watermark
+   *   the legacy single-source watermark
    * @param hash
    *   the schema hash, or `None`
    */
@@ -441,9 +493,31 @@ object InMemoryProjectionStore {
     seq: Long = 0L,
     hash: Option[String] = None
   ): Task[InMemoryProjectionStore[A]] =
+    makeWithRefs(map, seq, hash, Map.empty[String, Long])
+
+  /**
+   * Creates a store that also seeds per-source watermarks, for a test that
+   * starts from a known multi-source state.
+   *
+   * @param map
+   *   the rows, keyed by entity ID
+   * @param seq
+   *   the legacy single-source watermark
+   * @param hash
+   *   the schema hash, or `None`
+   * @param sourceSeqs
+   *   the per-source watermarks, keyed by source name
+   */
+  def makeWithRefs[A: Schema: EntityPath](
+    map: Map[String, A],
+    seq: Long,
+    hash: Option[String],
+    sourceSeqs: Map[String, Long]
+  ): Task[InMemoryProjectionStore[A]] =
     for {
-      mapRef  <- Ref.make(map)
-      seqRef  <- Ref.make(seq)
-      hashRef <- Ref.make(hash)
-    } yield new InMemoryProjectionStore[A](mapRef, seqRef, hashRef)
+      mapRef       <- Ref.make(map)
+      seqRef       <- Ref.make(seq)
+      hashRef      <- Ref.make(hash)
+      sourceSeqRef <- Ref.make(sourceSeqs)
+    } yield new InMemoryProjectionStore[A](mapRef, seqRef, hashRef, sourceSeqRef)
 }

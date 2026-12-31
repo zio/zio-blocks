@@ -78,7 +78,7 @@ Processing is asynchronous. The engine applies events on background fibers, so a
 
 ## InMemoryProjectionStore
 
-A `ProjectionStore[A]` backed by a `Ref[Map[String, A]]`. It supports every store operation: insert, upsert, `updateFields`, delete, truncate, the watermark and the schema hash. A `FieldUpdate` is applied by decoding the stored row into a `DynamicValue`, changing the field, and encoding it back. For rows without `Option` fields and with valid column names, counters behave as they do in SQLite. In 0.0.56 the in-memory store differs in these cases, which are known bugs:
+A `ProjectionStore[A]` backed by a `Ref[Map[String, A]]`. It supports every store operation: insert, upsert, `updateFields`, delete, truncate, the per-source watermarks and the schema hash. A `FieldUpdate` is applied by decoding the stored row into a `DynamicValue`, changing the field, and encoding it back. For rows without `Option` fields and with valid column names, counters behave as they do in SQLite. In 0.0.56 the in-memory store differs in these cases, which are known bugs:
 
 - A row type with an `Option` field: a missing row cannot be created, a `Set` of that field fails, and an `Increment` of a `None` field does nothing.
 - An unknown column name: SQLite fails, while the in-memory store ignores it.
@@ -92,10 +92,16 @@ object InMemoryProjectionStore {
     seq: Long = 0L,
     hash: Option[String] = None
   ): Task[InMemoryProjectionStore[A]]
+  def makeWithRefs[A: Schema: EntityPath](
+    map: Map[String, A],
+    seq: Long,
+    hash: Option[String],
+    sourceSeqs: Map[String, Long]
+  ): Task[InMemoryProjectionStore[A]]
 }
 ```
 
-`make` creates an empty store. `makeWithRefs` creates one with rows, a watermark and a schema hash already in it, for a test that starts from a known state.
+`make` creates an empty store. `makeWithRefs` creates one with rows, a legacy watermark, per-source watermarks and a schema hash already in it, for a test that starts from a known state.
 
 ```scala mdoc:compile-only
 import zio.*

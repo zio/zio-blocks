@@ -185,7 +185,7 @@ A projection goes through nine steps, from the declaration in your code to a row
 5. **Open the event stores.** Each source name given to `from` needs an `EventStore`, which holds the events of one event type. On the JVM, open a SQLite file through a `TransactorCache` and wrap it: `cache.get("events/users.db")` gives a connection to the file, and `SQLiteEventStore.make[E](transactor)` the store for the event type `E`.
 6. **Create an engine.** Give the projections to a `ProjectionEngine`, together with the event stores they read. 
 7. **Append events.** Call `eventStore.append(entityId, event)`. The store gives the event the next sequence number, wraps it in an `EventEnvelope` with that number, its tag, the time and the entity ID, and publishes it to the engine.
-8. **The engine does the rest.** It first catches up on the events it has not seen yet, then follows new ones as they arrive. For each event it builds a `ProjectionContext` from the envelope, asks the projection for the handler's action with `handle`, applies that action to the store chosen by the routing, and saves the sequence number as its watermark, so that a restart continues from there.
+8. **The engine does the rest.** It first catches up on the events it has not seen yet, then follows new ones as they arrive. For each event it builds a `ProjectionContext` from the envelope, asks the projection for the handler's action with `handle`, applies that action to the store chosen by the routing, and saves the sequence number as that source's watermark, so that a restart continues each source from there.
 9. **Query.** Call `engine.query(projection, entityId)` to read the row back from the store.
 
 The diagram shows how the types hand the data along:

@@ -23,10 +23,13 @@ import zio.blocks.chunk.Chunk
  * Where the rows of one read model `A` are kept.
  *
  * A store holds the rows, each under the entity ID read from its ID field (see
- * [[EntityPath]]), and two values the engine keeps next to them: the watermark,
- * which is the sequence number of the last event applied to the rows, and the
- * schema hash, a fingerprint of the shape of `A` that tells the engine when the
- * rows are out of date.
+ * [[EntityPath]]), and two values the engine keeps next to them: the watermark
+ * of each source, which is the sequence number of the last event from that
+ * source applied to the rows, and the schema hash, a fingerprint of the shape
+ * of `A` that tells the engine when the rows are out of date. A single-source
+ * projection has one watermark; [[getLastProcessedSeq]] keeps the original
+ * no-source API, and [[getLastProcessedSeqFor]] and
+ * [[updateLastProcessedSeqFor]] track each source separately.
  *
  * The engine applies the [[ProjectionAction]] that a handler returns with one
  * of these methods, and reads a row back with `findById`.
@@ -131,19 +134,76 @@ trait ProjectionStore[A] {
 
   /**
    * The watermark: the sequence number of the last event applied to the rows,
-   * or `0` if none has been applied yet. The engine reads it at startup, to
-   * continue after that event.
+   * or `0` if none has been applied yet. Kept for single-source projections and
+   * for compatibility with stores written before per-source watermarks existed.
+   * For a multi-source projection the engine uses [[getLastProcessedSeqFor]].
    */
   def getLastProcessedSeq: Task[Long]
 
   /**
-   * Saves `seq` as the watermark. The engine calls it after it applies an
-   * event.
+   * Saves `seq` as the watermark. Kept for single-source projections and for
+   * compatibility with stores written before per-source watermarks existed. The
+   * engine calls [[updateLastProcessedSeqFor]] after it applies an event.
    *
    * @param seq
    *   the sequence number of the last event applied to the rows
    */
   def updateLastProcessedSeq(seq: Long): Task[Unit]
+
+  /**
+   * The watermark of one source of a projection: the sequence number of the
+   * last event from `source` applied to the rows, or `0` if none has been
+   * applied yet. The engine reads it at startup, to continue each source
+   * independently after that event.
+   *
+   * The default delegates to [[getLastProcessedSeq]], so existing custom stores
+   * keep compiling, but cannot track sources separately. Override it, together
+   * with [[updateLastProcessedSeqFor]] and [[migrateLegacyWatermark]], to track
+   * each source independently.
+   *
+   * @param source
+   *   the source name, as given to [[Projection#from]]
+   */
+  @scala.annotation.nowarn("msg=unused")
+  def getLastProcessedSeqFor(source: String): Task[Long] =
+    getLastProcessedSeq
+
+  /**
+   * Saves `seq` as the watermark of `source`, the source of the event that was
+   * just applied.
+   *
+   * The default delegates to [[updateLastProcessedSeq]]. A store that overrides
+   * it should keep [[getLastProcessedSeq]] reporting the watermark of the last
+   * updated source, for backward compatibility with single-source callers.
+   *
+   * @param source
+   *   the source name, as given to [[Projection#from]]
+   * @param seq
+   *   the sequence number of the last event from `source` applied to the rows
+   */
+  @scala.annotation.nowarn("msg=unused")
+  def updateLastProcessedSeqFor(source: String, seq: Long): Task[Unit] =
+    updateLastProcessedSeq(seq)
+
+  /**
+   * Called by [[ProjectionEngine]] on `start`, before schema checks and
+   * catch-up, with the distinct source names of the projection.
+   *
+   * It lets a store upgrade metadata written before per-source watermarks
+   * existed. A store with only one watermark can attribute it to the single
+   * source of a single-source projection, but not when the projection has
+   * several sources; copying the shared value to all of them would skip events
+   * again, so a multi-source upgrade starts every source from `0` and discards
+   * the rows the migrated store held so replay rebuilds them once.
+   *
+   * The default does nothing.
+   *
+   * @param sources
+   *   the distinct source names of the projection
+   */
+  @scala.annotation.nowarn("msg=unused")
+  def migrateLegacyWatermark(sources: List[String]): Task[Unit] =
+    ZIO.unit
 
   /**
    * The schema hash saved with the rows, or `None` if none has been saved yet,

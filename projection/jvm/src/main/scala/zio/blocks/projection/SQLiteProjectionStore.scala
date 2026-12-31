@@ -28,10 +28,16 @@ import zio.blocks.sql.*
  *
  * The rows are kept in a table named after `A` in snake_case, such as `counter`
  * for a row type `Counter`, with one column for each field, also in snake_case,
- * and a unique index on the ID column. The watermark and the schema hash are
- * kept in a table called `_projection_meta`, in a row named after the rows'
- * table. The tables are created the first time the store is used, not when it
- * is made.
+ * and a unique index on the ID column. The schema hash and the legacy
+ * single-source watermark are kept in a table called `_projection_meta`, in a
+ * row named after the rows' table. Each source's watermark has its own row in
+ * that table, named `<table>:<source>`, with `%` and `:` percent-encoded in
+ * both parts (`%25`, `%3A`). Databases written before per-source watermarks
+ * existed have only the table row, with one `last_seq`; on `start` the engine
+ * upgrades it, attributing it to the single source of a single-source
+ * projection (keeping its rows) and, for a multi-source projection, starting
+ * every source at `0` and clearing the rows so replay rebuilds them once. The
+ * tables are created the first time the store is used, not when it is made.
  *
  * `upsert` uses `INSERT ... ON CONFLICT DO UPDATE`, and falls back to
  * `INSERT OR REPLACE` if SQLite rejects that statement, after printing the
@@ -104,6 +110,31 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
   private val validatedIdColumn = idColumn
   private val validatedTblName  = tblName
 
+  private def encodeMetaPart(part: String): String = {
+    val sb = new StringBuilder(part.length)
+    var i  = 0
+    while (i < part.length) {
+      part.charAt(i) match {
+        case '%' => sb.append("%25")
+        case ':' => sb.append("%3A")
+        case c   => sb.append(c)
+      }
+      i += 1
+    }
+    sb.toString
+  }
+
+  private def metaKeyFor(source: String): String =
+    s"${encodeMetaPart(tblName)}:${encodeMetaPart(source)}"
+
+  private def ensureMetaTable(conn: DbConnection): Unit = {
+    val metaSql =
+      "CREATE TABLE IF NOT EXISTS _projection_meta (name TEXT PRIMARY KEY, last_seq INTEGER NOT NULL DEFAULT 0, schema_hash TEXT, updated_at INTEGER NOT NULL)"
+    val ps = conn.prepareStatement(metaSql)
+    try ps.executeUpdate()
+    finally ps.close()
+  }
+
   private def validateField(field: String): Unit =
     if (!table.columns.contains(field))
       throw new IllegalArgumentException(s"unknown field '$field' not in ${table.columns.mkString(",")}")
@@ -132,11 +163,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
                          val ps1        = conn.prepareStatement(createSql)
                          try ps1.executeUpdate()
                          finally ps1.close()
-                         val metaSql =
-                           "CREATE TABLE IF NOT EXISTS _projection_meta (name TEXT PRIMARY KEY, last_seq INTEGER NOT NULL DEFAULT 0, schema_hash TEXT, updated_at INTEGER NOT NULL)"
-                         val ps2 = conn.prepareStatement(metaSql)
-                         try ps2.executeUpdate()
-                         finally ps2.close()
+                         ensureMetaTable(conn)
                          val idxSql =
                            s"CREATE UNIQUE INDEX IF NOT EXISTS idx_${validatedTblName}_${validatedIdColumn} ON $quotedTblName ($quotedIdColumn)"
                          val ps3 = conn.prepareStatement(idxSql)
@@ -446,7 +473,10 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
         }
       }
 
-  /** Reads the watermark from `_projection_meta`, or `0` if it has no row. */
+  /**
+   * Reads the legacy single-source watermark from `_projection_meta`, or `0` if
+   * it has no row.
+   */
   def getLastProcessedSeq: Task[Long] =
     ensureTables *>
       cache.get(path).flatMap { tx =>
@@ -468,7 +498,10 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
         }
       }
 
-  /** Saves the watermark in `_projection_meta`, with the current time. */
+  /**
+   * Saves the legacy single-source watermark in `_projection_meta`, with the
+   * current time.
+   */
   def updateLastProcessedSeq(seq: Long): Task[Unit] =
     ensureTables *>
       cache.get(path).flatMap { tx =>
@@ -492,6 +525,148 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
           }
         }
       }
+
+  /**
+   * Reads the watermark of `source` from its `<table>:<source>` row in
+   * `_projection_meta`, or `0` if it has no row. Before any per-source row
+   * exists for the table, it falls back to the legacy `<table>` row's
+   * `last_seq`, so a database written before per-source watermarks existed
+   * still reports its stored position before [[migrateLegacyWatermark]] runs.
+   */
+  override def getLastProcessedSeqFor(source: String): Task[Long] =
+    ensureTables *>
+      cache.get(path).flatMap { tx =>
+        ZIO.attemptBlocking {
+          tx.connect {
+            val con                                   = summon[DbCon]
+            val conn                                  = con.connection
+            def selectSeq(name: String): Option[Long] = {
+              val ps = conn.prepareStatement(s"SELECT last_seq FROM $metaTable WHERE name = ?")
+              try {
+                ps.paramWriter.setString(1, name)
+                val rs = ps.executeQuery()
+                try {
+                  if (rs.next()) Some(rs.reader.getLong(1))
+                  else None
+                } finally rs.close()
+              } finally ps.close()
+            }
+            def hasAnySourceRow: Boolean = {
+              val rawPrefix = encodeMetaPart(tblName) + ":"
+              val escaped   = rawPrefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+              val ps        = conn.prepareStatement(s"SELECT 1 FROM $metaTable WHERE name LIKE ? ESCAPE '\\' LIMIT 1")
+              try {
+                ps.paramWriter.setString(1, escaped + "%")
+                val rs = ps.executeQuery()
+                try rs.next()
+                finally rs.close()
+              } finally ps.close()
+            }
+            selectSeq(metaKeyFor(source)) match {
+              case Some(seq) => seq
+              case None      => if (hasAnySourceRow) 0L else selectSeq(metaKey).getOrElse(0L)
+            }
+          }
+        }
+      }
+
+  /**
+   * Saves the watermark of `source` in its `<table>:<source>` row, and mirrors
+   * it in the legacy table row so direct `getLastProcessedSeq` callers keep
+   * seeing progress on single-source projections.
+   */
+  override def updateLastProcessedSeqFor(source: String, seq: Long): Task[Unit] =
+    ensureTables *>
+      cache.get(path).flatMap { tx =>
+        ZIO.attemptBlocking {
+          tx.transact {
+            val con  = summon[DbTx]
+            val conn = con.connection
+            val now  = java.lang.System.currentTimeMillis()
+            val sql  =
+              s"INSERT INTO $metaTable (name, last_seq, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET last_seq=excluded.last_seq, updated_at=excluded.updated_at"
+            def upsert(name: String): Unit = {
+              val ps = conn.prepareStatement(sql)
+              try {
+                val pw = ps.paramWriter
+                pw.setString(1, name)
+                pw.setLong(2, seq)
+                pw.setLong(3, now)
+                ps.executeUpdate()
+                ()
+              } finally ps.close()
+            }
+            upsert(metaKeyFor(source))
+            upsert(metaKey)
+          }
+        }
+      }
+
+  /**
+   * Upgrades metadata written before per-source watermarks existed. With one
+   * source, the legacy table row's `last_seq` is copied to the source's row if
+   * it does not exist yet. With several sources, the shared value cannot be
+   * attributed: every missing source row is written as `0`, so events below the
+   * old shared number are replayed instead of skipped. When a legacy row exists
+   * and no source row did, the existing rows are cleared so replaying every
+   * source from `0` rebuilds them once instead of applying events on top of the
+   * old shared-watermark state.
+   */
+  override def migrateLegacyWatermark(sources: List[String]): Task[Unit] = {
+    val distinct = sources.distinct
+    if (distinct.isEmpty) ZIO.unit
+    else
+      ensureTables *>
+        cache.get(path).flatMap { tx =>
+          ZIO.attemptBlocking {
+            tx.transact {
+              val con                                   = summon[DbTx]
+              val conn                                  = con.connection
+              val now                                   = java.lang.System.currentTimeMillis()
+              def selectSeq(name: String): Option[Long] = {
+                val ps = conn.prepareStatement(s"SELECT last_seq FROM $metaTable WHERE name = ?")
+                try {
+                  ps.paramWriter.setString(1, name)
+                  val rs = ps.executeQuery()
+                  try {
+                    if (rs.next()) Some(rs.reader.getLong(1))
+                    else None
+                  } finally rs.close()
+                } finally ps.close()
+              }
+              def insertIfMissing(name: String, lastSeq: Long): Unit = {
+                val ps =
+                  conn.prepareStatement(
+                    s"INSERT OR IGNORE INTO $metaTable (name, last_seq, updated_at) VALUES (?, ?, ?)"
+                  )
+                try {
+                  val pw = ps.paramWriter
+                  pw.setString(1, name)
+                  pw.setLong(2, lastSeq)
+                  pw.setLong(3, now)
+                  ps.executeUpdate()
+                  ()
+                } finally ps.close()
+              }
+              val existing = distinct.flatMap(s => selectSeq(metaKeyFor(s)).map(s -> _)).toMap
+              val missing  = distinct.filterNot(existing.contains)
+              if (missing.nonEmpty) {
+                val legacySeq = selectSeq(metaKey)
+                if (existing.isEmpty && distinct.size == 1) {
+                  insertIfMissing(metaKeyFor(missing.head), legacySeq.getOrElse(0L))
+                } else {
+                  missing.foreach(s => insertIfMissing(metaKeyFor(s), 0L))
+                  if (existing.isEmpty && distinct.size > 1 && legacySeq.isDefined) {
+                    val ps = conn.prepareStatement(s"DELETE FROM $quotedTblName")
+                    try ps.executeUpdate()
+                    finally ps.close()
+                  }
+                }
+              }
+            }
+          }
+        }
+  }
 
   /** Reads the schema hash from `_projection_meta`. */
   def getSchemaHash: Task[Option[String]] =

@@ -85,13 +85,14 @@ object ProjectionEngineConfig {
  * that does it. Each projection gets a primary store, which is one SQLite file
  * per projection on the JVM or an in-memory map in tests.
  *
- * Lifecycle: [[start]] first compares each projection's stored schema hash with
- * the current one, and brings stale stores up to date unless `lazyRebuild` is
- * on. Then, for each source of each projection, it catches up on the events
- * after the projection's saved position, reading them in batches with
- * `readFrom`, and only then starts a fiber that follows the new events from the
- * source's hub. `start` returns once every source has caught up. [[query]]
- * first applies any pending lazy rebuild.
+ * Lifecycle: [[start]] first upgrades any legacy single-watermark metadata,
+ * compares each projection's stored schema hash with the current one, and
+ * brings stale stores up to date unless `lazyRebuild` is on. Then, for each
+ * source of each projection, it catches up on the events after that source's
+ * own saved position, reading them in batches with `readFrom`, and only then
+ * starts a fiber that follows the new events from the source's hub. `start`
+ * returns once every source has caught up. [[query]] first applies any pending
+ * lazy rebuild.
  *
  * Routing: for each event the engine builds a [[ProjectionContext]] from the
  * [[EventEnvelope]], runs the matching handler (found with
@@ -238,45 +239,55 @@ final class ProjectionEngine private[projection] (
   ): Task[Unit] =
     migrationRegistry.update(_ + (spec.name -> migration.asInstanceOf[zio.blocks.schema.migration.Migration[?, ?]]))
 
-  private def eventStoreForSpec(spec: Projection[?]): Option[EventStore[Any]] = {
-    val bindingSource = spec.bindings.headOption.map(_.sourceName)
-    bindingSource
-      .flatMap(eventStores.get)
+  private def effectiveSourceNames(spec: Projection[?]): List[String] = {
+    val declared = spec.bindings.map(_.sourceName).distinct
+    if (declared.isEmpty) List("_default") else declared
+  }
+
+  private def lookupEventStore(sourceName: String): Option[EventStore[Any]] =
+    eventStores
+      .get(sourceName)
       .map(_.asInstanceOf[EventStore[Any]])
       .orElse(eventStores.get("_default").map(_.asInstanceOf[EventStore[Any]]))
       .orElse(eventStores.values.headOption.map(_.asInstanceOf[EventStore[Any]]))
-  }
+
+  private def resolvedSourcesForSpec(spec: Projection[?]): List[(String, EventStore[Any])] =
+    effectiveSourceNames(spec).flatMap(source => lookupEventStore(source).map(source -> _))
 
   private def currentHashFor(spec: Projection[?]): String =
     SchemaHash.compute(using spec.schema.asInstanceOf[zio.blocks.schema.Schema[Any]])
 
-  private def checkSchemaAndRebuild(specAny: Projection[?]): Task[Unit] = {
+  private def checkSchemaAndRebuild(specAny: Projection[?]): Task[Boolean] = {
     val spec  = specAny.asInstanceOf[Projection[Any]]
     val store = primaryStores(spec.name).asInstanceOf[ProjectionStore[Any]]
     val cur   = currentHashFor(specAny)
     store.getSchemaHash.catchAll(_ => ZIO.succeed(None)).flatMap {
       case None =>
-        store.updateSchemaHash(cur).catchAll(_ => ZIO.unit)
+        store
+          .updateSchemaHash(cur)
+          .as(true)
+          .catchAll(e =>
+            ZIO.logError(s"ProjectionEngine[${spec.name}] schema hash update failed: ${e.getMessage}") *>
+              ZIO.succeed(false)
+          )
       case Some(stored) if stored == cur =>
-        ZIO.unit
+        ZIO.succeed(true)
       case Some(_) =>
         if (config.lazyRebuild) {
-          pendingRebuildRef.update(_ + (spec.name -> true))
+          pendingRebuildRef.update(_ + (spec.name -> true)).as(true)
         } else {
-          val esOpt = eventStoreForSpec(specAny)
-          esOpt match {
-            case None     => ZIO.unit
-            case Some(es) =>
-              migrationRegistry.get.flatMap { regs =>
-                val migOpt = regs.get(spec.name)
-                SchemaEvolution.tryMigrationShortcutForSpec(specAny, store, migOpt, cur).flatMap {
-                  case true  => ZIO.unit
-                  case false => SchemaEvolution.rebuild(store, es, spec, cur)
-                }
-              }.catchAll(e =>
-                ZIO.logError(s"SchemaEvolution rebuild failed for ${spec.name}: ${e.getMessage}") *> ZIO.unit
-              )
-          }
+          val sources = resolvedSourcesForSpec(specAny)
+          if (sources.isEmpty) ZIO.succeed(true)
+          else
+            migrationRegistry.get.flatMap { regs =>
+              val migOpt = regs.get(spec.name)
+              SchemaEvolution.tryMigrationShortcutForSpec(specAny, store, migOpt, cur).flatMap {
+                case true  => ZIO.succeed(true)
+                case false => SchemaEvolution.rebuildAll(store, sources, spec, cur).as(true)
+              }
+            }.catchAll(e =>
+              ZIO.logError(s"SchemaEvolution rebuild failed for ${spec.name}: ${e.getMessage}") *> ZIO.succeed(false)
+            )
         }
     }
   }
@@ -289,21 +300,20 @@ final class ProjectionEngine private[projection] (
           pendingRebuildRef.get.map(_.getOrElse(spec.name, false)).flatMap {
             case false => ZIO.unit
             case true  =>
-              val store = primaryStores(spec.name).asInstanceOf[ProjectionStore[Any]]
-              val esOpt = eventStoreForSpec(spec)
-              esOpt match {
-                case None     => pendingRebuildRef.update(_ - spec.name)
-                case Some(es) =>
-                  val cur = currentHashFor(spec)
-                  migrationRegistry.get.flatMap { regs =>
-                    val migOpt = regs.get(spec.name)
-                    SchemaEvolution.tryMigrationShortcutForSpec(spec, store, migOpt, cur).flatMap {
-                      case true  => pendingRebuildRef.update(_ - spec.name)
-                      case false =>
-                        SchemaEvolution.rebuild(store, es, spec.asInstanceOf[Projection[Any]], cur) *>
-                          pendingRebuildRef.update(_ - spec.name)
-                    }
+              val store   = primaryStores(spec.name).asInstanceOf[ProjectionStore[Any]]
+              val sources = resolvedSourcesForSpec(spec)
+              if (sources.isEmpty) pendingRebuildRef.update(_ - spec.name)
+              else {
+                val cur = currentHashFor(spec)
+                migrationRegistry.get.flatMap { regs =>
+                  val migOpt = regs.get(spec.name)
+                  SchemaEvolution.tryMigrationShortcutForSpec(spec, store, migOpt, cur).flatMap {
+                    case true  => pendingRebuildRef.update(_ - spec.name)
+                    case false =>
+                      SchemaEvolution.rebuildAll(store, sources, spec.asInstanceOf[Projection[Any]], cur) *>
+                        pendingRebuildRef.update(_ - spec.name)
                   }
+                }
               }
           }
         }
@@ -398,18 +408,19 @@ final class ProjectionEngine private[projection] (
 
   private def processBatch[A](
     spec: Projection[A],
-    binding: SourceBinding[?, A],
+    sourceName: String,
     batch: zio.Chunk[EventEnvelope[Any]]
   ): Task[Unit] = {
     val primary = primaryStoreFor(spec)
-    // Each event is processed on its own. The watermark is set to the seq of each event whose action succeeds, so a
-    // failed or unhandled event leaves it where it is, until a later success moves it past that event for good
+    // Each event is processed on its own. The source's watermark is set to the seq of each event whose action
+    // succeeds, so a failed or unhandled event leaves it where it is, until a later success moves it past that event
+    // for good. Each source has its own watermark, since every event store numbers its events from 1.
     ZIO
       .foldLeft(batch)(Option.empty[Long]) { (acc, env) =>
         val ctx                                            = ProjectionContext(env.entityId, env.timestamp, env.seq, Some(env.entityId))
         val handlerTask: Task[Option[ProjectionAction[A]]] =
           ZIO
-            .attempt(spec.handle(env.event, ctx))
+            .attempt(spec.handle(env.event, ctx, Some(sourceName)))
             .catchAll { e =>
               ZIO.logError(s"ProjectionEngine[${spec.name}] handler failed at seq ${env.seq}: ${e.getMessage}") *>
                 ZIO.succeed(None)
@@ -424,12 +435,12 @@ final class ProjectionEngine private[projection] (
               .as(acc)
           case Some(action) =>
             val processOne: Task[Option[Long]] =
-              resolveTargetStore(spec, env.event, ctx, binding.sourceName).flatMap { targetStore =>
+              resolveTargetStore(spec, env.event, ctx, sourceName).flatMap { targetStore =>
                 // Applying the action and saving the watermark are two separate writes, not one transaction, so a
                 // crash between them leaves the event applied but not recorded, and the next start applies it again
                 val transactional: Task[Unit] =
                   applyAction(targetStore.asInstanceOf[ProjectionStore[A]], action, ctx).flatMap { _ =>
-                    primary.updateLastProcessedSeq(env.seq)
+                    primary.updateLastProcessedSeqFor(sourceName, env.seq)
                   }
                 transactional.as(Some(env.seq)).catchAll { e =>
                   ZIO.logError(
@@ -453,144 +464,152 @@ final class ProjectionEngine private[projection] (
   /**
    * Starts the engine.
    *
-   * It first checks the schema of each projection and, unless `lazyRebuild` is
-   * on, brings stale stores up to date, with the migration shortcut or a full
-   * rebuild. Then, for each source of each projection, it applies the events
-   * after the projection's saved position and starts a fiber that follows the
-   * new events. With `lazyRebuild` on, it also starts a fiber that rebuilds the
-   * pending projections in the background.
+   * It first upgrades any legacy per-source metadata, then checks the schema of
+   * each projection and, unless `lazyRebuild` is on, brings stale stores up to
+   * date, with the migration shortcut or a full rebuild of every source. Then,
+   * for each source of each projection, it applies the events after that
+   * source's saved position and starts a fiber that follows the new events.
+   * With `lazyRebuild` on, it also starts a fiber that rebuilds the pending
+   * projections in the background. A projection whose metadata upgrade or
+   * rebuild fails is logged and skipped for catch-up and pre-warm.
    *
    * Each source reads the event store with its name, or else the one named
    * `"_default"`, or else the first of the map, so a misspelt source name reads
-   * another store instead of failing. A source without an event store, which
-   * only happens when the engine has no event stores at all, is skipped with a
-   * warning. A source that fails with an error is logged and skipped. The
-   * fibers run until the enclosing `Scope` closes; there is no separate stop
-   * method.
+   * another store instead of failing. Each source catches up from its own
+   * watermark, kept in the projection's primary store, and is tracked
+   * independently even though every event store numbers its events from 1. A
+   * source without an event store, which only happens when the engine has no
+   * event stores at all, is skipped with a warning. A source that fails with an
+   * error is logged and skipped. The fibers run until the enclosing `Scope`
+   * closes; there is no separate stop method.
    *
    * @return
    *   a scoped task that completes once every source has caught up and its live
    *   fiber has been started
    */
-  def start: ZIO[Scope, Nothing, Unit] = {
-    val schemaChecks: ZIO[Any, Nothing, Unit] =
-      ZIO.foreachDiscard(specs)(specAny => checkSchemaAndRebuild(specAny).orDie)
+  def start: ZIO[Scope, Nothing, Unit] =
+    for {
+      failedMigrations <- Ref.make(Set.empty[String])
+      _                <- ZIO.foreachDiscard(specs) { specAny =>
+             val spec    = specAny.asInstanceOf[Projection[Any]]
+             val store   = primaryStores(spec.name).asInstanceOf[ProjectionStore[Any]]
+             val migrate = store
+               .migrateLegacyWatermark(effectiveSourceNames(specAny))
+             migrate.foldZIO(
+               e =>
+                 ZIO.logError(
+                   s"ProjectionEngine[${spec.name}] watermark migration failed: ${e.getMessage} - skipping"
+                 ) *> failedMigrations.update(_ + spec.name),
+               _ =>
+                 checkSchemaAndRebuild(specAny).flatMap { ok =>
+                   if (ok) ZIO.unit
+                   else failedMigrations.update(_ + spec.name)
+                 }.orDie
+             )
+           }
+      _ <- ZIO.foreachDiscard(specs) { specAny =>
+             failedMigrations.get.flatMap { failed =>
+               if (failed.contains(specAny.name)) ZIO.unit
+               else {
+                 val spec        = specAny.asInstanceOf[Projection[Any]]
+                 val sourceNames = effectiveSourceNames(specAny)
+                 ZIO.foreachDiscard(sourceNames) { sourceName =>
+                   val esOpt: Option[EventStore[Any]] = lookupEventStore(sourceName)
 
-    val launchBindings: ZIO[Scope, Nothing, Unit] =
-      ZIO.foreachDiscard(specs) { specAny =>
-        val spec                                  = specAny.asInstanceOf[Projection[Any]]
-        val bindings: List[SourceBinding[?, Any]] =
-          if (spec.bindings.isEmpty) {
-            List(
-              SourceBinding[Any, Any](
-                "_default",
-                RoutingMode.RouteToSelf,
-                spec.allHandlers.asInstanceOf[List[Handler[?, Any]]]
-              )
-            )
-          } else {
-            spec.bindings.asInstanceOf[List[SourceBinding[?, Any]]]
-          }
-        ZIO.foreachDiscard(bindings) { binding =>
-          val esOpt: Option[EventStore[Any]] =
-            eventStores
-              .get(binding.sourceName)
-              .map(_.asInstanceOf[EventStore[Any]])
-              .orElse(eventStores.get("_default").map(_.asInstanceOf[EventStore[Any]]))
-              .orElse(eventStores.values.headOption.map(_.asInstanceOf[EventStore[Any]]))
-
-          esOpt match {
-            case None =>
-              ZIO
-                .logWarning(
-                  s"ProjectionEngine[${spec.name}] no EventStore for source '${binding.sourceName}' - skipping"
-                )
-                .unit
-            case Some(es) =>
-              val primary =
-                primaryStoreFor(specAny.asInstanceOf[Projection[Any]]).asInstanceOf[ProjectionStore[Any]]
-              // Catch up first, then subscribe to the hub for live events. Live events are not filtered by seq.
-              // Nothing joins the two: an event appended while catch-up runs is seen by neither, and is skipped for
-              // good once a later event moves the watermark past it; an event stored before catch-up reads it but
-              // published after the subscription is seen by both.
-              val bindTask: ZIO[Scope, Throwable, Unit] =
-                for {
-                  initialLast <- primary.getLastProcessedSeq
-                  _           <- es
-                         .readFrom(initialLast)
-                         .groupedWithin(config.batchSize, config.batchTimeout)
-                         .mapZIO { chunk =>
-                           if (chunk.isEmpty) ZIO.unit
-                           else
-                             processBatch(
-                               spec.asInstanceOf[Projection[Any]],
-                               binding.asInstanceOf[SourceBinding[?, Any]],
-                               chunk.asInstanceOf[zio.Chunk[EventEnvelope[Any]]]
-                             )
-                         }
-                         .runDrain
-                  queue <- es.subscribe.subscribe
-                  _     <- ZStream
-                         .fromQueue(queue)
-                         .mapZIO { env =>
-                           processBatch(
-                             spec.asInstanceOf[Projection[Any]],
-                             binding.asInstanceOf[SourceBinding[?, Any]],
-                             zio.Chunk.single(env)
-                           )
-                         }
-                         .runDrain
-                         .forkScoped
-                } yield ()
-              bindTask.catchAll { e =>
-                ZIO.logError(s"ProjectionEngine[${spec.name}] bind failed: ${e.getMessage}") *> ZIO.unit
-              }
-          }
-        }
-      }
-
-    val backgroundPrewarm: ZIO[Scope, Nothing, Unit] =
-      if (!config.lazyRebuild) ZIO.unit
-      else {
-        ZIO
-          .foreachDiscard(specs.grouped(config.rebuildParallelism).toList) { batch =>
-            ZIO.foreachDiscard(batch) { specAny =>
-              val spec  = specAny.asInstanceOf[Projection[Any]]
-              val store = primaryStores(spec.name).asInstanceOf[ProjectionStore[Any]]
-              val esOpt = eventStoreForSpec(specAny)
-              esOpt match {
-                case None     => ZIO.unit
-                case Some(es) =>
-                  pendingRebuildRef.get.flatMap(_.get(spec.name) match {
-                    case Some(true) =>
-                      evolutionSem.withPermit {
-                        pendingRebuildRef.get.flatMap(_.get(spec.name) match {
-                          case Some(true) =>
-                            val cur = currentHashFor(specAny)
-                            migrationRegistry.get.flatMap { regs =>
-                              val migOpt = regs.get(spec.name)
-                              SchemaEvolution.tryMigrationShortcutForSpec(specAny, store, migOpt, cur).flatMap {
-                                case true  => pendingRebuildRef.update(_ - spec.name)
-                                case false =>
-                                  SchemaEvolution.rebuild(store, es, spec, cur) *> pendingRebuildRef.update(
-                                    _ - spec.name
-                                  )
-                              }
-                            }.catchAll(_ => ZIO.unit)
-                          case _ => ZIO.unit
-                        })
-                      }
-                    case _ => ZIO.unit
-                  })
-              }
-            }
-          }
-          .forkScoped
-          .unit
-      }
-
-    schemaChecks *> launchBindings *> backgroundPrewarm
-  }
+                   esOpt match {
+                     case None =>
+                       ZIO
+                         .logWarning(
+                           s"ProjectionEngine[${spec.name}] no EventStore for source '$sourceName' - skipping"
+                         )
+                         .unit
+                     case Some(es) =>
+                       val primary =
+                         primaryStoreFor(specAny.asInstanceOf[Projection[Any]]).asInstanceOf[ProjectionStore[Any]]
+                       // Catch up from this source's own watermark, then subscribe to the hub for live events. Live
+                       // events are not filtered by seq. Nothing joins the two: an event appended while catch-up runs
+                       // is seen by neither, and is skipped for good once a later event moves the watermark past it;
+                       // an event stored before catch-up reads it but published after the subscription is seen by both.
+                       val bindTask: ZIO[Scope, Throwable, Unit] =
+                         for {
+                           initialLast <- primary.getLastProcessedSeqFor(sourceName)
+                           _           <- es
+                                  .readFrom(initialLast)
+                                  .groupedWithin(config.batchSize, config.batchTimeout)
+                                  .mapZIO { chunk =>
+                                    if (chunk.isEmpty) ZIO.unit
+                                    else
+                                      processBatch(
+                                        spec.asInstanceOf[Projection[Any]],
+                                        sourceName,
+                                        chunk.asInstanceOf[zio.Chunk[EventEnvelope[Any]]]
+                                      )
+                                  }
+                                  .runDrain
+                           queue <- es.subscribe.subscribe
+                           _     <- ZStream
+                                  .fromQueue(queue)
+                                  .mapZIO { env =>
+                                    processBatch(
+                                      spec.asInstanceOf[Projection[Any]],
+                                      sourceName,
+                                      zio.Chunk.single(env)
+                                    )
+                                  }
+                                  .runDrain
+                                  .forkScoped
+                         } yield ()
+                       bindTask.catchAll { e =>
+                         ZIO.logError(s"ProjectionEngine[${spec.name}] bind failed: ${e.getMessage}") *> ZIO.unit
+                       }
+                   }
+                 }
+               }
+             }
+           }
+      _ <- if (!config.lazyRebuild) ZIO.unit
+           else
+             ZIO
+               .foreachDiscard(specs.grouped(config.rebuildParallelism).toList) { batch =>
+                 ZIO.foreachDiscard(batch) { specAny =>
+                   failedMigrations.get.flatMap { failed =>
+                     if (failed.contains(specAny.name)) ZIO.unit
+                     else {
+                       val spec  = specAny.asInstanceOf[Projection[Any]]
+                       val store =
+                         primaryStores(spec.name).asInstanceOf[ProjectionStore[Any]]
+                       val sources = resolvedSourcesForSpec(specAny)
+                       if (sources.isEmpty) ZIO.unit
+                       else
+                         pendingRebuildRef.get.flatMap(_.get(spec.name) match {
+                           case Some(true) =>
+                             evolutionSem.withPermit {
+                               pendingRebuildRef.get.flatMap(_.get(spec.name) match {
+                                 case Some(true) =>
+                                   val cur = currentHashFor(specAny)
+                                   migrationRegistry.get.flatMap { regs =>
+                                     val migOpt = regs.get(spec.name)
+                                     SchemaEvolution
+                                       .tryMigrationShortcutForSpec(specAny, store, migOpt, cur)
+                                       .flatMap {
+                                         case true  => pendingRebuildRef.update(_ - spec.name)
+                                         case false =>
+                                           SchemaEvolution.rebuildAll(store, sources, spec, cur) *>
+                                             pendingRebuildRef.update(_ - spec.name)
+                                       }
+                                   }.catchAll(_ => ZIO.unit)
+                                 case _ => ZIO.unit
+                               })
+                             }
+                           case _ => ZIO.unit
+                         })
+                     }
+                   }
+                 }
+               }
+               .forkScoped
+               .unit
+    } yield ()
 
   // ---------------------------------------------------------------------------
   // Query
@@ -659,24 +678,42 @@ final class ProjectionEngine private[projection] (
     }
 
   /**
-   * The sequence number of the last event the projection has applied, which is
-   * where the engine resumes after a restart. It is kept in the projection's
-   * primary store, also for a cross-entity projection with shards.
+   * The smallest watermark among the projection's sources, or the watermark of
+   * its only source for a single-source projection (the `"_default"` source if
+   * it declares none). The watermarks are kept in the projection's primary
+   * store, also for a cross-entity projection with shards.
    *
-   * A projection with several sources keeps one watermark for all of them,
-   * although each event store numbers its events from 1. That is a known bug:
-   * after a restart, a source can skip events below the number set by another
-   * source.
-   *
-   * The engine saves the watermark in a write after the row change, so a query
-   * can see the new row while this still returns the previous number.
+   * For a multi-source projection each source is tracked separately, because
+   * every event store numbers its events from 1. For such a projection this
+   * returns the lowest per-source number, so `0` as soon as one source has
+   * applied no event yet; use [[getLastProcessedSeqFor]] to read one source's
+   * watermark. The engine saves the watermark in a write after the row change,
+   * so a query can see the new row while this still returns the previous
+   * number.
    *
    * @param spec
    *   the projection; it must be one this engine runs, or the call throws a
    *   `NoSuchElementException`
    */
-  def getLastProcessedSeq[A](spec: Projection[A]): Task[Long] =
-    primaryStoreFor(spec).getLastProcessedSeq
+  def getLastProcessedSeq[A](spec: Projection[A]): Task[Long] = {
+    val store = primaryStoreFor(spec)
+    ZIO.foreach(effectiveSourceNames(spec))(store.getLastProcessedSeqFor).map(_.min)
+  }
+
+  /**
+   * The watermark of one source of a projection: the sequence number of the
+   * last event from `source` that the projection applied, or `0` if none yet.
+   * The watermark is kept in the projection's primary store, and [[start]]
+   * resumes that source after this number.
+   *
+   * @param spec
+   *   the projection; it must be one this engine runs, or the call throws a
+   *   `NoSuchElementException`
+   * @param source
+   *   the source name, as given to [[Projection#from]]
+   */
+  def getLastProcessedSeqFor[A](spec: Projection[A], source: String): Task[Long] =
+    primaryStoreFor(spec).getLastProcessedSeqFor(source)
 
   /**
    * The primary store of each projection, keyed by projection name. Shards of

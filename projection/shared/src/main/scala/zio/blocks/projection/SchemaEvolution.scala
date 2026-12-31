@@ -97,25 +97,80 @@ object SchemaEvolution {
     } yield rebuilt
 
   /**
-   * Rebuilds the rows from the events: recreates the table (or empties it if
-   * that fails), sets the watermark to `0`, applies the events that
-   * `eventStore.readAll()` returns through the handlers of `spec`, saves the
-   * highest sequence number as the watermark, and saves `currentHash`.
+   * Rebuilds the rows from the events of one event store: recreates the table
+   * (or empties it if that fails), sets the source's watermark to `0`, applies
+   * the events that `eventStore.readAll()` returns through the handlers of
+   * `spec`, saves the highest sequence number as that source's watermark, and
+   * saves `currentHash`.
+   *
+   * The source is the projection's first declared source, or `"_default"` when
+   * it declares none. When the projection declares several sources, all their
+   * watermarks are reset to `0`, so the engine later catches the other sources
+   * up from the beginning instead of skipping their events; use [[rebuildAll]]
+   * to replay every source at once.
    *
    * An event whose action fails is logged and skipped, and an `Insert` that
    * fails is tried again as an upsert. A read of the events that fails is
-   * logged too, and the hash is saved anyway.
+   * logged too; the source's watermark is saved at the last sequence the replay
+   * applied, so the next catch-up resumes after it instead of applying those
+   * events twice, and the hash is saved anyway.
    */
   def rebuild[A](
     store: ProjectionStore[A],
     eventStore: EventStore[?],
     spec: Projection[A],
     currentHash: String
+  ): Task[Unit] = {
+    val declared = sourceNamesOf(spec)
+    rebuildInternal(store, declared, List(declared.head -> eventStore), spec, currentHash)
+  }
+
+  /**
+   * Rebuilds the rows from the events of every source of a projection:
+   * recreates the table (or empties it if that fails), resets the watermark of
+   * each source in `sources` to `0`, replays each source's events in the order
+   * given through the handlers of `spec`, saves each source's highest sequence
+   * number as that source's watermark, and saves `currentHash`.
+   *
+   * A source whose read fails is logged and keeps the watermark of the last
+   * sequence the replay applied (or `0` if none), while the other sources still
+   * save theirs; the next catch-up resumes the failed source after that
+   * sequence without losing or repeating events. An event whose action fails is
+   * logged and skipped without moving the watermark past it, until a later
+   * event succeeds, and an `Insert` that fails is tried again as an upsert. If
+   * saving a source's watermark fails, the whole rebuild fails and the new
+   * schema hash is not saved, so the next start rebuilds again.
+   *
+   * @param sources
+   *   the resolved sources of the projection, as `(sourceName, eventStore)`
+   *   pairs
+   */
+  def rebuildAll[A](
+    store: ProjectionStore[A],
+    sources: List[(String, EventStore[?])],
+    spec: Projection[A],
+    currentHash: String
+  ): Task[Unit] =
+    rebuildInternal(store, sources.map(_._1).distinct, sources, spec, currentHash)
+
+  private def sourceNamesOf(spec: Projection[?]): List[String] = {
+    val declared = spec.bindings.map(_.sourceName).distinct
+    if (declared.isEmpty) List("_default") else declared
+  }
+
+  private def rebuildInternal[A](
+    store: ProjectionStore[A],
+    resetSources: List[String],
+    replays: List[(String, EventStore[?])],
+    spec: Projection[A],
+    currentHash: String
   ): Task[Unit] =
     for {
       _ <- store.recreateTable().catchAll(_ => store.truncate)
-      _ <- store.updateLastProcessedSeq(0L)
-      _ <- replayAll(store, eventStore, spec)
+      _ <- ZIO.foreachDiscard(resetSources)(source => store.updateLastProcessedSeqFor(source, 0L))
+      _ <- ZIO.foreachDiscard(replays) { case (source, eventStore) =>
+             replaySource(store, source, eventStore, spec)
+           }
       _ <- store.updateSchemaHash(currentHash)
     } yield ()
 
@@ -130,35 +185,45 @@ object SchemaEvolution {
     rebuild(store, eventStore, spec, h)
   }
 
-  private def replayAll[A](
+  private def replaySource[A](
     store: ProjectionStore[A],
+    source: String,
     eventStore: EventStore[?],
     spec: Projection[A]
   ): Task[Unit] = {
     val esAny = eventStore.asInstanceOf[EventStore[Any]]
-    (for {
+    for {
       ref <- Ref.make[Long](0L)
       _   <- esAny
              .readAll()
              .mapZIO { env =>
-               ref.update(m => math.max(m, env.seq)) *> {
-                 val ctx    = ProjectionContext(env.entityId, env.timestamp, env.seq, Some(env.entityId))
-                 val action = spec.handle(env.event, ctx)
-                 action match {
+               val ctx = ProjectionContext(env.entityId, env.timestamp, env.seq, Some(env.entityId))
+               ZIO
+                 .attempt(spec.handle(env.event, ctx, Some(source)))
+                 .catchAll { e =>
+                   ZIO.logError(
+                     s"SchemaEvolution replay handler failed for source '$source' at seq ${env.seq}: ${e.getMessage}"
+                   ) *> ZIO.succeed(None)
+                 }
+                 .flatMap {
                    case None      => ZIO.unit
                    case Some(act) =>
-                     applyAction(store, act, ctx).catchAll(e =>
-                       ZIO.logError(
-                         s"SchemaEvolution replay apply failed at seq ${env.seq}: ${e.getMessage}"
-                       ) *> ZIO.unit
-                     )
+                     applyAction(store, act, ctx)
+                       .flatMap(_ => ref.update(m => math.max(m, env.seq)))
+                       .catchAll(e =>
+                         ZIO.logError(
+                           s"SchemaEvolution replay apply failed for source '$source' at seq ${env.seq}: ${e.getMessage}"
+                         )
+                       )
                  }
-               }
              }
              .runDrain
+             .catchAll(e =>
+               ZIO.logError(s"SchemaEvolution replay failed for source '$source': ${e.getMessage}") *> ZIO.unit
+             )
       max <- ref.get
-      _   <- if (max > 0) store.updateLastProcessedSeq(max) else ZIO.unit
-    } yield ()).catchAll(e => ZIO.logError(s"SchemaEvolution replay failed: ${e.getMessage}") *> ZIO.unit)
+      _   <- store.updateLastProcessedSeqFor(source, max)
+    } yield ()
   }
 
   private def applyAction[A](
@@ -320,10 +385,11 @@ object SchemaEvolution {
 
   /**
    * Brings every projection that `pendingRef` marks as pending up to date,
-   * `config.rebuildParallelism` at a time, and removes the marks. Each reads
-   * the event store named after its first source, or after the projection when
-   * it has none, or else any event store. A projection that fails is logged and
-   * stays pending.
+   * `config.rebuildParallelism` at a time, and removes the marks. Each resolves
+   * every source name of the projection against `eventStores`, falling back to
+   * `"_default"` or any event store the way the engine does, and replays all
+   * resolved sources. A projection with no resolved source stays pending. A
+   * projection that fails is logged and stays pending.
    */
   def bulkRebuildPending(
     specs: List[Projection[?]],
@@ -339,12 +405,15 @@ object SchemaEvolution {
       else
         ZIO
           .foreachPar(toRebuild) { specAny =>
-            val store = stores(specAny.name).asInstanceOf[ProjectionStore[Any]]
-            val es    = eventStores
-              .get(specAny.sources.headOption.map(_.sourceName).getOrElse(specAny.name))
-              .orElse(eventStores.headOption.map(_._2))
-              .getOrElse(null)
-            if (es == null) ZIO.unit
+            val store   = stores(specAny.name).asInstanceOf[ProjectionStore[Any]]
+            val sources = sourceNamesOf(specAny).flatMap { name =>
+              eventStores
+                .get(name)
+                .orElse(eventStores.get("_default"))
+                .orElse(eventStores.headOption.map(_._2))
+                .map(name -> _)
+            }
+            if (sources.isEmpty) ZIO.unit
             else {
               val cur    = SchemaHash.compute[Any](using specAny.schema.asInstanceOf[Schema[Any]])
               val migOpt = migrations.get(specAny.name)
@@ -352,7 +421,7 @@ object SchemaEvolution {
                 case true  => pendingRef.update(_ - specAny.name)
                 case false =>
                   val specCast = specAny.asInstanceOf[Projection[Any]]
-                  rebuild[Any](store, es.asInstanceOf[EventStore[Any]], specCast, cur) *>
+                  rebuildAll[Any](store, sources, specCast, cur) *>
                     pendingRef.update(_ - specAny.name)
               }.catchAll(e => ZIO.logError(s"bulk rebuild $specAny failed: ${e.getMessage}") *> ZIO.unit)
             }

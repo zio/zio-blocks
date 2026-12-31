@@ -323,15 +323,12 @@ final class Projection[A] private[projection] (
    * Finds the handler for `event` and runs it, returning the action to apply,
    * or `None` if no handler matches the event's class.
    *
-   * When `source` is given, only the handlers of the first binding with that
-   * name are considered. Otherwise all handlers are searched in binding order,
-   * and the first match wins, even across sources. Pass `source` when the
-   * projection has several sources, so that an event is not handled by another
-   * source's handler.
-   *
-   * [[ProjectionEngine]] calls it without `source`. That is a known bug: when
-   * two sources of a projection have handlers for the same event class, the
-   * engine runs the first source's handler for the events of both.
+   * When `source` is given, only the handlers of bindings with that name are
+   * considered, in binding order. Otherwise all handlers are searched in
+   * binding order, and the first match wins, even across sources. Pass `source`
+   * when the projection has several sources, so that an event is not handled by
+   * another source's handler; [[ProjectionEngine]] passes the source name of
+   * the event it is applying.
    *
    * @param event
    *   the event to handle
@@ -344,8 +341,10 @@ final class Projection[A] private[projection] (
     source match {
       case Some(src) =>
         bindings
-          .find(_.sourceName == src)
-          .flatMap(_.handlers.find(_.eventClass.isInstance(event)))
+          .filter(_.sourceName == src)
+          .iterator
+          .flatMap(_.handlers.iterator)
+          .find(_.eventClass.isInstance(event))
           .map(_.runAny(event, ctx))
       case None =>
         allHandlers.find(_.eventClass.isInstance(event)).map(_.runAny(event, ctx))

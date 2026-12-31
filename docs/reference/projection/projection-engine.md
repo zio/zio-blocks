@@ -14,8 +14,8 @@ keywords:
 
 `ProjectionEngine`:
 
-- **Resumes where it stopped.** After every event it applies, the engine saves the event's sequence number as the projection's **watermark**, the position of the last event applied. After a restart it continues with the events after the watermark.
-- **Catches up before it returns.** `start` first applies the stored events after the watermark, a step called **catch-up**, and returns only when every source has finished it. Each source then gets a **live fiber**, a background ZIO fiber that applies the new events as they are appended.
+- **Resumes where it stopped.** After every event it applies, the engine saves the event's sequence number as that source's **watermark**, the position of the last event applied from the source. Every source gets its own watermark, since each event store numbers its events from 1. After a restart the engine continues each source with the events after that source's watermark.
+- **Catches up before it returns.** `start` first applies the stored events after each source's watermark, a step called **catch-up**, and returns only when every source has finished it. Each source then gets a **live fiber**, a background ZIO fiber that applies the new events as they are appended.
 - **Keeps each source in order.** The events of one source are processed one at a time, in the order they were appended. Separate sources and separate projections run on separate fibers, with no order between them.
 - **Is eventually consistent.** Events appended after `start` are applied in the background, so a query right after an append may not see the change yet.
 - **Runs inside a `Scope`.** A ZIO `Scope` owns resources and background fibers, and releases them when it closes. The fibers of the engine live until the `Scope` given to `start` closes. There is no stop method.
@@ -36,6 +36,7 @@ final class ProjectionEngine private[projection] (
   def query[A](spec: Projection[A], entityId: String): Task[Option[A]]
   def queryByName[A](specName: String, entityId: String): Task[Option[A]]
   def getLastProcessedSeq[A](spec: Projection[A]): Task[Long]
+  def getLastProcessedSeqFor[A](spec: Projection[A], source: String): Task[Long]
   def storesMap: Map[String, ProjectionStore[_]] // the primary store of each projection, by name; no shards
   def eventStoresMap: Map[String, EventStore[_]] // the event stores, by source name
 }
@@ -61,7 +62,7 @@ The companion object has four factories. They differ in what they create for you
 - **`ProjectionEngine.makeWithStoresVarargs`** takes the event stores and a `TransactorCache`, and creates a SQLite primary store for each projection. It needs no `Scope`, and an invalid name or folder is a **typed failure**: the task fails with an `IllegalArgumentException`, which `catchAll` can handle.
 - **`ProjectionEngine.make`** and **`ProjectionEngine.makeWithConfig`** take only the projections. They create the primary stores and a `TransactorCache` that is closed with the enclosing `Scope`, so they need one. An invalid name or folder is a typed failure. They give the engine no event stores, so it has nothing to read.
 
-The **primary store** of a projection is the store the engine reads and writes for it, and where it keeps its watermark. None of the factories opens a file: a store opens its file the first time it is used, so a missing driver or folder shows up then.
+The **primary store** of a projection is the store the engine reads and writes for it, and where it keeps the watermark of each source. None of the factories opens a file: a store opens its file the first time it is used, so a missing driver or folder shows up then.
 
 ### From Your Own Stores — `makeWithStores`
 
@@ -219,13 +220,14 @@ final class ProjectionEngine {
 
 It runs these steps in order:
 
-1. **Schema check.** For each projection, it compares the fingerprint of the row type stored in the primary store with the current one, and brings a stale store up to date, as described under [Schema Changes](#schema-changes).
-2. **Event store lookup.** For each source of each projection, it looks for the event store under the source's name, then under `"_default"`, and then takes the first store in the map. So a misspelt source name does not fail: it reads another store. With no event stores at all, it logs a warning and skips the source.
-3. **Catch-up.** It reads the watermark from the primary store and applies the stored events after it, read with `EventStore#readFrom` in batches of up to `batchSize`.
-4. **Live fiber.** It subscribes to the event store's `Hub`, which hands every new event to each subscriber, and forks the live fiber, which applies those events as they arrive.
-5. **Pre-warm.** With `lazyRebuild` on, it forks one more fiber that rebuilds the pending projections in the background.
+1. **Legacy metadata upgrade.** For each projection, it upgrades a store written before per-source watermarks existed with the projection's source names, before any watermark is read; see [Metadata for Several Sources](./migration.md#metadata-for-several-sources). A projection whose upgrade or rebuild fails is logged and skipped for schema check (when the upgrade failed), catch-up and pre-warm.
+2. **Schema check.** For each projection, it compares the fingerprint of the row type stored in the primary store with the current one, and brings a stale store up to date, as described under [Schema Changes](#schema-changes).
+3. **Event store lookup.** For each source of each projection, it looks for the event store under the source's name, then under `"_default"`, and then takes the first store in the map. So a misspelt source name does not fail: it reads another store. With no event stores at all, it logs a warning and skips the source.
+4. **Catch-up.** It reads that source's watermark from the primary store and applies the stored events after it, read with `EventStore#readFrom` in batches of up to `batchSize`. Each source resumes independently from its own watermark, even when another source's watermark is higher.
+5. **Live fiber.** It subscribes to the event store's `Hub`, which hands every new event to each subscriber, and forks the live fiber, which applies those events as they arrive.
+6. **Pre-warm.** With `lazyRebuild` on, it forks one more fiber that rebuilds the pending projections in the background.
 
-Steps 2 to 4 run for one source after another, not in parallel. `start` returns when every source has caught up and its live fiber is running. A source whose catch-up fails is logged with `bind failed` and skipped, and it gets no live fiber. With `lazyRebuild`, `start` does not wait for the pre-warm.
+Steps 3 to 5 run for one source after another, not in parallel. `start` returns when every source has caught up and its live fiber is running. A source whose catch-up fails is logged with `bind failed` and skipped, and it gets no live fiber. With `lazyRebuild`, `start` does not wait for the pre-warm.
 
 `start` has no error type: a failing source or rebuild is logged, not returned. Its fibers are forked in the `Scope` it runs in, so closing that `Scope` stops the engine. Wrap the program in `ZIO.scoped`, as [Usage](#usage) does, or run it in a `ZIOAppDefault`, which provides a `Scope` for the whole application.
 
@@ -236,7 +238,7 @@ The engine logs an event that fails and goes on with the next one. An event fail
 - no handler matches it, which is logged at debug level only;
 - the store rejects the action.
 
-The watermark moves only after an event succeeds. So the next event that succeeds moves it past the failed one, and the failed event is never retried.
+The source's watermark moves only after an event succeeds. So the next event that succeeds moves it past the failed one, and the failed event is never retried.
 :::
 
 :::caution[Lost and doubled events]
@@ -257,13 +259,15 @@ final class ProjectionEngine {
   def query[A](spec: Projection[A], entityId: String): Task[Option[A]]
   def queryByName[A](specName: String, entityId: String): Task[Option[A]]
   def getLastProcessedSeq[A](spec: Projection[A]): Task[Long]
+  def getLastProcessedSeqFor[A](spec: Projection[A], source: String): Task[Long]
 }
 ```
 
 - `query` returns the row with the ID `entityId`, or `None`. If the projection is waiting for a [lazy rebuild](./migration.md#rebuilding-later--lazyrebuild), the query first runs the rebuild and waits for it, and a failed rebuild fails the query. Without an event store, the projection is just unmarked, with no rebuild. The query then reads the primary store.
 - For a cross-entity projection only, when the primary store has no such row, `query` searches the shards this engine has opened, in no particular order, and returns the first match. The engine opens a shard when it routes an event to it, and a read error in a shard counts as no match.
 - `queryByName` reads only the primary store of the projection named `specName`, and returns `None` for an unknown name. It neither runs a pending rebuild nor searches shards, and the type `A` is not checked: the caller chooses it.
-- `getLastProcessedSeq` returns the watermark. It is kept in the primary store, also for a cross-entity projection, and `0` means that no event was applied yet.
+- `getLastProcessedSeq` returns the smallest watermark among the projection's sources. For a single-source projection that is the only source's watermark; for a multi-source projection it is the position up to which every source has been applied, so it is `0` while any source has applied no event yet. The watermarks are kept in the primary store, also for a cross-entity projection, and `0` means that no event was applied yet.
+- `getLastProcessedSeqFor` returns the watermark of one source, as named by `from`. Use it for a multi-source projection when you need each source separately.
 
 Events appended after `start` are applied by the live fibers, so a query right after an append can still return `None`. Poll until the row appears. This function appends an event and asks again every 20 milliseconds until the new row is there:
 
@@ -329,9 +333,8 @@ On every `start`, before catch-up, the engine checks whether the stored rows sti
   - otherwise with a [full rebuild](./migration.md#full-rebuild) from the projection's event store.
 - **Different fingerprint, with [`lazyRebuild`](./migration.md#rebuilding-later--lazyrebuild) on:** it only marks the projection. The first `query`, or the pre-warm fiber, rebuilds it later.
 
-Two limits apply; see [Limitations](./migration.md#limitations):
+A rebuild replays every source of the projection and saves each source's watermark. If a rebuild fails, the projection is skipped for catch-up and pre-warm, but any rows it already rebuilt stay visible to `query` until a later start rebuilds them again. One limit applies; see [Limitations](./migration.md#limitations):
 
-- A rebuild replays only one event store: the one `start` uses for the projection's first source.
 - An engine without event stores, made with `make` or `makeWithConfig`, changes nothing and keeps the old fingerprint.
 
 ## Connection Management
