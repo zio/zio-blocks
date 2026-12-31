@@ -230,6 +230,25 @@ object XmlHardeningSpec extends ZIOSpecDefault {
           XmlReader.read(elem.print) == elem
         )
       },
+      test("rejects conflicting prefix bindings on write") {
+        val conflicting = Xml.Element(
+          XmlName("root"),
+          Chunk(
+            (XmlName("a", Some("p"), Some("urn:1")), "1"),
+            (XmlName("b", Some("p"), Some("urn:2")), "2")
+          ),
+          Chunk.empty
+        )
+        val emptyNs = Xml.Element(
+          XmlName("root"),
+          Chunk((XmlName("a", Some("p"), Some("")), "1")),
+          Chunk.empty
+        )
+        assertTrue(
+          Try(conflicting.print).toEither.isLeft,
+          Try(emptyNs.print).toEither.isLeft
+        )
+      },
       test("rejects malformed qualified names") {
         val cases = List("<a:b:c/>", "<:a/>", "<a:/>")
         assertTrue(cases.forall(c => typedError(c).isDefined))

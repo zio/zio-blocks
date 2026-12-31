@@ -25,9 +25,12 @@ import java.nio.charset.Charset
  * `Xml#print` and the encoding methods of [[XmlCodec]] call it.
  *
  * In text it escapes `&`, `<` and `>`; in attribute values `&`, `<`, `"` and
- * `'`. It writes CDATA, comments and processing instructions as they are,
- * without checking them, so a CDATA value containing `]]>` or a comment
- * containing `--` produces malformed XML (a known bug).
+ * `'`. It emits `xmlns` declarations for element and prefixed attribute
+ * namespaces, and throws `IllegalArgumentException` when the same prefix is
+ * bound to different namespaces or a prefixed name has an empty namespace. It
+ * writes CDATA, comments and processing instructions as they are, without
+ * checking them, so a CDATA value containing `]]>` or a comment containing `--`
+ * produces malformed XML (a known bug).
  */
 object XmlWriter {
 
@@ -97,27 +100,77 @@ object XmlWriter {
   ): Unit = {
     sb.append('<')
     writeName(name, sb)
-    val declaredPrefixes = scala.collection.mutable.HashSet[String]()
-    name.namespace.foreach { ns =>
-      sb.append(" xmlns")
-      name.prefix.foreach { p =>
-        sb.append(':').append(p)
-        declaredPrefixes += p
+    val declarations     = scala.collection.mutable.LinkedHashMap[String, String]()
+    val autoDeclarations = scala.collection.mutable.LinkedHashMap[String, String]()
+
+    def bind(prefix: String, ns: String): Unit = {
+      if (prefix.nonEmpty && ns.isEmpty)
+        throw new IllegalArgumentException(s"XmlWriter: namespace prefix '$prefix' cannot be empty")
+      declarations.get(prefix) match {
+        case Some(existing) if existing != ns =>
+          throw new IllegalArgumentException(
+            s"XmlWriter: conflicting namespace bindings for prefix '$prefix': '$existing' and '$ns'"
+          )
+        case Some(_) => ()
+        case None    => declarations.update(prefix, ns)
       }
-      sb.append("=\"").append(escapeAttribute(ns)).append('"')
     }
+
     var idx = 0
     while (idx < attributes.length) {
       val attrName = attributes(idx)._1
-      attrName.prefix.foreach { p =>
-        if (p != "xml" && !declaredPrefixes.contains(p)) {
-          attrName.namespace.foreach { ns =>
-            declaredPrefixes += p
-            sb.append(" xmlns:").append(p).append("=\"").append(escapeAttribute(ns)).append('"')
-          }
+      if (attrName.prefix.contains("xmlns")) bind(attrName.localName, attributes(idx)._2)
+      else if (attrName.prefix.isEmpty && attrName.localName == "xmlns") bind("", attributes(idx)._2)
+      idx += 1
+    }
+
+    val elementPrefix = name.prefix.getOrElse("")
+    name.namespace.foreach { ns =>
+      bind(elementPrefix, ns)
+      autoDeclarations.getOrElseUpdate(elementPrefix, ns)
+    }
+
+    idx = 0
+    while (idx < attributes.length) {
+      val attrName = attributes(idx)._1
+      attrName.namespace.foreach { ns =>
+        attrName.prefix match {
+          case Some(p) =>
+            if (p == "xml") {
+              if (ns != "http://www.w3.org/XML/1998/namespace")
+                throw new IllegalArgumentException(
+                  s"XmlWriter: the 'xml' prefix cannot be bound to '$ns'"
+                )
+            } else {
+              if (name.prefix.contains(p) && name.namespace.isEmpty)
+                throw new IllegalArgumentException(
+                  s"XmlWriter: conflicting namespace bindings for prefix '$p'"
+                )
+              bind(p, ns)
+              if (!declarations.contains(p) || declarations(p) == ns) autoDeclarations.getOrElseUpdate(p, ns)
+            }
+          case None => ()
         }
       }
       idx += 1
+    }
+
+    // Emit declarations for bindings that are not already written as explicit
+    // xmlns attributes.
+    val explicitPrefixes = scala.collection.mutable.HashSet[String]()
+    idx = 0
+    while (idx < attributes.length) {
+      val attrName = attributes(idx)._1
+      if (attrName.prefix.contains("xmlns")) explicitPrefixes += attrName.localName
+      else if (attrName.prefix.isEmpty && attrName.localName == "xmlns") explicitPrefixes += ""
+      idx += 1
+    }
+    autoDeclarations.foreach { case (prefix, ns) =>
+      if (!explicitPrefixes.contains(prefix)) {
+        sb.append(" xmlns")
+        if (prefix.nonEmpty) sb.append(':').append(prefix)
+        sb.append("=\"").append(escapeAttribute(ns)).append('"')
+      }
     }
     idx = 0
     while (idx < attributes.length) {
