@@ -70,44 +70,6 @@ object YamlReader {
   def readFromBytes(input: Array[Byte]): Yaml =
     read(new String(input, UTF_8))
 
-  // Follows the structure of a flow collection far enough to tell whether a
-  // quote starts a quoted scalar or is ordinary text inside a plain one.
-  private final class FlowTracker {
-    // '[' for a sequence, 'k' for a mapping before its ':', 'v' for one after it
-    private var frames: List[Char] = Nil
-    private var nodeStart          = true
-    private var inTag              = false
-    var depth: Int                 = 0
-
-    def opensQuote(c: Char): Boolean = nodeStart && (c == '"' || c == '\'')
-
-    def advance(c: Char): Unit = c match {
-      case '[' | '{' =>
-        frames = (if (c == '[') '[' else 'k') :: frames
-        depth += 1
-        startNode()
-      case ']' | '}' =>
-        frames = frames.drop(1)
-        depth -= 1
-        nodeStart = false
-        inTag = false
-      case ',' =>
-        if (frames.headOption.contains('v')) frames = 'k' :: frames.tail
-        startNode()
-      case ':' if frames.headOption.contains('k') =>
-        frames = 'v' :: frames.tail
-        startNode()
-      case ' ' | '\t' | '\n' => inTag = false
-      case '!' if nodeStart  => inTag = true
-      case _                 => if (!inTag) nodeStart = false
-    }
-
-    private def startNode(): Unit = {
-      nodeStart = true
-      inTag = false
-    }
-  }
-
   private class YamlParser(input: String) {
     private val endsWithNewline: Boolean = input.endsWith("\n")
     private val lines: Array[String]     =
@@ -308,7 +270,7 @@ object YamlReader {
     }
 
     private def skipFlow(s: String, start: Int): Int = {
-      val flow = new FlowTracker
+      val flow = new YamlFlowTracker
       var idx  = start
       while (idx < s.length) {
         val c        = s.charAt(idx)
@@ -337,7 +299,9 @@ object YamlReader {
               val lineNumber = lineIdx
               val content    = lines(lineIdx).substring(mapIndent)
               val colonIdx   = findBlockMappingColon(content)
-              if (colonIdx <= 0) done = true
+              // A sequence item is never a key. Leaving its line unread
+              // makes the caller reject it.
+              if (colonIdx <= 0 || isSequenceItem(content)) done = true
               else {
                 parseMappingEntry(mapIndent, content, colonIdx, lineNumber, entries, seen)
               }
@@ -356,6 +320,8 @@ object YamlReader {
       entries: ChunkBuilder[(Yaml, Yaml)],
       seen: HashSet[String]
     ): Unit = {
+      if (content.startsWith("? ") || content.startsWith("?\t"))
+        error(lineNumber, "Complex mapping keys are not supported")
       val keyPart = content.substring(0, colonIdx).trim
       val key     = parseKey(keyPart, lineNumber)
       val sig     = keySignature(key)
@@ -397,6 +363,8 @@ object YamlReader {
         checkQuotedTail(tail, lineNumber)
         new Yaml.Scalar(text)
       } else {
+        if ((s.startsWith("[") || s.startsWith("{")) && skipFlow(s, 0) != s.length)
+          error(lineNumber, "Unexpected content after flow collection")
         validatePlain(s, lineNumber)
         new Yaml.Scalar(s)
       }
@@ -1022,7 +990,7 @@ object YamlReader {
     private def parseFlowFromInline(first: String, lineNumber: Int): Yaml = {
       val opening     = first.charAt(0)
       val combined    = new java.lang.StringBuilder
-      val flow        = new FlowTracker
+      val flow        = new YamlFlowTracker
       var inSingle    = false
       var inDouble    = false
       var escaped     = false
