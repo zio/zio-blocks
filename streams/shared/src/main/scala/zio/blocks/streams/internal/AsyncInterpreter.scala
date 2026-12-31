@@ -1106,7 +1106,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     var operationEpoch           = 0L
     synchronized {
       if (op.terminalSet) return op.terminal
-      op.observer = observer
+      op.registerObserver(observer)
       if (op.state == Fresh) {
         if ((activeControl ne null) && (op.controlOwner ne activeControl)) {
           op.finishFailure(new IllegalStateException(ConcurrentOperationMessage), trusted = false)
@@ -1396,7 +1396,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     var continue                     = false
     var schedule                     = false
     var forceMacrotask               = false
-    var notify: Runnable             = null
+    var notify: List[Runnable]       = Nil
     var cancelled                    = false
     var completeReady                = false
     var readyValue: Any              = null
@@ -1487,7 +1487,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
                   transitionFailed = true
                   transitionTrusted = trusted
                   op.finishFailure(failure, trusted)
-                  if (notifyObserver) notify = op.observer
+                  if (notifyObserver) notify = op.takeObservers()
               }
           case FoldPending =>
             next = op.foldPending
@@ -1537,7 +1537,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
       return consume(op, operationEpoch, mapped, null, notifyObserver, workLeft - 1)
     }
     if (completeReady) return completeRead(op, operationEpoch, readyValue, notifyObserver, workLeft)
-    if (notify ne null) safelyRun(notify)
+    if (notify.nonEmpty) notify.foreach(safelyRun)
     if (continue) pollLeaf(op, operationEpoch, next, notifyObserver, workLeft - 1)
     else {
       if (schedule) Async.schedule(op, forceMacrotask)
@@ -1934,8 +1934,8 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
       }
     }
 
-    var notify: Runnable    = null
-    var handoffCancellation = false
+    var notify: List[Runnable] = Nil
+    var handoffCancellation    = false
     if (callbackFailure ne null) {
       if (!operationCurrent(op, operationEpoch)) {
         handoffNoReplacement(op)
@@ -1966,14 +1966,14 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
           if (outputRemaining == 0L) exhausted = true
         }
         op.finishSuccess(computed.asInstanceOf[A])
-        if (notifyObserver) notify = op.observer
+        if (notifyObserver) notify = op.takeObservers()
       }
     }
     if (stale) {
       if (handoffCancellation) handoffNoReplacement(op)
       return op
     }
-    if (notify ne null) safelyRun(notify)
+    if (notify.nonEmpty) notify.foreach(safelyRun)
     op.terminal
   }
 
@@ -2200,13 +2200,13 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     notifyObserver: Boolean,
     workLeft: Int
   ): Async[A] = {
-    var invokeNext          = false
-    var yieldNext           = false
-    var schedule            = false
-    var forceMacrotask      = false
-    var mapped: StreamError = null
-    var notify: Runnable    = null
-    val beforeCommit        = synchronized {
+    var invokeNext             = false
+    var yieldNext              = false
+    var schedule               = false
+    var forceMacrotask         = false
+    var mapped: StreamError    = null
+    var notify: List[Runnable] = Nil
+    val beforeCommit           = synchronized {
       val hook = beforeAsyncErrorMapCommitHook
       beforeAsyncErrorMapCommitHook = null
       hook
@@ -2240,7 +2240,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
         transitionFailed = true
         transitionTrusted = true
         op.finishFailure(mapped, trusted = true)
-        if (notifyObserver) notify = op.observer
+        if (notifyObserver) notify = op.takeObservers()
       }
     }
     if (yieldNext) {
@@ -2249,7 +2249,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     } else if (invokeNext)
       consume(op, operationEpoch, invokeAsyncErrorMap(op), null, notifyObserver, workLeft - 1)
     else {
-      if (notify ne null) safelyRun(notify)
+      if (notify.nonEmpty) notify.foreach(safelyRun)
       op.terminal
     }
   }
@@ -3425,7 +3425,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
 
   private def finishInnerCloseSuccess(claim: InnerCloseClaim, workLeft: Int): Unit = {
     var redrive: ReadOperation[Any] = null
-    var notify: Runnable            = null
+    var notify: List[Runnable]      = Nil
     var schedule                    = false
     var forceMacrotask              = false
     synchronized {
@@ -3445,7 +3445,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
         active = null
         clearProgram(op)
         op.finishCancelled()
-        notify = op.observer
+        notify = op.takeObservers()
       } else {
         bindOperation(op)
         if (workLeft > 0) redrive = op.asInstanceOf[ReadOperation[Any]]
@@ -3458,7 +3458,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
     val completion = claim.takeCompletion()
     if (completion ne null) completion.succeed(())
-    if (notify ne null) safelyRun(notify)
+    if (notify.nonEmpty) notify.foreach(safelyRun)
     if (redrive ne null) {
       val result =
         try invokeRead(redrive)
@@ -3469,7 +3469,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
 
   private def finishInnerCloseFailure(claim: InnerCloseClaim, failure: Throwable): Unit = {
     StreamError.attachCleanup(null, failure)
-    var notify: Runnable                 = null
+    var notify: List[Runnable]           = Nil
     var cancellationCleanup: Async[Unit] = null
     synchronized {
       val op = claim.operation
@@ -3491,7 +3491,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
         transitionFailed = true
         transitionTrusted = false
         op.finishFailure(failure, trusted = false)
-        notify = op.observer
+        notify = op.takeObservers()
       }
     }
     val completion = claim.takeCompletion()
@@ -3508,7 +3508,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
       }
       Async.startRegistered(publish)(_ => ())
     } else {
-      if (notify ne null) safelyRun(notify)
+      if (notify.nonEmpty) notify.foreach(safelyRun)
     }
   }
 
@@ -3884,21 +3884,21 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
   }
 
   private def finishCancellationSuccess[A](op: ReadOperation[A]): Unit = {
-    var notify: Runnable = null
+    var notify: List[Runnable] = Nil
     synchronized {
       repairCancelledRecovery(op)
       if (active eq op) active = null
       op.pending = null
       clearProgram(op)
       op.finishCancelled()
-      notify = op.observer
+      notify = op.takeObservers()
     }
-    if (notify ne null) safelyRun(notify)
+    if (notify.nonEmpty) notify.foreach(safelyRun)
   }
 
   private def finishCancellationFailure[A](op: ReadOperation[A], failure: Throwable): Throwable = {
-    var notify: Runnable      = null
-    var normalized: Throwable = null
+    var notify: List[Runnable] = Nil
+    var normalized: Throwable  = null
     synchronized {
       repairCancelledRecovery(op)
       normalized =
@@ -3916,9 +3916,9 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
       transitionFailed = true
       transitionTrusted = false
       op.finishFailure(normalized, trusted = false)
-      notify = op.observer
+      notify = op.takeObservers()
     }
-    if (notify ne null) safelyRun(notify)
+    if (notify.nonEmpty) notify.foreach(safelyRun)
     normalized
   }
 
@@ -4116,7 +4116,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
       with Runnable {
     var state: Int                         = Fresh
     var operationEpoch: Long               = 0L
-    var observer: Runnable                 = null
+    private var observers: List[Runnable]  = null
     var pending: Pollable[Any]             = null
     var wakePermit                         = false
     var scheduled                          = false
@@ -4200,10 +4200,29 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
       def run(): Unit = AsyncInterpreter.this.wake(ReadOperation.this, operationEpoch)
     }
 
+    def registerObserver(observer: Runnable): Unit = AsyncInterpreter.this.synchronized {
+      if (observer ne null) {
+        if (observers eq null) observers = observer :: Nil
+        else if (!observers.exists(_ eq observer)) observers = observer :: observers
+      }
+    }
+    def takeObservers(): List[Runnable] = AsyncInterpreter.this.synchronized {
+      val result = observers
+      observers = null
+      if (result eq null) Nil else result
+    }
+
     def poll(onComplete: Runnable): Async[A] = {
       beginDriving()
-      try AsyncInterpreter.this.poll(this, onComplete)
-      finally if (finishDriving()) handoffNoReplacement(this)
+      try {
+        val result = AsyncInterpreter.this.poll(this, onComplete)
+        if (AsyncInterpreter.this.synchronized(terminalSet)) {
+          val others = takeObservers()
+          if (others.nonEmpty)
+            others.foreach(w => if ((w ne null) && (w ne onComplete)) AsyncInterpreter.safelyRun(w))
+        }
+        result
+      } finally if (finishDriving()) handoffNoReplacement(this)
     }
     def run(): Unit = {
       beginDriving()

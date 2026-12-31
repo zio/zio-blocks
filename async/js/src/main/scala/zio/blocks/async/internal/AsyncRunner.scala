@@ -143,6 +143,7 @@ private[async] object AsyncRunner {
     private var cancelled        = false
     private var settled          = false
     private var polling          = false
+    private var cancelSignalled  = false
     private var signalled        = false
     private var readyResumptions = 0
     private var yieldScheduled   = false
@@ -214,6 +215,7 @@ private[async] object AsyncRunner {
         complete(new Failure(Failure.unwindCause(pollFailure)))
         val cleanup = cancellationCleanup
         if (cleanup ne null) withCancellationContext(cleanup.noReplacement())
+        finishDeferredCancelClaim()
         return
       }
       val nany = next.asInstanceOf[Any]
@@ -239,6 +241,7 @@ private[async] object AsyncRunner {
         }
       } else complete(nany) // store the raw terminal encoding (preserves pollable-as-value)
       polling = false
+      finishDeferredCancelClaim()
     }
 
     private def markClaimInactive(): Unit =
@@ -246,6 +249,17 @@ private[async] object AsyncRunner {
 
     private def releaseClaim(): Unit =
       if ((claimed ne null) && (claimToken ne null)) Async.releaseDriver(claimed, claimToken)
+
+    private def finishCancelClaim(): Unit = {
+      cancelSignalled = true
+      finishDeferredCancelClaim()
+    }
+
+    private def finishDeferredCancelClaim(): Unit =
+      if (cancelSignalled && cancelled && !polling) {
+        markClaimInactive()
+        releaseClaim()
+      }
 
     private def complete(value: Any): Unit =
       if (!cancelled && !settled) {
@@ -297,8 +311,7 @@ private[async] object AsyncRunner {
           joined.primary(cleanup)
           if (!polling) joined.noReplacement()
         }
-        markClaimInactive()
-        releaseClaim()
+        finishCancelClaim()
       }
       if (cancellationEffect == null) Async.succeed(()) else cancellationEffect
     }
@@ -319,8 +332,7 @@ private[async] object AsyncRunner {
           joined.primary(cleanup)
           if (!polling) joined.noReplacement()
         }
-        markClaimInactive()
-        releaseClaim()
+        finishCancelClaim()
         driveCleanup(joined.effect, onCleanupFailure, executionOwner, cancellationBatch)
       }
   }

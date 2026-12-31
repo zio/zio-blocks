@@ -61,6 +61,21 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
     def poll(onComplete: Runnable): Async[Int] = throw new RuntimeException("poll-boom")
   }
 
+  private final class CancelInPoll extends Pollable[Int] {
+    var fa: Async[Int]              = this
+    var running: Async.Running[Int] = null
+    var second: Try[Any]            = null
+    private var polled              = false
+
+    def poll(onComplete: Runnable): Async[Int] =
+      if (!polled) {
+        polled = true
+        running.cancel()
+        second = Try(fa.toFuture)
+        this
+      } else Async.succeed(42)
+  }
+
   def spec = suite("AsyncDriverGuardSpec (Scala.js)")(
     test("toFuture active: block, toFuture, toJsPromise and start fail fast; first future completes") {
       val pending  = new ManualPending(42)
@@ -171,6 +186,15 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
       val second  = Try(fa.toFuture).failed.toOption
       pending.complete()
       ZIO.fromFuture(_ => first).map(value => assertTrue(alreadyDriven(second), value == 42))
+    },
+    test("reentrant cancel during poll keeps the claim until poll returns") {
+      val pending   = new CancelInPoll
+      val started   = Async.startRegistered(pending)(running => pending.running = running)
+      val secondErr = Try(pending.second.get).failed.toOption
+      val after     = pending.toFuture
+      ZIO.fromFuture(_ => after).map { value =>
+        assertTrue(started ne null, alreadyDriven(secondErr), value == 42)
+      }
     }
   ) @@ TestAspect.timeout(30.seconds)
 }

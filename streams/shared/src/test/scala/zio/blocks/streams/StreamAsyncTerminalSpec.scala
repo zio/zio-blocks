@@ -19,6 +19,7 @@ package zio.blocks.streams
 import java.util.concurrent.atomic.AtomicInteger
 
 import scala.concurrent.ExecutionContext
+import scala.util.Try
 
 import zio._
 import zio.blocks.async._
@@ -356,6 +357,19 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         evaluations.get == 2,
         observed.get == 8
       )
+    },
+    test("AsyncInterpreter raw read supports two concurrent drivers") {
+      val reader      = new NativePendingReader
+      val interpreter = new AsyncInterpreter(reader)
+      val fa          = interpreter.read[Any]("done")
+      val first       = fa.toFuture
+      for {
+        _          <- run(reader.started)
+        second      = fa.toFuture
+        _           = reader.resume()
+        firstDone  <- ZIO.fromFuture(_ => first)
+        secondDone <- ZIO.fromFuture(_ => second)
+      } yield assertTrue(firstDone == 1, secondDone == 1)
     },
     test("unwrap direct Long fold remains lazy and resumes stream acquisition") {
       val evaluations = new AtomicInteger
