@@ -17,17 +17,29 @@
 package zio.blocks.scope.internal
 
 import zio.blocks.chunk.{Chunk, ChunkBuilder}
-import zio.blocks.scope.{DeferHandle, Finalization}
+import zio.blocks.scope.{DeferHandle, Finalization, PlatformScope}
 import java.util.concurrent.atomic.AtomicReference
+import scala.annotation.unused
 
 /**
  * A thread-safe collection of finalizers that run in LIFO order.
  *
  * Uses a lock-free Treiber stack (CAS-based singly-linked list) for O(1)
  * addition, cancellation via volatile flag, and LIFO execution without sorting.
+ *
+ * Every registration goes into that one list, so the order is the order of
+ * registration. A node also remembers the [[Finalizers.acquire]] call it was
+ * made in, so that closing can leave it to that call. The monitor guards only
+ * the hand-over between the two; no user code runs while it is held.
  */
 private[scope] final class Finalizers extends AtomicReference[AnyRef](Finalizers.Empty) {
   import Finalizers._
+
+  /**
+   * The acquisitions whose call has not ended, newest first. Written under the
+   * monitor.
+   */
+  @volatile private var pending: List[Acquisition] = Nil
 
   /**
    * Adds a finalizer to be run when the scope closes.
@@ -43,18 +55,28 @@ private[scope] final class Finalizers extends AtomicReference[AnyRef](Finalizers
   def add(finalizer: => Unit): DeferHandle = addFn(() => finalizer)
 
   private[scope] def addFn(thunk: () => Unit): DeferHandle = {
-    if (get() eq Closed) return DeferHandle.Noop
     val node = new Node(thunk)
     if (addNode(node)) new DeferHandle.NodeHandle(node, this)
     else DeferHandle.Noop
   }
 
   /**
-   * Adds a pre-built node to the list. Returns true if successful, false if the
-   * scope is already closed. Package-private for use by Scope.open() to avoid
-   * extra lambda and DeferHandle allocations.
+   * Adds a pre-built node. A registration made by a thread that is inside
+   * [[acquire]] belongs to that acquisition and is accepted even if the scope
+   * has closed meanwhile. Otherwise returns false if the scope is closed.
+   * Package-private for use by Scope.open() to avoid extra lambda and
+   * DeferHandle allocations.
    */
   private[scope] def addNode(node: Node): Boolean = {
+    val acquisition = current()
+    node.acquisition = acquisition
+    push(node) || ((acquisition ne null) && synchronized {
+      acquisition.hold(node)
+      true
+    })
+  }
+
+  private def push(node: Node): Boolean = {
     while (true) {
       val cur = get()
       if (cur eq Closed) return false
@@ -80,11 +102,69 @@ private[scope] final class Finalizers extends AtomicReference[AnyRef](Finalizers
     }
   }
 
+  /** The innermost acquisition running on the calling thread, or null. */
+  private def current(): Acquisition = {
+    var rest = pending
+    while (rest ne Nil) {
+      val acquisition = rest.head
+      if (!acquisition.completed && PlatformScope.isOwner(acquisition.owner)) return acquisition
+      rest = rest.tail
+    }
+    null
+  }
+
   /**
-   * Runs `f` while holding this registry's close lock, so that registrations
-   * made inside `f` cannot race with `runAll` closing the registry.
+   * Runs `make` so that the finalizers it registers from the calling thread are
+   * released exactly once.
+   *
+   * If the scope closes while `make` runs, [[runAll]] leaves them alone, and
+   * they run here when `make` returns or throws. If `make` throws while the
+   * scope is open, they stay registered.
+   *
+   * @throws java.lang.Throwable
+   *   whatever `make` throws, or `onClosed` if the scope is closed before
+   *   `make` starts or by the time it returns; errors of finalizers run here
+   *   are added as suppressed
    */
-  private[scope] def atomic[A](f: => A): A = synchronized(f)
+  private[scope] def acquire[A](make: => A, onClosed: => IllegalStateException): A = {
+    val acquisition = synchronized {
+      if (isClosed) throw onClosed
+      val started = new Acquisition(current(), PlatformScope.captureOwner())
+      pending = started :: pending
+      started
+    }
+    var result: A = null.asInstanceOf[A]
+    try result = make
+    catch {
+      case failure: Throwable =>
+        val late = finish(acquisition)
+        if (late ne null) late.suppress(failure)
+        throw failure
+    }
+    val late = finish(acquisition)
+    if (late eq null) result
+    else throw late.suppress(onClosed)
+  }
+
+  /**
+   * Ends an acquisition. Returns null if the scope is still open. Otherwise
+   * runs the finalizers held for the acquisition and returns their errors.
+   */
+  private def finish(acquisition: Acquisition): Finalization = {
+    var late: AnyRef = null
+    synchronized {
+      acquisition.completed = true
+      if (isClosed) late = acquisition.release()
+    }
+    try if (late eq null) null else run(late, None)
+    finally
+      synchronized {
+        // Only now, so that a shutdown waits for the finalizers run above too.
+        pending = pending.filterNot(_ eq acquisition)
+        acquisition.owner = null // registered nodes must not keep the thread alive
+        PlatformScope.signal(this)
+      }
+  }
 
   /**
    * Runs all registered finalizers in LIFO order and returns any errors.
@@ -92,34 +172,85 @@ private[scope] final class Finalizers extends AtomicReference[AnyRef](Finalizers
    * This method is idempotent - calling it multiple times will only run the
    * finalizers once. Subsequent calls return an empty Finalization.
    *
-   * Marks the registry closed under the close lock, so an acquisition already
-   * in progress finishes registering its finalizers before the snapshot is
-   * taken.
+   * Without a deadline it never waits, and leaves the finalizers of the
+   * acquisitions in progress to [[acquire]].
    *
+   * @param shutdownDeadline
+   *   only for the shutdown hook, a `System.nanoTime` value. Until then, waits
+   *   for the acquisitions in progress: first before closing, so that their
+   *   finalizers run in their usual order, and again after closing for those
+   *   started meanwhile. It does not wait for a thread that is itself exiting
+   *   the program. The finalizers of an acquisition that is still unfinished
+   *   when the scope closes are run here, as far as they are registered
    * @return
    *   A Finalization containing any exceptions thrown by finalizers
    */
-  def runAll(): Finalization = {
-    val snapshot = synchronized(getAndSet(Closed))
-    if ((snapshot eq Closed) || (snapshot eq Empty)) Finalization.empty
-    else {
-      var cur                             = snapshot.asInstanceOf[Node]
-      var errors: ChunkBuilder[Throwable] = null
-      while (cur != null) {
-        if (!cur.cancelled) {
-          try cur.run()
-          catch {
-            case t: Throwable =>
-              if (errors == null) errors = Chunk.newBuilder[Throwable]
-              errors += t
-          }
-        }
-        val next = cur.next
-        cur.next = null // help GC
-        cur = if ((next eq Empty) || (next eq Closed)) null else next.asInstanceOf[Node]
-      }
-      if (errors == null) Finalization.empty else Finalization(errors.result())
+  def runAll(shutdownDeadline: Option[Long] = None): Finalization = {
+    shutdownDeadline.foreach(awaitPending)
+    var released: AnyRef = Empty
+    synchronized {
+      val snapshot = getAndSet(Closed)
+      if (snapshot ne Closed)
+        released = if (shutdownDeadline.isEmpty && pending.nonEmpty) holdPending(snapshot) else snapshot
     }
+    val result = run(released, shutdownDeadline)
+    shutdownDeadline.foreach(awaitPending)
+    result
+  }
+
+  private def awaitPending(deadline: Long): Unit = synchronized {
+    val awaited = pending
+    var left    = deadline - System.nanoTime()
+    while (left > 0 && awaited.exists(a => pending.contains(a) && !PlatformScope.isExiting(a.owner))) {
+      // Wake up regularly: a thread may call exit while we wait for it.
+      PlatformScope.await(this, math.min(left, PollNanos))
+      left = deadline - System.nanoTime()
+    }
+  }
+
+  /**
+   * Moves the nodes of unfinished acquisitions out of a closed list into those
+   * acquisitions and returns the others, both in their original order.
+   */
+  private def holdPending(chain: AnyRef): AnyRef = {
+    var oldestFirst: List[Node] = Nil
+    var cur                     = chain
+    while (cur ne Empty) {
+      val node = cur.asInstanceOf[Node]
+      oldestFirst = node :: oldestFirst
+      cur = node.next
+    }
+    var released: AnyRef = Empty
+    oldestFirst.foreach { node =>
+      // A completed acquisition's nodes belong to the one it was nested in.
+      var holder = node.acquisition
+      while ((holder ne null) && holder.completed) holder = holder.parent
+      if (holder ne null) holder.hold(node)
+      else {
+        node.next = released
+        released = node
+      }
+    }
+    released
+  }
+
+  private def run(chain: AnyRef, shutdownDeadline: Option[Long]): Finalization = {
+    var errors: ChunkBuilder[Throwable] = null
+    var cur                             = chain
+    while ((cur ne Empty) && (cur ne Closed)) {
+      val node = cur.asInstanceOf[Node]
+      if (!node.cancelled) {
+        try node.run(shutdownDeadline)
+        catch {
+          case t: Throwable =>
+            if (errors == null) errors = Chunk.newBuilder[Throwable]
+            errors += t
+        }
+      }
+      cur = node.next
+      node.next = Empty // help GC
+    }
+    if (errors == null) Finalization.empty else Finalization(errors.result())
   }
 
   /**
@@ -147,11 +278,42 @@ private[scope] final class Finalizers extends AtomicReference[AnyRef](Finalizers
 private[scope] object Finalizers {
   private val Empty: AnyRef  = new AnyRef
   private val Closed: AnyRef = new AnyRef
+  private val PollNanos      = 50000000L
 
   private[scope] class Node(private val thunk: () => Unit) {
     @volatile var cancelled: Boolean = false
     @volatile var next: AnyRef       = Empty
-    def run(): Unit                  = thunk()
+
+    /** The acquisition that registered this node, or null. */
+    var acquisition: Acquisition = null
+
+    def run(@unused shutdownDeadline: Option[Long]): Unit = thunk()
+  }
+
+  /**
+   * One [[Finalizers.acquire]] call.
+   *
+   * @param parent
+   *   the acquisition of the same thread that this one is nested in, or null
+   * @param owner
+   *   the thread that runs it; cleared when the call ends
+   */
+  private[scope] final class Acquisition(val parent: Acquisition, var owner: AnyRef) {
+    @volatile var completed: Boolean = false
+
+    /** What a closed scope left to this acquisition, newest first. */
+    private var held: AnyRef = Empty
+
+    def hold(node: Node): Unit = {
+      node.next = held
+      held = node
+    }
+
+    def release(): AnyRef = {
+      val chain = held
+      held = Empty
+      chain
+    }
   }
 
   /**

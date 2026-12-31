@@ -52,8 +52,9 @@ import zio.blocks.scope.internal.{ErrorMessages, Finalizers}
  * scope that has already closed, for example a scope reference that escaped its
  * `scoped` block. The message explains the mistake and how to fix it. `defer`
  * on a closed scope registers nothing and returns a handle whose `cancel()`
- * does nothing, and `scoped` on a closed scope runs its block in a child that
- * is already closed.
+ * does nothing (except on a thread that is still inside `allocate` of this
+ * scope, whose finalizers run when that call ends), and `scoped` on a closed
+ * scope runs its block in a child that is already closed.
  *
  * @see
  *   [[https://zioblocks.com/reference/resource-management/scope/ Scope]]
@@ -198,10 +199,27 @@ sealed abstract class Scope extends Finalizer with ScopeVersionSpecific { self =
    * Acquires a resource in this scope and returns it as a value of this scope.
    *
    * The resource is acquired now, and its finalizers are registered with this
-   * scope, so they run when this scope closes. Acquisition is mutually
-   * exclusive with closing the scope: if another thread closes this scope while
-   * an allocation is in progress, it waits for the allocation to register its
-   * finalizers and then runs them.
+   * scope, so they run when this scope closes. No lock is held while the
+   * resource is acquired, so allocations in one scope can run concurrently.
+   *
+   * Closing the scope does not wait for an allocation in progress. If the scope
+   * closes during an allocation, `close` runs the finalizers registered before
+   * it, and this method runs the finalizers of this resource once the
+   * acquisition returns, in reverse order of registration, and throws. So they
+   * run after the finalizers of older resources, and their errors are
+   * suppressed on the thrown exception instead of being reported by `close`. If
+   * the acquisition itself fails, its exception is thrown.
+   *
+   * Only registrations made on the thread that runs the acquisition belong to
+   * the resource; `close` runs the others.
+   *
+   * When the JVM shuts down, the shutdown hook waits up to 10 seconds for
+   * acquisitions in progress in [[Scope.global]], and in scopes from [[open]]
+   * that close with it, so that their resources are released too. It does not
+   * wait for a thread that called `sys.exit` inside its acquisition. An
+   * acquisition that has not returned by then has only what it has registered
+   * so far released; with `acquireRelease` or `fromAutoCloseable` that is
+   * nothing for the resource being acquired, so it leaks.
    *
    * {{{
    * final class Connection extends AutoCloseable {
@@ -224,19 +242,17 @@ sealed abstract class Scope extends Finalizer with ScopeVersionSpecific { self =
    * @return
    *   the acquired value wrapped as `$[A]`
    * @throws java.lang.IllegalStateException
-   *   if this scope is already closed
+   *   if this scope is already closed, or closes while the resource is acquired
    */
   def allocate[A](resource: Resource[A]): $[A] =
-    finalizers.atomic {
-      if (isClosed)
-        throw new IllegalStateException(
+    $wrap(
+      finalizers.acquire(
+        resource.make(this),
+        new IllegalStateException(
           ErrorMessages.renderAllocateOnClosedScope(scopeDisplayName, color = false)
         )
-      else {
-        val value = resource.make(this)
-        $wrap(value)
-      }
-    }
+      )
+    )
 
   /**
    * Acquires an `AutoCloseable` value in this scope and registers its `close()`
@@ -251,7 +267,7 @@ sealed abstract class Scope extends Finalizer with ScopeVersionSpecific { self =
    * @return
    *   the acquired value wrapped as `$[A]`
    * @throws java.lang.IllegalStateException
-   *   if this scope is already closed
+   *   if this scope is already closed, or closes while the value is acquired
    */
   def allocate[A <: AutoCloseable](value: => A): $[A] =
     allocate(Resource(value))
@@ -281,9 +297,7 @@ sealed abstract class Scope extends Finalizer with ScopeVersionSpecific { self =
    *   a [[DeferHandle]] that can be used to cancel the registration, or a no-op
    *   handle if the scope is already closed
    */
-  override def defer(f: => Unit): DeferHandle =
-    if (finalizers.isClosed) DeferHandle.Noop
-    else finalizers.addFn(() => f)
+  override def defer(f: => Unit): DeferHandle = finalizers.addFn(() => f)
 
   /**
    * Creates a child scope that stays open until its `close()` is called.
@@ -349,7 +363,8 @@ sealed abstract class Scope extends Finalizer with ScopeVersionSpecific { self =
      * @return
      *   the acquired value wrapped as `$[A]`
      * @throws java.lang.IllegalStateException
-     *   if this scope is already closed
+     *   if this scope is already closed, or closes while the resource is
+     *   acquired
      */
     def allocate: $[A] = self.allocate($unwrap(sr))
   }
@@ -371,7 +386,8 @@ sealed abstract class Scope extends Finalizer with ScopeVersionSpecific { self =
      * `scope.allocate(resource)`.
      *
      * @throws java.lang.IllegalStateException
-     *   if the scope is already closed
+     *   if the scope is already closed, or closes while the resource is
+     *   acquired
      */
     def allocate: $[A] = self.allocate(r)
   }
@@ -382,6 +398,12 @@ sealed abstract class Scope extends Finalizer with ScopeVersionSpecific { self =
  * [[Scope.Child]], and the [[OpenScope]] handle that [[Scope.open]] returns.
  */
 object Scope {
+
+  /**
+   * How long the shutdown hook waits for resources that are still being
+   * acquired.
+   */
+  private final val ShutdownGraceNanos = 10000000000L
 
   /**
    * The root of every scope tree.
@@ -420,7 +442,7 @@ object Scope {
     protected val finalizers: Finalizers = {
       val f = new Finalizers
       PlatformScope.registerShutdownHook { () =>
-        f.runAll().orThrow()
+        f.runAll(Some(System.nanoTime() + ShutdownGraceNanos)).orThrow()
       }
       f
     }
@@ -460,8 +482,8 @@ object Scope {
     parentFinalizers: internal.Finalizers
   ) extends internal.Finalizers.Node(() => ())
       with (() => Finalization) {
-    override def run(): Unit  = childFinalizers.runAll().orThrow()
-    def apply(): Finalization = {
+    override def run(shutdownDeadline: Option[Long]): Unit = childFinalizers.runAll(shutdownDeadline).orThrow()
+    def apply(): Finalization                              = {
       parentFinalizers.remove(this)
       childFinalizers.runAll()
     }

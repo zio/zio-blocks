@@ -182,7 +182,8 @@ object ErrorMessages {
        |
        |  ${bold("What happened:", color)}
        |    A call to ${cyan("allocate", color)} was made on a scope whose finalizers have
-       |    already run. The resource was never acquired.
+       |    already run. The resource was never acquired, or, if the scope closed
+       |    during its acquisition, it has been released again.
        |
        |  ${bold("Common causes:", color)}
        |    ${gray("•", color)} A scope reference escaped a ${cyan("scoped { }", color)} block (e.g. stored in a
