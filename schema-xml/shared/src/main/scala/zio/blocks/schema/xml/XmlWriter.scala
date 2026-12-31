@@ -97,14 +97,29 @@ object XmlWriter {
   ): Unit = {
     sb.append('<')
     writeName(name, sb)
+    val declaredPrefixes = scala.collection.mutable.HashSet[String]()
     name.namespace.foreach { ns =>
       sb.append(" xmlns")
       name.prefix.foreach { p =>
         sb.append(':').append(p)
+        declaredPrefixes += p
       }
       sb.append("=\"").append(escapeAttribute(ns)).append('"')
     }
     var idx = 0
+    while (idx < attributes.length) {
+      val attrName = attributes(idx)._1
+      attrName.prefix.foreach { p =>
+        if (p != "xml" && !declaredPrefixes.contains(p)) {
+          attrName.namespace.foreach { ns =>
+            declaredPrefixes += p
+            sb.append(" xmlns:").append(p).append("=\"").append(escapeAttribute(ns)).append('"')
+          }
+        }
+      }
+      idx += 1
+    }
+    idx = 0
     while (idx < attributes.length) {
       val attr = attributes(idx)
       sb.append(' ')

@@ -86,7 +86,8 @@ sealed trait TypeId[A] extends TypeIdPlatformSpecific {
    * in `Functor[F[_]]` has kind [[Kind.Star1]] and `A` in
    * `Bounded[A <: AnyVal]` has `AnyVal` as its upper bound. An alias reports
    * its own type parameters: none for `type Names = List[String]`, and `V` for
-   * `type StrMap[V] = Map[String, V]`.
+   * `type StrMap[V] = Map[String, V]`. On Scala 3, an alias's parameters are
+   * reported as invariant; Scala 2 records their declared variance.
    */
   def typeParams: List[TypeParam]
 

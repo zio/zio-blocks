@@ -37,10 +37,10 @@ import scala.util.control.NonFatal
  * On bad input the `decode` methods return a `Left` with a
  * [[zio.blocks.schema.SchemaError]], instead of throwing; its message ends with
  * the path to the failing value, such as `at: .port`, and reader errors also
- * carry the input line and column, such as `(line: 2, column: 7)`. Each
- * `encode` and `decode` method has an overload that takes a [[WriterConfig]] or
- * a [[ReaderConfig]]; the others use the defaults. The encoded output does not
- * end with a newline.
+ * carry the input line and column where the error was detected, such as
+ * `(line: 2, column: 7)`. Each `encode` and `decode` method has an overload
+ * that takes a [[WriterConfig]] or a [[ReaderConfig]]; the others use the
+ * defaults. The encoded output does not end with a newline.
  *
  * To write a codec by hand, implement `decodeValue` and `encodeValue`.
  *
@@ -99,7 +99,7 @@ abstract class ToonCodec[A] extends Codec[A] {
    * @param in
    *   the reader that holds the TOON input
    */
-  def decodeKey(in: ToonReader): A = error("decoding as TOON key is not supported")
+  def decodeKey(in: ToonReader): A = error(s"decoding as TOON key is not supported${in.locationSuffix}")
 
   /**
    * Writes `x` to `out` as a TOON key. The default implementation throws
@@ -166,7 +166,7 @@ abstract class ToonCodec[A] extends Codec[A] {
    *   the expected length from the array header
    */
   def decodeInlineArray(in: ToonReader, values: Array[String], expectedLength: Int): A =
-    error("decodeInlineArray not supported for this type")
+    error(s"decodeInlineArray not supported for this type${in.locationSuffix}")
 
   /**
    * Decodes a list-format array, where each item starts with `- `. The default
@@ -179,7 +179,7 @@ abstract class ToonCodec[A] extends Codec[A] {
    *   the expected number of items from the array header
    */
   def decodeListArray(in: ToonReader, expectedLength: Int): A =
-    error("decodeListArray not supported for this type")
+    error(s"decodeListArray not supported for this type${in.locationSuffix}")
 
   /**
    * Decodes a tabular array, such as `items[2]{sku,qty,price}:` followed by one
@@ -197,7 +197,7 @@ abstract class ToonCodec[A] extends Codec[A] {
    *   the delimiter to use for splitting rows
    */
   def decodeTabularArray(in: ToonReader, fieldNames: Array[String], expectedLength: Int, delimiter: Delimiter): A =
-    error("decodeTabularArray not supported for this type")
+    error(s"decodeTabularArray not supported for this type${in.locationSuffix}")
 
   /**
    * Decodes one row of a tabular array into a record. The default
@@ -212,7 +212,7 @@ abstract class ToonCodec[A] extends Codec[A] {
    *   the field names from the tabular header
    */
   def decodeTabularRow(in: ToonReader, values: Array[String], fieldNames: Array[String]): A =
-    error("decodeTabularRow not supported for this type")
+    error(s"decodeTabularRow not supported for this type${in.locationSuffix}")
 
   /**
    * Writes `x` as one row of a tabular array: its field values, separated by

@@ -141,7 +141,8 @@ object XmlBuilder {
 
     /**
      * Adds an attribute with an XmlName (possibly namespaced). The writer
-     * prints the name's prefix but no `xmlns` declaration for its namespace.
+     * prints the name's prefix and adds an `xmlns:prefix` declaration for a
+     * prefixed attribute's namespace when it is not already declared.
      *
      * @param name
      *   The attribute name (possibly with namespace)

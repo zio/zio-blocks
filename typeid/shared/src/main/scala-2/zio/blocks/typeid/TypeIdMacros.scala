@@ -116,15 +116,17 @@ object TypeIdMacros {
 
     tpe match {
       case TypeRef(_, sym, args) =>
-        if (sym.isType && sym.asType.isAliasType) {
+        if (args.nonEmpty) {
+          if (sym.isType && sym.asType.isAliasType && isUserDefinedAlias(c)(sym))
+            deriveAppliedTypeAlias[A](c)(sym, args)
+          else deriveAppliedTypeNew[A](c)(sym, args)
+        } else if (sym.isType && sym.asType.isAliasType) {
           if (isUserDefinedAlias(c)(sym)) {
             deriveNew[A](c)
           } else {
             val dealiased = tpe.dealias
             getPredefinedTypeId[A](c)(dealiased).getOrElse(deriveNew[A](c))
           }
-        } else if (args.nonEmpty) {
-          deriveAppliedTypeNew[A](c)(sym, args)
         } else {
           deriveNew[A](c)
         }

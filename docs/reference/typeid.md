@@ -1545,7 +1545,7 @@ The `defKind` property (documented in [Core Operations](#type-classification)) r
 
 ## Type Parameters and Generics
 
-When you derive a TypeId for a generic type, the macro captures its type parameters (name, position, variance, bounds and kind) and any applied type arguments.
+When you derive a TypeId for a generic type, the macro captures its type parameters (name, position, variance, bounds and kind) and any applied type arguments. An alias reports its own type parameters; on Scala 3 those parameters are reported as invariant.
 
 A **raw type constructor** is a generic type without any type arguments filled in. For example, `List` by itself (without `[Int]` or `[String]`) is a raw type constructor. Scala 3 supports deriving TypeIds directly for raw type constructors, but Scala 2 has restrictions due to its type system:
 

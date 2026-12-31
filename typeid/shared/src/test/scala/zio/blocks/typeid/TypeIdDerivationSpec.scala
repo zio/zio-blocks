@@ -734,6 +734,15 @@ object TypeIdDerivationSpec extends ZIOSpecDefault {
           coords.isTuple,
           normalizedCoords.name == "Tuple2"
         )
+      },
+      test("applied standard aliases keep their type arguments") {
+        val list: TypeId[_] = TypeId.of[scala.List[Int]]
+        val seq: TypeId[_]  = TypeId.of[scala.Seq[Int]]
+
+        assertTrue(
+          list.typeArgs == List(TypeRepr.Ref(TypeId.int)),
+          seq.typeArgs == List(TypeRepr.Ref(TypeId.int))
+        )
       }
     ),
     suite("Derived TypeParam metadata")(

@@ -216,6 +216,20 @@ object XmlHardeningSpec extends ZIOSpecDefault {
         )
         assertTrue(XmlReader.read(elem.print) == elem)
       },
+      test("prefixed attribute namespace round-trips through print and read") {
+        val elem = Xml.Element(
+          XmlName("root", None, Some("urn:d")),
+          Chunk(
+            (XmlName("a", Some("x"), Some("urn:x")), "1"),
+            (XmlName("b", Some("y"), Some("urn:y")), "2")
+          ),
+          Chunk.empty
+        )
+        assertTrue(
+          elem.print == """<root xmlns="urn:d" xmlns:x="urn:x" xmlns:y="urn:y" x:a="1" y:b="2"/>""",
+          XmlReader.read(elem.print) == elem
+        )
+      },
       test("rejects malformed qualified names") {
         val cases = List("<a:b:c/>", "<:a/>", "<a:/>")
         assertTrue(cases.forall(c => typedError(c).isDefined))
