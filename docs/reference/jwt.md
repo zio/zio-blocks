@@ -37,6 +37,8 @@ val claims = JwtClaims(sub = Some("user-123"), iss = Some("my-app"))
 val token: Either[JwtError, String] = Jwt.sign(claims, key, Algorithm.HS256)
 ```
 
+Every string in the header and claims, field names included, must be well-formed UTF-16. A surrogate that is not part of a high-low pair (for example `"admin\ud800"`, often the result of cutting a string in the middle of an emoji) has no UTF-8 form, so `Jwt.sign` returns `InvalidToken("unpaired unicode surrogate")` instead of signing a different string. Valid surrogate pairs are signed as they are.
+
 ## Decoding and Verifying
 
 ```scala mdoc:compile-only
@@ -197,7 +199,7 @@ All errors are represented as `JwtError` subtypes (no stack traces). Limits and 
 
 | Error                | Meaning                                      |
 |----------------------|----------------------------------------------|
-| `InvalidToken`       | Malformed structure (not three segments, empty segment), invalid Base64URL, invalid UTF-8, duplicate JSON field names, or invalid JSON |
+| `InvalidToken`       | Malformed structure (not three segments, empty segment), invalid Base64URL, invalid UTF-8, duplicate JSON field names, or invalid JSON; on `sign`, an unpaired surrogate in a header or claim string |
 | `ExpiredToken`       | `exp` is at or before `now - clockSkewSeconds` (with `nowSeconds`) |
 | `NotYetValid`        | `nbf` is in the future                       |
 | `InvalidSignature`   | Signature did not verify (after `alg` check, before claims parsing) |

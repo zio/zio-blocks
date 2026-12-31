@@ -417,11 +417,18 @@ object Jwt {
    * `sign` overloads delegate to this one.
    *
    * The checks run in this order, and the first failure is returned:
-   * `header.alg` against `alg` (`AlgorithmMismatch`), the length of the header
-   * and claims JSON (`JsonTooLarge`), of the encoded header and payload
-   * (`SegmentTooLarge`) and of the unsigned token (`TokenTooLarge`), then the
-   * backend's signature (for example `InvalidKey`), and last the length of the
-   * signature segment and of the finished token.
+   * `header.alg` against `alg` (`AlgorithmMismatch`), the registered names and
+   * `JwtValue.Num` texts in `claims.extra` (`InvalidClaim`), the length of the
+   * header and claims JSON (`JsonTooLarge`), the content of that JSON (the
+   * shape limits, and `InvalidToken("unpaired unicode surrogate")`), the length
+   * of the encoded header and payload (`SegmentTooLarge`) and of the unsigned
+   * token (`TokenTooLarge`), then the backend's signature (for example
+   * `InvalidKey`), and last the length of the signature segment and of the
+   * finished token.
+   *
+   * Every string in the header and claims, field names included, must be
+   * well-formed UTF-16: a surrogate that is not part of a high-low pair has no
+   * UTF-8 form, so it is rejected instead of being signed as `?`.
    */
   def sign(
     claims: JwtClaims,
@@ -1094,7 +1101,13 @@ private[jwt] object JwtJson {
           }
         } else {
           if (ch < ' ') fail("unescaped control character")
-          builder.append(ch)
+          if (Character.isSurrogate(ch)) {
+            // Only `sign` can get here: decoded tokens are strict UTF-8.
+            if (!Character.isHighSurrogate(ch) || index >= length || !Character.isLowSurrogate(input.charAt(index)))
+              fail("unpaired unicode surrogate")
+            builder.append(ch).append(input.charAt(index))
+            index += 1
+          } else builder.append(ch)
         }
       }
 

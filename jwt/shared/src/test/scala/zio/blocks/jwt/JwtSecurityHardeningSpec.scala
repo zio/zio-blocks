@@ -16,6 +16,7 @@
 
 package zio.blocks.jwt
 
+import zio.blocks.chunk.Chunk
 import zio.test._
 
 /**
@@ -328,6 +329,49 @@ object JwtSecurityHardeningSpec extends ZIOSpecDefault {
         assertTrue(
           Jwt.sign(nested, key256, Algorithm.HS256) == Left(JwtError.InvalidClaim("nested", "not a JSON number"))
         )
+      }
+    ),
+    suite("unpaired surrogates when signing")(
+      test("sign rejects an unpaired surrogate in every header and claim string") {
+        // Built from code units so that no compiler or serializer can replace a lone surrogate.
+        val high                          = 0xd800.toChar.toString
+        val low                           = 0xdc00.toChar.toString
+        val bad                           = "admin" + high
+        def signClaims(c: JwtClaims)      = Jwt.sign(c, key256, Algorithm.HS256)
+        def signHeader(header: JwtHeader) = Jwt.sign(JwtClaims(sub = Some("x")), key256, Algorithm.HS256, header)
+        val results                       = Chunk(
+          "sub"                 -> signClaims(JwtClaims(sub = Some(bad))),
+          "sub, low surrogate"  -> signClaims(JwtClaims(sub = Some(low + "admin"))),
+          "sub, reversed pair"  -> signClaims(JwtClaims(sub = Some(low + high))),
+          "sub, high then text" -> signClaims(JwtClaims(sub = Some(high + "admin"))),
+          "iss"                 -> signClaims(JwtClaims(iss = Some(bad))),
+          "jti"                 -> signClaims(JwtClaims(jti = Some(bad))),
+          "aud"                 -> signClaims(JwtClaims(aud = Some(JwtAudience.single(bad)))),
+          "aud array"           -> signClaims(JwtClaims(aud = Some(JwtAudience.multiple("ok", bad)))),
+          "extra value"         -> signClaims(JwtClaims(extra = Map("role" -> JwtValue.Str(bad)))),
+          "extra name"          -> signClaims(JwtClaims(extra = Map(bad -> JwtValue.Bool(true)))),
+          "nested array"        -> signClaims(JwtClaims(extra = Map("a" -> JwtValue.Arr(JwtValue.Str(bad))))),
+          "nested name"         -> signClaims(
+            JwtClaims(extra = Map("o" -> JwtValue.Obj(Map(bad -> (JwtValue.Null: JwtValue)))))
+          ),
+          "kid" -> signHeader(JwtHeader(Algorithm.HS256, kid = Some(bad))),
+          "typ" -> signHeader(JwtHeader(Algorithm.HS256, typ = bad))
+        )
+        val expected = Left(JwtError.InvalidToken("unpaired unicode surrogate"))
+        assertTrue(results.collect { case (field, result) if result != expected => field -> result }.isEmpty)
+      },
+      test("sign keeps valid surrogate pairs and ordinary non-ASCII text") {
+        val value  = "admin \u00e9 \u20ac " + 0xd83d.toChar + 0xde00.toChar
+        val claims = JwtClaims(
+          sub = Some(value),
+          aud = Some(JwtAudience.single(value)),
+          extra = Map(value -> JwtValue.Str(value))
+        )
+        val header  = JwtHeader(Algorithm.HS256, kid = Some(value))
+        val decoded = Jwt
+          .sign(claims, key256, Algorithm.HS256, header)
+          .flatMap(Jwt.decodeWithoutVerification(_))
+        assertTrue(decoded == Right((header, claims)))
       }
     ),
     suite("signed claim rendering")(
