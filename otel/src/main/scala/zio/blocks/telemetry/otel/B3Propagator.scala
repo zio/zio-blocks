@@ -28,8 +28,10 @@ import zio.blocks.telemetry._
  * or `0`), and nothing else: no parent span id, no debug flag and no trace
  * state. Both read a 16- or 32-digit trace id (a 16-digit one is padded with
  * zeros on the left) and ids in upper or lower case, and mark the context
- * `isRemote`. Like [[W3CTraceContextPropagator]], they accept a `+` at the
- * start of an id, a known bug.
+ * `isRemote`. Non-hex characters, including signs, are rejected. Single-header
+ * extraction also validates an optional parent span id and rejects extra
+ * fields. Multi-header extraction treats `1`, `d` and the legacy `true` (in any
+ * case) as sampled.
  *
  * To call a B3 service from a request that arrived with W3C headers:
  *
@@ -58,8 +60,8 @@ object B3Propagator {
    * `b3: {traceId}-{spanId}-{sampling}-{parentSpanId}`, where the last two
    * fields are optional. `inject` writes `{traceId}-{spanId}-1`, or `-0` when
    * the context is not sampled. `extract` takes `1` or `d` (debug) as sampled
-   * and any other value, or no third field, as not sampled, and ignores the
-   * parent span id.
+   * and any other value, or no third field, as not sampled; control characters
+   * are rejected. An optional parent span id is validated.
    *
    * A header that holds only a sampling decision (`b3: 0`, `1` or `d`) gives
    * `Some` of an invalid context with zero ids instead of `None`, a known bug:
@@ -80,9 +82,9 @@ object B3Propagator {
   /**
    * The multi-header format. Injects the `X-B3-TraceId`, `X-B3-SpanId` and
    * `X-B3-Sampled` headers. Extraction also reads `X-B3-Flags`: a value of `1`
-   * (debug) samples the span. Only `1` counts as sampled in `X-B3-Sampled`, so
-   * the legacy value `true` does not. `X-B3-ParentSpanId` is neither written
-   * nor read.
+   * (debug) samples the span. In `X-B3-Sampled`, `1`, `d` and the legacy value
+   * `true` (in any case) count as sampled. `X-B3-ParentSpanId` is neither
+   * written nor read.
    *
    * The getter is asked for the names in this exact case, so over HTTP headers
    * it should ignore case:
@@ -100,6 +102,16 @@ object B3Propagator {
    * }}}
    */
   val multi: Propagator = B3MultiPropagator
+
+  private def hasControl(s: String): Boolean = s.exists(c => c < 0x20 || c == 0x7f)
+
+  private def trimOws(s: String): String = {
+    var start = 0
+    var end   = s.length
+    while (start < end && (s.charAt(start) == ' ' || s.charAt(start) == '\t')) start += 1
+    while (end > start && (s.charAt(end - 1) == ' ' || s.charAt(end - 1) == '\t')) end -= 1
+    if (start == 0 && end == s.length) s else s.substring(start, end)
+  }
 
   /**
    * Lower-cases a 16- or 32-character trace id, pads a 16-character one with
@@ -121,7 +133,7 @@ object B3Propagator {
 
     override def extract[C](carrier: C, getter: (C, String) => Option[String]): Option[SpanContext] =
       getter(carrier, B3Header).flatMap { raw =>
-        val value = raw.trim
+        val value = trimOws(raw)
         if (value.isEmpty) None
         else {
           value match {
@@ -130,24 +142,25 @@ object B3Propagator {
             case "1" | "d" =>
               Some(SpanContext.create(0L, 0L, SpanId.invalid, TraceFlags.sampled, traceState = "", isRemote = true))
             case _ =>
-              val parts = value.split('-')
-              if (parts.length < 2) None
+              val parts = value.split("-", -1)
+              if (
+                parts.length < 2 || parts.length > 4 || parts.exists(_.isEmpty) ||
+                parts.exists(_.exists(c => c < 0x21 || c > 0x7e))
+              ) None
               else {
                 for {
                   (tidHi, tidLo) <- normalizeTraceId(parts(0))
                   if TraceId.isValid(tidHi, tidLo)
-                  spanId <- SpanId.fromHex(parts(1).toLowerCase(java.util.Locale.ROOT))
+                  spanId <- SpanId.fromHex(parts(1))
                   if spanId.isValid
-                } yield {
-                  val flags = if (parts.length >= 3) {
-                    parts(2) match {
-                      case "1" | "d" => TraceFlags.sampled
-                      case "0"       => TraceFlags.none
-                      case _         => TraceFlags.none
-                    }
-                  } else TraceFlags.none
-                  SpanContext.create(tidHi, tidLo, spanId, flags, traceState = "", isRemote = true)
-                }
+                  _     <- if (parts.length == 4) SpanId.fromHex(parts(3)).filter(_.isValid).map(_ => ()) else Some(())
+                  flags <- if (parts.length >= 3) {
+                             parts(2) match {
+                               case "1" | "d" => Some(TraceFlags.sampled)
+                               case _         => Some(TraceFlags.none)
+                             }
+                           } else Some(TraceFlags.none)
+                } yield SpanContext.create(tidHi, tidLo, spanId, flags, traceState = "", isRemote = true)
               }
           }
         }
@@ -173,15 +186,27 @@ object B3Propagator {
     override def extract[C](carrier: C, getter: (C, String) => Option[String]): Option[SpanContext] =
       for {
         traceIdRaw     <- getter(carrier, TraceIdHeader)
-        (tidHi, tidLo) <- normalizeTraceId(traceIdRaw.trim)
+        traceIdTrimmed  = trimOws(traceIdRaw)
+        _              <- if (hasControl(traceIdTrimmed)) None else Some(())
+        (tidHi, tidLo) <- normalizeTraceId(traceIdTrimmed)
         _              <- if (TraceId.isValid(tidHi, tidLo)) Some(()) else None
         spanIdRaw      <- getter(carrier, SpanIdHeader)
-        spanId         <- SpanId.fromHex(spanIdRaw.trim.toLowerCase(java.util.Locale.ROOT))
+        spanIdTrimmed   = trimOws(spanIdRaw)
+        _              <- if (hasControl(spanIdTrimmed)) None else Some(())
+        spanId         <- SpanId.fromHex(spanIdTrimmed)
         _              <- if (spanId.isValid) Some(()) else None
+        flagsRaw        = getter(carrier, FlagsHeader).map(trimOws)
+        sampledRaw      = getter(carrier, SampledHeader).map(trimOws)
+        _              <- if (flagsRaw.exists(hasControl) || sampledRaw.exists(hasControl)) None else Some(())
       } yield {
-        val debug   = getter(carrier, FlagsHeader).exists(_.trim == "1")
-        val sampled = debug || getter(carrier, SampledHeader).exists(_.trim == "1")
-        val flags   = if (sampled) TraceFlags.sampled else TraceFlags.none
+        val debug   = flagsRaw.exists(v => trimOws(v) == "1")
+        val sampled = debug || sampledRaw.exists { raw =>
+          trimOws(raw).toLowerCase(java.util.Locale.ROOT) match {
+            case "1" | "d" | "true" => true
+            case _                  => false
+          }
+        }
+        val flags = if (sampled) TraceFlags.sampled else TraceFlags.none
         SpanContext.create(tidHi, tidLo, spanId, flags, traceState = "", isRemote = true)
       }
 

@@ -17,7 +17,7 @@
 package zio.blocks.schema.json
 
 /**
- * Settings of the JSON reader: two input limits, the sizes of its reusable
+ * Settings of the JSON reader: three input limits, the sizes of its reusable
  * buffers, and whether text may follow the value. Start from the defaults in
  * the companion, `ReaderConfig`, and change them with the `with` methods, which
  * throw `IllegalArgumentException` for a value out of range. Pass the result to
@@ -43,6 +43,12 @@ package zio.blocks.schema.json
  * @param maxCharBufSize
  *   the longest string value or key (in chars); beyond it decoding fails with
  *   `too long string exceeded 'maxCharBufSize'`. Default 4194304.
+ * @param maxDepth
+ *   the maximum nesting depth of arrays, objects and derived record, variant,
+ *   sequence and map values; beyond it decoding fails with
+ *   `nesting depth exceeded 'maxDepth'`. Hand-written codecs that recurse
+ *   without the derived guards are responsible for bounding their own
+ *   recursion. Default 1000.
  * @param preferredBufSize
  *   the size (in bytes) the byte buffer has at least when reading from an
  *   `InputStream` or a direct (not array-backed) `ByteBuffer` starts; an
@@ -60,6 +66,7 @@ class ReaderConfig private (
   val preferredCharBufSize: Int,
   val maxBufSize: Int,
   val maxCharBufSize: Int,
+  val maxDepth: Int,
   val checkForEndOfInput: Boolean
 ) extends Serializable {
 
@@ -118,6 +125,17 @@ class ReaderConfig private (
   }
 
   /**
+   * Returns a copy with this `maxDepth`.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   when it is less than 1
+   */
+  def withMaxDepth(maxDepth: Int): ReaderConfig = {
+    if (maxDepth < 1) throw new IllegalArgumentException("'maxDepth' should be not less than 1")
+    copy(maxDepth = maxDepth)
+  }
+
+  /**
    * Returns a copy that does (`true`) or does not (`false`) reject text after
    * the value.
    */
@@ -129,11 +147,13 @@ class ReaderConfig private (
     preferredCharBufSize: Int = preferredCharBufSize,
     maxBufSize: Int = maxBufSize,
     maxCharBufSize: Int = maxCharBufSize,
+    maxDepth: Int = maxDepth,
     checkForEndOfInput: Boolean = checkForEndOfInput
   ): ReaderConfig =
     new ReaderConfig(
       maxBufSize = maxBufSize,
       maxCharBufSize = maxCharBufSize,
+      maxDepth = maxDepth,
       preferredBufSize = preferredBufSize,
       preferredCharBufSize = preferredCharBufSize,
       checkForEndOfInput = checkForEndOfInput
@@ -149,5 +169,6 @@ object ReaderConfig
       preferredCharBufSize = 4096,
       maxBufSize = 33554432,
       maxCharBufSize = 4194304,
+      maxDepth = 1000,
       checkForEndOfInput = true
     )

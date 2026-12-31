@@ -98,6 +98,58 @@ object TelemetrySafetySpec extends ZIOSpecDefault {
 
       assertTrue(successes.get() == 1)
     },
+    test("LogRateLimit keeps unrelated call sites independent") {
+      val siteA = 0x12345678
+      val siteB = 0x12346678
+
+      val aEmitted            = (1 to 99).count(_ => LogRateLimit.shouldLogEvery(siteA, 100))
+      val bEmittedOnFirstCall = LogRateLimit.shouldLogEvery(siteB, 100)
+
+      assertTrue(
+        siteA != siteB,
+        (siteA & 0xfff) == (siteB & 0xfff),
+        aEmitted == 0,
+        !bEmittedOnFirstCall
+      )
+    },
+    test("LogRateLimit keeps unrelated atMost call sites independent") {
+      val siteA = 0x23456789
+      val siteB = 0x23457789
+
+      val firstA  = LogRateLimit.shouldLogAtMost(siteA, 60000L)
+      val firstB  = LogRateLimit.shouldLogAtMost(siteB, 60000L)
+      val secondA = LogRateLimit.shouldLogAtMost(siteA, 60000L)
+      val secondB = LogRateLimit.shouldLogAtMost(siteB, 60000L)
+
+      assertTrue(
+        siteA != siteB,
+        (siteA & 0xfff) == (siteB & 0xfff),
+        firstA,
+        firstB,
+        !secondA,
+        !secondB
+      )
+    },
+    test("LogRateLimit keys String call sites by exact identity and supports every/atMost") {
+      val keyA = "site:Aa"
+      val keyB = "site:BB"
+
+      val everyA   = List.fill(3)(LogRateLimit.shouldLogEvery(keyA, 2))
+      val everyB   = List.fill(2)(LogRateLimit.shouldLogEvery(keyB, 2))
+      val atMostA  = LogRateLimit.shouldLogAtMost(keyA, 60000L)
+      val atMostB  = LogRateLimit.shouldLogAtMost(keyB, 60000L)
+      val atMostA2 = LogRateLimit.shouldLogAtMost(keyA, 60000L)
+
+      assertTrue(
+        keyA != keyB,
+        keyA.hashCode == keyB.hashCode,
+        everyA == List(false, true, false),
+        everyB == List(false, true),
+        atMostA,
+        atMostB,
+        !atMostA2
+      )
+    },
     test("InMemorySpanProcessor handles Int.MinValue write index") {
       val processor = new InMemorySpanProcessor(capacity = 8)
       val field     = processor.getClass.getDeclaredField("writeIndex")

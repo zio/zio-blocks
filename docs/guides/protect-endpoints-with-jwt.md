@@ -374,7 +374,7 @@ object TestTokens {
 ```
 
 :::caution
-Keep registered claims such as `iss` and `exp` out of `JwtClaims#extra`. If `JwtClaims#extra` also holds one, `Jwt.sign` writes the claim twice and verifiers read the `JwtClaims#extra` value.
+Keep registered claims such as `iss` and `exp` out of `JwtClaims#extra` and set them through their typed fields. `Jwt.sign` rejects a registered claim name in `extra` with `InvalidClaim` rather than writing a duplicate claim.
 :::
 
 On the API side, a handler should not work with raw claims. We turn a verified token into a `Caller`: who the user is and what roles they have. A `Verifier` is any function from a token to a `Caller` or a `JwtError`:

@@ -16,8 +16,10 @@
 
 package zio.blocks.schema.yaml
 
+import zio.blocks.bytes.ByteSource
 import zio.blocks.schema.SchemaBaseSpec
 import zio.test._
+import java.nio.charset.StandardCharsets.UTF_8
 import scala.util.Try
 
 object YamlCodecSpec extends SchemaBaseSpec {
@@ -292,6 +294,21 @@ object YamlCodecSpec extends SchemaBaseSpec {
         val codec  = YamlCodec.intCodec
         val result = codec.decode("not-a-number".getBytes("UTF-8"))
         assertTrue(result.isLeft)
+      }
+    ),
+    suite("byte ranges")(
+      test("decode and decodeFrom honor a nonzero offset and trimmed suffix") {
+        val codec   = YamlCodec.stringCodec
+        val payload = codec.encode("hello")
+        val prefix  = "pre".getBytes(UTF_8)
+        val suffix  = "post".getBytes(UTF_8)
+        val input   = prefix ++ payload ++ suffix
+        val from    = prefix.length
+        val to      = from + payload.length
+        assertTrue(
+          codec.decode(input, from, to) == Right("hello"),
+          codec.decodeFrom(ByteSource(input, from, to)) == Right("hello")
+        )
       }
     )
   )

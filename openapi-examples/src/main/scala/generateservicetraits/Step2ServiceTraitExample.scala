@@ -1,6 +1,6 @@
 //> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-next-openapi:0.0.56
-//> using dep dev.zio::zio-blocks-next-codegen:0.0.56
+//> using dep dev.zio::zio-blocks-next-openapi:0.0.58
+//> using dep dev.zio::zio-blocks-next-codegen:0.0.58
 //> using options -experimental
 //> using file ServiceMapping.scala
 // Run from this folder:  scala-cli run Step2ServiceTraitExample.scala -- ../../openapi/bookstore-service.json

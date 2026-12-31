@@ -77,10 +77,14 @@ object HtmxHeadersSpec extends ZIOSpecDefault {
       }
     ),
     suite("response headers")(
-      test("HxPushUrl parses booleans and URLs") {
-        assertTrue(HxPushUrl.parse("true") == (HxPushUrl(HxUrlUpdate.Enabled))) &&
+      test("HxPushUrl and HxReplaceUrl parse URLs and only literal false disables") {
+        assertTrue(HxPushUrl.parse("true") == (HxPushUrl(HxUrlUpdate("true")))) &&
         assertTrue(HxPushUrl.parse("/next") == (HxPushUrl(HxUrlUpdate("/next")))) &&
-        assertTrue(HxReplaceUrl.parse("false") == (HxReplaceUrl(HxUrlUpdate.Disabled)))
+        assertTrue(HxReplaceUrl.parse("false") == (HxReplaceUrl(HxUrlUpdate.Disabled))) &&
+        assertTrue(HxReplaceUrl.parse("FALSE") == (HxReplaceUrl(HxUrlUpdate("FALSE")))) &&
+        assertTrue(HxPushUrl.parse("   ") == ParseError("Empty URL value")) &&
+        assertTrue(scala.util.Try(HxPushUrl(HxUrlUpdate.Enabled)).isFailure) &&
+        assertTrue(scala.util.Try(HxReplaceUrl(HxUrlUpdate.Enabled)).isFailure)
       },
       test("response boolean headers render both states") {
         assertTrue(HxRefresh.render(HxRefresh(true)) == "true") &&
@@ -93,7 +97,7 @@ object HtmxHeadersSpec extends ZIOSpecDefault {
         assertTrue(HxReswap.parse(rendered) == (header))
       },
       test("HxReswap surfaces HTMX swap parse failures") {
-        assertTrue(HxReswap.parse("innerHTML focusScroll:later") == ParseError("Invalid boolean value: later"))
+        assertTrue(HxReswap.parse("innerHTML focus-scroll:later") == ParseError("Invalid boolean value: later"))
       },
       test("HxRetarget and HxReselect render CSS selectors") {
         assertTrue(HxRetarget.render(HxRetarget(CssSelector.id("result"))) == "#result") &&
@@ -108,34 +112,75 @@ object HtmxHeadersSpec extends ZIOSpecDefault {
         assertTrue(HxTriggerAfterSwap.parse(rendered) == (jsonPayload)) &&
         assertTrue(HxTriggerHeader.parse("refresh") == (HxTriggerHeader(HxEventPayload.Event("refresh"))))
       },
-      test("HxTrigger payload parser handles arrays and invalid json") {
-        val parsedArray = HxTriggerAfterSettle.parse("[1,2]")
-        assertTrue((parsedArray match {
-          case e: ParseError           => e
-          case v: HxTriggerAfterSettle => v.renderedValue
-        }) == "[1,2]") &&
+      test("HxTrigger payload parser treats only leading brace as JSON") {
+        assertTrue(
+          HxTriggerAfterSettle.parse("[1,2]") == (HxTriggerAfterSettle(HxEventPayload.Event("[1,2]")))
+        ) &&
+        assertTrue(
+          HxTriggerAfterSettle.parse("{\"a\":1}") ==
+            HxTriggerAfterSettle(HxEventPayload.JsonValue(Json.Object("a" -> Json.Number(1))))
+        ) &&
         assertTrue(HxTriggerHeader.parse("{invalid").isInstanceOf[ParseError]) &&
         assertTrue(HxTriggerHeader.parse("   ") == ParseError("HTMX event name must be non-empty"))
       },
-      test("HxLocation renders typed JSON") {
+      test("HxLocation renders typed JSON with a CSS target") {
         val header =
           HxLocation(
             "/next",
-            target = Maybe.present(HxTarget.closest("section")),
+            target = Maybe.present(HxTarget.css("#main")),
             swap = Maybe.present(HxSwap.AfterEnd)
           )
         assertTrue(
-          HxLocation.render(header) == "{\"path\":\"/next\",\"target\":\"closest section\",\"swap\":\"afterend\"}"
+          HxLocation.render(header) == "{\"path\":\"/next\",\"target\":\"#main\",\"swap\":\"afterend\"}"
         ) && assertTrue(HxLocation.parse(HxLocation.render(header)) == (header))
       },
-      test("HxLocation supports Path and URL overloads and rejects non-objects") {
+      test("HxLocation rejects relative or blank targets and missing path") {
+        assertTrue(
+          scala.util.Try(HxLocation("/next", target = Maybe.present(HxTarget.closest("section")))).isFailure
+        ) &&
+        assertTrue(scala.util.Try(HxLocation("/next", target = Maybe.present(HxTarget.This))).isFailure) &&
+        assertTrue(
+          scala.util.Try(HxLocation("/next", target = Maybe.present(HxTarget.css(CssSelector.raw(""))))).isFailure
+        ) &&
+        assertTrue(
+          scala.util
+            .Try(HxLocation(Json.Object("path" -> Json.String("/next"), "target" -> Json.String("closest section"))))
+            .isFailure
+        ) &&
+        assertTrue(scala.util.Try(HxLocation(Json.Object("target" -> Json.String("#main")))).isFailure) &&
+        assertTrue(
+          HxLocation.parse("{\"path\":\"/next\",\"target\":\"closest section\"}") ==
+            ParseError("HX-Location target must be a CSS selector: closest section")
+        ) &&
+        assertTrue(
+          HxLocation.parse("{\"path\":\"/next\",\"target\":\"this\"}") ==
+            ParseError("HX-Location target must be a CSS selector: this")
+        ) &&
+        assertTrue(
+          HxLocation.parse("{\"path\":\"/next\",\"target\":1}") ==
+            ParseError("HX-Location target must be a string")
+        ) &&
+        assertTrue(HxLocation.parse("{}") == ParseError("HX-Location must have a string path field")) &&
+        assertTrue(HxLocation.parse("{\"path\":1}") == ParseError("HX-Location must have a string path field"))
+      },
+      test("HxLocation supports plain strings, Path and URL overloads") {
         val fromPath =
-          HxLocation(Path("/items/1"), target = Maybe.present(HxTarget.This), swap = Maybe.present(HxSwap.Delete))
+          HxLocation(
+            Path("/items/1"),
+            target = Maybe.present(HxTarget.css("#main")),
+            swap = Maybe.present(HxSwap.Delete)
+          )
         val fromUrl =
           HxLocation(URL.parse("https://zio.dev/items/1").toOption.get, target = Maybe.absent, swap = Maybe.absent)
-        assertTrue(fromPath.renderedValue == "{\"path\":\"/items/1\",\"target\":\"this\",\"swap\":\"delete\"}") &&
+        val fromPlain = HxLocation.parse("  /orders/1 ")
+        assertTrue(
+          fromPath.renderedValue == "{\"path\":\"/items/1\",\"target\":\"#main\",\"swap\":\"delete\"}"
+        ) &&
         assertTrue(fromUrl.renderedValue == "{\"path\":\"https://zio.dev/items/1\"}") &&
-        assertTrue(HxLocation.parse("[]") == ParseError("HX-Location must be a JSON object"))
+        assertTrue(fromPlain == HxLocation("/orders/1")) &&
+        assertTrue(HxLocation.parse("[(1,2)]") == HxLocation("[(1,2)]")) &&
+        assertTrue(HxLocation.parse("   ") == ParseError("Empty URL value")) &&
+        assertTrue(HxLocation.parse("{invalid").isInstanceOf[ParseError])
       },
       test("redirect-like response headers support trimming and URL constructors") {
         assertTrue(HxRedirect.parse(" /login ") == (HxRedirect("/login"))) &&

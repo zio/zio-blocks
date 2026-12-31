@@ -117,7 +117,7 @@ The codec uses Thrift's TBinaryProtocol with these characteristics:
 
 | Scala Type | Thrift Type |
 |------------|-------------|
-| `Unit` | void (no bytes) |
+| `Unit` | empty struct (no fields) |
 | `Boolean` | bool |
 | `Byte` | byte (i8) |
 | `Short`, `Char` | i16 |
@@ -127,6 +127,7 @@ The codec uses Thrift's TBinaryProtocol with these characteristics:
 | `String` | string |
 | `BigInt` | binary |
 | `BigDecimal` | struct (mantissa, scale, precision, rounding) |
+| `DynamicValue` | tagged struct preserving kind and primitive type |
 | `List[A]`, `Vector[A]`, `Set[A]` | list |
 | `Map[K, V]` | map |
 | `Option[A]` | list (0 or 1 element) |

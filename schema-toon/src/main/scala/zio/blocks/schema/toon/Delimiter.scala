@@ -22,8 +22,7 @@ package zio.blocks.schema.toon
  * from [[ToonCodecDeriver.withDelimiter]], the `DynamicValue` codec from
  * [[WriterConfig.withDelimiter]]. A delimiter other than the comma is written
  * into the array header, as in `codes[2|]: 3|7`, and the reader takes each
- * array's delimiter from its header, except the tab of a top-level sequence, a
- * known bug.
+ * array's delimiter from its header.
  *
  * @param char
  *   the delimiter character
@@ -39,10 +38,7 @@ object Delimiter {
   /** Separates values with `,`, the default. */
   case object Comma extends Delimiter(',')
 
-  /**
-   * Separates values with a tab character. A top-level sequence written with it
-   * cannot be decoded, a known bug.
-   */
+  /** Separates values with a tab character. */
   case object Tab extends Delimiter('\t')
 
   /** Separates values with `|`. */

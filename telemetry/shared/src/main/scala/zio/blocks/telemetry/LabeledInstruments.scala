@@ -33,7 +33,7 @@ package zio.blocks.telemetry
  * requests.add(1L, "GET", "200")
  *
  * val totals = requests.collect() match {
- *   case MetricData.SumData(points) => points.map(_.value)
+ *   case MetricData.SumData(points, _, _) => points.map(_.value)
  *   case _                          => Nil
  * }
  * totals.headOption // Some(2)

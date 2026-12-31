@@ -63,14 +63,14 @@ final case class RoutePattern[A](
    * Expands the pattern into one pattern per method and path, the form a
    * [[RouteTree]] stores: each `orElse` branch of the path gives its own
    * pattern, a method set built with `#|` gives one pattern per method, and
-   * `Method.ANY` gives one per standard method (all nine). Duplicates are
+   * `Method.ANY` gives one per standard method (all ten). Duplicates are
    * removed. Throws `IllegalStateException` when an `orElse` branch is not a
-   * single literal, such as `PathCodec("api/v1")` or a literal passed through
-   * `transform`, although `decode` accepts such a path: a known bug.
+   * single literal or the empty path, such as `PathCodec("api/v1")` or a
+   * literal passed through `transform`, although `decode` accepts such a path:
+   * a known bug.
    *
-   * A pattern whose path is empty (the root, `/`) gives an empty list, so
-   * [[RouteTree.add]] stores nothing for it: a known bug. A pattern with a
-   * trailing capture, such as `RoutePattern.any`, still matches `/`.
+   * A pattern whose path is empty (the root, `/`) gives one pattern for `/`, so
+   * [[RouteTree.add]] stores it.
    *
    * {{{
    * import zio.blocks.endpoint.RoutePattern._

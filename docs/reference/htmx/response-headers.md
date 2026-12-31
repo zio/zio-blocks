@@ -37,15 +37,15 @@ The module splits into two directions and reuses supporting types from the attri
 | Request   | `HxPrompt`                 | `hx-prompt`                  | `String`, trimmed                                   |
 | Response  | `HxRedirect`               | `hx-redirect`                | non-empty `String` or `URL`                         |
 | Response  | `HxRefresh`                | `hx-refresh`                 | `Boolean`                                           |
-| Response  | `HxPushUrl`                | `hx-push-url`                | `HxUrlUpdate`                                       |
-| Response  | `HxReplaceUrl`             | `hx-replace-url`             | `HxUrlUpdate`                                       |
+| Response  | `HxPushUrl`                | `hx-push-url`                | `HxUrlUpdate` (URL or `Disabled`)                   |
+| Response  | `HxReplaceUrl`             | `hx-replace-url`             | `HxUrlUpdate` (URL or `Disabled`)                   |
 | Response  | `HxReswap`                 | `hx-reswap`                  | `HxSwap`                                            |
 | Response  | `HxRetarget`               | `hx-retarget`                | `CssSelector`                                       |
 | Response  | `HxReselect`               | `hx-reselect`                | `CssSelector`                                       |
 | Response  | `HxTriggerHeader`          | `hx-trigger`                 | `HxEventPayload`                                    |
 | Response  | `HxTriggerAfterSettle`     | `hx-trigger-after-settle`    | `HxEventPayload`                                    |
 | Response  | `HxTriggerAfterSwap`       | `hx-trigger-after-swap`      | `HxEventPayload`                                    |
-| Response  | `HxLocation`               | `hx-location`                | `Json.Object`, built from path/target/swap          |
+| Response  | `HxLocation`               | `hx-location`                | `Json.Object` or plain URL, built from path/target/swap |
 
 `HxTriggerId` (request) and `HxTriggerHeader` (response) share the wire name `hx-trigger` but read in opposite directions—one reports which element fired the request, the other tells the client which events to dispatch after the response arrives.
 
@@ -133,14 +133,14 @@ redirect.header(HxRefresh)
 
 ### Controlling the URL Bar
 
-`HxPushUrl` and `HxReplaceUrl` decide whether the browser's URL bar updates after a swap, using the same `HxUrlUpdate` type as the `hx-push-url` attribute: `HxUrlUpdate.Enabled` or `HxUrlUpdate.Disabled` for a plain boolean, or a `String`/`Path`/`URL` to push a specific address:
+`HxPushUrl` and `HxReplaceUrl` decide whether the browser's URL bar updates after a swap. They reuse `HxUrlUpdate`, but htmx 2 reads these headers as a URL or the literal `false`; unlike the `hx-push-url` and `hx-replace-url` attributes, the headers have no `true` value and htmx would treat `true` as the relative URL `true`. `HxUrlUpdate.Enabled` is therefore rejected with an `IllegalArgumentException`; use `HxUrlUpdate.Disabled` or a `String`/`Path`/`URL`:
 
 ```scala mdoc:compile-only
 import zio.http.Path
 import zio.http.htmx.HxUrlUpdate
 import zio.http.htmx.headers.HxPushUrl
 
-HxPushUrl(HxUrlUpdate.Enabled)
+HxPushUrl(HxUrlUpdate.Disabled)
 HxPushUrl(HxUrlUpdate(Path("/orders/42")))
 ```
 
@@ -177,7 +177,7 @@ HxReselect(CssSelector.raw(".items > li"))
 
 ### Triggering Client-Side Events
 
-`HxTriggerHeader`, `HxTriggerAfterSettle`, and `HxTriggerAfterSwap` fire HTMX events on the client—before, after settle, and after swap respectively. Each carries an `HxEventPayload`: either a plain event name or a JSON value forwarded to listeners as `event.detail`:
+`HxTriggerHeader`, `HxTriggerAfterSettle`, and `HxTriggerAfterSwap` fire HTMX events on the client—before, after settle, and after swap respectively. Each carries an `HxEventPayload`: either a plain event name or a JSON object forwarded to listeners as `event.detail`:
 
 ```scala mdoc:silent:reset
 import zio.blocks.schema.json.Json
@@ -194,7 +194,7 @@ HxTriggerAfterSwap.render(plain)
 HxTriggerAfterSwap.render(withDetail)
 ```
 
-`HxEventPayload.parse` decides which shape it saw by inspecting the value: a leading `{` or `[` parses as JSON, anything else is treated as a plain event name, and a blank value is rejected.
+`HxEventPayload.parse` decides which shape it saw by inspecting the value: a leading `{` parses as a JSON object, anything else—including a leading `[`—is treated as a plain event name, and a blank value is rejected. htmx 2 reads the header as JSON only when it starts with `{`, so `HxEventPayload.JsonValue` accepts only `Json.Object`.
 
 :::note[Why `HxTriggerHeader`, not `HxTrigger`]
 The response header is named `HxTriggerHeader` rather than `HxTrigger` to avoid colliding with the attribute-DSL type documented in [HxTrigger](./hx-trigger.md)—`zio.http.htmx.HxTrigger` declares which client event fires a request, while `zio.http.htmx.headers.HxTriggerHeader` tells the client which events to dispatch after a response. Both share the wire name `hx-trigger` but never appear in the same import.
@@ -216,7 +216,7 @@ val location = HxLocation(
 )
 ```
 
-htmx finds the `target` of an `HX-Location` header with `document.querySelector`, so give it a CSS selector such as `HxTarget.css("#main")`. The relative forms, `HxTarget.closest`, `find`, `next`, `previous` and `this`, cannot be resolved there: htmx fires `htmx:targetError` and does nothing, and the path is never requested. `HxLocation` still accepts them, which is a known bug in 0.0.56.
+htmx finds the `target` of an `HX-Location` header with `document.querySelector`, so give it a CSS selector such as `HxTarget.css("#main")`. The relative forms, `HxTarget.closest`, `find`, `next`, `previous` and `this`, cannot be resolved there: htmx fires `htmx:targetError` and does nothing, and the path is never requested. `HxLocation` rejects them with an `IllegalArgumentException` in its factories and a `ParseError` when parsing a header, so only CSS targets reach the wire.
 
 Rendering it produces the JSON object HTMX expects on the wire:
 
@@ -224,7 +224,7 @@ Rendering it produces the JSON object HTMX expects on the wire:
 HxLocation.render(location)
 ```
 
-`HxLocation` also has overloads accepting a `zio.http.Path` or `zio.http.URL` for the first argument, encoding it the same way before building the JSON object. Parsing rejects anything that isn't a JSON object, since the wire format is always `{"path": ..., "target": ..., "swap": ...}` with `target` and `swap` omitted when absent.
+`HxLocation` also has overloads accepting a `zio.http.Path` or `zio.http.URL` for the first argument, encoding it the same way before building the JSON object. htmx 2 also accepts a plain URL as the header value; `HxLocation.parse` accepts both that form (turning it into a path-only object such as `{"path":"/next"}`) and a JSON object with `{"path": ..., "target": ..., "swap": ...}`. Parsing rejects malformed JSON, a missing or non-string `path`, a non-string `target`, a relative `target`, and a blank value.
 
 ## Reading and Writing Through Request and Response
 
@@ -245,9 +245,9 @@ Because parsing failures return `Left` rather than throwing, `Request#header`/`R
 
 ## Integration Points
 
-**With the attribute DSL:** `HxReswap`, `HxLocation`, `HxRetarget`, and `HxReselect` accept the exact same `HxSwap`, `HxTarget`, and `CssSelector` values that `hxSwap`, `hxTarget`, and `hxSelect` attributes accept, so a value built for one side works unchanged on the other.
+**With the attribute DSL:** `HxReswap` and `HxLocation` reuse `HxSwap` and the CSS-only `HxTarget` forms that `hxSwap` and `hxTarget` attributes accept, and `HxRetarget` and `HxReselect` take `CssSelector` like `hxSelect`, so a value built for one side works on the other.
 
-**With `zio.blocks.schema.json`:** `HxEventPayload.JsonValue` wraps a `zio.blocks.schema.json.Json` value, letting event payloads carry structured data without a separate serialization step.
+**With `zio.blocks.schema.json`:** `HxEventPayload.JsonValue` wraps a `zio.blocks.schema.json.Json.Object`, letting event payloads carry structured data without a separate serialization step.
 
 **In a tutorial:** [Add Interactivity to a Page with HTMX](../../guides/add-interactivity-with-htmx.md) reads `HxRequest` and `HxHistoryRestoreRequest` to answer one URL with a full page or a fragment.
 

@@ -349,7 +349,7 @@ The trade-off: a keyset reader can only go to the next page, not jump to page 13
 
 ## Page Through Your Own Query with keysetAfter
 
-`pageAfter` always reads the whole table. To page through a filtered query, such as the sales of one book, build the query yourself and append `Frag.keysetAfter(table, orderCol, lastValue, limit)`. It produces `WHERE <orderCol> > ? ORDER BY <orderCol> ASC LIMIT <limit>` with `lastValue` as the one bound parameter:
+`pageAfter` always reads the whole table. To page through a filtered query, such as the sales of one book, build the query yourself and append `Frag.keysetAfter(table, orderCol, lastValue, limit)`. It produces `WHERE "<orderCol>" > ? ORDER BY "<orderCol>" ASC LIMIT <limit>` with `lastValue` as the one bound parameter:
 
 ```scala mdoc
 println(Frag.keysetAfter(sales.table, "id", DbValue.DbLong(0L), 5).sql(SqlDialect.SQLite))
@@ -396,9 +396,7 @@ The fragment below is the SQL `keysetAfter` produces: always `>`, always `ASC`, 
 println(Frag.keysetAfter("id", DbValue.DbLong(50L), 5).sql(SqlDialect.SQLite))
 ```
 
-:::caution
-`Frag.keysetAfter` writes the column name without quotes, unlike `Repo` and `Upsert`, which double-quote every identifier. A column whose name is an SQL keyword, such as `order`, passes validation but produces invalid SQL (`near "order": syntax error` on SQLite). `Repo#pageAfter` quotes its ID column and isn't affected; for `keysetAfter`, use a column name that isn't a keyword.
-:::
+`Frag.keysetAfter` double-quotes the column name, like `Repo` and `Upsert`, so a column whose name is an SQL keyword, such as `order`, or a mixed-case name works.
 
 ## Putting It Together
 

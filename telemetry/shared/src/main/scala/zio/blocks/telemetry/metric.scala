@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * val method = AttributeKey.string("method")
  * val totals = requests.collect() match {
- *   case MetricData.SumData(points) => points.map(p => p.attributes.get(method) -> p.value).toMap
+ *   case MetricData.SumData(points, _, _) => points.map(p => p.attributes.get(method) -> p.value).toMap
  *   case _                          => Map.empty[Option[String], Long]
  * }
  * totals(Some("GET")) // 2

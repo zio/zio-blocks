@@ -338,13 +338,18 @@ u.separate("hello": Int | String)
 ```
 ### Same-Type Rejection
 
-Union types collapse same types (`A | A` = `A`), making them ambiguous. The separator rejects overlapping types at compile time:
+Union types collapse same types (`A | A` = `A`), making them ambiguous. The separator rejects overlapping types at compile time, including when one side is a subtype of the other (`Shape` and `Circle`, either way round):
 
 ```scala mdoc:compile-only
 import zio.blocks.combinators.Unions
 
 // Compile error: Union types must contain unique types
 // val u = summon[Unions.Unions.WithOut[Int, Int, Int | Int]]
+
+// Compile error: a subtype and its supertype overlap
+// sealed trait Shape
+// final case class Circle(radius: Double) extends Shape
+// val s = summon[Unions.Unions.WithOut[Shape, Circle, Shape | Circle]]
 
 // Use Either for same-type alternation instead:
 import zio.blocks.combinators.Eithers
@@ -353,14 +358,13 @@ val either: Either[Int, Int] = Left(1)  // Distinguishable via Left/Right
 
 ### Type Erasure Caveat
 
-Union discrimination relies on runtime type tests, which are fragile for erased types:
+Union discrimination relies on runtime type tests, which cannot distinguish erased type arguments. `Unions` therefore rejects applications of the same type constructor with different type arguments at compile time instead of silently choosing the wrong side:
 
 ```scala mdoc:compile-only
 import scala.collection.immutable.List
 
-// Problematic: List[Int] and List[String] erase to List
-val problematicValue: List[Int] | List[String] = List(1, 2, 3)
-// Runtime cannot distinguish List[Int] from List[String]
+// Compile error: List[Int] and List[String] erase to List
+// val u = summon[Unions.Unions.WithOut[List[Int], List[String], List[Int] | List[String]]]
 
 // Safe: Use distinct concrete types
 val value: Int | String = 42  // Works reliably
@@ -500,7 +504,7 @@ For Scala 2.13 codebases, use `Either` directly or `Eithers` canonicalization in
 | Feature                        | Scala 2.13 | Scala 3.x | Notes                         |
 |--------------------------------|------------|-----------|-------------------------------|
 | **Tuples.combine**             | ✅          | ✅         | Left-only flattening in 2.13  |
-| **Tuples.separate**            | ✅          | ✅         | Works identically on both     |
+| **Tuples.separate**            | ✅          | ✅         | Rebuilds nested tuple shapes  |
 | **Eithers.combine**            | ✅          | ✅         | No differences                |
 | **Eithers.separate**           | ✅          | ✅         | No differences                |
 | **Unions.combine**             | ❌          | ✅         | Requires Scala 3              |

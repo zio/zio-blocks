@@ -16,7 +16,7 @@
 
 package zio.blocks.data.migration
 
-import zio.blocks.sql.{DbCodec, DbCon, DbTx, Dialect, Frag, SqlDialect, Transactor}
+import zio.blocks.sql.{DbCodec, DbCon, DbTx, Dialect, Frag, SqlDialect, SqlIdentifier, Transactor}
 import zio.blocks.sql.Frag.*
 
 /**
@@ -35,14 +35,16 @@ import zio.blocks.sql.Frag.*
  * share a queue. On SQLite, `JdbcTransactor` starts each `transact` block with
  * `BEGIN IMMEDIATE` and a 5-second busy timeout, so one worker claims at a
  * time. The methods check every table and column name they use (ASCII letters,
- * digits and underscores, not starting with a digit) and throw
- * `IllegalArgumentException` otherwise; `enqueue` with no keys checks nothing.
+ * digits and underscores, not starting with a digit), throw
+ * `IllegalArgumentException` otherwise, and double-quote the names in generated
+ * SQL so keywords and mixed-case names work; `enqueue` with no keys checks
+ * nothing.
  *
  * {{{
  * import zio.blocks.sql._
  *
  * QueueTable.dequeueSQLTemplate("orders_q", 100)(using Dialect.Postgres)
- * // SELECT id FROM orders_q ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED
+ * // SELECT "id" FROM "orders_q" ORDER BY "id" LIMIT 100 FOR UPDATE SKIP LOCKED
  * }}}
  *
  * @see
@@ -146,7 +148,9 @@ object QueueTable {
       Frag(parts, params)
     }
     val valuesFrag = rowFrags.reduceLeft((a, b) => a ++ Frag.literal(", ") ++ b)
-    val frag       = Frag.literal(s"INSERT INTO $validated ($colName) VALUES ") ++ valuesFrag ++ Frag.literal(
+    val quotedTbl  = SqlIdentifier.quote(validated)
+    val quotedCol  = SqlIdentifier.quote(colName)
+    val frag       = Frag.literal(s"INSERT INTO $quotedTbl ($quotedCol) VALUES ") ++ valuesFrag ++ Frag.literal(
       " ON CONFLICT DO NOTHING"
     )
     frag.update
@@ -174,8 +178,10 @@ object QueueTable {
     val rows      = frag.query[ID]
     // Delete dequeued rows with CAST(... AS TEXT) for numeric-ID/PG compatibility
     if (rows.nonEmpty) {
-      val params = rows.flatMap(r => codec.toDbValues(r)).toIndexedSeq
-      val parts  = IndexedSeq(s"DELETE FROM $validated WHERE $colName IN (CAST(") ++
+      val params    = rows.flatMap(r => codec.toDbValues(r)).toIndexedSeq
+      val quotedTbl = SqlIdentifier.quote(validated)
+      val quotedCol = SqlIdentifier.quote(colName)
+      val parts     = IndexedSeq(s"DELETE FROM $quotedTbl WHERE $quotedCol IN (CAST(") ++
         IndexedSeq.fill(params.size - 1)(" AS TEXT), CAST(") :+ " AS TEXT))"
       Frag(parts, params).update
     }
@@ -188,7 +194,7 @@ object QueueTable {
    */
   def pending(tableName: String)(using con: DbCon): Long = {
     val validated = SqlId.validate("table", tableName)
-    val frag      = Frag.literal(s"SELECT COUNT(*) FROM $validated")
+    val frag      = Frag.literal(s"SELECT COUNT(*) FROM ${SqlIdentifier.quote(validated)}")
     frag.queryOne[Long].getOrElse(0L)
   }
 
@@ -222,8 +228,12 @@ object QueueTable {
   /**
    * Returns the `SELECT` that [[dequeue]] runs to claim keys, without running
    * it.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `batchSize` is `0` or less, or `tableName` is not a plain identifier
    */
   def dequeueSQLTemplate(tableName: String, batchSize: Int)(using dialect: Dialect): String = {
+    require(batchSize > 0, "batchSize must be positive")
     val validated = SqlId.validate("table", tableName)
     val colName   = SqlId.validate("column", QueueKeyColumn)
     dialect.dequeueSQL(validated, colName, batchSize)

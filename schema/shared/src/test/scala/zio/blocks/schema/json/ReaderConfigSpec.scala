@@ -27,12 +27,14 @@ object ReaderConfigSpec extends SchemaBaseSpec {
     test("have safe and handy defaults") {
       assert(ReaderConfig.maxBufSize)(equalTo(33554432)) &&
       assert(ReaderConfig.maxCharBufSize)(equalTo(4194304)) &&
+      assert(ReaderConfig.maxDepth)(equalTo(1000)) &&
       assert(ReaderConfig.preferredBufSize)(equalTo(32768)) &&
       assert(ReaderConfig.preferredCharBufSize)(equalTo(4096))
     },
     test("allow to set values") {
       assert(ReaderConfig.withMaxBufSize(32768).maxBufSize)(equalTo(32768)) &&
       assert(ReaderConfig.withMaxCharBufSize(4096).maxCharBufSize)(equalTo(4096)) &&
+      assert(ReaderConfig.withMaxDepth(42).maxDepth)(equalTo(42)) &&
       assert(ReaderConfig.withPreferredBufSize(12).preferredBufSize)(equalTo(12)) &&
       assert(ReaderConfig.withPreferredCharBufSize(0).preferredCharBufSize)(equalTo(0))
     },
@@ -60,6 +62,9 @@ object ReaderConfigSpec extends SchemaBaseSpec {
       ) &&
       assert(Try(ReaderConfig.withPreferredCharBufSize(4194305)).toEither)(
         isLeft(hasError("'preferredCharBufSize' should be not greater than 'maxCharBufSize'"))
+      ) &&
+      assert(Try(ReaderConfig.withMaxDepth(0)).toEither)(
+        isLeft(hasError("'maxDepth' should be not less than 1"))
       )
     }
   )

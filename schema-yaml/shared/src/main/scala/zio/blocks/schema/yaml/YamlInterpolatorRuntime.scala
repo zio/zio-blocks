@@ -104,7 +104,7 @@ private[schema] object YamlInterpolatorRuntime {
   }
 
   private def writeValue(sb: java.lang.StringBuilder, value: Any): Unit = value match {
-    case y: Yaml               => sb.append(YamlWriter.write(y, YamlOptions.default))
+    case y: Yaml               => sb.append(YamlWriter.write(y, YamlOptions.flow))
     case s: String             => appendYamlScalar(sb, s)
     case b: Boolean            => sb.append(b)
     case b: Byte               => sb.append(b.toInt)

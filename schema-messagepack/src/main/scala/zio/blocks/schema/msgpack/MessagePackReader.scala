@@ -24,8 +24,11 @@ import java.nio.charset.StandardCharsets.UTF_8
  * private to the module. Each `read...` method except `readFieldNameEquals`
  * consumes one value, or one header, and fails by throwing the module's codec
  * error, which `decode` turns into a `Left`, when the next bytes have another
- * format or the input ends. A known bug: `readChar`, `readFieldNameEquals` and
- * `skipValue` do not check the end of the input (see each method).
+ * format or the input ends. Strings must be valid UTF-8; malformed sequences,
+ * overlong encodings, surrogates and code points above U+10FFFF fail with
+ * `Invalid UTF-8 in string` instead of being replaced. Container decoding is
+ * bounded to 512 nested containers, matching msgpack-java's default maximum
+ * nesting depth.
  */
 final class MessagePackReader private[msgpack] (
   private var buf: Array[Byte] = null,
@@ -35,6 +38,19 @@ final class MessagePackReader private[msgpack] (
   private[msgpack] def isInUse: Boolean = buf ne null
 
   private[msgpack] def release(): Unit = buf = null
+
+  private var depth: Int = 0
+
+  private[msgpack] def enterNested(): Unit = {
+    if (depth >= MessagePackReader.MaxNestingDepth)
+      decodeError("Maximum nesting depth " + MessagePackReader.MaxNestingDepth + " exceeded")
+    depth += 1
+  }
+
+  private[msgpack] def exitNested(): Unit =
+    depth -= 1
+
+  private[msgpack] def remaining: Int = limit - pos
 
   import MessagePackReader._
 
@@ -46,6 +62,7 @@ final class MessagePackReader private[msgpack] (
     buf = bytes
     pos = offset
     limit = offset + length
+    depth = 0
   }
 
   /** Returns `true` while unread bytes remain. */
@@ -79,7 +96,7 @@ final class MessagePackReader private[msgpack] (
   /**
    * Reads a fixint, `int8` or `uint8` as a `Byte`; any other format, `int16`
    * included, fails with `Expected byte value, got: ...`. A `uint8` above 127
-   * wraps to a negative `Byte`, a known bug.
+   * fails with `Value ... exceeds Byte range`.
    */
   def readByteValue(): Byte = {
     val b = peekByte()
@@ -87,8 +104,11 @@ final class MessagePackReader private[msgpack] (
     if ((b & 0x80) == 0) b
     else if ((b & 0xe0) == 0xe0) b
     else if (b == INT8) readByte()
-    else if (b == UINT8) (readByte() & 0xff).toByte
-    else decodeError("Expected byte value, got: " + (b & 0xff))
+    else if (b == UINT8) {
+      val v = readByte() & 0xff
+      if (v > Byte.MaxValue) decodeError("Value " + v + " exceeds Byte range")
+      v.toByte
+    } else decodeError("Expected byte value, got: " + (b & 0xff))
   }
 
   /**
@@ -195,25 +215,55 @@ final class MessagePackReader private[msgpack] (
    * UTF-8. Any other format, `bin` included, fails with
    * `Expected string header, got: ...`, and a string longer than the rest of
    * the input with `String length 5 exceeds remaining bytes 1` (for those
-   * numbers).
+   * numbers). Invalid UTF-8 (truncated sequences, overlong encodings,
+   * surrogates and code points above U+10FFFF) fails with
+   * `Invalid UTF-8 in string`.
    */
   def readString(): String = {
     val len = readStringHeader()
     if ((len | (limit - pos - len)) < 0)
       decodeError("String length " + len + " exceeds remaining bytes " + (limit - pos))
+    validateUtf8(pos, len)
     val str = new String(buf, pos, len, UTF_8)
     pos += len
     str
   }
 
+  private def validateUtf8(start: Int, length: Int): Unit = {
+    val end = start + length
+    var i   = start
+    while (i < end) {
+      val b1 = buf(i) & 0xff
+      if (b1 < 0x80) i += 1
+      else if (b1 >= 0xc2 && b1 <= 0xdf) {
+        if (i + 1 >= end || (buf(i + 1) & 0xc0) != 0x80) invalidUtf8()
+        i += 2
+      } else if (b1 >= 0xe0 && b1 <= 0xef) {
+        if (i + 2 >= end) invalidUtf8()
+        val b2 = buf(i + 1) & 0xff
+        val b3 = buf(i + 2) & 0xff
+        if ((b2 & 0xc0) != 0x80 || (b3 & 0xc0) != 0x80) invalidUtf8()
+        if ((b1 == 0xe0 && b2 < 0xa0) || (b1 == 0xed && b2 > 0x9f)) invalidUtf8()
+        i += 3
+      } else if (b1 >= 0xf0 && b1 <= 0xf4) {
+        if (i + 3 >= end) invalidUtf8()
+        val b2 = buf(i + 1) & 0xff
+        val b3 = buf(i + 2) & 0xff
+        val b4 = buf(i + 3) & 0xff
+        if ((b2 & 0xc0) != 0x80 || (b3 & 0xc0) != 0x80 || (b4 & 0xc0) != 0x80) invalidUtf8()
+        if ((b1 == 0xf0 && b2 < 0x90) || (b1 == 0xf4 && b2 > 0x8f)) invalidUtf8()
+        i += 4
+      } else invalidUtf8()
+    }
+  }
+
+  private def invalidUtf8(): Nothing = decodeError("Invalid UTF-8 in string")
+
   /**
    * Returns `true` and consumes the next value when it is a string whose UTF-8
    * bytes equal `expected`; otherwise returns `false` and leaves the reader
    * where it was. `expected` holds the bytes of the name only, without a string
-   * header. A known bug: it does not check the end of the input, so a name cut
-   * short by the end of an array fails with an index-out-of-bounds message
-   * instead of returning `false`, and on a heap `ByteBuffer` it compares the
-   * bytes past the limit.
+   * header.
    */
   def readFieldNameEquals(expected: Array[Byte]): Boolean = {
     val savedPos = pos
@@ -225,7 +275,7 @@ final class MessagePackReader private[msgpack] (
         else if (b == 0xda) readShortBE() & 0xffff
         else if (b == 0xdb) readIntBE()
         else -1
-      if (len != expected.length || len == -1) {
+      if (len != expected.length || len == -1 || len > limit - pos) {
         pos = savedPos
         false
       } else {
@@ -250,29 +300,31 @@ final class MessagePackReader private[msgpack] (
   /**
    * Reads a string of one char, one to three UTF-8 bytes long, as a `Char`. An
    * empty or longer string fails with
-   * `Expected single char, got string of length ... bytes`, and a first byte
-   * that does not start a sequence of the string's length fails with
-   * `Invalid 2-byte UTF-8 sequence` or a similar message. A known bug: it
-   * checks neither the end of the input nor the bytes after the first.
+   * `Expected single char, got string of length ... bytes`, a truncated string
+   * fails with `Unexpected end of input`, and malformed UTF-8 fails with
+   * `Invalid 2-byte UTF-8 sequence` or `Invalid 3-byte UTF-8 sequence`.
    */
   def readChar(): Char = {
     val len = readStringHeader()
     if (len == 1) {
+      if (limit - pos < 1) endOfInputError()
       val b = buf(pos)
       if ((b & 0x80) == 0) { pos += 1; b.toChar }
       else decodeError("Multi-byte UTF-8 char in single-byte string")
     } else if (len == 2) {
+      if (limit - pos < 2) endOfInputError()
       val b1 = buf(pos) & 0xff
       val b2 = buf(pos + 1) & 0xff
-      if ((b1 & 0xe0) == 0xc0) {
+      if ((b1 & 0xe0) == 0xc0 && (b2 & 0xc0) == 0x80 && b1 >= 0xc2) {
         pos += 2
         (((b1 & 0x1f) << 6) | (b2 & 0x3f)).toChar
       } else decodeError("Invalid 2-byte UTF-8 sequence")
     } else if (len == 3) {
+      if (limit - pos < 3) endOfInputError()
       val b1 = buf(pos) & 0xff
       val b2 = buf(pos + 1) & 0xff
       val b3 = buf(pos + 2) & 0xff
-      if ((b1 & 0xf0) == 0xe0) {
+      if ((b1 & 0xf0) == 0xe0 && (b2 & 0xc0) == 0x80 && (b3 & 0xc0) == 0x80 && (b1 != 0xe0 || b2 >= 0xa0)) {
         pos += 3
         (((b1 & 0x0f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)).toChar
       } else decodeError("Invalid 3-byte UTF-8 sequence")
@@ -323,27 +375,36 @@ final class MessagePackReader private[msgpack] (
 
   /**
    * Reads a fixarray, `array16` or `array32` header and returns the number of
-   * elements that follow, or fails with `Expected array header, got: ...`.
+   * elements that follow, or fails with `Expected array header, got: ...`. An
+   * `array32` count above `Int.MaxValue` fails with
+   * `Array length exceeds maximum (2GB)`.
    */
   def readArrayHeader(): Int = {
     val b = readByte() & 0xff
     if ((b & 0xf0) == 0x90) b & 0x0f
     else if (b == 0xdc) readShortBE() & 0xffff
-    else if (b == 0xdd) readIntBE()
-    else decodeError("Expected array header, got: " + b)
+    else if (b == 0xdd) {
+      val len = readIntBE()
+      if (len < 0) decodeError("Array length exceeds maximum (2GB)")
+      len
+    } else decodeError("Expected array header, got: " + b)
   }
 
   /**
    * Reads a fixmap, `map16` or `map32` header and returns the number of entries
    * that follow, each a key and then its value, or fails with
-   * `Expected map header, got: ...`.
+   * `Expected map header, got: ...`. A `map32` count above `Int.MaxValue` fails
+   * with `Map length exceeds maximum (2GB)`.
    */
   def readMapHeader(): Int = {
     val b = readByte() & 0xff
     if ((b & 0xf0) == 0x80) b & 0x0f
     else if (b == 0xde) readShortBE() & 0xffff
-    else if (b == 0xdf) readIntBE()
-    else decodeError("Expected map header, got: " + b)
+    else if (b == 0xdf) {
+      val len = readIntBE()
+      if (len < 0) decodeError("Map length exceeds maximum (2GB)")
+      len
+    } else decodeError("Expected map header, got: " + b)
   }
 
   /**
@@ -361,70 +422,114 @@ final class MessagePackReader private[msgpack] (
    * key with `Unknown BigDecimal field`.
    */
   def readBigDecimal(): BigDecimal = {
-    val len = readMapHeader()
-    if (len != 3) decodeError("Expected BigDecimal map of 3, got: " + len)
-    var unscaled: BigInt = null
-    var precision        = 0
-    var scale            = 0
-    var i                = 0
-    while (i < 3) {
-      if (readFieldNameEquals(UnscaledName)) unscaled = readBigInt()
-      else if (readFieldNameEquals(PrecisionName)) precision = readIntValue()
-      else if (readFieldNameEquals(ScaleName)) scale = readIntValue()
-      else decodeError("Unknown BigDecimal field")
-      i += 1
-    }
-    if (unscaled eq null) decodeError("Missing 'unscaled' field in BigDecimal")
-    new BigDecimal(new java.math.BigDecimal(unscaled.bigInteger, scale, new java.math.MathContext(precision)))
+    enterNested()
+    try {
+      val len = readMapHeader()
+      if (len != 3) decodeError("Expected BigDecimal map of 3, got: " + len)
+      var unscaled: BigInt = null
+      var precision        = 0
+      var scale            = 0
+      var seenUnscaled     = false
+      var seenPrecision    = false
+      var seenScale        = false
+      var i                = 0
+      while (i < 3) {
+        if (readFieldNameEquals(UnscaledName)) {
+          if (seenUnscaled) decodeError("Duplicate BigDecimal field: unscaled")
+          seenUnscaled = true
+          unscaled = readBigInt()
+        } else if (readFieldNameEquals(PrecisionName)) {
+          if (seenPrecision) decodeError("Duplicate BigDecimal field: precision")
+          seenPrecision = true
+          precision = readIntValue()
+        } else if (readFieldNameEquals(ScaleName)) {
+          if (seenScale) decodeError("Duplicate BigDecimal field: scale")
+          seenScale = true
+          scale = readIntValue()
+        } else decodeError("Unknown BigDecimal field")
+        i += 1
+      }
+      if (unscaled eq null) decodeError("Missing 'unscaled' field in BigDecimal")
+      new BigDecimal(new java.math.BigDecimal(unscaled.bigInteger, scale, new java.math.MathContext(precision)))
+    } finally exitNested()
   }
 
   /**
    * Skips the next value, with all the elements of an array and all the entries
    * of a map. The extension formats (`fixext`, `ext8`, `ext16`, `ext32`) and
-   * the unused byte `0xc1` fail with `Unknown MessagePack type: ...`. A known
-   * bug: a value longer than the rest of the input, such as a string, a `bin`
-   * or a cut-short number, is skipped without an error, leaving the reader past
-   * the end.
+   * the unused byte `0xc1` fail with `Unknown MessagePack type: ...`. A value
+   * longer than the rest of the input, such as a string, a `bin` or a cut-short
+   * number, fails with `Unexpected end of input` or a length error, and nesting
+   * deeper than 512 containers fails with `Maximum nesting depth ... exceeded`.
    */
   def skipValue(): Unit = {
     val b = readByte() & 0xff
     if ((b & 0x80) == 0 || (b & 0xe0) == 0xe0) return
     if ((b & 0xe0) == 0xa0) {
-      pos += (b & 0x1f)
+      skipBytes(b & 0x1f, "String")
       return
     }
     if ((b & 0xf0) == 0x90) {
-      skipArrayElements(b & 0x0f)
+      skipNestedArray(b & 0x0f)
       return
     }
     if ((b & 0xf0) == 0x80) {
-      skipMapElements(b & 0x0f)
+      skipNestedMap(b & 0x0f)
       return
     }
     b match {
       case 0xc0 | 0xc2 | 0xc3 => // nil, false, true
-      case 0xc4               => pos += (readByte() & 0xff)
-      case 0xc5               => pos += (readShortBE() & 0xffff)
-      case 0xc6               => pos += readIntBE()
-      case 0xca               => pos += 4
-      case 0xcb               => pos += 8
-      case 0xcc               => pos += 1
-      case 0xcd               => pos += 2
-      case 0xce               => pos += 4
-      case 0xcf               => pos += 8
-      case 0xd0               => pos += 1
-      case 0xd1               => pos += 2
-      case 0xd2               => pos += 4
-      case 0xd3               => pos += 8
-      case 0xd9               => pos += (readByte() & 0xff)
-      case 0xda               => pos += (readShortBE() & 0xffff)
-      case 0xdb               => pos += readIntBE()
-      case 0xdc               => skipArrayElements(readShortBE() & 0xffff)
-      case 0xdd               => skipArrayElements(readIntBE())
-      case 0xde               => skipMapElements(readShortBE() & 0xffff)
-      case 0xdf               => skipMapElements(readIntBE())
-      case _                  => decodeError("Unknown MessagePack type: " + b)
+      case 0xc4               => skipBytes(readByte() & 0xff, "Binary")
+      case 0xc5               => skipBytes(readShortBE() & 0xffff, "Binary")
+      case 0xc6               => skipBytesNonNegative(readIntBE(), "Binary")
+      case 0xca               => skipBytes(4, "Number")
+      case 0xcb               => skipBytes(8, "Number")
+      case 0xcc               => skipBytes(1, "Number")
+      case 0xcd               => skipBytes(2, "Number")
+      case 0xce               => skipBytes(4, "Number")
+      case 0xcf               => skipBytes(8, "Number")
+      case 0xd0               => skipBytes(1, "Number")
+      case 0xd1               => skipBytes(2, "Number")
+      case 0xd2               => skipBytes(4, "Number")
+      case 0xd3               => skipBytes(8, "Number")
+      case 0xd9               => skipBytes(readByte() & 0xff, "String")
+      case 0xda               => skipBytes(readShortBE() & 0xffff, "String")
+      case 0xdb               => skipBytesNonNegative(readIntBE(), "String")
+      case 0xdc               => skipNestedArray(readShortBE() & 0xffff)
+      case 0xdd               =>
+        val len = readIntBE()
+        if (len < 0) decodeError("Array length exceeds maximum (2GB)")
+        skipNestedArray(len)
+      case 0xde => skipNestedMap(readShortBE() & 0xffff)
+      case 0xdf =>
+        val len = readIntBE()
+        if (len < 0) decodeError("Map length exceeds maximum (2GB)")
+        skipNestedMap(len)
+      case _ => decodeError("Unknown MessagePack type: " + b)
     }
+  }
+
+  private def skipNestedArray(count: Int): Unit = {
+    enterNested()
+    try skipArrayElements(count)
+    finally exitNested()
+  }
+
+  private def skipNestedMap(count: Int): Unit = {
+    enterNested()
+    try skipMapElements(count)
+    finally exitNested()
+  }
+
+  private def skipBytes(len: Int, kind: String): Unit = {
+    if ((len | (limit - pos - len)) < 0)
+      decodeError(kind + " length " + len + " exceeds remaining bytes " + (limit - pos))
+    pos += len
+  }
+
+  private def skipBytesNonNegative(len: Int, kind: String): Unit = {
+    if (len < 0) decodeError(kind + " length exceeds maximum (2GB)")
+    skipBytes(len, kind)
   }
 
   private def skipArrayElements(count: Int): Unit = {
@@ -495,6 +600,12 @@ final class MessagePackReader private[msgpack] (
 
 /** The format bytes that the reader compares against. */
 object MessagePackReader {
+
+  /**
+   * The maximum number of nested containers that a decode accepts, matching
+   * msgpack-java's default.
+   */
+  private[msgpack] final val MaxNestingDepth: Int = 512
 
   /** The nil format byte, `0xc0`. */
   final val NIL: Byte = 0xc0.toByte

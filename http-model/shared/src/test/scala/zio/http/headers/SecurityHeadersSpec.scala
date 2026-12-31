@@ -126,6 +126,19 @@ object SecurityHeadersSpec extends ZIOSpecDefault {
       },
       test("header name") {
         assertTrue(ClearSiteData(Chunk("cache")).headerName == "clear-site-data")
+      },
+      test("a lone double quote returns ParseError instead of throwing") {
+        val attempt = scala.util.Try(ClearSiteData.parse("\""))
+        assertTrue(attempt.isSuccess, attempt.get.isInstanceOf[ParseError])
+      },
+      test("unquotes quoted directives and escapes them on render") {
+        val value = ClearSiteData(Chunk("""a"b\c"""))
+        assertTrue(
+          ClearSiteData.parse(value.renderedValue) == value,
+          ClearSiteData.parse(""""cache", "cookies"""") == ClearSiteData(Chunk("cache", "cookies")),
+          ClearSiteData.parse("""cache, "cookies"""") == ClearSiteData(Chunk("cache", "cookies")),
+          ClearSiteData.parse("\"cache").isLeft
+        )
       }
     )
   )

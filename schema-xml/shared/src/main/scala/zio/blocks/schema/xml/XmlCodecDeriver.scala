@@ -21,7 +21,7 @@ import zio.blocks.docs.Doc
 import zio.blocks.schema._
 import zio.blocks.schema.binding._
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
-import zio.blocks.schema.codec.BinaryFormat
+import zio.blocks.schema.codec.Format
 import zio.blocks.schema.derive.{BindingInstance, Deriver, InstanceOverride}
 import zio.blocks.typeid.TypeId
 import scala.annotation.switch
@@ -29,7 +29,7 @@ import scala.reflect.ClassTag
 import scala.util.control.NonFatal
 
 /**
- * The XML format: a [[zio.blocks.schema.codec.BinaryFormat]] with MIME type
+ * The XML format: a [[zio.blocks.schema.codec.Format]] with MIME type
  * `application/xml` whose codecs are derived by [[XmlCodecDeriver]].
  *
  * Pass it to `Schema#derive` to get an [[XmlCodec]] for any type with a schema.
@@ -50,7 +50,7 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/xml/ XML]]
  */
-object XmlFormat extends BinaryFormat("application/xml", XmlCodecDeriver)
+object XmlFormat extends Format[XmlCodec]("application/xml", XmlCodecDeriver)
 
 /** The default [[XmlCodecDeriver]], used by [[XmlFormat]]. */
 object XmlCodecDeriver extends XmlCodecDeriver

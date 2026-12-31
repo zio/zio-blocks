@@ -220,7 +220,7 @@ println(SqlQuery.from(authors).leftJoin(authorBooks) == SqlQuery.from(authors).j
 println(SqlQuery.from(authors).leftJoin(authorBooks) == SqlQuery.from(authors).join(authorBooks, JoinKind.Left))
 ```
 
-For an author with no books, the database returns SQL `NULL` in every `book` column. Decoding those `NULL`s as a plain `Book` doesn't fail: SQL `NULL` decodes to `null` for a `String` and to `0` for an `Int`, so Li Haoyi gets a book that doesn't exist:
+For an author with no books, the database returns SQL `NULL` in every `book` column. Decoding those `NULL`s as a plain `Book` fails with `IllegalStateException` because the fields are not optional, so Li Haoyi would otherwise look like a book that doesn't exist:
 
 ```scala mdoc:silent
 val everyAuthor = SqlQuery.from(authors).leftJoin(authorBooks)
@@ -228,7 +228,7 @@ val everyAuthor = SqlQuery.from(authors).leftJoin(authorBooks)
 
 ```scala mdoc
 transactor.connect {
-  everyAuthor.toFrag(SqlDialect.SQLite).query[(Author, Book)].foreach(println)
+  println(scala.util.Try(everyAuthor.toFrag(SqlDialect.SQLite).query[(Author, Book)]))
 }
 ```
 

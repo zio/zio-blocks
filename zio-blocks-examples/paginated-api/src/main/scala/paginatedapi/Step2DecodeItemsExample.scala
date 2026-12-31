@@ -1,7 +1,7 @@
 //> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema:0.0.56
-//> using dep dev.zio::zio-blocks-streams:0.0.56
-//> using dep dev.zio::zio-blocks-async:0.0.56
+//> using dep dev.zio::zio-blocks-schema:0.0.58
+//> using dep dev.zio::zio-blocks-streams:0.0.58
+//> using dep dev.zio::zio-blocks-async:0.0.58
 //> using file Model.scala
 //> using file Pipeline.scala
 // Run from this folder:  scala-cli run Step2DecodeItemsExample.scala

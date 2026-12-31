@@ -474,6 +474,22 @@ object JsonCodecDeriverSpec extends SchemaBaseSpec {
         decodeError[BigDecimal]("1" * 300 + "e10000", "value exceeds limit for scale at: .") &&
         decodeError[BigDecimal]("01", "illegal number with leading zero at: .")
       },
+      test("integral readers reject a fraction or exponent after a leading zero") {
+        val lenient = ReaderConfig.withCheckForEndOfInput(false)
+        decodeError[Byte]("0.5", "illegal number at: .") &&
+        decodeError[Short]("0.5", "illegal number at: .") &&
+        decodeError[Int]("0.5", "illegal number at: .") &&
+        decodeError[Int]("-0.5", "illegal number at: .") &&
+        decodeError[BigInt]("0.5", "illegal number at: .") &&
+        assert(implicitly[Schema[Int]].jsonCodec.decode("0e3"))(isLeft(hasError("illegal number at: ."))) &&
+        assert(implicitly[Schema[Long]].jsonCodec.decode("-0e3"))(isLeft(hasError("illegal number at: ."))) &&
+        assert(implicitly[Schema[BigInt]].jsonCodec.decode("0e3"))(isLeft(hasError("illegal number at: ."))) &&
+        decodeError[Int]("0.5", "illegal number at: .", implicitly[Schema[Int]].jsonCodec, lenient) &&
+        assert(implicitly[Schema[Long]].jsonCodec.decode("0e7", lenient))(
+          isLeft(hasError("illegal number at: ."))
+        ) &&
+        decodeError[BigInt]("0.5", "illegal number at: .", implicitly[Schema[BigInt]].jsonCodec, lenient)
+      },
       test("DayOfWeek") {
         check(genDayOfWeek)(x => roundTrip(x, s""""$x"""")) &&
         decodeError[DayOfWeek]("", "unexpected end of input at: .") &&

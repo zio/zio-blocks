@@ -34,9 +34,8 @@ trait ConfigSourceHoconPlatformSyntax {
      * `maxIncludeDepth` levels deep; each file may be at most 1 MiB.
      *
      * With `allowedBase`, the file and every included file must lie inside that
-     * folder. An include whose file does not exist is skipped without an error,
-     * and an absolute include path is looked up inside the including folder, so
-     * it is usually skipped too, a known bug.
+     * folder. An include whose file does not exist is skipped without an error.
+     * An absolute include path is rejected with a parse error.
      *
      * When the file at `path` is missing, outside `allowedBase` or too big, the
      * result is a [[zio.blocks.config.ConfigError.ParseError]] whose path is

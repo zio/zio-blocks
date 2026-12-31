@@ -653,7 +653,7 @@ If a field is a date and clock time with no zone, such as a store's opening time
 
 ## Make a Custom Column Nullable
 
-A nullable column needs an `Option` field. A non-optional field doesn't fail on SQL `NULL`: a `String` reads it as `null` and an `Int` as `0`, so a `NULL` turns into a value that looks real:
+A nullable column needs an `Option` field. A non-optional field throws `IllegalStateException` when it reads SQL `NULL`, so the mismatch surfaces instead of turning into `null` or `0`:
 
 ```scala mdoc:reset:silent
 import zio.blocks.schema.{Schema, SchemaError}
@@ -670,11 +670,11 @@ Reading two `NULL`s into a `String` and an `Int`:
 
 ```scala mdoc
 transactor.connect {
-  println(sql"SELECT CAST(NULL AS TEXT), CAST(NULL AS INTEGER)".query[(String, Int)])
+  println(Try(sql"SELECT CAST(NULL AS TEXT), CAST(NULL AS INTEGER)".query[(String, Int)]))
 }
 ```
 
-`Option` fields of plain types, such as `Option[String]`, read `NULL` as `None`. Two custom types need more care in version 0.0.56. We bring back the `Isbn` newtype and the `Metadata` record. `Metadata` also gets a `JsonCodec`, for the JSON codec we use further down:
+`Option` fields of plain types, such as `Option[String]`, read `NULL` as `None`, and so do `Option` fields of a newtype or an enum. We bring back the `Isbn` newtype and the `Metadata` record. `Metadata` also gets a `JsonCodec`, for the JSON codec we use further down:
 
 ```scala mdoc:silent
 final case class Isbn private (value: String)
@@ -716,7 +716,7 @@ object ShelfBook {
 }
 ```
 
-The derived codec rejects `Option[Metadata]` outright, because an `Option` field must map to one column and it treats the optional record as three. For `Option[Isbn]`, a known bug in 0.0.56 makes the codec read the column before it checks for `NULL`, so a `NULL` reaches `Isbn.unsafe` as `null` and the read throws. An `Option` of an enum fails the same way, with `Unknown enum variant 'null'`:
+The derived codec rejects `Option[Metadata]` outright, because an `Option` field must map to one column and it treats the optional record as three. `Option[Isbn]` works: the derived codec checks `NULL` before calling `Isbn.unsafe`, so a `NULL` comes back as `None`:
 
 ```scala mdoc
 println(Try(DbCodec.derived[Book]).fold(_.getMessage, _ => "derived"))
@@ -733,7 +733,7 @@ transactor.connect {
 }
 ```
 
-Both fields get a codec of their own through `DbCodec.derivedWith`. For the ISBN, `DbCodec#transform` builds a codec on top of `DbCodec[Option[String]]`, which handles `NULL` correctly, so `Isbn.unsafe` only ever sees a real string. For the metadata, `DbCodec.jsonbOption` stores `Some` as JSON and `None` as `NULL`, using the `JsonCodec` we gave `Metadata`:
+For the metadata, we give the field a codec of its own through `DbCodec.derivedWith`: `DbCodec.jsonbOption` stores `Some` as JSON and `None` as `NULL`, using the `JsonCodec` we gave `Metadata`. We also override the ISBN codec with `DbCodec#transform` on top of `DbCodec[Option[String]]`, which shows the pattern for a nullable field whose inner codec needs custom conversion:
 
 ```scala mdoc:silent
 def tableFor[A](name: String, codec: DbCodec[A]): Table[A] =
@@ -924,7 +924,7 @@ sbt "runMain mapcustomcolumntypes.Step8InstantPostgresExample"
 
 ### Make a Custom Column Nullable
 
-This example reads `NULL` into non-optional fields, shows the two `Option` fields that fail, and fixes both with `DbCodec.derivedWith`.
+This example shows non-optional fields failing on `NULL`, `Option[Isbn]` working, and `Option[Metadata]` fixed with `DbCodec.derivedWith`.
 
 <details>
   <summary>sql-examples/src/main/scala/mapcustomcolumntypes/Step9NullableExample.scala</summary>

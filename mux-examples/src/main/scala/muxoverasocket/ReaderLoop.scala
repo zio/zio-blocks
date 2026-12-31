@@ -55,7 +55,7 @@ final class ReaderLoop(
 
   // The open stream for `id`, or a new one the first time the peer uses `id`.
   private def streamFor(id: Int): Option[MessageStream] =
-    mux.get(id) match {
+    mux.get(id).toOption match {
       case found @ Some(_)                                      => found
       case None if !acceptStreams || table.usedIds.contains(id) => None // a late frame for a finished stream: drop it
       case None                                                 =>

@@ -182,11 +182,13 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
    * completes and a `block` on it waits forever on the JVM (on Scala.js it
    * throws `IllegalStateException`). The driver calls [[Pollable.cancel]] on
    * the pending leaf, which reaches the underlying work only when that leaf
-   * overrides it. The built-in bridges (`Async.promise`, `Async.fromFuture`,
-   * `Async.fromCompletionStage`, `Async.fromJsPromise`) do not override it, so
-   * cancelling does not stop their source, a known bug. Cancelling an
-   * `Async.start` run does not stop its body either. `cancel()` does nothing
-   * once the run has settled.
+   * overrides it. `Async.cancellable` calls its returned cancel function, and
+   * `Async.fromCompletionStage` cancels the stage via
+   * `toCompletableFuture.cancel(false)`. `Async.promise`, `Async.fromFuture`
+   * and `Async.fromJsPromise` do not override it, because a `Completer`, a
+   * `Future` and a `js.Promise` have no cancel operation, so cancelling does
+   * not stop their source. Cancelling an `Async.start` run does not stop its
+   * body either. `cancel()` does nothing once the run has settled.
    *
    * {{{
    * def slowQuote(): Int = { Thread.sleep(20); 42 }
@@ -1844,6 +1846,39 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
   }
 
   /**
+   * Internal implementation of [[cancellable]]. Runs `body` eagerly, and when
+   * the completer is still pending wraps it in a pollable whose `cancel` calls
+   * the returned cancel callback at most once. A synchronously completed
+   * completer collapses to its ready outcome, so its callback is never called.
+   */
+  private[async] def cancellablePromise[A](body: Completer[A] => (() => Unit)): Async[A] = {
+    val completer = new Completer[A]
+    val onCancel  = body(completer)
+    val result    = completer.peek
+    if (result.asInstanceOf[AnyRef] eq completer.asInstanceOf[AnyRef])
+      new CancellablePromisePollable[A](completer, onCancel).asInstanceOf[Async[A]]
+    else result
+  }
+
+  private final class CancellablePromisePollable[A](completer: Completer[A], onCancel: () => Unit) extends Pollable[A] {
+    private val cancelled = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+    def poll(onComplete: Runnable): Async[A] = {
+      val polled = completer.poll(onComplete)
+      if (polled.asInstanceOf[AnyRef] eq completer.asInstanceOf[AnyRef]) this else polled
+    }
+
+    override def cancel(): Unit = {
+      // Completion and cancellation can race across the completer's atomic
+      // state and this one-shot claim; the callback must tolerate an
+      // already-completed source, and may be skipped if completion was observed
+      // first. See Async.cancellable.
+      val pending = completer.peek.asInstanceOf[AnyRef] eq completer.asInstanceOf[AnyRef]
+      if (pending && cancelled.compareAndSet(false, true)) onCancel()
+    }
+  }
+
+  /**
    * Runs `body` in the background and returns a [[Running]] for its result,
    * like `Future.apply`. On the JVM each call starts a new daemon thread named
    * `zio-blocks-async-eval`; on Scala.js `body` runs on a later microtask. A
@@ -2602,15 +2637,17 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
           length += 1
         }
 
-        def clear(): Unit = {
-          var i = 0
+        def truncate(newLength: Int): Unit = {
+          var i = newLength
           while (i < length) {
             frames(i) = null
             ownerships(i) = 0L
             i += 1
           }
-          length = 0
+          length = newLength
         }
+
+        def clear(): Unit = truncate(0)
       }
 
       private val runtimeLock   = new AnyRef
@@ -2948,12 +2985,11 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
         val cached  = PlatformAsync.takeContinuationScratch()
         val scratch = if (cached eq null) new PollScratch else cached.asInstanceOf[PollScratch]
         try {
-          var result: Any = root
-          var driveAgain  = true
-          while (driveAgain) {
-            scratch.clear()
-            var current: Any = root
-            var descending   = true
+          var current: Any = root
+          var result: Any  = null
+          var done         = false
+          while (!done) {
+            var descending = true
             while (descending && current.isInstanceOf[ContinuationNode]) {
               val node      = current.asInstanceOf[ContinuationNode]
               val ownership = node.prepareContinuationPoll()
@@ -2966,52 +3002,51 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
               }
             }
             if (descending && current.isInstanceOf[Pollable[?]] && !current.isInstanceOf[Failure]) {
-              try current = current.asInstanceOf[Pollable[Any]].poll(onComplete)
-              catch {
-                case cause: Throwable =>
-                  var i = scratch.length - 1
-                  while (i >= 0) {
-                    scratch.frames(i).abortContinuationPoll(scratch.ownerships(i)); i -= 1
-                  }
-                  throw cause
-              }
+              current = current.asInstanceOf[Pollable[Any]].poll(onComplete)
             }
-            var maskedDistinct = false
-            var i              = scratch.length - 1
-            try
-              while (i >= 0) {
-                val frame               = scratch.frames(i)
-                val source              = frame.continuationPollSource
-                val childResult         = current
-                val distinctReplacement =
+            var i       = scratch.length - 1
+            var resumed = false
+            while (i >= 0 && !resumed) {
+              val frame               = scratch.frames(i)
+              val source              = frame.continuationPollSource
+              val childResult         = current
+              val childRef            = childResult.asInstanceOf[AnyRef]
+              val distinctReplacement =
+                (childRef ne null) &&
                   childResult.isInstanceOf[Pollable[?]] &&
-                    !childResult.isInstanceOf[Failure] &&
-                    (childResult.asInstanceOf[AnyRef] ne source.asInstanceOf[AnyRef])
-                current = frame.finishContinuationPoll(scratch.ownerships(i), childResult, onComplete)
-                if (distinctReplacement && (current.asInstanceOf[AnyRef] eq frame.asInstanceOf[AnyRef]))
-                  maskedDistinct = true
-                i -= 1
-              }
-            catch {
-              case cause: Throwable =>
-                while (i >= 0) {
-                  scratch.frames(i).abortContinuationPoll(scratch.ownerships(i)); i -= 1
-                }
-                throw cause
-            } finally {
-              var pending = scratch.length - 1
-              while (pending >= 0) {
-                scratch.frames(pending).abortContinuationPoll(scratch.ownerships(pending))
-                pending -= 1
-              }
+                  !childResult.isInstanceOf[Failure] &&
+                  (childRef ne source.asInstanceOf[AnyRef])
+              current = frame.finishContinuationPoll(scratch.ownerships(i), childResult, onComplete)
+              if (distinctReplacement && (current.asInstanceOf[AnyRef] eq frame.asInstanceOf[AnyRef])) {
+                // The frame absorbed a distinct pending replacement. The
+                // frames above it still hold their open ownerships, so resume
+                // the descent from this frame with its replacement instead of
+                // restarting from the root; restarting would re-walk the
+                // ancestor prefix on every pending step and make a chain of
+                // pending-returning continuations quadratic.
+                scratch.truncate(i)
+                current = frame
+                resumed = true
+              } else i -= 1
             }
-            result = current
-            driveAgain = maskedDistinct
+            if (!resumed) {
+              result = current
+              done = true
+            }
           }
           result
         } finally {
+          abortAll(scratch)
           scratch.clear()
           PlatformAsync.releaseContinuationScratch(scratch)
+        }
+      }
+
+      private def abortAll(scratch: PollScratch): Unit = {
+        var i = scratch.length - 1
+        while (i >= 0) {
+          scratch.frames(i).abortContinuationPoll(scratch.ownerships(i))
+          i -= 1
         }
       }
     }

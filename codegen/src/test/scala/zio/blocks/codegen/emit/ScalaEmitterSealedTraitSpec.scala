@@ -188,10 +188,10 @@ object ScalaEmitterSealedTraitSpec extends ZIOSpecDefault {
                |}""".stripMargin
         )
       },
-      test("generic sealed trait cases get type params in extends") {
+      test("generic sealed trait cases and case objects get a valid parent type") {
         val st = SealedTrait(
           "Result",
-          typeParams = List(TypeParam("A")),
+          typeParams = List(TypeParam("A", Variance.Covariant)),
           cases = List(
             SealedTraitCase.CaseClassCase(
               CaseClass("Ok", List(Field("value", TypeRef("A"))))
@@ -200,8 +200,105 @@ object ScalaEmitterSealedTraitSpec extends ZIOSpecDefault {
           )
         )
         val result = ScalaEmitter.emitSealedTrait(st, EmitterConfig.default)
-        assertTrue(result.contains("extends Result[A]"))
-        assertTrue(result.contains("case object Err extends Result[A]"))
+        assertTrue(
+          result ==
+            """|sealed trait Result[+A]
+               |
+               |object Result {
+               |  case class Ok[+A](
+               |    value: A,
+               |  ) extends Result[A]
+               |  case object Err extends Result[Nothing]
+               |}""".stripMargin
+        )
+      },
+      test("generic sealed trait case object uses a type parameter lower bound") {
+        val st = SealedTrait(
+          "Box",
+          typeParams = List(TypeParam("A", Variance.Covariant, lowerBound = Some(TypeRef("String")))),
+          cases = List(SealedTraitCase.CaseObjectCase("Empty"))
+        )
+        val result = ScalaEmitter.emitSealedTrait(st, EmitterConfig.default)
+        assertTrue(
+          result ==
+            """|sealed trait Box[+A >: String]
+               |
+               |object Box {
+               |  case object Empty extends Box[String]
+               |}""".stripMargin
+        )
+      },
+      test("generic sealed trait case object substitutes bounds that refer to other trait params") {
+        val st = SealedTrait(
+          "Either",
+          typeParams = List(
+            TypeParam("L"),
+            TypeParam("R", lowerBound = Some(TypeRef("L")))
+          ),
+          cases = List(SealedTraitCase.CaseObjectCase("Empty"))
+        )
+        val result = ScalaEmitter.emitSealedTrait(st, EmitterConfig.default)
+        assertTrue(
+          result ==
+            """|sealed trait Either[L, R >: L]
+               |
+               |object Either {
+               |  case object Empty extends Either[Nothing, Nothing]
+               |}""".stripMargin
+        )
+      },
+      test("generic sealed trait case class with its own type params uses Nothing for undeclared trait params") {
+        val st = SealedTrait(
+          "Either",
+          typeParams = List(TypeParam("L"), TypeParam("R")),
+          cases = List(
+            SealedTraitCase.CaseClassCase(
+              CaseClass("Left", List(Field("value", TypeRef("L"))), typeParams = List(TypeParam("L")))
+            ),
+            SealedTraitCase.CaseClassCase(
+              CaseClass("Right", List(Field("value", TypeRef("R"))), typeParams = List(TypeParam("R")))
+            )
+          )
+        )
+        val result = ScalaEmitter.emitSealedTrait(st, EmitterConfig.default)
+        assertTrue(
+          result ==
+            """|sealed trait Either[L, R]
+               |
+               |object Either {
+               |  case class Left[L](
+               |    value: L,
+               |  ) extends Either[L, Nothing]
+               |  case class Right[R](
+               |    value: R,
+               |  ) extends Either[Nothing, R]
+               |}""".stripMargin
+        )
+      },
+      test("generic sealed trait case class substitutes a bound with its own declared parameter") {
+        val st = SealedTrait(
+          "Either",
+          typeParams = List(
+            TypeParam("L"),
+            TypeParam("R", lowerBound = Some(TypeRef("L")))
+          ),
+          cases = List(
+            SealedTraitCase.CaseClassCase(
+              CaseClass("Left", List(Field("value", TypeRef("L"))), typeParams = List(TypeParam("L")))
+            )
+          )
+        )
+        val result = ScalaEmitter.emitSealedTrait(st, EmitterConfig.default)
+        assertTrue(
+          result ==
+            """|sealed trait Either[L, R >: L]
+               |
+               |object Either {
+               |  case class Left[L](
+               |    value: L,
+               |  ) extends Either[L, L]
+               |}""".stripMargin
+        )
       },
       test("sealed trait with selfType") {
         val st = SealedTrait(
@@ -219,16 +316,13 @@ object ScalaEmitterSealedTraitSpec extends ZIOSpecDefault {
         val result = ScalaEmitter.emitSealedTrait(st, EmitterConfig.default)
         assertTrue(result == "sealed trait Marker { self: HasId => }")
       },
-      test("sealed trait with derives (field is on IR but not yet emitted)") {
-        val st = SealedTrait(
-          "Shape",
-          derives = List("Schema"),
-          cases = List(SealedTraitCase.CaseObjectCase("Circle"))
-        )
-        val result = ScalaEmitter.emitSealedTrait(st, EmitterConfig.default)
+      test("sealed trait derives is emitted in Scala 3 and dropped in Scala 2") {
+        val st     = SealedTrait("Shape", derives = List("Schema"))
+        val scala3 = ScalaEmitter.emitSealedTrait(st, EmitterConfig.default)
+        val scala2 = ScalaEmitter.emitSealedTrait(st, EmitterConfig.scala2)
         assertTrue(
-          result.contains("sealed trait Shape"),
-          result.contains("case object Circle extends Shape")
+          scala3 == "sealed trait Shape derives Schema",
+          scala2 == "sealed trait Shape"
         )
       },
       test("sealed trait with multiple type params and cases") {

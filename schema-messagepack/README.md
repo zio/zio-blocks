@@ -66,7 +66,7 @@ val decoded = teamCodec.decode(bytes)
 
 ### ADT Encoding
 
-Algebraic data types are encoded with a variant index followed by the value:
+Algebraic data types are encoded as one two-element array: the variant index followed by the value. Each variant is one MessagePack value, so it keeps enclosing maps and arrays aligned for other MessagePack readers.
 
 ```scala
 sealed trait Shape
@@ -79,7 +79,7 @@ object Shape {
 
 val shapeCodec = Schema[Shape].derive(MessagePackFormat)
 
-// Circle is encoded as: 0{radius: 5.0} (index 0 followed by the record)
+// Circle is encoded as: [0, {radius: 5.0}] (array of 2: index 0, then the record)
 val circle: Shape = Circle(5.0)
 val bytes = shapeCodec.encode(circle)
 ```
@@ -109,8 +109,9 @@ MessagePack is a binary format with these characteristics:
 | `Map[K, V]` | map |
 | `Option[A]` | array (0 or 1 element) |
 | `Either[A, B]` | map with "left" or "right" key |
-| Case classes | map with field names as keys |
-| Sealed traits | int index followed by value |
+| Case classes | map with field names as keys; missing fields use defaults or `None` |
+| Sealed traits | array `[index, value]` |
+| `DynamicValue` | `[typeTag, value]` pair preserving primitive types and kind |
 
 ## Supported Types
 

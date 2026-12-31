@@ -59,7 +59,7 @@ abstract class StaticFlag[A](default: A)(implicit reader: Flag.Reader[A], displa
    */
   val name: String = StaticFlag.deriveName(getClass)
 
-  private val envName: String = name.replace('.', '_').toUpperCase
+  private val envName: String = name.replace('.', '_').toUpperCase(java.util.Locale.ROOT)
 
   private val resolved: (A, Flag.Source, Provenance) =
     StaticFlag.resolve(name, envName, default, reader)

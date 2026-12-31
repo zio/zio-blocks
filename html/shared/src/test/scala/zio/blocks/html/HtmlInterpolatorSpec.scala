@@ -450,6 +450,16 @@ object HtmlInterpolatorSpec extends ZIOSpecDefault {
         val args   = Seq(Right(child): Either[String, Chunk[Dom]])
         val result = InterpolatorRuntime.buildHtml(sc, args)
         assertTrue(result.render == "<div>injected</div>")
+      },
+      test("buildHtml keeps a non-numeric sentinel as text") {
+        val sc     = new StringContext("\u0000\u0001text\u0000\u0001")
+        val result = InterpolatorRuntime.buildHtml(sc, Seq.empty)
+        assertTrue(result.render == "text")
+      },
+      test("buildHtml keeps an unmatched numeric sentinel as text") {
+        val sc     = new StringContext("\u0000\u00010\u0000\u0001")
+        val result = InterpolatorRuntime.buildHtml(sc, Seq.empty)
+        assertTrue(result.render == "0")
       }
     ),
     suite("parseHtml additional edge cases")(

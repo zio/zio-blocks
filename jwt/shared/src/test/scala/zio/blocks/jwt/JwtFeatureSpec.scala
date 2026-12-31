@@ -419,7 +419,7 @@ object JwtFeatureSpec extends ZIOSpecDefault {
       }
     ),
     suite("NumericDate fractional/exponent")(
-      test("fractional exp truncated toward zero (floor)") {
+      test("fractional exp floors to seconds and expires at the exp boundary") {
         val header = Base64Url.encode(JwtText.encodeUtf8(JwtHeader.render(JwtHeader(Algorithm.HS256))))
         // exp = 1500.999 should be treated as 1500
         val payloadJson  = "{\"exp\":1500.999}"
@@ -430,10 +430,16 @@ object JwtFeatureSpec extends ZIOSpecDefault {
           .map(Base64Url.encode)
           .getOrElse("")
         val token = signingInput + "." + sig
-        // now 1500 should be valid (exp floor 1500), now 1501 should be expired
-        val ok      = Jwt.decode(token, key256, Algorithm.HS256, JwtDecodeOptions(nowSeconds = Some(1500L)))
-        val expired = Jwt.decode(token, key256, Algorithm.HS256, JwtDecodeOptions(nowSeconds = Some(1501L)))
-        assertTrue(ok.isRight) && assertTrue(expired match {
+        // now 1499 is before exp, while now 1500 means now == exp and is expired per RFC 7519
+        val before     = Jwt.decode(token, key256, Algorithm.HS256, JwtDecodeOptions(nowSeconds = Some(1499L)))
+        val atBoundary = Jwt.decode(token, key256, Algorithm.HS256, JwtDecodeOptions(nowSeconds = Some(1500L)))
+        val expired    = Jwt.decode(token, key256, Algorithm.HS256, JwtDecodeOptions(nowSeconds = Some(1501L)))
+        assertTrue(before.isRight) &&
+        assertTrue(atBoundary match {
+          case Left(_: JwtError.ExpiredToken) => true
+          case _                              => false
+        }) &&
+        assertTrue(expired match {
           case Left(_: JwtError.ExpiredToken) => true
           case _                              => false
         })

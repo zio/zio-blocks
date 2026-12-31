@@ -109,7 +109,7 @@ object ExecutionModel {
  *
  * {{{
  * TargetStrategyApplier.finalizePreview("customers", TargetStrategy.ShadowTable("v2"))
- * // List(ALTER TABLE customers RENAME TO customers_old_v2, ALTER TABLE customers_v2 RENAME TO customers)
+ * // List(ALTER TABLE "customers" RENAME TO "customers_old_v2", ALTER TABLE "customers_v2" RENAME TO "customers")
  * }}}
  *
  * @see

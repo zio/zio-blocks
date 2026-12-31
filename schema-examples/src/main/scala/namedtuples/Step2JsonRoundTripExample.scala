@@ -1,5 +1,5 @@
 //> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema:0.0.56
+//> using dep dev.zio::zio-blocks-schema:0.0.58
 //> using file Model.scala
 // Run from this folder:      scala-cli run Step2JsonRoundTripExample.scala
 // Or from schema-examples:   sbt "runMain namedtuples.Step2JsonRoundTripExample"

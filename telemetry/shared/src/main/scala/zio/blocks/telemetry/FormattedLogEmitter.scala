@@ -21,7 +21,8 @@ import scala.util.control.NonFatal
 /**
  * Formats raw log values with a [[LogFormatter]] and writes the text with a
  * [[LogWriter]], without building a [[LogRecord]]; a logger whose only
- * processor is a [[ConsoleLogRecordProcessor]] uses it.
+ * processor is a [[ConsoleLogRecordProcessor]] that accepts every severity uses
+ * it.
  */
 private[telemetry] final class FormattedLogEmitter(
   formatter: LogFormatter,

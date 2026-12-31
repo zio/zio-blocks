@@ -226,8 +226,14 @@ object ToonTestUtils {
     assert(Try(codec.encodeToString(value, writerConfig)).toEither)(isLeft(hasError(error)))
   }
 
+  // Reader errors carry a `(line: L, column: C)` suffix; legacy assertions pin
+  // the message and path, and dedicated tests pin the location format.
+  private def withoutLocation(message: String): String =
+    if (message eq null) message
+    else message.replaceFirst(" \\(line: \\d+, column: \\d+\\)", "")
+
   def hasError(message: String): Assertion[Throwable] =
-    hasField[Throwable, String]("getMessage", _.getMessage, equalTo(message))
+    hasField[Throwable, String]("getMessage", (t: Throwable) => withoutLocation(t.getMessage), equalTo(message))
 
   private def readerConfig = ReaderConfig
 

@@ -196,6 +196,23 @@ object ContextSpec extends ZIOSpecDefault {
         val db     = PostgresDatabase("jdbc://localhost")
         val ctx    = Context(logger).add(db)
         assertTrue(ctx.get[ConsoleLogger] == logger, ctx.get[Database] == db)
+      },
+      test("add returns a new context and leaves the original unchanged") {
+        val logger = ConsoleLogger("original")
+        val ctx    = Context(logger)
+        val first  = ctx.get[Logger]
+        val added  = ctx.add(ConsoleLogger("added"))
+        assertTrue(
+          ctx.size == 1,
+          added.size == 1,
+          first eq logger,
+          ctx.get[Logger] eq logger,
+          added.get[Logger] == ConsoleLogger("added")
+        )
+      },
+      test("duplicate types in apply keep the last value") {
+        val ctx = Context(Config(true), Config(false))
+        assertTrue(ctx.size == 1, ctx.get[Config] == Config(false))
       }
     ),
     suite("update")(
@@ -209,6 +226,24 @@ object ContextSpec extends ZIOSpecDefault {
         val wideCtx = ctx.asInstanceOf[Context[Intersect[ConsoleLogger, Config]]]
         val updated = wideCtx.update[Config](c => c.copy(debug = true))
         assertTrue(updated.asInstanceOf[Context[Intersect[ConsoleLogger, Config]]].getOption[Config] == None)
+      },
+      test("update on a supertype is a no-op and does not add a duplicate entry") {
+        val logger  = ConsoleLogger("original")
+        val ctx     = Context(logger)
+        val updated = ctx.update[Logger](_ => ConsoleLogger("changed"))
+        assertTrue(
+          updated.size == 1,
+          updated.get[ConsoleLogger] == logger,
+          updated.get[Logger] == logger
+        )
+      },
+      test("update replaces an entry stored under the supertype itself") {
+        val ctx     = Context.empty.add[Logger](ConsoleLogger("original"))
+        val updated = ctx.update[Logger](_ => ConsoleLogger("changed"))
+        assertTrue(
+          updated.size == 1,
+          updated.get[Logger] == ConsoleLogger("changed")
+        )
       }
     ),
     suite("union (++)")(
@@ -240,6 +275,12 @@ object ContextSpec extends ZIOSpecDefault {
         val ctx    = Context(ConsoleLogger("test"), PostgresDatabase("jdbc://localhost"), Config(true))
         val pruned = ctx.prune[ConsoleLogger]
         assertTrue(pruned.size == 1, pruned.getOption[ConsoleLogger].isDefined)
+      },
+      test("prune to a supertype keeps entries stored under subtypes") {
+        val logger = ConsoleLogger("test")
+        val ctx    = Context(logger)
+        val pruned = ctx.prune[Logger]
+        assertTrue(pruned.size == 1, pruned.get[Logger] == logger)
       }
     ),
     suite("toString")(

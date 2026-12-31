@@ -7,12 +7,16 @@ sidebar_label: "Codecs"
 `HeaderCodec[A]` and `QueryCodec[A]` encode a whole value of type `A` into `Headers` or `QueryParams` and decode it back. Both are derived from `Schema[A]` through a format — `DefaultHeaderFormat` or `DefaultQueryFormat` — which pairs a MIME type with the `Deriver` that builds instances. The types involved:
 
 ```scala
-abstract class HeaderCodec[A] extends Codec[Headers, HeadersBuilder, A] {
-  def encodeToHeaders(value: A): Headers
+abstract class HeaderCodec[A] {
+  def encode(value: A, output: HeadersBuilder): Unit
+  def decode(input: Headers): Either[SchemaError, A]
+  final def encodeToHeaders(value: A): Headers
 }
 
-abstract class QueryCodec[A] extends Codec[QueryParams, QueryParamsBuilder, A] {
-  def encodeToQueryParams(value: A): QueryParams
+abstract class QueryCodec[A] {
+  def encode(value: A, output: QueryParamsBuilder): Unit
+  def decode(input: QueryParams): Either[SchemaError, A]
+  final def encodeToQueryParams(value: A): QueryParams
 }
 
 abstract class HeaderFormat[TC[A] <: HeaderCodec[A]](val mimeType: String, val deriver: Deriver[TC])
@@ -93,7 +97,7 @@ DefaultQueryFormat.mimeType
 
 ## Encoding and Decoding
 
-Each codec has a convenience encoder that returns the finished collection, plus the `Codec#encode` and `Codec#decode` methods it inherits.
+Each codec has a convenience encoder that returns the finished collection, plus the `encode` and `decode` methods it inherits.
 
 ### `HeaderCodec#encodeToHeaders` and `QueryCodec#encodeToQueryParams`
 
@@ -111,13 +115,13 @@ Encoding a record yields one entry per field:
 headerCodec.encodeToHeaders(Trace("trace-1", "secret"))
 ```
 
-:::warning[The builder is a reused thread-local]
-`HeaderCodec#encodeToHeaders` and `QueryCodec#encodeToQueryParams` borrow a per-thread builder, reset it, fill it, and snapshot it. The returned collection is safe to keep, but the builder is not reentrant: if a custom codec's `Codec#encode` calls `HeaderCodec#encodeToHeaders` again on the same thread, the inner call resets the buffer the outer one was filling. Inside a custom `Codec#encode`, write to the `output` builder you were handed rather than calling the convenience encoder.
+:::note[Nested convenience encoders are isolated]
+`HeaderCodec#encodeToHeaders` and `QueryCodec#encodeToQueryParams` borrow a per-thread builder, reset it, fill it, and snapshot it. A nested call made from a custom codec's `encode` gets its own builder, so it does not clear the outer output. Inside a custom `encode`, writing to the `output` builder you were handed is still the cheapest path.
 :::
 
-### `Codec#encode` and `Codec#decode`
+### `encode` and `decode`
 
-`Codec#encode` writes into a builder you supply, which is how nested and composed codecs avoid intermediate collections. `Codec#decode` reads a whole collection:
+`encode` writes into a builder you supply, which is how nested and composed codecs avoid intermediate collections. `decode` reads a whole collection:
 
 ```scala
 abstract class QueryCodec[A] {
@@ -199,7 +203,7 @@ Four shapes are supported per field, and they compose one level deep.
 
 ### Primitives
 
-Each primitive field is one entry, rendered as its string form:
+Each primitive field is one entry, rendered as its string form. Every primitive type `Schema` knows is supported, including `java.time`, `Currency` and `Unit`, and a primitive schema's `Validation` is checked on decode:
 
 | Scala type | Example wire value |
 | --- | --- |
@@ -210,6 +214,9 @@ Each primitive field is one entry, rendered as its string form:
 | `BigInt`, `BigDecimal` | `1234567890123456789` |
 | `Char` | `z` — exactly one character |
 | `UUID` | `123e4567-e89b-12d3-a456-426614174000` |
+| `Currency` | `EUR` |
+| `Unit` | `()` |
+| `java.time.LocalDate`, `Instant`, `Duration`, … | `2026-11-05`, `2026-11-05T09:15:30Z`, `PT1H30M` |
 
 A `Char` field with more than one character fails to decode, and the message says so:
 
@@ -439,7 +446,7 @@ codec.encodeToQueryParams(42)
 codec.decode(codec.encodeToQueryParams(42))
 ```
 
-Note that `Codec#encode` writes into the supplied builder rather than returning a collection — that is the method to implement, and the convenience encoder is derived from it.
+Note that `encode` writes into the supplied builder rather than returning a collection — that is the method to implement, and the convenience encoder is derived from it.
 
 ## Choosing Between the Two APIs
 
@@ -458,7 +465,7 @@ Use a codec when the collection maps onto a type you already have. Use the exten
 
 ## Integration Points
 
-`HeaderCodec` and `QueryCodec` extend `Codec[Out, Builder, A]` from `zio-blocks-schema`, so they participate in the same derivation machinery as every other codec in the library — the `Deriver`, `Derivable`, and instance-override APIs are the schema module's, not this module's.
+`HeaderCodec` and `QueryCodec` are built on this module's package-private `ParamCodec[In, Out, A]` base — not the schema module's `Codec` — which declares `encode(value: A, output: Out): Unit` and `decode(input: In): Either[SchemaError, A]`. They still participate in the same derivation machinery as every other schema-derived type class: the `Deriver`, `Derivable`, and instance-override APIs are the schema module's, not this module's.
 
 On the HTTP side they produce and consume `Headers`, `HeadersBuilder`, `QueryParams`, and `QueryParamsBuilder` from `zio-blocks-http-model`; see [the HTTP model](./model.md) for those collections and [Header](./headers.md) for the typed single-header model, which is a different mechanism from the whole-record codecs here.
 

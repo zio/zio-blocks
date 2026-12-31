@@ -149,7 +149,8 @@ trait Mux[Id, In, Out] {
    * Transitions: IDLE -> OPEN
    *
    * @param id
-   *   Stream identifier
+   *   Stream identifier; a `null` id returns [[MuxError.ProtocolError]] (`"null
+   *   stream id"`) without touching the registry
    * @return
    *   A new MuxStream or an error (e.g., capacity exceeded, mux closed)
    */
@@ -159,7 +160,7 @@ trait Mux[Id, In, Out] {
    * Get an existing stream by ID.
    *
    * @param id
-   *   Stream identifier
+   *   Stream identifier; a `null` id returns `Maybe.absent`
    * @return
    *   present(stream) if open, absent otherwise
    */
@@ -168,10 +169,11 @@ trait Mux[Id, In, Out] {
   /**
    * Cancel a stream by ID with an error reason.
    *
-   * Transitions: Any -> CLOSED (via RST_STREAM equivalent)
+   * Transitions: Any -> CLOSED (via RST_STREAM equivalent). Cancelling a
+   * non-existent or `null` id is a no-op.
    *
    * @param id
-   *   Stream identifier
+   *   Stream identifier; a `null` id is ignored
    * @param reason
    *   Error reason
    */

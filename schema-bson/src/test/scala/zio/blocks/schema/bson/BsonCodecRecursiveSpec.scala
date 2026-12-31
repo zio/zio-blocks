@@ -198,6 +198,35 @@ object BsonCodecRecursiveSpec extends SchemaBaseSpec {
         val decoded = codec.decoder.fromBsonValueUnsafe(encoded, Nil, BsonDecoder.BsonDecoderContext.default)
 
         assertTrue(decoded == stmt)
+      },
+      test("rejects values nested deeper than the BSON depth limit") {
+        def list(depth: Int): LinkedList = {
+          var result: LinkedList = LinkedList.Nil
+          var i                  = 0
+          while (i < depth) {
+            result = LinkedList.Cons("x", result)
+            i += 1
+          }
+          result
+        }
+        val codec      = BsonSchemaCodec.bsonCodec(Schema[LinkedList])
+        val shallow    = list(20)
+        val deep       = codec.encoder.toBsonValue(list(BsonDecoder.MaxNestingDepth + 50))
+        val reader     = new org.bson.BsonDocumentReader(deep.asDocument())
+        val fromReader =
+          try codec.decoder.decode(reader)
+          finally reader.close()
+        assertTrue(
+          codec.decoder.fromBsonValue(codec.encoder.toBsonValue(shallow)) == Right(shallow),
+          codec.decoder.fromBsonValue(deep).isLeft &&
+            codec.decoder
+              .fromBsonValue(deep)
+              .left
+              .toOption
+              .exists(_.message.contains("Maximum recursion depth exceeded")),
+          fromReader.isLeft &&
+            fromReader.left.toOption.exists(_.message.contains("Maximum recursion depth exceeded"))
+        )
       }
     )
   )

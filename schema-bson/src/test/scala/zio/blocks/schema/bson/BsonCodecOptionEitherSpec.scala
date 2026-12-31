@@ -42,23 +42,49 @@ object BsonCodecOptionEitherSpec extends SchemaBaseSpec {
 
   def spec = suite("BsonCodecOptionEitherSpec")(
     suite("Option encoding/decoding")(
-      test("encode/decode Some(value)") {
+      test("encode/decode Some(value) stores the value directly") {
         val person = Person("Alice", Some(30))
         val codec  = BsonSchemaCodec.bsonCodec(Schema[Person])
 
-        val encoded = codec.encoder.toBsonValue(person)
+        val encoded = codec.encoder.toBsonValue(person).asDocument()
         val decoded = codec.decoder.fromBsonValueUnsafe(encoded, Nil, BsonDecoder.BsonDecoderContext.default)
 
-        assertTrue(decoded == person)
+        assertTrue(
+          encoded.toJson == """{"name": "Alice", "age": 30}""",
+          decoded == person
+        )
       },
-      test("encode/decode None") {
+      test("encode/decode None stores BSON null") {
         val person = Person("Bob", None)
         val codec  = BsonSchemaCodec.bsonCodec(Schema[Person])
 
-        val encoded = codec.encoder.toBsonValue(person)
+        val encoded = codec.encoder.toBsonValue(person).asDocument()
         val decoded = codec.decoder.fromBsonValueUnsafe(encoded, Nil, BsonDecoder.BsonDecoderContext.default)
 
-        assertTrue(decoded == person)
+        assertTrue(
+          encoded.toJson == """{"name": "Bob", "age": null}""",
+          decoded == person
+        )
+      },
+      test("decodes missing, null and plain Option fields") {
+        val codec               = BsonSchemaCodec.bsonCodec(Schema[Person])
+        def parse(json: String) = org.bson.BsonDocument.parse(json)
+        assertTrue(
+          codec.decoder.fromBsonValue(parse("""{"name":"Bob"}""")) == Right(Person("Bob", None)),
+          codec.decoder.fromBsonValue(parse("""{"name":"Bob","age":null}""")) == Right(Person("Bob", None)),
+          codec.decoder.fromBsonValue(parse("""{"name":"Bob","age":42}""")) == Right(Person("Bob", Some(42)))
+        )
+      },
+      test("Option ignores the configured sum type handling") {
+        val configured = Schema[Person].derive(
+          BsonCodecDeriver.withSumTypeHandling(
+            BsonSchemaCodec.SumTypeHandling.DiscriminatorField("type")
+          )
+        )
+        assertTrue(
+          configured.encoder.toBsonValue(Person("Bob", None)).asDocument().toJson == """{"name": "Bob", "age": null}""",
+          configured.encoder.toBsonValue(Person("Q", Some(1))).asDocument().toJson == """{"name": "Q", "age": 1}"""
+        )
       },
       test("encode/decode multiple Option fields") {
         val config = Config("localhost", Some(8080), None)

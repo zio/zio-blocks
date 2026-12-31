@@ -221,7 +221,7 @@ object BsonCodecObjectIdSpec extends SchemaBaseSpec {
       }
     ),
     suite("Config.withNativeObjectId(true)")(
-      test("ObjectId with config enabled behaves same as ObjectIdSupport") {
+      test("ObjectId with config enabled encodes as OBJECT_ID") {
         val oid     = new ObjectId("507f1f77bcf86cd799439011")
         val config  = BsonSchemaCodec.Config.withNativeObjectId(true)
         val codec   = BsonSchemaCodec.bsonCodec(objectIdSchema, config)
@@ -232,6 +232,15 @@ object BsonCodecObjectIdSpec extends SchemaBaseSpec {
         assertTrue(
           decoded == oid,
           bson.isObjectId
+        )
+      },
+      test("true rejects the hex string") {
+        val oid    = new ObjectId("507f1f77bcf86cd799439011")
+        val config = BsonSchemaCodec.Config.withNativeObjectId(true)
+        val codec  = BsonSchemaCodec.bsonCodec(objectIdSchema, config)
+
+        assertTrue(
+          codec.decoder.fromBsonValue(new org.bson.BsonString(oid.toHexString)).isLeft
         )
       },
       test("Customer with config enabled") {
@@ -283,26 +292,64 @@ object BsonCodecObjectIdSpec extends SchemaBaseSpec {
         }
       }
     ),
-    suite("Config with useNativeObjectId=false")(
-      test("default config has useNativeObjectId=false") {
-        assertTrue(BsonSchemaCodec.Config.useNativeObjectId == false)
+    suite("Config.withNativeObjectId(false)")(
+      test("default config has useNativeObjectId=true") {
+        assertTrue(BsonSchemaCodec.Config.useNativeObjectId == true)
       },
-      test("ObjectIdSupport works even with default config") {
-        // ObjectIdSupport uses typename detection, which works regardless of config flag
+      test("ObjectIdSupport encodes native with the default config") {
         val oid   = new ObjectId("507f1f77bcf86cd799439011")
         val codec = BsonSchemaCodec.bsonCodec(objectIdSchema) // default config
         val bson  = codec.encoder.toBsonValue(oid)
 
-        assertTrue(bson.isObjectId) // Still encoded as native ObjectId
+        assertTrue(bson.isObjectId)
       },
-      test("typename detection takes precedence over config flag") {
-        // Even with config disabled, ObjectIdSupport schema uses typename detection
+      test("false encodes ObjectId as its hex string and decodes it back") {
         val oid    = new ObjectId("507f1f77bcf86cd799439011")
         val config = BsonSchemaCodec.Config.withNativeObjectId(false)
         val codec  = BsonSchemaCodec.bsonCodec(objectIdSchema, config)
         val bson   = codec.encoder.toBsonValue(oid)
 
-        assertTrue(bson.isObjectId) // Still uses native ObjectId due to typename
+        assertTrue(
+          bson.isString,
+          bson.asString().getValue == oid.toHexString,
+          codec.decoder.fromBsonValue(bson) == Right(oid)
+        )
+      },
+      test("false rejects a native OBJECT_ID") {
+        val oid    = new ObjectId("507f1f77bcf86cd799439011")
+        val config = BsonSchemaCodec.Config.withNativeObjectId(false)
+        val codec  = BsonSchemaCodec.bsonCodec(objectIdSchema, config)
+
+        assertTrue(
+          codec.decoder.fromBsonValue(new org.bson.BsonObjectId(oid)).isLeft
+        )
+      },
+      test("false stores and reads ObjectId fields in records as strings") {
+        val customer = Customer.example
+        val config   = BsonSchemaCodec.Config.withNativeObjectId(false)
+        val codec    = BsonSchemaCodec.bsonCodec(Customer.schema, config)
+        val bson     = codec.encoder.toBsonValue(customer).asDocument()
+        val decoded  =
+          codec.decoder.fromBsonValueUnsafe(bson, Nil, BsonDecoder.BsonDecoderContext.default)
+
+        assertTrue(
+          bson.get("id").isString,
+          bson.get("invitedFriends").asArray().get(0).isString,
+          decoded == customer
+        )
+      },
+      test("false reports a malformed hex string at the field path") {
+        val config = BsonSchemaCodec.Config.withNativeObjectId(false)
+        val codec  = BsonSchemaCodec.bsonCodec(Customer.schema, config)
+        val result = codec.decoder.fromBsonValue(
+          org.bson.BsonDocument.parse(
+            """{"id": "not-a-hex-id", "name": "x", "age": 1, "invitedFriends": []}"""
+          )
+        )
+        assertTrue(
+          result.isLeft,
+          result.left.toOption.exists(_.render.startsWith(".id:"))
+        )
       }
     )
   )

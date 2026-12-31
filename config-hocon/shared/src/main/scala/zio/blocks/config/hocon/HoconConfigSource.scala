@@ -29,7 +29,10 @@ private[hocon] object HoconConfigSource {
     fromStringWithId(hocon, "hocon:string")
 
   def fromStringWithId(hocon: String, sourceId: String): Either[ConfigError, ConfigSource] =
-    HoconParser.parse(hocon).left.map(toConfigError(_, sourceId)).map { value =>
+    fromStringWithId(hocon, sourceId, HoconParser.MaxNestingDepth)
+
+  def fromStringWithId(hocon: String, sourceId: String, maxNestingDepth: Int): Either[ConfigError, ConfigSource] =
+    HoconParser.parse(hocon, _ => None, maxNestingDepth).left.map(toConfigError(_, sourceId)).map { value =>
       val flat = HoconValue.flatten(value)
       ConfigSource.fromMap(flat, sourceId)
     }
@@ -39,7 +42,15 @@ private[hocon] object HoconConfigSource {
     sourceId: String,
     includeCallback: String => Option[String]
   ): Either[ConfigError, ConfigSource] =
-    HoconParser.parse(hocon, includeCallback).left.map(toConfigError(_, sourceId)).map { value =>
+    fromStringWithCallback(hocon, sourceId, includeCallback, HoconParser.MaxNestingDepth)
+
+  def fromStringWithCallback(
+    hocon: String,
+    sourceId: String,
+    includeCallback: String => Option[String],
+    maxNestingDepth: Int
+  ): Either[ConfigError, ConfigSource] =
+    HoconParser.parse(hocon, includeCallback, maxNestingDepth).left.map(toConfigError(_, sourceId)).map { value =>
       val flat = HoconValue.flatten(value)
       ConfigSource.fromMap(flat, sourceId)
     }

@@ -1373,6 +1373,77 @@ object JsonSpec extends SchemaBaseSpec {
             case _: Throwable   => false
           }
           assertTrue(result)
+        },
+        test("parse reports line, column and byte offset for a missing array comma") {
+          val text =
+            """{
+              |  "title": "Zionomicon",
+              |  "authors": ["John A. De Goes" "Adam Fraser"],
+              |  "price": 49.99
+              |}""".stripMargin
+          val result = Json.parse(text)
+          assertTrue(
+            result.left.exists(
+              _.message == "expected ']' or ',' at: .authors (line 3, column 34, byte offset 60)"
+            )
+          )
+        },
+        test("parse reports line, column and byte offset for a trailing object comma") {
+          val result = Json.parse("""{"title": "Zionomicon", "price": 49.99,}""")
+          assertTrue(
+            result.left.exists(
+              _.message == "expected '\"' at: . (line 1, column 41, byte offset 40)"
+            )
+          )
+        },
+        test("parse reports the start position for empty input") {
+          val result = Json.parse("")
+          assertTrue(
+            result.left.exists(_.message == "unexpected end of input at: . (line 1, column 1, byte offset 0)")
+          )
+        },
+        test("parse reports the same byte offset for UTF-8 byte input") {
+          val text   = "{\"a\":[1,}"
+          val result = Json.parse(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+          assertTrue(
+            result.left.exists(_.message.contains("(line 1, column 9, byte offset 8)"))
+          )
+        },
+        test("parse of a direct ByteBuffer reports the byte offset") {
+          val buf = java.nio.ByteBuffer.allocateDirect(8)
+          buf.put("{\"a\":1},".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+          buf.flip()
+          val result = Json.parse(buf)
+          assertTrue(result.left.exists(_.message.contains("(byte offset 7)")))
+        },
+        test("parse reports positions for array-backed ByteBuffer, Chunk and CharSequence input") {
+          val text       = "{\"a\":[1,}"
+          val bytes      = text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+          val expected   = "expected JSON value at: .a.at(1) (line 1, column 9, byte offset 8)"
+          val fromBuffer = Json.parse(java.nio.ByteBuffer.wrap(bytes))
+          val fromChunk  = Json.parse(Chunk.fromArray(bytes))
+          val fromSeq    = Json.parse(new java.lang.StringBuilder(text))
+          assertTrue(
+            fromBuffer.left.exists(_.message == expected),
+            fromChunk.left.exists(_.message == expected),
+            fromSeq.left.exists(_.message == expected)
+          )
+        },
+        test("parse counts Unicode code points in the column and bytes in the offset") {
+          val result = Json.parse("[\"\u00e9\" 1]")
+          assertTrue(
+            result.left.exists(_.message == "expected ']' or ',' at: . (line 1, column 7, byte offset 7)")
+          )
+        },
+        test("parse reports positions across CRLF line endings") {
+          val result = Json.parse("{\r\n  \"a\": 1,\r\n}")
+          assertTrue(
+            result.left.exists(_.message == "expected '\"' at: . (line 3, column 2, byte offset 15)")
+          )
+        },
+        test("derived codec errors keep their bare messages") {
+          val result = Schema[Int].jsonCodec.decode("x")
+          assertTrue(result.left.exists(_.message == "illegal number at: ."))
         }
       ),
       suite("Json fold operations")(
@@ -1971,6 +2042,49 @@ object JsonSpec extends SchemaBaseSpec {
           val json   = Json.Object("items" -> Json.Array(Json.Number(1), Json.Number(2), Json.Number(3)))
           val result = json.delete(DynamicOptic.root.field("items").elements)
           assertTrue(result == Json.Object("items" -> Json.Array()))
+        },
+        test("delete through elements keeps elements that lack the nested field") {
+          val json = Json.Array(
+            Json.Object("title" -> Json.String("Zionomicon"), "isbn" -> Json.String("978-0-9961-1250-4")),
+            Json.Object("title" -> Json.String("Programming in Scala"))
+          )
+          val result = json.delete(DynamicOptic.elements.field("isbn"))
+          assertTrue(
+            result == Json.Array(
+              Json.Object("title" -> Json.String("Zionomicon")),
+              Json.Object("title" -> Json.String("Programming in Scala"))
+            )
+          )
+        },
+        test("delete through elements returns original when no element has the nested field") {
+          val json = Json.Array(
+            Json.Object("title" -> Json.String("Zionomicon")),
+            Json.Object("title" -> Json.String("Programming in Scala"))
+          )
+          val result = json.delete(DynamicOptic.elements.field("isbn"))
+          assertTrue(result == json, result.deleteOrFail(DynamicOptic.elements.field("isbn")).isLeft)
+        },
+        test("delete through elements applies partially when only some nested fields exist") {
+          val json = Json.Object(
+            "books" -> Json.Array(
+              Json.Object("title" -> Json.String("Zionomicon"), "isbn" -> Json.String("978-1")),
+              Json.Object("title" -> Json.String("Programming in Scala"))
+            )
+          )
+          val result = json.delete(DynamicOptic.root.field("books").elements.field("isbn"))
+          assertTrue(
+            result == Json.Object(
+              "books" -> Json.Array(
+                Json.Object("title" -> Json.String("Zionomicon")),
+                Json.Object("title" -> Json.String("Programming in Scala"))
+              )
+            )
+          )
+        },
+        test("delete through elements leaves non-matching elements unchanged") {
+          val json   = Json.Array(Json.Object("a" -> Json.Number(1)), Json.Number(2))
+          val result = json.delete(DynamicOptic.elements.field("a"))
+          assertTrue(result == Json.Array(Json.Object.empty, Json.Number(2)))
         }
       ),
       suite("Nested delete operations")(
@@ -3144,6 +3258,78 @@ object JsonSpec extends SchemaBaseSpec {
       test("fromKVUnsafe with single root value") {
         val result = Json.fromKVUnsafe(Seq((DynamicOptic.root, Json.Number(42))))
         assertTrue(result == Json.Number(42))
+      }
+    ),
+    suite("Json number formatting from Float and Double")(
+      test("Double numbers print their shortest decimal form without trailing zeros") {
+        assertTrue(
+          Json.Number(49.99).print == "49.99",
+          Json.Number(2.5).print == "2.5",
+          Json.Number(3.14159).print == "3.14159",
+          Json.Number(1.5).print == "1.5"
+        )
+      },
+      test("Float numbers print their shortest decimal form without trailing zeros") {
+        assertTrue(
+          Json.Number(0.5f).print == "0.5",
+          Json.Number(49.99f).print == "49.99",
+          Json.Number(2.5f).print == "2.5"
+        )
+      },
+      test("whole Float and Double numbers keep one fractional digit on every platform") {
+        assertTrue(
+          Json.Number(10.0).print == "10.0",
+          Json.Number(5.0).print == "5.0",
+          Json.Number(100.0).print == "100.0",
+          Json.Number(2024.0).print == "2024.0",
+          Json.Number(10.0f).print == "10.0",
+          Json.Number(100.0f).print == "100.0"
+        )
+      },
+      test("large and tiny numbers keep scientific notation and round-trip") {
+        assertTrue(
+          Json.Number(1.0e7).print == "1.0E7",
+          Json.Number(1.0e-7).print == "1.0E-7",
+          Json.parse(Json.Number(49.99).print) == Right(Json.Number(49.99)),
+          Json.parse(Json.Number(10.0).print) == Right(Json.Number(10.0)),
+          Json.parse(Json.Number(100.0).print) == Right(Json.Number(100.0)),
+          Json.parse(Json.Number(Double.MaxValue).print) == Right(Json.Number(Double.MaxValue))
+        )
+      },
+      test("boundary exponents keep the same shortest digits in BigDecimal notation") {
+        assertTrue(
+          Json.Number(1.0e-4).print == "0.0001",
+          Json.Number(12345678.0).print == "12345678",
+          Json.Number(-49.99).print == "-49.99",
+          Json.Number(-10.0).print == "-10.0",
+          Json.Number(-0.5f).print == "-0.5"
+        )
+      },
+      test("Double encoded to a Json tree matches its JSON text encoding") {
+        val price = Json.fromDynamicValue(DynamicValue.Primitive(PrimitiveValue.Double(49.99)))
+        assertTrue(price.print == "49.99")
+      },
+      test("signed zero becomes zero and non-finite values are rejected") {
+        val nanResult = try {
+          Json.Number(Double.NaN)
+          false
+        } catch {
+          case _: IllegalArgumentException => true
+          case _: Throwable                => false
+        }
+        val infResult = try {
+          Json.Number(Float.PositiveInfinity)
+          false
+        } catch {
+          case _: IllegalArgumentException => true
+          case _: Throwable                => false
+        }
+        assertTrue(
+          Json.Number(0.0).print == "0",
+          Json.Number(-0.0).print == "0",
+          nanResult,
+          infResult
+        )
       }
     )
   )

@@ -58,9 +58,9 @@ sealed trait Yaml {
    * `-` or `+` before a digit or `.`; or `.` before a digit) or is a boolean,
    * null or other YAML keyword or syntax, or when it contains a line break,
    * `: ` or ` #`; an `Int`, `Float`, `Bool` or `Null` tag turns quoting off for
-   * non-empty text. A value that starts with `#` or `- `, ends with `:`, or
-   * starts or ends with a space is left unquoted, so other YAML readers drop
-   * it, reject it or trim it (a known bug).
+   * non-empty text. Values that start with `#` or `- `, end with `:`, or start
+   * or end with whitespace are quoted, as are flow delimiters in flow style and
+   * the document/sequence markers `-`, `---` and `...`.
    *
    * {{{
    * val sensor = Yaml.Mapping.fromStringKeys(
@@ -90,15 +90,14 @@ sealed trait Yaml {
   def printPretty: String = YamlWriter.write(this, YamlOptions.pretty)
 
   /**
-   * Converts this tree to a [[zio.blocks.schema.json.Json]] value, guessing the
-   * type of each scalar from its text. `true`, `True` and `TRUE` (and the same
-   * forms of `false`) become booleans; `null`, `~`, `Null` and `NULL` become
-   * null; text that starts with a digit or `-` and parses as a JSON number
-   * becomes a number; any other text becomes a string. Tags are ignored, so a
-   * scalar tagged `Str` that holds `1042` becomes a number, and a tree read by
-   * `YamlReader` keeps no quotes, so a quoted `"true"` in the text also becomes
-   * a boolean (a known bug). A mapping key that is not a scalar becomes its
-   * printed text.
+   * Converts this tree to a [[zio.blocks.schema.json.Json]] value. A scalar
+   * tagged [[YamlTag.Str]] always becomes a string, including one that looks
+   * like a number, boolean or null. An untagged scalar is guessed from its
+   * text: `true`, `True` and `TRUE` (and the same forms of `false`) become
+   * booleans; `null`, `~`, `Null` and `NULL` become null; text that starts with
+   * a digit or `-` and parses as a JSON number becomes a number; any other text
+   * becomes a string. A mapping key that is not a scalar becomes its printed
+   * text.
    *
    * {{{
    * val order = Yaml.Mapping.fromStringKeys(
@@ -108,7 +107,7 @@ sealed trait Yaml {
    *   "sku"   -> Yaml.Scalar("1042", Some(YamlTag.Str))
    * )
    *
-   * order.toJson.print // {"id":"A-17","total":49.90,"paid":true,"sku":1042}
+   * order.toJson.print // {"id":"A-17","total":49.90,"paid":true,"sku":"1042"}
    * }}}
    */
   def toJson: Json = YamlJsonInterop.yamlToJson(this)
@@ -150,8 +149,10 @@ object Yaml {
   /**
    * A YAML scalar: the text of a string, number, boolean or date, with an
    * optional [[YamlTag]]. The text is stored as it is. An `Int`, `Float`,
-   * `Bool` or `Null` tag stops `YamlWriter` from quoting non-empty text; other
-   * tags change nothing, and the writer never writes the tag itself.
+   * `Bool` or `Null` tag stops `YamlWriter` from quoting non-empty text that is
+   * otherwise structurally safe; a `Str` tag keeps the scalar a string in
+   * `Yaml#toJson`; other tags change nothing, and the writer never writes the
+   * tag itself.
    *
    * {{{
    * Yaml.Scalar("8080").print                    // "8080"
@@ -200,8 +201,9 @@ object Yaml {
   /**
    * Converts a [[zio.blocks.schema.json.Json]] value to a tree. A whole number
    * gets the `Int` tag, any other number the `Float` tag and a boolean the
-   * `Bool` tag, so they print without quotes; a string becomes an untagged
-   * scalar, and JSON `null` becomes [[Yaml.NullValue]].
+   * `Bool` tag, so they print without quotes; a string becomes a scalar, tagged
+   * `Str` when its text looks like a number, boolean or null, and JSON `null`
+   * becomes [[Yaml.NullValue]].
    *
    * {{{
    * import zio.blocks.schema.json.Json

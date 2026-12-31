@@ -205,29 +205,50 @@ object Header {
 
     /**
      * Credentials for the `Basic` scheme. It renders as `Basic ` followed by
-     * the Base64 encoding of `username:password` in UTF-8. Its `toString`
-     * includes the password, so keep a value out of logs (a known bug).
+     * the Base64 encoding of `username:password` in UTF-8. Its `toString` masks
+     * the password, as `Basic(username,<redacted>)`.
      */
-    final case class Basic(username: String, password: String) extends Authorization
+    final case class Basic(username: String, password: String) extends Authorization {
 
-    /** A bearer token. It renders as `Bearer ` followed by `token`. */
-    final case class Bearer(token: String) extends Authorization
+      /** Renders `Basic(username,<redacted>)`, hiding the password. */
+      override def toString: String = s"Basic($username,<redacted>)"
+    }
+
+    /**
+     * A bearer token. It renders as `Bearer ` followed by `token`. Its
+     * `toString` masks the token.
+     */
+    final case class Bearer(token: String) extends Authorization {
+
+      /** Renders `Bearer(<redacted>)`, hiding the token. */
+      override def toString: String = "Bearer(<redacted>)"
+    }
 
     /**
      * The parameters of the `Digest` scheme, such as `username` and `realm`. It
      * renders as `Digest ` followed by the `key="value"` pairs joined with
-     * `, `, in the iteration order of `params`. The values are neither escaped
-     * on render nor unescaped on parse, and a comma inside a quoted value
-     * splits it (a known bug).
+     * `, `, in the iteration order of `params`. Quoted values escape `\"` and
+     * `\\` on render, and a comma inside a quoted value stays in that value on
+     * parse. Its `toString` masks the parameters.
      */
-    final case class Digest(params: Map[String, String]) extends Authorization
+    final case class Digest(params: Map[String, String]) extends Authorization {
+
+      /** Renders `Digest(<redacted>)`, hiding every parameter value. */
+      override def toString: String = "Digest(<redacted>)"
+    }
 
     /**
      * Credentials for any scheme other than `Basic`, `Bearer` and `Digest`: the
      * scheme name and the rest of the value, trimmed but not parsed. It renders
-     * as the scheme, a space and `params`.
+     * as the scheme, a space and `params`. Its `toString` masks `params`.
      */
-    final case class Unparsed(scheme: String, params: String) extends Authorization
+    final case class Unparsed(scheme: String, params: String) extends Authorization {
+
+      /**
+       * Renders `Unparsed(scheme,<redacted>)`, hiding the credential payload.
+       */
+      override def toString: String = s"Unparsed($scheme,<redacted>)"
+    }
 
     /**
      * Parses an `authorization` value. It trims the value and splits it at the
@@ -240,15 +261,11 @@ object Header {
      * split at the first colon; otherwise the result is
      * `ParseError("Invalid base64 in basic authorization")` or
      * `ParseError("Basic authorization missing colon separator")`. For
-     * `Digest`, the credentials are split on commas into `key=value` pairs with
-     * surrounding double quotes removed, and a pair without `=` is dropped. A
-     * parameter value that is only a double quote, as in `nonce="`, throws a
-     * `StringIndexOutOfBoundsException` instead of returning a `ParseError` (a
-     * known bug).
-     *
-     * The scheme is lower-cased with the JVM's default locale, so under a
-     * Turkish or Azerbaijani locale `BASIC` and `DIGEST` give `Unparsed`; this
-     * is a known bug.
+     * `Digest`, the credentials are split at commas outside quoted strings into
+     * `key=value` pairs whose quoted values are unescaped, and a pair without
+     * `=` is dropped. A malformed quoted value, including a lone `"`, returns a
+     * `ParseError`. The scheme matches in any letter case independent of the
+     * default locale.
      */
     def parse(value: String): Authorization | ParseError = {
       val trimmed = value.trim
@@ -257,11 +274,15 @@ object Header {
       if (spaceIdx < 0) return ParseError(s"Invalid authorization header: $trimmed")
       val scheme = trimmed.substring(0, spaceIdx)
       val rest   = trimmed.substring(spaceIdx + 1).trim
-      scheme.toLowerCase match {
+      scheme.toLowerCase(Locale.ROOT) match {
         case "basic"  => parseBasic(rest)
         case "bearer" => Bearer(rest)
-        case "digest" => Digest(parseParams(rest))
-        case _        => Unparsed(scheme, rest)
+        case "digest" =>
+          HeaderParams.parsePairs(rest, ',') match {
+            case Right(pairs) => Digest(pairs.toMap)
+            case Left(err)    => ParseError(s"Invalid authorization header: $err")
+          }
+        case _ => Unparsed(scheme, rest)
       }
     }
 
@@ -288,26 +309,8 @@ object Header {
         case _: IllegalArgumentException => ParseError("Invalid base64 in basic authorization")
       }
 
-    private def parseParams(value: String): Map[String, String] = {
-      val result = Map.newBuilder[String, String]
-      val parts  = value.split(",")
-      var i      = 0
-      while (i < parts.length) {
-        val part  = parts(i).trim
-        val eqIdx = part.indexOf('=')
-        if (eqIdx > 0) {
-          val key = part.substring(0, eqIdx).trim
-          val raw = part.substring(eqIdx + 1).trim
-          val v   = if (raw.startsWith("\"") && raw.endsWith("\"")) raw.substring(1, raw.length - 1) else raw
-          result += (key -> v)
-        }
-        i += 1
-      }
-      result.result()
-    }
-
     private def renderParams(params: Map[String, String]): String =
-      params.map { case (k, v) => s"""$k="$v"""" }.mkString(", ")
+      params.map { case (k, v) => s"$k=${HeaderParams.quote(v)}" }.mkString(", ")
   }
 
   /**
@@ -338,29 +341,50 @@ object Header {
 
     /**
      * Credentials for the `Basic` scheme. It renders as `Basic ` followed by
-     * the Base64 encoding of `username:password` in UTF-8. Its `toString`
-     * includes the password, so keep a value out of logs (a known bug).
+     * the Base64 encoding of `username:password` in UTF-8. Its `toString` masks
+     * the password, as `Basic(username,<redacted>)`.
      */
-    final case class Basic(username: String, password: String) extends ProxyAuthorization
+    final case class Basic(username: String, password: String) extends ProxyAuthorization {
 
-    /** A bearer token. It renders as `Bearer ` followed by `token`. */
-    final case class Bearer(token: String) extends ProxyAuthorization
+      /** Renders `Basic(username,<redacted>)`, hiding the password. */
+      override def toString: String = s"Basic($username,<redacted>)"
+    }
+
+    /**
+     * A bearer token. It renders as `Bearer ` followed by `token`. Its
+     * `toString` masks the token.
+     */
+    final case class Bearer(token: String) extends ProxyAuthorization {
+
+      /** Renders `Bearer(<redacted>)`, hiding the token. */
+      override def toString: String = "Bearer(<redacted>)"
+    }
 
     /**
      * The parameters of the `Digest` scheme, such as `username` and `realm`. It
      * renders as `Digest ` followed by the `key="value"` pairs joined with
-     * `, `, in the iteration order of `params`. The values are neither escaped
-     * on render nor unescaped on parse, and a comma inside a quoted value
-     * splits it (a known bug).
+     * `, `, in the iteration order of `params`. Quoted values escape `\"` and
+     * `\\` on render, and a comma inside a quoted value stays in that value on
+     * parse. Its `toString` masks the parameters.
      */
-    final case class Digest(params: Map[String, String]) extends ProxyAuthorization
+    final case class Digest(params: Map[String, String]) extends ProxyAuthorization {
+
+      /** Renders `Digest(<redacted>)`, hiding every parameter value. */
+      override def toString: String = "Digest(<redacted>)"
+    }
 
     /**
      * Credentials for any scheme other than `Basic`, `Bearer` and `Digest`: the
      * scheme name and the rest of the value, trimmed but not parsed. It renders
-     * as the scheme, a space and `params`.
+     * as the scheme, a space and `params`. Its `toString` masks `params`.
      */
-    final case class Unparsed(scheme: String, params: String) extends ProxyAuthorization
+    final case class Unparsed(scheme: String, params: String) extends ProxyAuthorization {
+
+      /**
+       * Renders `Unparsed(scheme,<redacted>)`, hiding the credential payload.
+       */
+      override def toString: String = s"Unparsed($scheme,<redacted>)"
+    }
 
     /**
      * Parses a `proxy-authorization` value. It trims the value and splits it at
@@ -373,15 +397,11 @@ object Header {
      * `username:password`, split at the first colon; otherwise the result is
      * `ParseError("Invalid base64 in basic proxy-authorization")` or
      * `ParseError("Basic proxy-authorization missing colon separator")`. For
-     * `Digest`, the credentials are split on commas into `key=value` pairs with
-     * surrounding double quotes removed, and a pair without `=` is dropped. A
-     * parameter value that is only a double quote, as in `nonce="`, throws a
-     * `StringIndexOutOfBoundsException` instead of returning a `ParseError` (a
-     * known bug).
-     *
-     * The scheme is lower-cased with the JVM's default locale, so under a
-     * Turkish or Azerbaijani locale `BASIC` and `DIGEST` give `Unparsed`; this
-     * is a known bug.
+     * `Digest`, the credentials are split at commas outside quoted strings into
+     * `key=value` pairs whose quoted values are unescaped, and a pair without
+     * `=` is dropped. A malformed quoted value, including a lone `"`, returns a
+     * `ParseError`. The scheme matches in any letter case independent of the
+     * default locale.
      */
     def parse(value: String): ProxyAuthorization | ParseError = {
       val trimmed = value.trim
@@ -390,11 +410,15 @@ object Header {
       if (spaceIdx < 0) return ParseError(s"Invalid proxy-authorization header: $trimmed")
       val scheme = trimmed.substring(0, spaceIdx)
       val rest   = trimmed.substring(spaceIdx + 1).trim
-      scheme.toLowerCase match {
+      scheme.toLowerCase(Locale.ROOT) match {
         case "basic"  => parseBasic(rest)
         case "bearer" => Bearer(rest)
-        case "digest" => Digest(parseParams(rest))
-        case _        => Unparsed(scheme, rest)
+        case "digest" =>
+          HeaderParams.parsePairs(rest, ',') match {
+            case Right(pairs) => Digest(pairs.toMap)
+            case Left(err)    => ParseError(s"Invalid proxy-authorization header: $err")
+          }
+        case _ => Unparsed(scheme, rest)
       }
     }
 
@@ -421,26 +445,8 @@ object Header {
         case _: IllegalArgumentException => ParseError("Invalid base64 in basic proxy-authorization")
       }
 
-    private def parseParams(value: String): Map[String, String] = {
-      val result = Map.newBuilder[String, String]
-      val parts  = value.split(",")
-      var i      = 0
-      while (i < parts.length) {
-        val part  = parts(i).trim
-        val eqIdx = part.indexOf('=')
-        if (eqIdx > 0) {
-          val key = part.substring(0, eqIdx).trim
-          val raw = part.substring(eqIdx + 1).trim
-          val v   = if (raw.startsWith("\"") && raw.endsWith("\"")) raw.substring(1, raw.length - 1) else raw
-          result += (key -> v)
-        }
-        i += 1
-      }
-      result.result()
-    }
-
     private def renderParams(params: Map[String, String]): String =
-      params.map { case (k, v) => s"""$k="$v"""" }.mkString(", ")
+      params.map { case (k, v) => s"$k=${HeaderParams.quote(v)}" }.mkString(", ")
   }
 
   /**
@@ -473,12 +479,10 @@ object Header {
      * Parses a challenge. It trims the value; an empty value gives
      * `ParseError("Empty www-authenticate header")`. A value without a space
      * becomes a scheme with no parameters. Otherwise the text before the first
-     * space is the scheme, and the rest is split on commas into `key=value`
-     * pairs with surrounding double quotes removed; a pair without `=` is
-     * dropped, and a comma inside a quoted value splits it (a known bug). A
-     * parameter value that is only a double quote, as in `realm="`, throws a
-     * `StringIndexOutOfBoundsException` instead of returning a `ParseError` (a
-     * known bug).
+     * space is the scheme, and the rest is split at commas outside quoted
+     * strings into `key=value` pairs whose quoted values are unescaped; a pair
+     * without `=` is dropped, and a malformed quoted value returns a
+     * `ParseError`.
      */
     def parse(value: String): WWWAuthenticate | ParseError = {
       val trimmed = value.trim
@@ -488,36 +492,21 @@ object Header {
       else {
         val scheme = trimmed.substring(0, spaceIdx)
         val rest   = trimmed.substring(spaceIdx + 1).trim
-        (WWWAuthenticate(scheme, parseParams(rest)))
+        HeaderParams.parsePairs(rest, ',') match {
+          case Right(pairs) => WWWAuthenticate(scheme, pairs.toMap)
+          case Left(err)    => ParseError(s"Invalid www-authenticate header: $err")
+        }
       }
     }
 
     /**
      * Writes the scheme alone when `params` is empty, otherwise the scheme, a
-     * space and the `key="value"` pairs joined with `, `. The values are quoted
-     * without escaping (a known bug).
+     * space and the `key="value"` pairs joined with `, `. Quoted values escape
+     * `\"` and `\\`.
      */
     def render(h: WWWAuthenticate): String =
       if (h.params.isEmpty) h.scheme
-      else h.scheme + " " + h.params.map { case (k, v) => s"""$k="$v"""" }.mkString(", ")
-
-    private def parseParams(value: String): Map[String, String] = {
-      val result = Map.newBuilder[String, String]
-      val parts  = value.split(",")
-      var i      = 0
-      while (i < parts.length) {
-        val part  = parts(i).trim
-        val eqIdx = part.indexOf('=')
-        if (eqIdx > 0) {
-          val key = part.substring(0, eqIdx).trim
-          val raw = part.substring(eqIdx + 1).trim
-          val v   = if (raw.startsWith("\"") && raw.endsWith("\"")) raw.substring(1, raw.length - 1) else raw
-          result += (key -> v)
-        }
-        i += 1
-      }
-      result.result()
-    }
+      else h.scheme + " " + h.params.map { case (k, v) => s"$k=${HeaderParams.quote(v)}" }.mkString(", ")
   }
 
   /**
@@ -550,12 +539,10 @@ object Header {
      * Parses a challenge. It trims the value; an empty value gives
      * `ParseError("Empty proxy-authenticate header")`. A value without a space
      * becomes a scheme with no parameters. Otherwise the text before the first
-     * space is the scheme, and the rest is split on commas into `key=value`
-     * pairs with surrounding double quotes removed; a pair without `=` is
-     * dropped, and a comma inside a quoted value splits it (a known bug). A
-     * parameter value that is only a double quote, as in `realm="`, throws a
-     * `StringIndexOutOfBoundsException` instead of returning a `ParseError` (a
-     * known bug).
+     * space is the scheme, and the rest is split at commas outside quoted
+     * strings into `key=value` pairs whose quoted values are unescaped; a pair
+     * without `=` is dropped, and a malformed quoted value returns a
+     * `ParseError`.
      */
     def parse(value: String): ProxyAuthenticate | ParseError = {
       val trimmed = value.trim
@@ -565,36 +552,21 @@ object Header {
       else {
         val scheme = trimmed.substring(0, spaceIdx)
         val rest   = trimmed.substring(spaceIdx + 1).trim
-        (ProxyAuthenticate(scheme, parseParams(rest)))
+        HeaderParams.parsePairs(rest, ',') match {
+          case Right(pairs) => ProxyAuthenticate(scheme, pairs.toMap)
+          case Left(err)    => ParseError(s"Invalid proxy-authenticate header: $err")
+        }
       }
     }
 
     /**
      * Writes the scheme alone when `params` is empty, otherwise the scheme, a
-     * space and the `key="value"` pairs joined with `, `. The values are quoted
-     * without escaping (a known bug).
+     * space and the `key="value"` pairs joined with `, `. Quoted values escape
+     * `\"` and `\\`.
      */
     def render(h: ProxyAuthenticate): String =
       if (h.params.isEmpty) h.scheme
-      else h.scheme + " " + h.params.map { case (k, v) => s"""$k="$v"""" }.mkString(", ")
-
-    private def parseParams(value: String): Map[String, String] = {
-      val result = Map.newBuilder[String, String]
-      val parts  = value.split(",")
-      var i      = 0
-      while (i < parts.length) {
-        val part  = parts(i).trim
-        val eqIdx = part.indexOf('=')
-        if (eqIdx > 0) {
-          val key = part.substring(0, eqIdx).trim
-          val raw = part.substring(eqIdx + 1).trim
-          val v   = if (raw.startsWith("\"") && raw.endsWith("\"")) raw.substring(1, raw.length - 1) else raw
-          result += (key -> v)
-        }
-        i += 1
-      }
-      result.result()
-    }
+      else h.scheme + " " + h.params.map { case (k, v) => s"$k=${HeaderParams.quote(v)}" }.mkString(", ")
   }
 
   /**
@@ -723,7 +695,7 @@ object Header {
     final case class Multiple(values: Chunk[ContentEncoding]) extends ContentEncoding
 
     private def findEncoding(value: String): Option[ContentEncoding] =
-      value.trim.toLowerCase match {
+      value.trim.toLowerCase(Locale.ROOT) match {
         case "gzip"     => Some(GZip)
         case "deflate"  => Some(Deflate)
         case "br"       => Some(Br)
@@ -737,11 +709,8 @@ object Header {
      * `deflate`, `br`, `compress` or `identity` in any letter case; an item
      * that matches none of them is dropped. One match gives that coding,
      * several give `Multiple`, and none gives
-     * `ParseError("Invalid content-encoding: <value>")`.
-     *
-     * The lower-casing uses the JVM's default locale, so under a Turkish or
-     * Azerbaijani locale a name with an upper-case `I`, such as `GZIP`, is not
-     * matched; this is a known bug.
+     * `ParseError("Invalid content-encoding: <value>")`. Matching is
+     * locale-invariant.
      */
     def parse(value: String): ContentEncoding | ParseError = {
       val parts  = value.split(',')
@@ -821,60 +790,68 @@ object Header {
      */
     final case class FormData(name: String, filename: Maybe[String]) extends ContentDisposition
 
-    private val AttachmentRegex         = """attachment;\s*filename="(.*)"""".r
-    private val InlineRegex             = """inline;\s*filename="(.*)"""".r
-    private val FormDataRegex           = """form-data;\s*name="(.*)";\s*filename="(.*)"""".r
-    private val FormDataNoFileNameRegex = """form-data;\s*name="(.*)"""".r
-
     /**
-     * Parses a value by its start, after trimming: `attachment`, `inline` or
-     * `form-data` in lower case. For `attachment` and `inline`, the file name
-     * is read only when the value is the type, `;` and `filename="..."`, ending
-     * with the closing quote; an unquoted file name, a space before the `;`, or
-     * an unquoted parameter after it, such as `filename*=`, gives a file name
-     * of absent. A `form-data` value needs `name="..."` after the `;` and may
-     * add `; filename="..."` after it; with `filename` first, or without a
-     * name, it gives `ParseError("Invalid form-data content disposition")`. A
-     * quoted parameter after the last name or file name is read as part of it,
-     * so `filename="a.pdf"; size="3"` gives the file name `a.pdf"; size="3` (a
-     * known bug). Any other value gives
-     * `ParseError("Invalid content-disposition: <value>")`.
+     * Parses a `content-disposition` value. The disposition type before the
+     * first `;` is matched in any letter case: `attachment`, `inline` or
+     * `form-data`. Parameters are separated by `;` outside quoted strings;
+     * values may be tokens or quoted strings with `\"` and `\\` unescaped, and
+     * parameter names match in any letter case. `filename*` (RFC 5987, UTF-8
+     * only) is honored when `filename` is absent. `form-data` requires `name`,
+     * otherwise it gives `ParseError("Invalid form-data content disposition")`.
+     * Any other type or a malformed quoted value gives a `ParseError`.
      */
     def parse(value: String): ContentDisposition | ParseError = {
       val trimmed = value.trim
-      if (trimmed.startsWith("attachment")) {
-        (trimmed match {
-          case AttachmentRegex(filename) => Attachment(Maybe.present(filename))
-          case _                         => Attachment(Maybe.absent)
-        })
-      } else if (trimmed.startsWith("inline")) {
-        (trimmed match {
-          case InlineRegex(filename) => Inline(Maybe.present(filename))
-          case _                     => Inline(Maybe.absent)
-        })
-      } else if (trimmed.startsWith("form-data")) {
-        trimmed match {
-          case FormDataRegex(name, filename) => FormData(name, Maybe.present(filename))
-          case FormDataNoFileNameRegex(name) => FormData(name, Maybe.absent)
-          case _                             => ParseError("Invalid form-data content disposition")
-        }
-      } else {
-        ParseError(s"Invalid content-disposition: $trimmed")
+      if (trimmed.isEmpty) return ParseError("Invalid content-disposition: ")
+      val parts       = HeaderParams.splitOutsideQuotes(trimmed, ';')
+      val disposition = parts.head.trim.toLowerCase(Locale.ROOT)
+      HeaderParams.parsePairParts(parts.tail) match {
+        case Left(err)    => ParseError(s"Invalid content-disposition: $err")
+        case Right(pairs) =>
+          var params = Map.empty[String, String]
+          pairs.foreach { case (k, v) => params = params.updated(k.toLowerCase(Locale.ROOT), v) }
+          val fileNameString = params
+            .get("filename*")
+            .flatMap(parseExtendedFilename)
+            .orElse(params.get("filename"))
+          val filename = fileNameString.fold[Maybe[String]](Maybe.absent)(Maybe.present)
+          disposition match {
+            case "attachment" => Attachment(filename)
+            case "inline"     => Inline(filename)
+            case "form-data"  =>
+              params.get("name") match {
+                case Some(name) => FormData(name, filename)
+                case None       => ParseError("Invalid form-data content disposition")
+              }
+            case _ => ParseError(s"Invalid content-disposition: $trimmed")
+          }
+      }
+    }
+
+    private def parseExtendedFilename(value: String): Option[String] = {
+      val firstQuote  = value.indexOf('\'')
+      val secondQuote = if (firstQuote >= 0) value.indexOf('\'', firstQuote + 1) else -1
+      if (firstQuote <= 0 || secondQuote < 0) None
+      else {
+        val charset = value.substring(0, firstQuote).trim
+        if (Charset.fromString(charset).contains(Charset.UTF8))
+          Some(PercentEncoder.decode(value.substring(secondQuote + 1)))
+        else None
       }
     }
 
     /**
      * Writes `attachment`, `inline` or `form-data; name="..."`, each with
-     * `; filename="..."` when there is a file name. The names are quoted
-     * without escaping.
+     * `; filename="..."` when there is a file name. Quoted values escape `\"`
+     * and `\\`.
      */
     def render(h: ContentDisposition): String = h match {
-      case Attachment(f) =>
-        f.fold("attachment")(name => s"""attachment; filename=\"$name\"""")
-      case Inline(f) =>
-        f.fold("inline")(name => s"""inline; filename=\"$name\"""")
+      case Attachment(f)  => f.fold("attachment")(name => s"attachment; filename=${HeaderParams.quote(name)}")
+      case Inline(f)      => f.fold("inline")(name => s"inline; filename=${HeaderParams.quote(name)}")
       case FormData(n, f) =>
-        f.fold(s"""form-data; name=\"$n\"""")(name => s"""form-data; name=\"$n\"; filename=\"$name\"""")
+        f.fold(s"form-data; name=${HeaderParams.quote(n)}")(name =>
+          s"form-data; name=${HeaderParams.quote(n)}; filename=${HeaderParams.quote(name)}"
+        )
     }
   }
 
@@ -1078,15 +1055,13 @@ object Header {
 
     /**
      * Parses one encoding name: it trims the value, lower-cases it and matches
-     * `7bit`, `8bit`, `binary`, `quoted-printable` or `base64`. Any other value
-     * gives `ParseError("Invalid content-transfer-encoding: <value>")`, with
-     * the trimmed, lower-cased text.
-     *
-     * The lower-casing uses the JVM's default locale, so under a Turkish or
-     * Azerbaijani locale `BINARY` gives `ParseError`; this is a known bug.
+     * `7bit`, `8bit`, `binary`, `quoted-printable` or `base64`, with
+     * locale-invariant case mapping. Any other value gives
+     * `ParseError("Invalid content-transfer-encoding: <value>")`, with the
+     * trimmed, lower-cased text.
      */
     def parse(value: String): ContentTransferEncoding | ParseError =
-      value.trim.toLowerCase match {
+      value.trim.toLowerCase(Locale.ROOT) match {
         case "7bit"             => SevenBit
         case "8bit"             => EightBit
         case "binary"           => Binary
@@ -1194,28 +1169,48 @@ object Header {
     val name: String = "host"
 
     /**
-     * Parses `host` or `host:port`, splitting at the last colon. It does not
-     * trim. An empty value, or an empty host part, gives
-     * `ParseError("Invalid host: cannot be empty")`; a port that is not an
-     * integer from 0 to 65535 gives `ParseError("Invalid port: <text>")`. An
-     * IPv6 literal with a port, such as `[::1]:80`, parses, but one without a
-     * port does not, because its last colon is read as the port separator.
+     * Parses `host` or `host:port`, splitting the port at the last colon (or
+     * after the closing bracket of an IPv6 literal). It does not trim. An empty
+     * value, or an empty host part, gives
+     * `ParseError("Invalid host: cannot be empty")`; a port that is not a
+     * decimal integer from 0 to 65535 gives
+     * `ParseError("Invalid port: <text>")`. Both `[::1]` and `[::1]:80` parse.
      */
     def parse(value: String): Host | ParseError = {
       if (value.isEmpty) return ParseError("Invalid host: cannot be empty")
-      val colonIdx = value.lastIndexOf(':')
-      if (colonIdx < 0) (Host(value, Maybe.absent))
-      else {
-        val hostPart = value.substring(0, colonIdx)
-        if (hostPart.isEmpty) return ParseError("Invalid host: cannot be empty")
-        val portStr = value.substring(colonIdx + 1)
-        try {
-          val p = portStr.toInt
-          if (p < 0 || p > 65535) ParseError(s"Invalid port: $p")
-          else Host(hostPart, Maybe.present(p))
-        } catch {
-          case _: NumberFormatException => ParseError(s"Invalid port: $portStr")
+      if (value.charAt(0) == '[') {
+        val close = value.indexOf(']')
+        if (close < 0) return ParseError(s"Invalid host: $value")
+        val hostPart = value.substring(0, close + 1)
+        if (close + 1 == value.length) Host(hostPart, Maybe.absent)
+        else if (value.charAt(close + 1) != ':') ParseError(s"Invalid host: $value")
+        else parsePort(hostPart, value.substring(close + 2))
+      } else {
+        val colonIdx = value.lastIndexOf(':')
+        if (colonIdx < 0) Host(value, Maybe.absent)
+        else {
+          val hostPart = value.substring(0, colonIdx)
+          if (hostPart.isEmpty) return ParseError("Invalid host: cannot be empty")
+          if (hostPart.indexOf(':') >= 0) return ParseError(s"Invalid host: $value")
+          parsePort(hostPart, value.substring(colonIdx + 1))
         }
+      }
+    }
+
+    private def parsePort(hostPart: String, portStr: String): Host | ParseError = {
+      if (portStr.isEmpty) return ParseError("Invalid port: ")
+      var i = 0
+      while (i < portStr.length) {
+        val c = portStr.charAt(i)
+        if (c < '0' || c > '9') return ParseError(s"Invalid port: $portStr")
+        i += 1
+      }
+      try {
+        val p = portStr.toInt
+        if (p < 0 || p > 65535) ParseError(s"Invalid port: $p")
+        else Host(hostPart, Maybe.present(p))
+      } catch {
+        case _: NumberFormatException => ParseError(s"Invalid port: $portStr")
       }
     }
 
@@ -1291,13 +1286,12 @@ object Header {
 
     /**
      * Parses `null` in any letter case, or `scheme://host` with an optional
-     * `:port` after the host, splitting at the last colon after `://`. It trims
-     * the value. A value without `://` gives
-     * `ParseError("Invalid origin: <value>")`, and a port that is not an
-     * integer from 0 to 65535 gives
-     * `ParseError("Invalid origin port: <text>")`. An IPv6 literal with a port,
-     * such as `http://[::1]:80`, parses, but one without a port does not,
-     * because its last colon is read as the port separator.
+     * `:port` after the host, splitting the port at the last colon (or after a
+     * closing `]` for an IPv6 literal). It trims the value. A value without
+     * `://` gives `ParseError("Invalid origin: <value>")`, and a port that is
+     * not a decimal integer from 0 to 65535 gives
+     * `ParseError("Invalid origin port: <text>")`. Both `http://[::1]` and
+     * `http://[::1]:80` parse.
      */
     def parse(value: String): Origin | ParseError = {
       val trimmed = value.trim
@@ -1306,22 +1300,46 @@ object Header {
         val schemeEnd = trimmed.indexOf("://")
         if (schemeEnd < 0) ParseError(s"Invalid origin: $trimmed")
         else {
-          val scheme   = trimmed.substring(0, schemeEnd)
-          val rest     = trimmed.substring(schemeEnd + 3)
-          val colonIdx = rest.lastIndexOf(':')
-          if (colonIdx < 0) (Value(scheme, rest, Maybe.absent))
-          else {
-            val hostPart = rest.substring(0, colonIdx)
-            val portStr  = rest.substring(colonIdx + 1)
-            try {
-              val p = portStr.toInt
-              if (p < 0 || p > 65535) ParseError(s"Invalid origin port: $p")
-              else Value(scheme, hostPart, Maybe.present(p))
-            } catch {
-              case _: NumberFormatException => ParseError(s"Invalid origin port: $portStr")
+          val scheme = trimmed.substring(0, schemeEnd)
+          val rest   = trimmed.substring(schemeEnd + 3)
+          if (rest.isEmpty) ParseError(s"Invalid origin: $trimmed")
+          else if (rest.charAt(0) == '[') {
+            val close = rest.indexOf(']')
+            if (close < 0) ParseError(s"Invalid origin: $trimmed")
+            else {
+              val hostPart = rest.substring(0, close + 1)
+              if (close + 1 == rest.length) Value(scheme, hostPart, Maybe.absent)
+              else if (rest.charAt(close + 1) != ':') ParseError(s"Invalid origin: $trimmed")
+              else parseOriginPort(scheme, hostPart, rest.substring(close + 2))
+            }
+          } else {
+            val colonIdx = rest.lastIndexOf(':')
+            if (colonIdx < 0) (Value(scheme, rest, Maybe.absent))
+            else {
+              val hostPart = rest.substring(0, colonIdx)
+              if (hostPart.isEmpty) ParseError(s"Invalid origin: $trimmed")
+              else if (hostPart.indexOf(':') >= 0) ParseError(s"Invalid origin: $trimmed")
+              else parseOriginPort(scheme, hostPart, rest.substring(colonIdx + 1))
             }
           }
         }
+      }
+    }
+
+    private def parseOriginPort(scheme: String, hostPart: String, portStr: String): Origin | ParseError = {
+      if (portStr.isEmpty) return ParseError(s"Invalid origin port: $portStr")
+      var i = 0
+      while (i < portStr.length) {
+        val c = portStr.charAt(i)
+        if (c < '0' || c > '9') return ParseError(s"Invalid origin port: $portStr")
+        i += 1
+      }
+      try {
+        val p = portStr.toInt
+        if (p < 0 || p > 65535) ParseError(s"Invalid origin port: $p")
+        else Value(scheme, hostPart, Maybe.present(p))
+      } catch {
+        case _: NumberFormatException => ParseError(s"Invalid origin port: $portStr")
       }
     }
 
@@ -1539,6 +1557,9 @@ object Header {
      * `CookieHeader.render` returns.
      */
     def renderedValue: String = value
+
+    /** Renders `CookieHeader(<redacted>)`, hiding the cookie values. */
+    override def toString: String = "CookieHeader(<redacted>)"
   }
 
   /**
@@ -1571,6 +1592,9 @@ object Header {
      * `SetCookieHeader.render` returns.
      */
     def renderedValue: String = value
+
+    /** Renders `SetCookieHeader(<redacted>)`, hiding the cookie value. */
+    override def toString: String = "SetCookieHeader(<redacted>)"
   }
 
   /**
@@ -1624,16 +1648,12 @@ object Header {
     final case class Other(value: String) extends Connection
 
     /**
-     * Trims and lower-cases the value, then maps `close` and `keep-alive` to
-     * their case objects. Every other value, including an empty one, gives
-     * `Other` with the lower-cased text.
-     *
-     * The lower-casing uses the JVM's default locale, so under a Turkish or
-     * Azerbaijani locale `KEEP-ALIVE` gives `Other` instead of `KeepAlive`;
-     * this is a known bug.
+     * Trims and lower-cases the value with a locale-invariant mapping, then
+     * maps `close` and `keep-alive` to their case objects. Every other value,
+     * including an empty one, gives `Other` with the lower-cased text.
      */
     def parse(value: String): Connection | ParseError =
-      value.trim.toLowerCase match {
+      value.trim.toLowerCase(Locale.ROOT) match {
         case "close"      => Close
         case "keep-alive" => KeepAlive
         case other        => Other(other)
@@ -1805,7 +1825,7 @@ object Header {
     final case class Multiple(values: Chunk[TransferEncoding]) extends TransferEncoding
 
     private def findEncoding(value: String): Option[TransferEncoding] =
-      value.trim.toLowerCase match {
+      value.trim.toLowerCase(Locale.ROOT) match {
         case "chunked"  => Some(Chunked)
         case "compress" => Some(Compress)
         case "deflate"  => Some(Deflate)
@@ -1819,11 +1839,8 @@ object Header {
      * `compress`, `deflate`, `gzip` or `identity` in any letter case; an item
      * that matches none of them is dropped. One match gives that coding,
      * several give `Multiple`, and none gives
-     * `ParseError("Invalid transfer-encoding: <value>")`.
-     *
-     * The lower-casing uses the JVM's default locale, so under a Turkish or
-     * Azerbaijani locale a name with an upper-case `I`, such as `IDENTITY`, is
-     * not matched; this is a known bug.
+     * `ParseError("Invalid transfer-encoding: <value>")`. Matching is
+     * locale-invariant.
      */
     def parse(value: String): TransferEncoding | ParseError = {
       val parts  = value.split(',')
@@ -1939,11 +1956,8 @@ object Header {
      * after `=` that is not an integer, including a quoted one such as in
      * `no-cache="set-cookie"`, gives
      * `ParseError("Invalid number in cache-control directive: <value>")`. A
-     * negative number is accepted.
-     *
-     * The lower-casing uses the JVM's default locale, so under a Turkish or
-     * Azerbaijani locale a name with an upper-case `I`, such as `PRIVATE` or
-     * `MIN-FRESH`, gives `ParseError`; this is a known bug.
+     * negative number is accepted. Directive names match with a
+     * locale-invariant case mapping.
      */
     def parse(value: String): CacheControl | ParseError = {
       val trimmed = value.trim
@@ -1991,7 +2005,7 @@ object Header {
     private def parseDirective(s: String): CacheControl | ParseError = {
       val eqIdx = s.indexOf('=')
       if (eqIdx < 0) {
-        s.toLowerCase match {
+        s.toLowerCase(Locale.ROOT) match {
           case "no-cache"         => NoCache
           case "no-store"         => NoStore
           case "no-transform"     => NoTransform
@@ -2006,7 +2020,7 @@ object Header {
           case other              => ParseError(s"Unknown cache-control directive: $other")
         }
       } else {
-        val key = s.substring(0, eqIdx).trim.toLowerCase
+        val key = s.substring(0, eqIdx).trim.toLowerCase(Locale.ROOT)
         val raw = s.substring(eqIdx + 1).trim
         try {
           val num = raw.toLong
@@ -2054,17 +2068,15 @@ object Header {
 
     /**
      * Parses `"tag"` as a strong tag and `W/"tag"` as a weak one, after
-     * trimming; the `W/` prefix must be upper case. Any other value gives
-     * `ParseError("Invalid etag: <value>")`. A value that is only a double
-     * quote, or `W/` and a double quote, throws a
-     * `StringIndexOutOfBoundsException` instead of returning a `ParseError` (a
-     * known bug).
+     * trimming; the `W/` prefix must be upper case. Any other value, including
+     * a lone double quote or `W/"`, gives
+     * `ParseError("Invalid etag: <value>")`.
      */
     def parse(value: String): ETag | ParseError = {
       val trimmed = value.trim
-      if (trimmed.startsWith("W/\"") && trimmed.endsWith("\""))
+      if (trimmed.length >= 4 && trimmed.startsWith("W/\"") && trimmed.endsWith("\""))
         (ETag(trimmed.substring(3, trimmed.length - 1), weak = true))
-      else if (trimmed.startsWith("\"") && trimmed.endsWith("\""))
+      else if (trimmed.length >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\""))
         (ETag(trimmed.substring(1, trimmed.length - 1), weak = false))
       else
         ParseError(s"Invalid etag: $trimmed")
@@ -2112,27 +2124,23 @@ object Header {
 
     /**
      * Parses `*` as `Any`, or a comma-separated list of entity tags, after
-     * trimming. Each item is trimmed and parsed as an `ETag`, and the first
-     * failing item gives its `ParseError`, such as
-     * `ParseError("Invalid etag: <item>")`; an empty value gives that error
-     * too. The value is split at every comma, including one inside a quoted
-     * tag, so `"v1,2"` gives `ParseError`. An item that is only a double quote
-     * makes `ETag.parse` throw a `StringIndexOutOfBoundsException`, which this
-     * method does not catch (a known bug).
+     * trimming. Commas inside a quoted entity tag do not split the list. Each
+     * item is trimmed and parsed as an `ETag`, and the first failing item gives
+     * its `ParseError`, such as `ParseError("Invalid etag: <item>")`; an empty
+     * value gives that error too.
      */
     def parse(value: String): IfMatch | ParseError = {
       val trimmed = value.trim
       if (trimmed == "*") (Any)
       else {
-        val parts  = trimmed.split(",")
+        val parts  = HeaderParams.splitOutsideQuotes(trimmed, ',', honorBackslashEscapes = false)
         val parsed = new scala.collection.mutable.ArrayBuffer[ETag](parts.length)
-        var i      = 0
-        while (i < parts.length) {
-          ETag.parse(parts(i).trim) match {
+        val it     = parts.iterator
+        while (it.hasNext) {
+          ETag.parse(it.next().trim) match {
             case e: ParseError => return e
             case etag: ETag    => parsed += etag
           }
-          i += 1
         }
         if (parsed.isEmpty) ParseError("Empty if-match header")
         else ETags(Chunk.fromArray(parsed.toArray))
@@ -2179,27 +2187,23 @@ object Header {
 
     /**
      * Parses `*` as `Any`, or a comma-separated list of entity tags, after
-     * trimming. Each item is trimmed and parsed as an `ETag`, and the first
-     * failing item gives its `ParseError`, such as
-     * `ParseError("Invalid etag: <item>")`; an empty value gives that error
-     * too. The value is split at every comma, including one inside a quoted
-     * tag, so `"v1,2"` gives `ParseError`. An item that is only a double quote
-     * makes `ETag.parse` throw a `StringIndexOutOfBoundsException`, which this
-     * method does not catch (a known bug).
+     * trimming. Commas inside a quoted entity tag do not split the list. Each
+     * item is trimmed and parsed as an `ETag`, and the first failing item gives
+     * its `ParseError`, such as `ParseError("Invalid etag: <item>")`; an empty
+     * value gives that error too.
      */
     def parse(value: String): IfNoneMatch | ParseError = {
       val trimmed = value.trim
       if (trimmed == "*") (Any)
       else {
-        val parts  = trimmed.split(",")
+        val parts  = HeaderParams.splitOutsideQuotes(trimmed, ',', honorBackslashEscapes = false)
         val parsed = new scala.collection.mutable.ArrayBuffer[ETag](parts.length)
-        var i      = 0
-        while (i < parts.length) {
-          ETag.parse(parts(i).trim) match {
+        val it     = parts.iterator
+        while (it.hasNext) {
+          ETag.parse(it.next().trim) match {
             case e: ParseError => return e
             case etag: ETag    => parsed += etag
           }
-          i += 1
         }
         if (parsed.isEmpty) ParseError("Empty if-none-match header")
         else ETags(Chunk.fromArray(parsed.toArray))
@@ -2671,26 +2675,28 @@ object Header {
     val NoPreference: AcceptEncoding = Any(Maybe.absent)
 
     /**
-     * Parses a comma-separated list. It trims each item and drops empty ones;
-     * none left gives `ParseError("Invalid accept-encoding: <value>")`. One
-     * item gives its case, several give `Multiple`. A weight is read only when
-     * it is written as `;q=<number>` with no space; with a space, as in
-     * `gzip; q=0` or `deflate; q=0.5`, the whole item is read as an unknown
-     * name and becomes `GZip` with an absent weight. A weight that is not a
-     * number is dropped, and weights are not range-checked. A name other than
-     * `gzip`, `deflate`, `br`, `compress`, `identity` and an asterisk, matched
-     * in any letter case, becomes `GZip` with the item's weight. The spaced
-     * weight and the unknown name are a known bug.
-     *
-     * The lower-casing uses the JVM's default locale, so under a Turkish or
-     * Azerbaijani locale a name with an upper-case `I`, such as `IDENTITY`,
-     * becomes `GZip`; this is a known bug.
+     * Parses a comma-separated list. It trims each item and ignores empty items
+     * and items with an unrecognized coding name (such as `zstd`); if no
+     * recognized item remains it gives `ParseError("Invalid accept-encoding:
+     * <value>")`. One item gives its case, several give `Multiple`. A weight is
+     * read from `; q=<number>` with optional whitespace around `;` and `=`, and
+     * must lie in `0.0` to `1.0`; a malformed or out-of-range weight is
+     * dropped. Names match in any letter case with a locale-invariant mapping.
      */
     def parse(value: String): AcceptEncoding | ParseError = {
       val parts = value.split(',').map(_.trim).filter(_.nonEmpty)
       if (parts.isEmpty) ParseError(s"Invalid accept-encoding: $value")
-      else if (parts.length == 1) (parseSingle(parts(0)))
-      else Multiple(Chunk.fromArray(parts.map(parseSingle)))
+      else {
+        val parsed = new scala.collection.mutable.ArrayBuffer[AcceptEncoding](parts.length)
+        var i      = 0
+        while (i < parts.length) {
+          parseSingle(parts(i)).foreach(parsed += _)
+          i += 1
+        }
+        if (parsed.isEmpty) ParseError(s"Invalid accept-encoding: $value")
+        else if (parsed.length == 1) parsed(0)
+        else Multiple(Chunk.fromArray(parsed.toArray))
+      }
     }
 
     /**
@@ -2707,24 +2713,34 @@ object Header {
       case Multiple(v) => v.map(render).mkString(", ")
     }
 
-    private def parseSingle(s: String): AcceptEncoding = {
-      val qIdx          = s.indexOf(";q=")
-      val (raw, weight) =
-        if (qIdx >= 0) {
-          val w =
-            try Maybe.present(s.substring(qIdx + 3).trim.toDouble)
-            catch { case _: NumberFormatException => Maybe.absent }
-          (s.substring(0, qIdx).trim, w)
-        } else (s.trim, Maybe.absent)
+    private def parseSingle(s: String): Option[AcceptEncoding] = {
+      val semiIdx = s.indexOf(';')
+      val raw     = if (semiIdx >= 0) s.substring(0, semiIdx).trim else s.trim
+      var weight  = Maybe.absent[Double]
+      if (semiIdx >= 0) {
+        val params = s.substring(semiIdx + 1).split(';')
+        var i      = 0
+        while (i < params.length) {
+          val p  = params(i).trim
+          val eq = p.indexOf('=')
+          if (eq > 0 && p.substring(0, eq).trim.equalsIgnoreCase("q")) {
+            try {
+              val w = p.substring(eq + 1).trim.toDouble
+              if (!w.isNaN && !w.isInfinite && w >= 0.0 && w <= 1.0) weight = Maybe.present(w)
+            } catch { case _: NumberFormatException => () }
+          }
+          i += 1
+        }
+      }
 
-      raw.toLowerCase match {
-        case "gzip"     => GZip(weight)
-        case "deflate"  => Deflate(weight)
-        case "br"       => Br(weight)
-        case "compress" => Compress(weight)
-        case "identity" => Identity(weight)
-        case "*"        => Any(weight)
-        case _          => GZip(weight)
+      raw.toLowerCase(Locale.ROOT) match {
+        case "gzip"     => Some(GZip(weight))
+        case "deflate"  => Some(Deflate(weight))
+        case "br"       => Some(Br(weight))
+        case "compress" => Some(Compress(weight))
+        case "identity" => Some(Identity(weight))
+        case "*"        => Some(Any(weight))
+        case _          => None
       }
     }
 
@@ -2769,10 +2785,9 @@ object Header {
     /**
      * Parses a comma-separated list of language ranges. A blank value gives
      * `ParseError("Accept-Language cannot be empty")`. It trims each item and
-     * drops empty ones, reads a quality written as `;q=<number>` with no space,
-     * and falls back to `1.0` when that is not a number. Tags are not checked.
-     * With a space, as in `en; q=0.5`, the `; q=0.5` stays in the tag and the
-     * quality is `1.0`.
+     * drops empty ones, reads a quality from `; q=<number>` with optional
+     * whitespace around `;` and `=`, and falls back to `1.0` when that is not a
+     * number. Tags are not checked.
      */
     def parse(value: String): AcceptLanguage | ParseError = {
       if (value.trim.isEmpty) return ParseError("Accept-Language cannot be empty")
@@ -2792,15 +2807,23 @@ object Header {
       }.mkString(", ")
 
     private def parseLangRange(s: String): LanguageRange = {
-      val qIdx = s.indexOf(";q=")
-      if (qIdx >= 0) {
-        val tag    = s.substring(0, qIdx).trim
-        val weight =
-          try s.substring(qIdx + 3).trim.toDouble
-          catch { case _: NumberFormatException => 1.0 }
+      val semiIdx = s.indexOf(';')
+      if (semiIdx < 0) LanguageRange(s.trim)
+      else {
+        val tag    = s.substring(0, semiIdx).trim
+        var weight = 1.0
+        val params = s.substring(semiIdx + 1).split(';')
+        var i      = 0
+        while (i < params.length) {
+          val p  = params(i).trim
+          val eq = p.indexOf('=')
+          if (eq > 0 && p.substring(0, eq).trim.equalsIgnoreCase("q")) {
+            try weight = p.substring(eq + 1).trim.toDouble
+            catch { case _: NumberFormatException => () }
+          }
+          i += 1
+        }
         LanguageRange(tag, weight)
-      } else {
-        LanguageRange(s.trim)
       }
     }
   }
@@ -2843,7 +2866,7 @@ object Header {
      * lower-cased text.
      */
     def parse(value: String): AcceptRanges | ParseError =
-      value.trim.toLowerCase match {
+      value.trim.toLowerCase(Locale.ROOT) match {
         case "bytes" => Bytes
         case "none"  => None_
         case other   => ParseError(s"Invalid accept-ranges: $other")
@@ -3114,7 +3137,7 @@ object Header {
      * the trimmed, lower-cased text.
      */
     def parse(value: String): AccessControlAllowCredentials | ParseError =
-      value.trim.toLowerCase match {
+      value.trim.toLowerCase(Locale.ROOT) match {
         case "true"  => Allow
         case "false" => Deny
         case other   => ParseError(s"Invalid access-control-allow-credentials: $other")
@@ -3678,17 +3701,13 @@ object Header {
     case object SameOrigin extends XFrameOptions
 
     /**
-     * Trims and lower-cases the value, then maps `deny` and `sameorigin` to
-     * their case objects. Any other value gives
+     * Trims and lower-cases the value with a locale-invariant mapping, then
+     * maps `deny` and `sameorigin` to their case objects. Any other value gives
      * `ParseError("Invalid x-frame-options: <value>")` with the trimmed,
      * lower-cased text.
-     *
-     * The lower-casing uses the JVM's default locale, so under a Turkish or
-     * Azerbaijani locale `SAMEORIGIN`, the usual spelling, gives `ParseError`;
-     * this is a known bug.
      */
     def parse(value: String): XFrameOptions | ParseError =
-      value.trim.toLowerCase match {
+      value.trim.toLowerCase(Locale.ROOT) match {
         case "deny"       => Deny
         case "sameorigin" => SameOrigin
         case other        => ParseError(s"Invalid x-frame-options: $other")
@@ -3847,7 +3866,7 @@ object Header {
      * The value of this header as it is written on the wire, the same text
      * `ClearSiteData.render` returns.
      */
-    def renderedValue: String = directives.map(d => "\"" + d + "\"").mkString(", ")
+    def renderedValue: String = directives.map(HeaderParams.quote).mkString(", ")
   }
 
   /**
@@ -3860,25 +3879,30 @@ object Header {
     val name: String = "clear-site-data"
 
     /**
-     * Splits the value on commas, trims each item, drops empty ones and removes
-     * a pair of surrounding double quotes. No items gives
+     * Splits the value on commas outside quoted strings, trims each item, drops
+     * empty ones and unquotes quoted directives. No items gives
      * `ParseError("Empty clear-site-data header")`; the directive names are not
-     * checked. An item that is only a double quote throws a
-     * `StringIndexOutOfBoundsException` instead of returning a `ParseError` (a
-     * known bug).
+     * checked. A malformed quoted item gives a `ParseError`.
      */
     def parse(value: String): ClearSiteData | ParseError = {
-      val parts = value.split(",").map(_.trim).filter(_.nonEmpty)
+      val parts = HeaderParams
+        .splitOutsideQuotes(value, ',')
+        .map(_.trim)
+        .filter(_.nonEmpty)
       if (parts.isEmpty) ParseError("Empty clear-site-data header")
       else {
-        val directives = parts.map { p =>
-          val stripped = p.trim
-          if (stripped.startsWith("\"") && stripped.endsWith("\""))
-            stripped.substring(1, stripped.length - 1)
-          else
-            stripped
+        val out = new scala.collection.mutable.ArrayBuffer[String](parts.length)
+        val it  = parts.iterator
+        while (it.hasNext) {
+          val stripped = it.next()
+          if (stripped.startsWith("\"") || stripped.endsWith("\"")) {
+            HeaderParams.parseValue(stripped) match {
+              case Right(v)  => out += v
+              case Left(err) => return ParseError(s"Invalid clear-site-data header: $err")
+            }
+          } else out += stripped
         }
-        (ClearSiteData(Chunk.fromArray(directives)))
+        (ClearSiteData(Chunk.fromArray(out.toArray)))
       }
     }
 

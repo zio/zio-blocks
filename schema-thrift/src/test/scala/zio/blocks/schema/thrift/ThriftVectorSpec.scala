@@ -68,10 +68,8 @@ object ThriftVectorSpec extends SchemaBaseSpec {
   }
 
   def roundTrip[A](value: A)(implicit schema: Schema[A]): TestResult = {
-    val buffer = ByteBuffer.allocate(8192)
-    schema.encode(ThriftFormat)(buffer)(value)
-    buffer.flip()
-    assertTrue(schema.decode(ThriftFormat)(buffer) == Right(value))
+    val bytes = schema.encode(ThriftFormat)(value)
+    assertTrue(schema.decode(ThriftFormat)(bytes) == Right(value))
   }
 
   def spec = suite("ThriftVectorSpec")(

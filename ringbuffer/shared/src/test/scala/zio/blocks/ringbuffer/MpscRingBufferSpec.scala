@@ -219,6 +219,16 @@ object MpscRingBufferSpec extends ZIOSpecDefault {
         val n = rb.drain(_ => (), 0)
         assertTrue(n == 0, rb.size == 1)
       },
+      test("drain with null consumer throws without removing any element") {
+        val rb = new MpscRingBuffer[String](4)
+        rb.offer("a")
+        val limitRejected  = throwsNPE(rb.drain(null, 10))
+        val sizeAfterLimit = rb.size
+        val zeroRejected   = throwsNPE(rb.drain(null, 0))
+        val sizeAfterZero  = rb.size
+        val taken          = rb.take()
+        assertTrue(limitRejected, zeroRejected, sizeAfterLimit == 1, sizeAfterZero == 1, taken == "a")
+      },
       test("drain stops at the limit and advances the consumer index exactly") {
         val rb = new MpscRingBuffer[String](8)
         List("a", "b", "c", "d").foreach(rb.offer)

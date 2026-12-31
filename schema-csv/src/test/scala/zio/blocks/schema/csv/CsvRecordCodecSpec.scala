@@ -16,10 +16,11 @@
 
 package zio.blocks.schema.csv
 
+import zio.blocks.bytes.ByteSource
 import zio.blocks.schema._
 import zio.test._
 
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 
 object CsvRecordCodecSpec extends SchemaBaseSpec {
 
@@ -51,11 +52,8 @@ object CsvRecordCodecSpec extends SchemaBaseSpec {
     s.derive(CsvFormat)
 
   private def roundTrip[A](codec: CsvCodec[A], value: A): Either[SchemaError, A] = {
-    val buf = CharBuffer.allocate(4096)
-    codec.encode(value, buf)
-    buf.flip()
-    val encoded = buf.toString
-    codec.decode(CharBuffer.wrap(encoded))
+    val bytes = codec.encode(value)
+    codec.decode(bytes)
   }
 
   def spec = suite("CsvRecordCodecSpec")(
@@ -79,36 +77,30 @@ object CsvRecordCodecSpec extends SchemaBaseSpec {
     ),
     suite("encode")(
       test("Person encodes to CSV row") {
-        val codec = deriveCodec[Person]
-        val buf   = CharBuffer.allocate(1024)
-        codec.encode(Person("Alice", 30), buf)
-        buf.flip()
-        val encoded = buf.toString
+        val codec   = deriveCodec[Person]
+        val encoded = new String(codec.encode(Person("Alice", 30)), UTF_8)
         assertTrue(encoded == "Alice,30\r\n")
       },
       test("Person with special characters encodes with quoting") {
-        val codec = deriveCodec[Person]
-        val buf   = CharBuffer.allocate(1024)
-        codec.encode(Person("O'Brien, Jr.", 45), buf)
-        buf.flip()
-        val encoded = buf.toString
+        val codec   = deriveCodec[Person]
+        val encoded = new String(codec.encode(Person("O'Brien, Jr.", 45)), UTF_8)
         assertTrue(encoded == "\"O'Brien, Jr.\",45\r\n")
       }
     ),
     suite("decode")(
       test("Person decodes from CSV row") {
         val codec  = deriveCodec[Person]
-        val result = codec.decode(CharBuffer.wrap("Alice,30\r\n"))
+        val result = codec.decode("Alice,30\r\n".getBytes(UTF_8))
         assertTrue(result == Right(Person("Alice", 30)))
       },
       test("Person decodes without trailing newline") {
         val codec  = deriveCodec[Person]
-        val result = codec.decode(CharBuffer.wrap("Bob,25"))
+        val result = codec.decode("Bob,25".getBytes(UTF_8))
         assertTrue(result == Right(Person("Bob", 25)))
       },
       test("wrong field count returns error") {
         val codec  = deriveCodec[Person]
-        val result = codec.decode(CharBuffer.wrap("Alice,30,extra"))
+        val result = codec.decode("Alice,30,extra".getBytes(UTF_8))
         assertTrue(result.isLeft)
       }
     ),
@@ -132,6 +124,23 @@ object CsvRecordCodecSpec extends SchemaBaseSpec {
         val codec = deriveCodec[MixedTypes]
         val value = MixedTypes("Test", 42, 3.14, true, 'X')
         assertTrue(roundTrip(codec, value) == Right(value))
+      }
+    ),
+    suite("custom codec defaults")(
+      test("whole-array decoder supports nonzero ranges and ByteSource") {
+        val codec: CsvCodec[String] = new CsvCodec[String] {
+          val headerNames: IndexedSeq[String]                         = IndexedSeq("value")
+          def encode(value: String): Array[Byte]                      = value.getBytes(UTF_8)
+          def decode(input: Array[Byte]): Either[SchemaError, String] = Right(new String(input, UTF_8))
+        }
+        val expected = "alpha,beta\r\n"
+        val framed   = ("xx" + expected + "yy").getBytes(UTF_8)
+        val from     = 2
+        val to       = from + expected.getBytes(UTF_8).length
+        assertTrue(
+          codec.decode(framed, from, to) == Right(expected),
+          codec.decodeFrom(ByteSource(framed, from, to)) == Right(expected)
+        )
       }
     )
   )

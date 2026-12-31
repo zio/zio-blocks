@@ -16,7 +16,7 @@
 
 package zio.blocks.schema.avro
 
-import zio.blocks.schema.codec.BinaryFormat
+import zio.blocks.schema.codec.Format
 
 /**
  * The Avro binary format, with MIME type `application/avro`. Pass it to
@@ -39,4 +39,4 @@ import zio.blocks.schema.codec.BinaryFormat
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/avro/ Avro Codec Module]]
  */
-object AvroFormat extends BinaryFormat("application/avro", AvroCodecDeriver)
+object AvroFormat extends Format[AvroCodec]("application/avro", AvroCodecDeriver)

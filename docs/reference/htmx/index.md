@@ -87,7 +87,7 @@ Each type in the module addresses a specific HTMX concern:
 
 **Event Triggering:** `HxTrigger` declares which event fires a request (click, input, load, custom). Modifiers add timing (`HxTrigger#delay`, `HxTrigger#throttle`), use `HxTrigger#filter` for filtering, source control (`from`), and queue strategy (`queue`). `HxTriggerSet` composes multiple triggers in a comma-separated list for more complex interactions.
 
-**Swap Strategies:** `HxSwap` selects how the response content replaces the DOM (innerHTML, outerHTML, beforeBegin, etc.). Modifiers control timing with `HxSwap#swap` and `HxSwap#settle`, animation (`transition`), scrolling (`scroll`, `show`), and focus behavior (`focusScroll`, `ignoreTitle`).
+**Swap Strategies:** `HxSwap` selects how the response content replaces the DOM (innerHTML, outerHTML, beforeBegin, etc.). Modifiers control timing with `HxSwap#swap` and `HxSwap#settle`, animation (`transition`), scrolling (`scroll`, `show`, including targeted `scroll:<selector>:top` and `show:<selector>:top` forms), and focus behavior (`focusScroll`, `ignoreTitle`).
 
 **Target Selection:** `HxTarget` selects where swap happens (current element, closest ancestor, next sibling, custom CSS selector). Variants support common patterns like `HxTarget.This`, `HxTarget.closest(selector)`, and `HxTarget.next(selector)`.
 
@@ -145,6 +145,8 @@ nav(
   )
 )
 ```
+
+`hxBoost`, `hxValidate` and `hxHistory` compare the rendered value (`"true"`/`"false"`). In contrast, `hx-disable` and `hx-preserve` are presence-only in htmx 2: `hxDisable := false` and `hxPreserve := false` omit the attribute, while `true` renders `="true"`.
 
 ### Pattern 2: Polling and Periodic Updates
 
@@ -227,9 +229,9 @@ The `Js` type is intentionally raw—do not build it from unsanitized user input
 
 **With `zio.blocks.schema` for JSON encoding:** For domain values, use `HxVals.from(...)` and `HxHeadersValue.from(...)` to encode values via their `Schema` to JSON. This allows schema-backed types to be automatically JSON-encoded in HTMX attributes.
 
-**With CSS selectors:** Attributes that accept selectors (hxSelect, hxSelectOob, hxDisabledElt, hxIndicator) accept `CssSelector` from `zio.blocks.html`, providing type-safe selector construction. `hxTarget` takes an `HxTarget` instead.
+**With CSS selectors:** CSS-only attributes (`hxSelect`, `hxSelectOob`) accept `CssSelector` from `zio.blocks.html`, providing type-safe selector construction. Attributes that accept htmx's extended selector syntax (`hxTarget`, `hxInclude`, `hxIndicator`, `hxDisabledElt`, and the target of `hxSync`) take `HxTarget`; see the usage contexts in [`HxTarget`](./hx-target.md#usage-contexts). `hxSelectOob` takes one `CssSelector`; for htmx's comma-separated `selector[:strategy]` list, pass the whole value to `CssSelector.raw`.
 
-**With JavaScript:** Attributes that accept raw JavaScript expressions (`hxOn:*`, `hxTrigger.filter()`) accept the `Js` type, making it explicit that you're writing unescaped JavaScript code. This prevents accidental XSS while allowing intentional dynamic behavior.
+**With JavaScript:** Attributes that accept raw JavaScript expressions (`hxOn:*`, `hxTrigger.filter()`) accept the `Js` type, making it explicit that you're writing unescaped JavaScript code. This prevents accidental XSS while allowing intentional dynamic behavior. HTML lower-cases attribute names, so name htmx events in `hxOn` with kebab case, such as `hxOn("htmx:after-swap")`.
 
 **With headers:** The [`zio.http.htmx.headers`](./response-headers.md) submodule provides typed HTMX request/response headers (HX-Request, HX-Trigger, HX-Redirect, etc.), letting you inspect and build headers with the same type safety as attributes.
 

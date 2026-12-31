@@ -82,23 +82,20 @@ sealed trait TypeId[A] extends TypeIdPlatformSpecific {
    * its constructor, so `TypeId.of[List[Int]].typeParams` holds one covariant
    * parameter `A`.
    *
-   * The macros record only the name, index and variance of a parameter: its
-   * bounds are [[TypeBounds.Unbounded]] and its kind is [[Kind.Type]], even for
-   * a higher-kinded parameter such as `F[_]` (a known bug). On Scala 3, the id
-   * of an alias with no type parameters of its own, such as
-   * `type Names = List[String]`, reports the type parameters of the aliased
-   * type (a known bug).
+   * Each parameter records its name, index, variance, bounds and kind, so `F`
+   * in `Functor[F[_]]` has kind [[Kind.Star1]] and `A` in
+   * `Bounded[A <: AnyVal]` has `AnyVal` as its upper bound. An alias reports
+   * its own type parameters: none for `type Names = List[String]`, and `V` for
+   * `type StrMap[V] = Map[String, V]`. On Scala 3, an alias's parameters are
+   * reported as invariant; Scala 2 records their declared variance.
    */
   def typeParams: List[TypeParam]
 
   /**
    * The type arguments of an applied type, such as
    * `List(Ref(String), Ref(Int))` for `Map[String, Int]`; empty when the type
-   * is not applied.
-   *
-   * On Scala 3, the id of an applied alias with type parameters, such as
-   * `StrMap[Int]` for `type StrMap[V] = Map[String, V]`, has no type arguments
-   * (a known bug).
+   * is not applied. An applied alias keeps its arguments, so `StrMap[Int]` for
+   * `type StrMap[V] = Map[String, V]` has `Ref(Int)` as its single argument.
    */
   def typeArgs: List[TypeRepr]
 
@@ -155,9 +152,11 @@ sealed trait TypeId[A] extends TypeIdPlatformSpecific {
    * are built directly: `List`, `Vector`, `Set`, `Seq`, `IndexedSeq`, `Map`
    * (keys and values interleaved), `Option` (no argument for `None`), `Some`,
    * `None`, `Either` (a `java.lang.Boolean` that is `true` for `Right`, then
-   * the value), `Tuple2`, `Tuple3` and several `java.time` types. Any other
-   * type is built by reflection, with the first public constructor whose
-   * parameter count and types fit `args`; pass primitive values boxed.
+   * the value), `Tuple2`, `Tuple3`, `Array` (from a single `TypeRepr.Ref`
+   * element type; applied element types and nested raw arrays give `Left`) and
+   * several `java.time` types. Any other type is built by reflection, with the
+   * first public constructor whose parameter count and types fit `args`; pass
+   * primitive values boxed.
    *
    * Returns `Left` with a message when no class or constructor fits, or when
    * the constructor throws. On Scala.js it returns `Left` for every type.
@@ -347,10 +346,8 @@ sealed trait TypeId[A] extends TypeIdPlatformSpecific {
    * Returns `true` if the type, after [[TypeId.normalize]], is in package
    * `scala` and its name starts with `Tuple`: `Tuple1` to `Tuple22`, and on
    * Scala 3 also `Tuple`. A Scala 3 named tuple gives `false`: it is an opaque
-   * `NamedTuple`.
-   *
-   * On Scala 3, an alias of a tuple such as `type Coords = (Int, Int)` gives
-   * `false` (a known bug); on Scala 2 it gives `true`.
+   * `NamedTuple`. An alias of a tuple such as `type Coords = (Int, Int)` gives
+   * `true`.
    */
   final def isTuple: Boolean = {
     val norm = TypeId.normalize(this)
@@ -369,13 +366,12 @@ sealed trait TypeId[A] extends TypeIdPlatformSpecific {
 
   /**
    * Returns `true` if the type, after [[TypeId.normalize]], is `scala.Option`
-   * or a type named `Either` in package `scala`. The id of
-   * `Either[String, Int]` is `scala.util.Either`, so it gives `false` (a known
-   * bug); use [[isEither]] for it.
+   * or `scala.util.Either` (or a synthetic `Either` in package `scala`).
    */
   final def isSum: Boolean = {
     val norm = TypeId.normalize(this)
-    norm.owner == Owner.fromPackagePath("scala") && (norm.name == "Either" || norm.name == "Option")
+    (norm.owner == Owner.fromPackagePath("scala") && (norm.name == "Either" || norm.name == "Option")) ||
+    (norm.owner == Owner.fromPackagePath("scala.util") && norm.name == "Either")
   }
 
   /**
@@ -518,18 +514,7 @@ trait TypeIdLowPriority {
    * Supplies an implicit `TypeId[A]` for any `A` that has no predefined
    * instance, derived by a macro like [[TypeId.of]]. Ask for one with an
    * implicit parameter (`def describe[A](implicit id: TypeId[A])`) or, on Scala
-   * 3, a `using` clause.
-   *
-   * Called directly, `TypeId.derived[Int]` reads the definition of `Int`
-   * instead of returning [[TypeId.int]]: [[TypeId.of]] has a shortcut for
-   * primitive types that this macro lacks. The two ids are equal.
-   *
-   * On Scala 2, for an applied type written with an alias from the `scala`
-   * package or `Predef`, such as `List[Int]` or `Map[String, Int]`, it derives
-   * the alias itself (`scala.package.List`), with the type arguments only
-   * inside [[TypeId#aliasedTo]] (a known bug). That id equals
-   * `TypeId.of[List[Int]]`, but its `fullName`, `typeArgs` and `toString`
-   * differ; call [[TypeId.of]] to get the id of the class.
+   * 3, a `using` clause. On Scala 2 this delegates to [[TypeId.of]].
    */
   implicit def derived[A]: TypeId[A] = macro TypeIdMacros.derivedImpl[A]
 }
@@ -563,6 +548,7 @@ trait TypeIdLowPriority {
  */
 object TypeId extends TypeIdInstances with TypeIdLowPriority {
 
+  @SerialVersionUID(1L)
   private[typeid] final class Impl[A](
     val name: String,
     val owner: Owner,
@@ -573,7 +559,8 @@ object TypeId extends TypeIdInstances with TypeIdLowPriority {
     val aliasedTo: Option[TypeRepr],
     val representation: Option[TypeRepr],
     val annotations: List[Annotation]
-  ) extends TypeId[A] {
+  ) extends TypeId[A]
+      with Serializable {
     private val cachedHash: Int = TypeIdOps.structuralHash(this)
 
     override def hashCode(): Int = cachedHash
@@ -835,13 +822,10 @@ object TypeId extends TypeIdInstances with TypeIdLowPriority {
    * cases, and union types; an intersection type gets an id on both versions
    * (named `"Intersection"` on Scala 3 and `"<refinement>"` on Scala 2).
    *
-   * On Scala 3, the predefined constructor is chosen by its simple name, so an
-   * applied type of your own named `List`, `Option`, `Some`, `Map`, `Either`,
-   * `Set`, `Vector`, `Seq` or `IndexedSeq` gets the standard library's name and
-   * owner (a known bug). On both versions, a type argument or parent of your
-   * own named `Int`, `Long`, `Short`, `Byte`, `Char`, `Boolean`, `Float`,
-   * `Double`, `Unit`, `String`, `List`, `Option`, `Map`, `Either`, `Set` or
-   * `Vector` is recorded as the standard library's id (a known bug).
+   * Predefined constructors and standard types are matched by full name, so a
+   * type of your own named `List`, `Option`, `Map`, `Either`, `Set`, `Vector`,
+   * `Int` or `String` keeps its own name and owner, as a constructor, a type
+   * argument or a parent.
    *
    * {{{
    * final case class Point(x: Int, y: Int)
@@ -863,10 +847,8 @@ object TypeId extends TypeIdInstances with TypeIdLowPriority {
    * gives the id of `Int`, and `type Names = List[String]` gives
    * `List[String]`. An id that is not an alias comes back unchanged, and an
    * opaque type is not unwrapped. An alias of a union or intersection type
-   * stays as it is.
-   *
-   * On Scala 3, an alias of a tuple type and an applied alias with type
-   * parameters come back unchanged (a known bug).
+   * stays as it is. An alias of a tuple type normalizes to the `TupleN` type,
+   * and an applied alias with type parameters substitutes its arguments.
    */
   def normalize(id: TypeId[_]): TypeId[_] = TypeIdOps.normalize(id)
 
@@ -893,10 +875,7 @@ object TypeId extends TypeIdInstances with TypeIdLowPriority {
    * type, so that it can be looked up in a registry keyed by type constructor.
    * An id that is not applied comes back unchanged.
    *
-   * On Scala 2, `TypeId.unapplied(TypeId.of[List[Int]])` also equals
-   * `TypeId.of[List[_]]`. On Scala 3, `TypeId.of[List]` derives the
-   * `scala.package.List` alias instead, which does not equal it (a known bug);
-   * compare with [[TypeId.list]].
+   * `TypeId.of[List]` and `TypeId.of[List[_]]` both equal [[TypeId.list]].
    *
    * {{{
    * TypeId.unapplied(TypeId.of[List[Int]]) == TypeId.list // true

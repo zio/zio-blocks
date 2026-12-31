@@ -16,7 +16,7 @@
 
 package zio.blocks.schema
 
-import zio.blocks.chunk.{Chunk, ChunkMap}
+import zio.blocks.chunk.{Chunk, ChunkBuilder, ChunkMap}
 import zio.blocks.docs.{Doc, Paragraph, Inline}
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
 import zio.blocks.schema.binding._
@@ -891,9 +891,16 @@ object Reflect {
             }
             fieldIdx += 1
           }
+          def isJsonOptional(fieldIdx: Int): Boolean =
+            this.fields(fieldIdx).modifiers.exists {
+              case Modifier.config("json.optional", "true") => true
+              case _                                        => false
+            }
           var idx = 0
           while (idx < fieldValues.length) {
-            if (fieldValues(idx) ne null) addError(SchemaError.missingField(trace, this.fields(idx).name))
+            if (fieldValues(idx) ne null) {
+              if (!isJsonOptional(idx)) addError(SchemaError.missingField(trace, this.fields(idx).name))
+            }
             idx += 1
           }
           if (error.isDefined) new Left(error.get)
@@ -948,26 +955,26 @@ object Reflect {
     /**
      * Takes `value` apart with the deconstructor and returns a
      * `DynamicValue.Record` with one entry per field, in field order, each
-     * converted by the field's node.
+     * converted by the field's node. A field whose node converts to `null` is
+     * left out, which lets an optional field mark itself as absent.
      */
     def toDynamicValue(value: A)(implicit F: HasBinding[F]): DynamicValue = {
-      val regs = Registers(deconstructor.usedRegisters)
+      val regs    = Registers(deconstructor.usedRegisters)
+      val len     = registers.length
+      val builder = ChunkBuilder.make[(String, DynamicValue)](len)
       deconstructor.deconstruct(regs, 0, value)
-      val len    = registers.length
-      val result = new Array[(String, DynamicValue)](len)
-      var idx    = 0
+      var idx = 0
       while (idx < len) {
-        val field    = fields(idx)
-        val register = registers(idx)
-        result(idx) = (
-          field.name,
+        val field      = fields(idx)
+        val register   = registers(idx)
+        val fieldValue =
           field.value
             .asInstanceOf[Reflect[F, field.Focus]]
             .toDynamicValue(register.get(regs, 0).asInstanceOf[field.Focus])
-        )
+        if (fieldValue ne null) builder.addOne((field.name, fieldValue))
         idx += 1
       }
-      new DynamicValue.Record(Chunk.fromArray(result))
+      new DynamicValue.Record(builder.result())
     }
 
     /**

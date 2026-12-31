@@ -207,6 +207,7 @@ Every parse failure is a `ConfigError.InvalidValue` with path and source `"rollo
 | `"on@prod/"`      | Trailing slash with no percentage.                    |
 | `"on@prod/abc%"`  | Non-numeric percentage.                              |
 | `"on@prod/150%"`  | Percentage above 100.                                 |
+| `"on@prod/999...%"` | Percentage too large to represent as an `Int`.       |
 
 ## The Parsed Form
 

@@ -167,7 +167,7 @@ object ScalaEmitterEnumSpec extends ZIOSpecDefault {
                |}""".stripMargin
         )
       },
-      test("enum with type params (type params not yet emitted in enum header)") {
+      test("enum with covariant type params writes them in the header") {
         val en = Enum(
           "Option",
           typeParams = List(TypeParam("A", Variance.Covariant)),
@@ -178,9 +178,50 @@ object ScalaEmitterEnumSpec extends ZIOSpecDefault {
         )
         val result = ScalaEmitter.emitEnum(en, EmitterConfig.default)
         assertTrue(
-          result.contains("enum Option"),
-          result.contains("case Some(value: A)"),
-          result.contains("case None")
+          result ==
+            """|enum Option[+A] {
+               |  case Some(value: A)
+               |  case None extends Option[Nothing]
+               |}""".stripMargin
+        )
+      },
+      test(
+        "generic enum simple cases extend the enum with Nothing for invariant params and Any for contravariant params"
+      ) {
+        val invariant = Enum(
+          "Status",
+          typeParams = List(TypeParam("A")),
+          cases = List(
+            EnumCase.ParameterizedCase("Active", List(Field("value", TypeRef("A")))),
+            EnumCase.SimpleCase("Inactive")
+          )
+        )
+        val contravariant = Enum(
+          "Sink",
+          typeParams = List(TypeParam("A", Variance.Contravariant)),
+          cases = List(EnumCase.SimpleCase("Empty"))
+        )
+        val boundedContravariant = Enum(
+          "BoundedSink",
+          typeParams = List(
+            TypeParam("A", Variance.Contravariant, upperBound = Some(TypeRef("Number")))
+          ),
+          cases = List(EnumCase.SimpleCase("Empty"))
+        )
+        assertTrue(
+          ScalaEmitter.emitEnum(invariant, EmitterConfig.default) ==
+            """|enum Status[A] {
+               |  case Active(value: A)
+               |  case Inactive extends Status[Nothing]
+               |}""".stripMargin,
+          ScalaEmitter.emitEnum(contravariant, EmitterConfig.default) ==
+            """|enum Sink[-A] {
+               |  case Empty extends Sink[Any]
+               |}""".stripMargin,
+          ScalaEmitter.emitEnum(boundedContravariant, EmitterConfig.default) ==
+            """|enum BoundedSink[-A <: Number] {
+               |  case Empty extends BoundedSink[Number]
+               |}""".stripMargin
         )
       },
       test("enum with multiple type params") {
@@ -197,7 +238,7 @@ object ScalaEmitterEnumSpec extends ZIOSpecDefault {
         )
         val result = ScalaEmitter.emitEnum(en, EmitterConfig.default)
         assertTrue(
-          result.contains("enum Either"),
+          result.contains("enum Either[+E, +A]"),
           result.contains("case Left(value: E)"),
           result.contains("case Right(value: A)")
         )
@@ -211,11 +252,11 @@ object ScalaEmitterEnumSpec extends ZIOSpecDefault {
         )
         val result = ScalaEmitter.emitEnum(en, EmitterConfig.default)
         assertTrue(
-          result.contains("enum Result"),
+          result.contains("enum Result[E, A]"),
           result.contains("extends Serializable")
         )
       },
-      test("enum with derives (Scala 3)") {
+      test("enum with derives emits the clause in Scala 3") {
         val en = Enum(
           "Color",
           cases = List(
@@ -225,9 +266,23 @@ object ScalaEmitterEnumSpec extends ZIOSpecDefault {
           derives = List("Schema", "JsonCodec")
         )
         val result = ScalaEmitter.emitEnum(en, EmitterConfig.default)
-        assertTrue(result.contains("enum Color"))
+        assertTrue(
+          result ==
+            """|enum Color derives Schema, JsonCodec {
+               |  case Red, Green
+               |}""".stripMargin
+        )
       },
-      test("enum with companion object") {
+      test("enum derives is dropped in Scala 2") {
+        val en = Enum(
+          "Color",
+          cases = List(EnumCase.SimpleCase("Red")),
+          derives = List("Schema")
+        )
+        val result = ScalaEmitter.emitEnum(en, EmitterConfig.scala2)
+        assertTrue(!result.contains("derives"), result.contains("sealed trait Color"))
+      },
+      test("enum with companion object writes it after the Scala 3 enum") {
         val en = Enum(
           "Priority",
           cases = List(EnumCase.SimpleCase("Low"), EnumCase.SimpleCase("High")),
@@ -238,24 +293,62 @@ object ScalaEmitterEnumSpec extends ZIOSpecDefault {
           )
         )
         val result = ScalaEmitter.emitEnum(en, EmitterConfig.default)
-        assertTrue(result.contains("enum Priority"))
+        assertTrue(
+          result ==
+            """|enum Priority {
+               |  case Low, High
+               |}
+               |
+               |object Priority {
+               |  val default: Priority = Priority.Low
+               |}""".stripMargin
+        )
       },
-      test("enum with type params in Scala 2 mode becomes sealed trait") {
+      test("enum with an empty companion emits valid braces") {
+        val en = Enum(
+          "Color",
+          cases = List(EnumCase.SimpleCase("Red")),
+          companion = Some(CompanionObject(Nil))
+        )
+        val result = ScalaEmitter.emitEnum(en, EmitterConfig.default)
+        assertTrue(
+          result ==
+            """|enum Color {
+               |  case Red
+               |}
+               |
+               |object Color {}""".stripMargin
+        )
+      },
+      test("enum with type params and companion in Scala 2 mode becomes sealed trait") {
         val en = Enum(
           "Result",
-          typeParams = List(TypeParam("A")),
+          typeParams = List(TypeParam("A", Variance.Covariant)),
           cases = List(
             EnumCase.ParameterizedCase("Ok", List(Field("value", TypeRef("A")))),
             EnumCase.SimpleCase("Err")
+          ),
+          companion = Some(
+            CompanionObject(
+              List(ObjectMember.ValMember("empty", TypeRef("Result", List(TypeRef.Nothing)), "Err"))
+            )
           )
         )
         val result = ScalaEmitter.emitEnum(en, EmitterConfig.scala2)
         assertTrue(
-          result.contains("sealed trait Result"),
-          !result.contains("enum")
+          result ==
+            """|sealed trait Result[+A]
+               |
+               |object Result {
+               |  case class Ok[+A](
+               |    value: A
+               |  ) extends Result[A]
+               |  case object Err extends Result[Nothing]
+               |  val empty: Result[Nothing] = Err
+               |}""".stripMargin
         )
       },
-      test("parameterized case with extendsTypes is emitted (extendsTypes ignored in Scala 3 enum case)") {
+      test("parameterized case extendsTypes are emitted in Scala 3 and Scala 2") {
         val en = Enum(
           "Tree",
           cases = List(
@@ -267,10 +360,42 @@ object ScalaEmitterEnumSpec extends ZIOSpecDefault {
             EnumCase.SimpleCase("Empty")
           )
         )
-        val result = ScalaEmitter.emitEnum(en, EmitterConfig.default)
+        val scala3 = ScalaEmitter.emitEnum(en, EmitterConfig.default)
+        val scala2 = ScalaEmitter.emitEnum(en, EmitterConfig.scala2)
         assertTrue(
-          result.contains("case Leaf(value: Int)"),
-          result.contains("case Empty")
+          scala3 ==
+            """|enum Tree {
+               |  case Leaf(value: Int) extends Tree
+               |  case Empty
+               |}""".stripMargin,
+          scala2 ==
+            """|sealed trait Tree
+               |
+               |object Tree {
+               |  case class Leaf(
+               |    value: Int
+               |  ) extends Tree
+               |  case object Empty extends Tree
+               |}""".stripMargin
+        )
+      },
+      test("parameterized case adds external traits after the enum parent") {
+        val en = Enum(
+          "Shape",
+          cases = List(
+            EnumCase.ParameterizedCase(
+              "Circle",
+              List(Field("radius", TypeRef.Double)),
+              extendsTypes = List(TypeRef("Round"))
+            ),
+            EnumCase.SimpleCase("Dot")
+          )
+        )
+        val scala3 = ScalaEmitter.emitEnum(en, EmitterConfig.default)
+        val scala2 = ScalaEmitter.emitEnum(en, EmitterConfig.scala2)
+        assertTrue(
+          scala3.contains("case Circle(radius: Double) extends Shape with Round"),
+          scala2.contains(") extends Round with Shape")
         )
       },
       test("empty enum") {

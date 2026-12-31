@@ -5,10 +5,9 @@ import zio.blocks.scope._
 /**
  * Demonstrates how to break a circular dependency in ZIO Blocks Scope.
  *
- * The `Resource.from[T]` macro analyzes the dependency graph at compile time.
- * It is meant to reject circular dependencies with an error that shows the
- * cycle path, but in 0.0.56 a cycle makes the macro crash instead (a known bug,
- * #1767), so the cycle shown below is a shape to avoid.
+ * The `Resource.from[T]` macro analyzes the dependency graph at compile time
+ * and rejects circular dependencies with an E10 `Dependency cycle detected`
+ * error that shows the cycle path, so the cycle shown below is a shape to avoid.
  *
  * ==The Problem==
  * Circular dependencies (A → B → A) cannot be resolved by constructor injection
@@ -26,8 +25,8 @@ import zio.blocks.scope._
 // ─────────────────────────────────────────────────────────────────────────────
 
 // These classes form a cycle: ServiceA → ServiceB → ServiceA
-// Uncommenting the Resource.from call below crashes the macro in 0.0.56 (#1767);
-// it does not print a cycle diagram.
+// Uncommenting the Resource.from call below fails to compile with the E10
+// `Dependency cycle detected` error and its cycle diagram.
 
 // class ServiceA(b: ServiceB) {
 //   def greet(): String = s"A says hello, B says: ${b.respond()}"
@@ -40,7 +39,7 @@ import zio.blocks.scope._
 // Attempting to wire this should fail at compile time:
 // val circularResource = Resource.from[ServiceA]()
 //
-// Intended compile error (not produced in 0.0.56):
+// Compile error:
 // ┌────────────────────────────┐
 // │                            ▼
 //     ServiceA ──► ServiceB
@@ -104,7 +103,7 @@ class Application(a: ServiceAImpl, @annotation.unused b: ServiceBApi) {
   }
 
   println("\n─── Key Takeaways ───")
-  println("• Resource.from[T] should reject cycles at compile time (not yet in 0.0.56)")
+  println("• Resource.from[T] rejects dependency cycles at compile time and prints the cycle path")
   println("• Break cycles by introducing interfaces/traits")
   println("• The Dependency Inversion Principle resolves most cycles")
 }

@@ -46,8 +46,9 @@ private[async] trait AsyncCompanionVersionSpecific {
    * warns (E190). This is a known bug.
    *
    * Cancelling a run of the result stops the driver but does not reach the
-   * callback source, because the `Completer` ignores cancellation (a known
-   * bug).
+   * callback source, because the `Completer` ignores cancellation. When the
+   * callback API returns a cancel handle, use [[cancellable]] instead so
+   * cancelling the run can call it.
    *
    * {{{
    * // scala-2-only
@@ -84,6 +85,42 @@ private[async] trait AsyncCompanionVersionSpecific {
     Async.promiseInternal[A](c => body(using c))
 
   /**
+   * Creates a cancellable [[Async]] from a callback API. Like [[promise]], the
+   * body receives a [[Completer]] and runs at once, on the calling thread; it
+   * also returns a function that stops the underlying call. If the body
+   * completes the completer before returning, the result is ready and the
+   * cancel function is never called; a throw from the body escapes at the call
+   * site.
+   *
+   * Cancelling a run of the result signals the active leaf. If the bridge still
+   * observes the completer as pending when cancellation reaches it, the
+   * returned function runs at most once; the request is not interrupted for you
+   * beyond whatever the function does. Completion and cancellation can race, so
+   * the function may run for a source that completed concurrently, or a
+   * cancellation that races completion may skip it; it must tolerate being
+   * called once on an already-completed or already-cancelled source. A late
+   * callback that completes the completer after cancellation is not delivered
+   * to the cancelled run (the completer itself still records its one-shot
+   * outcome for any other observer). Per [[Pollable.cancel]], the cancel
+   * function should be idempotent, non-blocking and thread-safe; if it throws,
+   * the failure is reported as the run's cancellation-cleanup failure (see
+   * `Async.Running#cancel`).
+   *
+   * {{{
+   * def watch(onPrice: BigDecimal => Unit): () => Unit = { () => () } // returns cancel
+   *
+   * val price: Async[BigDecimal] = Async.cancellable[BigDecimal] { c ?=>
+   *   watch(p => c.succeed(p))
+   * }
+   * }}}
+   *
+   * @see
+   *   [[https://zioblocks.com/reference/async/#callback-bridge Callback Bridge]]
+   */
+  inline def cancellable[A](inline body: Completer[A] ?=> (() => Unit)): Async[A] =
+    Async.cancellablePromise[A](c => body(using c))
+
+  /**
    * Runs `body` at once, on the calling thread, and returns its value as a
    * ready [[Async]], or a failed one if it throws. It catches every
    * `Throwable`, fatal errors included. Use it to bring code that throws into a
@@ -100,7 +137,8 @@ private[async] trait AsyncCompanionVersionSpecific {
    */
   inline def attempt[A](inline body: A): Async[A] =
     try Async.succeed(body)
-    catch { case t: Throwable => Async.fail(t) }
+    // Not `case t: Throwable`: from Scala 3.10.1 that warns in the caller's inlined code.
+    catch { case t => Async.fail(t) }
 
   /**
    * Writes asynchronous code in direct style: inside `body`, `fa.await` waits
@@ -116,11 +154,10 @@ private[async] trait AsyncCompanionVersionSpecific {
    *
    * Like every `Async`, the block runs at once up to its first `await` on a
    * pending value; awaits on ready values do not stop it. What happens after a
-   * pending `await` depends on the platform. On the JVM, on Scala 2, and on
-   * Scala.js before Scala 3.8, the rest of the block runs only when a driver
-   * (`block`, `start`, `toFuture`, ...) settles the result. On Scala.js with
-   * Scala 3.8 or later, awaits in direct position compile to a JavaScript async
-   * function, so the rest runs by itself once the awaited value completes
+   * pending `await` depends on the platform. On the JVM, the rest of the block
+   * runs only when a driver (`block`, `start`, `toFuture`, ...) settles the
+   * result. On Scala.js, awaits in direct position compile to a JavaScript
+   * async function, so the rest runs by itself once the awaited value completes
    * (awaits inside closures use the compile-time rewrite); linking it needs
    * ES2017 output. The value delivered is the same everywhere.
    *

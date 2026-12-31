@@ -316,6 +316,11 @@ object Paths {
  *   library does not merge them.
  * @param extensions
  *   Specification extensions (x-* fields).
+ * @param `\$ref`
+ *   Allows an external or component reference to define this Path Item, as
+ *   OpenAPI 3.1 allows under `paths`, for example `#/components/pathItems/Pet`.
+ *   The codec writes and reads it as `\$ref` and does not resolve it; other
+ *   fields of this Path Item, when set, are kept beside it. Defaults to `None`.
  * @see
  *   [[https://zioblocks.com/reference/openapi/#paths--pathitem Paths & PathItem]]
  */
@@ -332,7 +337,8 @@ final case class PathItem(
   trace: Option[Operation] = None,
   servers: Chunk[Server] = Chunk.empty,
   parameters: Chunk[ReferenceOr[Parameter]] = Chunk.empty,
-  extensions: ChunkMap[String, Json] = ChunkMap.empty
+  extensions: ChunkMap[String, Json] = ChunkMap.empty,
+  `$ref`: Option[String] = None
 )
 
 /** Holds the derived `Schema` of [[PathItem]]. */
@@ -582,10 +588,15 @@ object Reference {
  * or a pointer such as `#/components/schemas/Pet`. The library does not resolve
  * references; look the name up in [[Components]] yourself.
  *
- * In JSON, an object with a `\$ref` key decodes as a `Ref` (keeping only
- * `\$ref`, `summary` and `description`) and any other value as a `Value`. A
- * schema held in a `ReferenceOr` that has `\$ref` next to other JSON Schema
- * keywords therefore loses those keywords (a known bug).
+ * For `ReferenceOr[SchemaObject]`, an object with only `\$ref`, `summary` and
+ * `description` decodes as a `Ref`, and any other value as a `Value`; a schema
+ * object that has `\$ref` next to other JSON Schema keywords (such as
+ * `examples`) decodes as `Value(SchemaObject)` and keeps them, as OpenAPI 3.1
+ * follows JSON Schema 2020-12. `ReferenceOr[PathItem]` follows the same rule: a
+ * `PathItem` whose `\$ref` sits beside fields such as `get` decodes as
+ * `Value(PathItem)` and keeps them. For any other `ReferenceOr[A]`, an object
+ * with `\$ref` decodes as a `Ref`, keeping only `\$ref`, `summary` and
+ * `description`, and any other value decodes as a `Value`.
  *
  * {{{
  * import zio.blocks.schema.json.Json

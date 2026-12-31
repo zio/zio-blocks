@@ -25,11 +25,11 @@ import zio.blocks.chunk.Chunk
  * [[HtmlRenderer.renderFragment]] writes the content alone, for embedding in a
  * page you already have. The output has no added newlines or indentation.
  *
- * Text, code, link and image text and addresses are escaped with
- * [[HtmlRenderer.escape]]. Raw HTML in the document (`HtmlBlock` and
- * `HtmlInline`) is written out unchanged, and the renderer does not sanitize
- * links or HTML, so do not render Markdown from an untrusted source without
- * sanitizing the output.
+ * Text, code, code-block info strings, link and image text and addresses are
+ * escaped with [[HtmlRenderer.escape]]. Raw HTML in the document (`HtmlBlock`
+ * and `HtmlInline`) is written out unchanged, and the renderer does not
+ * sanitize links or HTML, so do not render Markdown from an untrusted source
+ * without sanitizing the output.
  *
  * @example
  *   {{{
@@ -102,7 +102,7 @@ object HtmlRenderer {
 
     case CodeBlock(info, code) =>
       info match {
-        case Some(lang) => s"""<pre><code class="language-$lang">${escape(code)}</code></pre>"""
+        case Some(lang) => s"""<pre><code class="language-${escape(lang)}">${escape(code)}</code></pre>"""
         case None       => s"<pre><code>${escape(code)}</code></pre>"
       }
 

@@ -176,6 +176,31 @@ object ResourceSpec extends ZIOSpecDefault {
     },
     // NOTE: "Resource.shared is thread-safe under concurrent makes" is in
     // scope/jvm/src/test/.../ResourceConcurrencySpec.scala (uses JVM-only classes)
+    test("Resource.shared cleans up partial finalizers and retries after acquisition fails") {
+      val attempts    = new AtomicInteger(0)
+      val cleanupRuns = new AtomicInteger(0)
+      val resource    = Resource.shared[String] { scope =>
+        scope.defer(cleanupRuns.incrementAndGet())
+        if (attempts.getAndIncrement() == 0) throw new RuntimeException("first attempt failed")
+        "recovered"
+      }
+      val firstFailed = try {
+        Scope.global.scoped { scope =>
+          resource.make(scope)
+        }
+        false
+      } catch {
+        case e: RuntimeException => e.getMessage == "first attempt failed"
+      }
+      val second = Scope.global.scoped { scope =>
+        resource.make(scope)
+      }
+      assertTrue(
+        firstFailed,
+        cleanupRuns.get() == 2,
+        second == "recovered"
+      )
+    },
     test("Resource.shared throws if allocated after destroyed") {
       val resource = Resource.shared[String](_ => "value")
       Scope.global.scoped { scope1 =>
@@ -302,6 +327,21 @@ object ResourceSpec extends ZIOSpecDefault {
       }
     ),
     suite("flatMap")(
+      test("releases the outer resource when the inner acquire throws") {
+        val order        = ListBuffer[String]()
+        val outer        = Resource.acquireRelease("outer")(_ => order += "outer-released")
+        val failingInner = Resource.acquireRelease[String] {
+          throw new RuntimeException("inner acquire failed")
+        }(_ => order += "inner-released")
+        val combined = outer.flatMap(_ => failingInner)
+        val result   = try {
+          combined.use(_ => ())
+          None
+        } catch {
+          case e: RuntimeException => Some(e.getMessage)
+        }
+        assertTrue(result.contains("inner acquire failed"), order.toList == List("outer-released"))
+      },
       test("sequences two resources") {
         var dbClosed       = false
         val configResource = Resource(Config("jdbc://localhost"))

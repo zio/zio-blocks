@@ -1072,6 +1072,73 @@ object DomSpec extends ZIOSpecDefault {
         val inner = Dom.Element.Generic("span", Chunk.empty, Chunk(Dom.Text("x")))
         val s     = Dom.Element.Script(Chunk.empty, Chunk(inner))
         assertTrue(s.render(indent = 2) == "<script>\n  <span>x</span>\n</script>")
+      },
+      test("invalid tag name with markup is rejected") {
+        val el     = Dom.Element.Generic("div><script>alert(1)</script>", Chunk.empty, Chunk.empty)
+        val result = scala.util.Try(el.render)
+        assertTrue(
+          result.isFailure,
+          result.failed.get.isInstanceOf[IllegalArgumentException],
+          result.failed.get.getMessage == "Invalid HTML tag name: div><script>alert(1)</script>"
+        )
+      },
+      test("invalid tag name with whitespace or leading digit is rejected") {
+        val forms = List("div onclick=x", "3div", "", "di/v")
+        assertTrue(
+          forms.forall { tag =>
+            scala.util.Try(Dom.Element.Generic(tag, Chunk.empty, Chunk.empty).render).isFailure &&
+            scala.util.Try(Dom.Element.VoidGeneric(tag, Chunk.empty).render).isFailure
+          }
+        )
+      },
+      test("custom element tag names still render") {
+        assertTrue(
+          Dom.Element.Generic("my-widget", Chunk.empty, Chunk.empty).render == "<my-widget></my-widget>"
+        )
+      },
+      test("invalid attribute names are rejected") {
+        val names =
+          List("id=\" onclick=\"x", "id' onclick='x", "data x", "a=b", "a>b", "<a", "a/b", "a\nb", "a\u007fb", "")
+        assertTrue(
+          names.forall { name =>
+            scala.util.Try(div(Dom.Attribute.KeyValue(name, Dom.AttributeValue.StringValue("v"))).render).isFailure &&
+            scala.util.Try(div(Dom.Attribute.BooleanAttribute(name, enabled = true)).render).isFailure
+          }
+        )
+      },
+      test("valid custom attribute names still render") {
+        assertTrue(
+          div(attr("data-x") := "1", attr("aria-label") := "x", attr("hx-on:click") := "x").render ==
+            """<div data-x="1" aria-label="x" hx-on:click="x"></div>"""
+        )
+      },
+      test("obfuscated javascript URL in href is blocked") {
+        val el = a(href := "java\tscript:alert(1)")("x")
+        assertTrue(el.render == "<a href=\"unsafe:java\tscript:alert(1)\">x</a>")
+      },
+      test("srcset blocks a dangerous URL in a later candidate") {
+        val el = img(attr("srcset") := "/not-an-image 1x, javascript:alert(1) 2x")
+        assertTrue(
+          el.render == """<img srcset="/not-an-image 1x, unsafe:javascript:alert(1) 2x"/>"""
+        )
+      },
+      test("additional URL attributes block javascript schemes") {
+        assertTrue(
+          video(poster := "javascript:alert(1)").render == """<video poster="unsafe:javascript:alert(1)"></video>""",
+          q(citeAttr := "javascript:alert(1)").render == """<q cite="unsafe:javascript:alert(1)"></q>""",
+          objectTag(attr("data") := "javascript:alert(1)").render ==
+            """<object data="unsafe:javascript:alert(1)"></object>""",
+          div(attr("xlink:href") := "javascript:alert(1)").render ==
+            """<div xlink:href="unsafe:javascript:alert(1)"></div>"""
+        )
+      },
+      test("multi-valued URL attributes sanitize each value") {
+        val attr = Dom.Attribute.KeyValue(
+          "href",
+          Dom.AttributeValue.MultiValue(Chunk("javascript:alert(1)"), Dom.AttributeSeparator.Comma)
+        )
+        val el = Dom.Element.Generic("a", Chunk(attr), Chunk.empty)
+        assertTrue(el.render == """<a href="unsafe:javascript:alert(1)"></a>""")
       }
     ),
     suite("Doctype")(

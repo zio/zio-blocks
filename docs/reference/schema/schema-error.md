@@ -450,7 +450,7 @@ SchemaError.Single (sealed trait)
  │   └── ConversionFailed(source, details, cause: Option[SchemaError])
  ├── MissingField(source, fieldName)
  ├── DuplicatedField(source, fieldName)
- ├── ExpectationMismatch(source, expectation)
+ ├── ExpectationMismatch(source, expectation, suffix = "")
  ├── UnknownCase(source, caseName)
  └── Message(source, details)
 ```
@@ -460,7 +460,7 @@ SchemaError.Single (sealed trait)
 | `ConversionFailed`    | `conversionFailed`, `validationFailed` | Type conversion or smart-constructor failure; may carry a nested `SchemaError` as `cause` |
 | `MissingField`        | `missingField`                         | Required field absent in the decoded representation                                       |
 | `DuplicatedField`     | `duplicatedField`                      | Same field key appears more than once                                                     |
-| `ExpectationMismatch` | `expectationMismatch`                  | Wrong `DynamicValue` variant encountered                                                  |
+| `ExpectationMismatch` | `expectationMismatch`                  | Wrong `DynamicValue` variant encountered; `suffix` appends position text after the path    |
 | `UnknownCase`         | `unknownCase`                          | Discriminator names an unrecognised sealed-trait variant                                  |
 | `Message`             | `message`, `apply`                     | Free-form error with an optional path                                                     |
 
