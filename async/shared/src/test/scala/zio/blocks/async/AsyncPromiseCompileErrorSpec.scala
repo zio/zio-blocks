@@ -39,7 +39,7 @@ object AsyncPromiseCompileErrorSpec extends ZIOSpecDefault {
       }.map(result => assert(result)(isLeft))
     },
     test("Async.promise typed binder diagnostic names the discarded function body") {
-      val errors = typeCheckErrors(
+      val found: List[scala.compiletime.testing.Error] = typeCheckErrors(
         """
         import zio.blocks.async._
         val fa: Async[String] = Async.promise[String] { (c: Completer[String]) => c.succeed("x") }
@@ -47,8 +47,8 @@ object AsyncPromiseCompileErrorSpec extends ZIOSpecDefault {
         """
       )
       assertTrue(
-        errors.exists(_.message.contains("discards a function value")),
-        errors.exists(_.message.contains("never executed"))
+        found.exists(_.message.contains("discards a function value")),
+        found.exists(_.message.contains("never executed"))
       )
     },
     test("Async.promise rejects a typed binder whose lambda returns Unit explicitly") {
