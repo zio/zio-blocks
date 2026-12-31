@@ -102,6 +102,22 @@ object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
     }
   }
 
+  object TallyV1 {
+    case class User(@Modifier.id id: String, count: Long)
+    object User {
+      implicit val schema: Schema[User]         = Schema.derived[User]
+      implicit val entityPath: EntityPath[User] = EntityPath.derived[User]
+    }
+  }
+
+  object TallyV2 {
+    case class User(@Modifier.id id: String, count: Long, note: Option[String])
+    object User {
+      implicit val schema: Schema[User]         = Schema.derived[User]
+      implicit val entityPath: EntityPath[User] = EntityPath.derived[User]
+    }
+  }
+
   private val oldAlice = V1.User("u1", "Alice")
 
   // A row that no event produces: the shortcut keeps it, a full rebuild drops it.
@@ -294,7 +310,69 @@ object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
       } yield (crashed.isFailure, between, alice, orphan, hash)
     }
 
+  private val tallySpec: Projection[TallyV2.User] =
+    Projection[TallyV2.User]("users")
+      .from("users")
+      .routeToSelf
+      .on[Registered]
+      .aggregate(FieldUpdate.Increment("count", 1L))
+
+  private val tallyMigration =
+    Migration
+      .newBuilder[TallyV1.User, TallyV2.User]
+      .addField(_.note, SchemaExpr.literal(Option.empty[String]))
+      .build
+
+  /**
+   * A count of 3 from 3 events. In the first engine `addColumn` fails, and the
+   * full rebuild that follows stops at its `failingWrite`th watermark write: 1
+   * is the reset before the replay, 2 the save after it. Then a second engine
+   * starts on the same file.
+   */
+  private def restartAfterStoppedRebuild(failingWrite: Int, stop: Task[Unit]): Task[Option[Long]] =
+    ZIO.scoped {
+      for {
+        cache  <- TransactorCache.make()
+        path   <- tempDb
+        old    <- SQLiteProjectionStore.make[TallyV1.User](path, cache)
+        _      <- old.upsert(TallyV1.User("u1", 3L))
+        _      <- old.updateSchemaHash(SchemaHash.compute[TallyV1.User])
+        _      <- old.updateLastProcessedSeqFor("users", 3L)
+        source <- InMemEventStore.make[Any]
+        _      <- ZIO.foreachDiscard(1 to 3)(_ => source.append("u1", Registered("Alice", 30, "Al")))
+        store  <- SQLiteProjectionStore.make[TallyV2.User](path, cache)
+        writes <- Ref.make(0)
+        broken  = new AddColumnStore[TallyV2.User](
+                   store,
+                   (_, _) => ZIO.fail(new RuntimeException("database is locked")),
+                   writes.updateAndGet(_ + 1).flatMap(n => stop.when(n == failingWrite).unit)
+                 )
+        engine = (s: ProjectionStore[TallyV2.User]) =>
+                   ProjectionEngine
+                     .makeWithStores(
+                       List(tallySpec),
+                       Map(tallySpec.name -> s),
+                       Map("users"        -> (source: EventStore[?])),
+                       cache
+                     )
+                     .tap(_.registerMigration(tallySpec, tallyMigration))
+        first  <- engine(broken)
+        _      <- ZIO.scoped(first.start).exit
+        second <- engine(store)
+        _      <- second.start
+        row    <- second.query(tallySpec, "u1")
+      } yield row.map(_.count)
+    }
+
   def spec: Spec[Any, Any] = suite("SQLiteMigrationShortcutSpec")(
+    test("a fallback rebuild that fails after the replay is done again, not counted twice") {
+      restartAfterStoppedRebuild(2, ZIO.fail(new RuntimeException("database is locked")))
+        .map(count => assertTrue(count.contains(3L)))
+    },
+    test("a crash right after the fallback rebuild dropped the table loses no rows") {
+      restartAfterStoppedRebuild(1, ZIO.die(new RuntimeException("crash")))
+        .map(count => assertTrue(count.contains(3L)))
+    },
     test("a column that cannot be added means a full rebuild") {
       val fail = ZIO.fail(new RuntimeException("database is locked"))
       migrate(optionSpec, optionMigration, wrap = stopAtSecondColumn[WithOption.User](fail)).map {

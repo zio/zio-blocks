@@ -433,7 +433,7 @@ object MultiSourceWatermarkSpec extends ZIOSpecDefault {
           )
         }
       },
-      test("failed watermark write during rebuild keeps the old schema hash and skips catch-up") {
+      test("failed watermark write during rebuild does not save the new schema hash and skips catch-up") {
         ZIO.scoped {
           for {
             cache <- TransactorCache.make()
@@ -467,7 +467,7 @@ object MultiSourceWatermarkSpec extends ZIOSpecDefault {
             wa    <- e2.getLastProcessedSeqFor(spec, "srcA")
             wb    <- e2.getLastProcessedSeqFor(spec, "srcB")
           } yield assertTrue(
-            hash1.contains("stale-schema-hash"),
+            hash1.contains("rebuilding"),
             row1.exists(_.aCount == 2L),
             hash2.contains(currentHash[CounterRow]),
             row2.exists(r => r.aCount == 2L && r.bCount == 1L),

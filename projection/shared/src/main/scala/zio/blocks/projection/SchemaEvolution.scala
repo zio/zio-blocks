@@ -59,6 +59,9 @@ object SchemaEvolutionConfig {
  */
 object SchemaEvolution {
 
+  // Saved while a rebuild runs. It is no SHA-256 hash, so it matches no schema, and it is shorter than one
+  private val RebuildingHash = "rebuilding"
+
   /**
    * Whether the store holds a schema hash that differs from the current hash of
    * `A`. A store without a hash, such as a new one, gives `false`.
@@ -97,11 +100,12 @@ object SchemaEvolution {
     } yield rebuilt
 
   /**
-   * Rebuilds the rows from the events of one event store: recreates the table
-   * (or empties it if that fails), sets the source's watermark to `0`, applies
-   * the events that `eventStore.readAll()` returns through the handlers of
-   * `spec`, saves the highest sequence number as that source's watermark, and
-   * saves `currentHash`.
+   * Rebuilds the rows from the events of one event store: saves `"rebuilding"`
+   * as the schema hash, recreates the table (or empties it if that fails), sets
+   * the source's watermark to `0`, applies the events that
+   * `eventStore.readAll()` returns through the handlers of `spec`, saves the
+   * highest sequence number as that source's watermark, and saves
+   * `currentHash`.
    *
    * The source is the projection's first declared source, or `"_default"` when
    * it declares none. When the projection declares several sources, all their
@@ -126,11 +130,12 @@ object SchemaEvolution {
   }
 
   /**
-   * Rebuilds the rows from the events of every source of a projection:
-   * recreates the table (or empties it if that fails), resets the watermark of
-   * each source in `sources` to `0`, replays each source's events in the order
-   * given through the handlers of `spec`, saves each source's highest sequence
-   * number as that source's watermark, and saves `currentHash`.
+   * Rebuilds the rows from the events of every source of a projection: saves
+   * `"rebuilding"` as the schema hash, recreates the table (or empties it if
+   * that fails), resets the watermark of each source in `sources` to `0`,
+   * replays each source's events in the order given through the handlers of
+   * `spec`, saves each source's highest sequence number as that source's
+   * watermark, and saves `currentHash`.
    *
    * A source whose read fails is logged and keeps the watermark of the last
    * sequence the replay applied (or `0` if none), while the other sources still
@@ -139,7 +144,9 @@ object SchemaEvolution {
    * logged and skipped without moving the watermark past it, until a later
    * event succeeds, and an `Insert` that fails is tried again as an upsert. If
    * saving a source's watermark fails, the whole rebuild fails and the new
-   * schema hash is not saved, so the next start rebuilds again.
+   * schema hash is not saved. A rebuild that fails or is stopped leaves the
+   * hash at `"rebuilding"`, so the next start rebuilds again, without the
+   * migration shortcut.
    *
    * An empty `sources` list changes nothing, because there is no source to
    * replay into the emptied store. The engine checks for resolved sources
@@ -171,6 +178,9 @@ object SchemaEvolution {
     currentHash: String
   ): Task[Unit] =
     for {
+      // The old hash must be gone before the rows are: if the rebuild stops half way, a matching hash would let the next
+      // start take the migration shortcut and skip it
+      _ <- store.updateSchemaHash(RebuildingHash)
       _ <- store.recreateTable().catchAll(_ => store.truncate)
       _ <- ZIO.foreachDiscard(resetSources)(source => store.updateLastProcessedSeqFor(source, 0L))
       _ <- ZIO.foreachDiscard(replays) { case (source, eventStore) =>

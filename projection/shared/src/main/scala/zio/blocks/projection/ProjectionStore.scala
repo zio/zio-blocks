@@ -213,10 +213,13 @@ trait ProjectionStore[A] {
 
   /**
    * Saves `hash` as the schema hash of the rows. The engine calls it once the
-   * rows match the current shape of `A`.
+   * rows match the current shape of `A`, and a full rebuild first calls it with
+   * `"rebuilding"`, before it touches the rows. A store must keep whatever
+   * string it is given.
    *
    * @param hash
-   *   the fingerprint of the shape of `A`, from [[SchemaHash]]
+   *   the fingerprint of the shape of `A`, from [[SchemaHash]], or
+   *   `"rebuilding"`
    */
   def updateSchemaHash(hash: String): Task[Unit]
 

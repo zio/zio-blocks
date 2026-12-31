@@ -132,12 +132,14 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
     } yield (res, cols, hash)
 
   // ---------------------------------------------------------------------------
-  // A custom store: delegates to another store, with its own addColumn
+  // A custom store: delegates to another store, with its own addColumn, and an
+  // effect to run before each write of a source's watermark
   // ---------------------------------------------------------------------------
 
   final class AddColumnStore[A](
     underlying: ProjectionStore[A],
-    onAddColumn: (String, String) => Task[Unit]
+    onAddColumn: (String, String) => Task[Unit],
+    beforeSaveSeq: Task[Unit] = ZIO.unit
   ) extends ProjectionStore[A] {
     def insert(a: A): Task[Unit]                                                                 = underlying.insert(a)
     def upsert(a: A): Task[Unit]                                                                 = underlying.upsert(a)
@@ -152,7 +154,7 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
     def updateSchemaHash(hash: String): Task[Unit]                                = underlying.updateSchemaHash(hash)
     override def getLastProcessedSeqFor(source: String): Task[Long]               = underlying.getLastProcessedSeqFor(source)
     override def updateLastProcessedSeqFor(source: String, seq: Long): Task[Unit] =
-      underlying.updateLastProcessedSeqFor(source, seq)
+      beforeSaveSeq *> underlying.updateLastProcessedSeqFor(source, seq)
     override def migrateLegacyWatermark(sources: List[String]): Task[Unit] =
       underlying.migrateLegacyWatermark(sources)
     override def recreateTable(): Task[Unit]                                = underlying.recreateTable()

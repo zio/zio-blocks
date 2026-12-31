@@ -66,13 +66,13 @@ For those, see [Rebuilding on Demand](#rebuilding-on-demand).
 
 A full rebuild throws the rows away and computes them again from the stored events:
 
-1. The table is dropped and created again, with the columns of the current row type.
+1. The saved fingerprint is replaced with `rebuilding`, which matches no row type. Then the table is dropped and created again, with the columns of the current row type.
 2. The watermark of every source of the projection is set back to 0.
 3. Every event of every source is read, from the first one, and applied through the handlers.
 4. Each source's watermark and the new fingerprint are saved.
 5. The engine then goes on as usual: it catches up on newer events and follows new ones.
 
-`start` waits for the rebuild, so with a long history the application takes longer to start. In return, old rows get real values for new fields, computed from the events. An event whose change cannot be applied to the table is logged and skipped without moving that source's watermark past it, until a later event succeeds. If saving a source's watermark fails, the rebuild fails and the new fingerprint is not saved, so the next start rebuilds again; until then the partially rebuilt rows stay visible to queries. An event that can no longer be decoded stops the replay of that source; see [Changing the Fields of an Event](#changing-the-fields-of-an-event).
+`start` waits for the rebuild, so with a long history the application takes longer to start. In return, old rows get real values for new fields, computed from the events. An event whose change cannot be applied to the table is logged and skipped without moving that source's watermark past it, until a later event succeeds. If saving a source's watermark fails, the rebuild fails and the new fingerprint is not saved. A rebuild that fails or is interrupted leaves `rebuilding` as the fingerprint, so the next start rebuilds again and does not take the shortcut; until then the partially rebuilt rows stay visible to queries. An event that can no longer be decoded stops the replay of that source; see [Changing the Fields of an Event](#changing-the-fields-of-an-event).
 
 The example below runs two versions of an application on the same files. The first keeps `UserProfile(id, name)`; the second adds `email`, so its `start` rebuilds the table, and the old users get their email from the stored events:
 
