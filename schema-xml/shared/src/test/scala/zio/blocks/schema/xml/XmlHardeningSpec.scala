@@ -155,15 +155,66 @@ object XmlHardeningSpec extends ZIOSpecDefault {
         val noPrefix    = typedError("<p:a xmlns:p=\"urn:p\"></a>")
         assertTrue(wrongPrefix.isDefined && noPrefix.isDefined)
       },
-      test("accepts matching namespace prefixes") {
+      test("resolves matching namespace prefixes and drops declarations") {
         val result = XmlReader.read("<p:a xmlns:p=\"urn:p\"><p:b/></p:a>")
         assertTrue(
           result == Xml.Element(
-            XmlName("a", Some("p"), None),
-            Chunk((XmlName("p", Some("xmlns"), None), "urn:p")),
-            Chunk(Xml.Element(XmlName("b", Some("p"), None), Chunk.empty, Chunk.empty))
+            XmlName("a", Some("p"), Some("urn:p")),
+            Chunk.empty,
+            Chunk(Xml.Element(XmlName("b", Some("p"), Some("urn:p")), Chunk.empty, Chunk.empty))
           )
         )
+      },
+      test("resolves default namespaces for elements but not unprefixed attributes") {
+        val result = XmlReader.read("""<root xmlns="urn:d" id="1"><child xmlns=""><leaf/></child></root>""")
+        assertTrue(
+          result == Xml.Element(
+            XmlName("root", None, Some("urn:d")),
+            Chunk((XmlName("id"), "1")),
+            Chunk(
+              Xml.Element(
+                XmlName("child"),
+                Chunk.empty,
+                Chunk(Xml.Element(XmlName("leaf"), Chunk.empty, Chunk.empty))
+              )
+            )
+          )
+        )
+      },
+      test("resolves prefixed attributes and binds the xml prefix implicitly") {
+        val result = XmlReader.read("""<root xmlns:x="urn:x" x:a="1" xml:lang="en"/>""")
+        assertTrue(
+          result == Xml.Element(
+            XmlName("root"),
+            Chunk(
+              (XmlName("a", Some("x"), Some("urn:x")), "1"),
+              (XmlName("lang", Some("xml"), Some("http://www.w3.org/XML/1998/namespace")), "en")
+            ),
+            Chunk.empty
+          )
+        )
+      },
+      test("rejects undeclared namespace prefixes on elements and attributes") {
+        val element = typedError("<p:a/>")
+        val attr    = typedError("""<root p:a="1"/>""")
+        assertTrue(
+          element.exists(_.getMessage.contains("Undeclared namespace prefix 'p'")),
+          attr.exists(_.getMessage.contains("Undeclared namespace prefix 'p'"))
+        )
+      },
+      test("rejects attributes that expand to the same namespace and local name") {
+        val error = typedError("""<root xmlns:p="urn:x" xmlns:q="urn:x" p:a="1" q:a="2"/>""")
+        assertTrue(error.exists(_.getMessage.contains("Duplicate attribute")))
+      },
+      test("namespaced element round-trips through print and read") {
+        val elem = Xml.Element(
+          XmlName("feed", None, Some("http://www.w3.org/2005/Atom")),
+          Chunk.empty,
+          Chunk(
+            Xml.Element(XmlName("title", None, Some("http://www.w3.org/2005/Atom")), Chunk.empty, Chunk(Xml.Text("hi")))
+          )
+        )
+        assertTrue(XmlReader.read(elem.print) == elem)
       },
       test("rejects malformed qualified names") {
         val cases = List("<a:b:c/>", "<:a/>", "<a:/>")

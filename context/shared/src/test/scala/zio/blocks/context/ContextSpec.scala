@@ -226,6 +226,24 @@ object ContextSpec extends ZIOSpecDefault {
         val wideCtx = ctx.asInstanceOf[Context[Intersect[ConsoleLogger, Config]]]
         val updated = wideCtx.update[Config](c => c.copy(debug = true))
         assertTrue(updated.asInstanceOf[Context[Intersect[ConsoleLogger, Config]]].getOption[Config] == None)
+      },
+      test("update on a supertype is a no-op and does not add a duplicate entry") {
+        val logger  = ConsoleLogger("original")
+        val ctx     = Context(logger)
+        val updated = ctx.update[Logger](_ => ConsoleLogger("changed"))
+        assertTrue(
+          updated.size == 1,
+          updated.get[ConsoleLogger] == logger,
+          updated.get[Logger] == logger
+        )
+      },
+      test("update replaces an entry stored under the supertype itself") {
+        val ctx     = Context.empty.add[Logger](ConsoleLogger("original"))
+        val updated = ctx.update[Logger](_ => ConsoleLogger("changed"))
+        assertTrue(
+          updated.size == 1,
+          updated.get[Logger] == ConsoleLogger("changed")
+        )
       }
     ),
     suite("union (++)")(

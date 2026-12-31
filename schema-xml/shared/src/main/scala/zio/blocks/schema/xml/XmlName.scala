@@ -19,8 +19,9 @@ package zio.blocks.schema.xml
 /**
  * Represents an XML qualified name with an optional namespace URI and prefix.
  *
- * [[XmlReader]] fills `localName` and `prefix` and leaves `namespace` empty: it
- * does not resolve `xmlns` declarations, which stay ordinary attributes.
+ * [[XmlReader]] resolves `xmlns` and `xmlns:prefix` declarations into
+ * `namespace` for elements and prefixed attributes, and drops the declarations
+ * from the attribute list.
  *
  * {{{
  * import zio.blocks.chunk.Chunk

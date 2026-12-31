@@ -180,14 +180,16 @@ final class Context[+R] private (
   }
 
   /**
-   * Returns a new context in which the value for type `A` is replaced by `f`
-   * applied to it. The value is found as `getOption[A]` finds it; if there is
-   * none, the context is returned unchanged.
+   * Returns a new context in which the value stored under exactly `A` is
+   * replaced by `f` applied to it. If no entry is stored under `A`, the context
+   * is returned unchanged.
    *
-   * The result is stored under exactly `A`. When `A` is a supertype of the
-   * stored value's type (`update[Logger]` on a stored `ConsoleLogger`), the old
-   * value stays under its own type and the result is added as a second entry,
-   * so `get[ConsoleLogger]` still returns the old value.
+   * A stored subtype of `A` does not count: `update[Logger]` on a context that
+   * holds only a `ConsoleLogger` is a no-op. Replacing the `ConsoleLogger`
+   * entry with the result of `f: Logger => Logger` could store a value that is
+   * not a `ConsoleLogger`, and `get[ConsoleLogger]` must keep returning a
+   * `ConsoleLogger`. To add a value under a supertype, use `add` (for example
+   * `ctx.add[Logger](FileLogger(path))`).
    *
    * {{{
    * final case class Config(port: Int)
@@ -199,20 +201,20 @@ final class Context[+R] private (
    * @throws java.lang.NullPointerException
    *   if `f` returns `null`
    */
-  def update[A >: R](f: A => A)(implicit ev: IsNominalType[A]): Context[R] =
-    getOption[A] match {
-      case Some(a) =>
-        val result = f(a)
-        if (result == null)
-          throw new NullPointerException(
-            s"Context.update: transform returned null for type ${ev.typeId.fullName}. " +
-              "Context uses null internally as a sentinel for missing entries."
-          )
-        val key        = ev.typeIdErased
-        val newEntries = entries.updated(key, result)
-        new Context(newEntries, null)
-      case None => self
+  def update[A >: R](f: A => A)(implicit ev: IsNominalType[A]): Context[R] = {
+    val key      = ev.typeIdErased
+    val existing = entries.get(key)
+    if (existing == null) self
+    else {
+      val result = f(existing.asInstanceOf[A])
+      if (result == null)
+        throw new NullPointerException(
+          s"Context.update: transform returned null for type ${ev.typeId.fullName}. " +
+            "Context uses null internally as a sentinel for missing entries."
+        )
+      new Context(entries.updated(key, result), null)
     }
+  }
 
   /**
    * Returns a context that holds the entries of both contexts. When both hold a

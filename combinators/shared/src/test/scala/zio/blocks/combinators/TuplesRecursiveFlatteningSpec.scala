@@ -64,6 +64,21 @@ object TuplesRecursiveFlatteningSpec extends ZIOSpecDefault {
         val t      = summon[Tuples.Tuples[(Int, String, Boolean), Double]]
         val result = t.separate(t.combine((1, "a", true), 3.0))
         assertTrue(result == ((1, "a", true), 3.0))
+      },
+      test("separates a nested tuple on the left") {
+        val t      = summon[Tuples.Tuples[((Int, String), Boolean), (Double, Char)]]
+        val result = t.separate(t.combine(((8080, "localhost"), true), (3.0, 'x')))
+        assertTrue(result == (((8080, "localhost"), true), (3.0, 'x')))
+      },
+      test("separates a nested tuple on the right") {
+        val t      = summon[Tuples.Tuples[(Int, Int), ((Int, Int), Int)]]
+        val result = t.separate(t.combine((1, 2), ((3, 4), 5)))
+        assertTrue(result == ((1, 2), ((3, 4), 5)))
+      },
+      test("separates deeply nested tuples on both sides") {
+        val t      = summon[Tuples.Tuples[(((Int, String), Boolean), Double), ((Char, Long), Int)]]
+        val result = t.separate(t.combine((((1, "a"), true), 2.0), (('x', 42L), 7)))
+        assertTrue(result == ((((1, "a"), true), 2.0), (('x', 42L), 7)))
       }
     ),
     suite("Round-trip consistency")(

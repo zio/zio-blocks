@@ -38,6 +38,9 @@ object ToonHardeningSpec extends SchemaBaseSpec {
   case class WeirdKeys(@Modifier.rename("a[b") ab: Int, @Modifier.rename("a{b") brace: Int)
   object WeirdKeys { implicit val schema: Schema[WeirdKeys] = Schema.derived }
 
+  case class Server(host: String, port: Int)
+  object Server { implicit val schema: Schema[Server] = Schema.derived }
+
   private def messageOf[A](result: Either[SchemaError, A]): String =
     result.fold(_.getMessage, _ => "")
 
@@ -45,19 +48,19 @@ object ToonHardeningSpec extends SchemaBaseSpec {
     suite("malformed headers")(
       test("rejects a negative array length") {
         val result = ToonCodec.dynamicValueCodec.decode("items[-1]:\n  - a\n", ReaderConfig)
-        assertTrue(messageOf(result) == "Invalid array length: -1 at: .")
+        assertTrue(messageOf(result) == "Invalid array length: -1 (line: 1, column: 11) at: .")
       },
       test("rejects an empty array length") {
         val result = ToonCodec.dynamicValueCodec.decode("items[]: 1\n", ReaderConfig)
-        assertTrue(messageOf(result) == "Empty array length at: .")
+        assertTrue(messageOf(result) == "Empty array length (line: 1, column: 10) at: .")
       },
       test("rejects an overflowing array length") {
         val result = ToonCodec.dynamicValueCodec.decode("items[999999999999999999999]: 1\n", ReaderConfig)
-        assertTrue(messageOf(result) == "Invalid array length: 999999999999999999999 at: .")
+        assertTrue(messageOf(result) == "Invalid array length: 999999999999999999999 (line: 1, column: 31) at: .")
       },
       test("rejects an unclosed tabular field list") {
         val result = ToonCodec.dynamicValueCodec.decode("items[1]{id,name: 1\n", ReaderConfig)
-        assertTrue(messageOf(result) == "Expected closing } in field list at: .")
+        assertTrue(messageOf(result) == "Expected closing } in field list (line: 1, column: 19) at: .")
       },
       test("parses an indented array header") {
         decodeDynamic(
@@ -165,6 +168,19 @@ object ToonHardeningSpec extends SchemaBaseSpec {
         val codec  = ToonCodec.dynamicValueCodec
         val result = codec.decode("outer:\n  inner: 1\n  badline\n", ReaderConfig)
         assertTrue(result.isLeft) && assertTrue(messageOf(result).contains("Expected key:value, no colon found"))
+      },
+      test("primitive errors report the line and column of the bad value") {
+        val codec  = Schema[Server].derive(ToonFormat)
+        val result = codec.decode("host: ok\nport: bad", ReaderConfig)
+        assertTrue(messageOf(result) == "Expected int, got: bad (line: 2, column: 7) at: .port")
+      },
+      test("structural errors report the line and column") {
+        val codec  = Schema[Server].derive(ToonFormat)
+        val result = codec.decode("host: ok\nbadline", ReaderConfig)
+        assertTrue(
+          messageOf(result).contains("Expected key:value, no colon found"),
+          messageOf(result).contains("(line: 2, column: 1)")
+        )
       }
     )
   )

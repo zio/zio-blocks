@@ -36,9 +36,10 @@ import scala.util.control.NonFatal
  *
  * On bad input the `decode` methods return a `Left` with a
  * [[zio.blocks.schema.SchemaError]], instead of throwing; its message ends with
- * the path to the failing value, such as `at: .port`. Each `encode` and
- * `decode` method has an overload that takes a [[WriterConfig]] or a
- * [[ReaderConfig]]; the others use the defaults. The encoded output does not
+ * the path to the failing value, such as `at: .port`, and reader errors also
+ * carry the input line and column, such as `(line: 2, column: 7)`. Each
+ * `encode` and `decode` method has an overload that takes a [[WriterConfig]] or
+ * a [[ReaderConfig]]; the others use the defaults. The encoded output does not
  * end with a newline.
  *
  * To write a codec by hand, implement `decodeValue` and `encodeValue`.
@@ -647,7 +648,7 @@ object ToonCodec {
       in.skipBlankLines()
       val s = in.readString()
       if (s.length == 1) s.charAt(0)
-      else error(s"Expected single char, got: $s")
+      else error(s"Expected single char, got: $s${in.locationSuffix}")
     }
 
     def encodeValue(x: Char, out: ToonWriter): Unit = out.writeChar(x)
@@ -655,7 +656,7 @@ object ToonCodec {
     override def decodeKey(in: ToonReader): Char = {
       val s = in.readString()
       if (s.length == 1) s.charAt(0)
-      else error(s"Expected single char, got: $s")
+      else error(s"Expected single char, got: $s${in.locationSuffix}")
     }
 
     override def encodeKey(x: Char, out: ToonWriter): Unit = out.writeChar(x)
@@ -1032,9 +1033,9 @@ object ToonCodec {
         case _          => new DynamicValue.Primitive(new PrimitiveValue.String(rawString))
       }
 
-    private def parseLengthAndDelimiter(bracketContent: String): (Int, Delimiter) = {
+    private def parseLengthAndDelimiter(in: ToonReader, bracketContent: String): (Int, Delimiter) = {
       val trimmed = ToonReader.trimSpaces(bracketContent)
-      if (trimmed.isEmpty) error("Empty array length")
+      if (trimmed.isEmpty) error(s"Empty array length${in.locationSuffix}")
       val lastChar = trimmed.charAt(trimmed.length - 1)
       val delim    =
         if (lastChar == '\t') Delimiter.Tab
@@ -1043,8 +1044,8 @@ object ToonCodec {
       val lengthStr = ToonReader.trimSpaces(if (delim != Delimiter.Comma) trimmed.dropRight(1) else trimmed)
       val length    =
         try lengthStr.toInt
-        catch { case _: NumberFormatException => error(s"Invalid array length: $lengthStr") }
-      if (length < 0) error(s"Invalid array length: $lengthStr")
+        catch { case _: NumberFormatException => error(s"Invalid array length: $lengthStr${in.locationSuffix}") }
+      if (length < 0) error(s"Invalid array length: $lengthStr${in.locationSuffix}")
       (length, delim)
     }
 
@@ -1186,12 +1187,12 @@ object ToonCodec {
         val (rawKey, wasQuoted) = in.readKeyWithQuoteInfo()
         val bracketStart        = if (wasQuoted) quotedArrayNotationStart(rawKey) else rawKey.indexOf('[')
         if (bracketStart >= 0 && rawKey.indexOf(']', bracketStart) < 0)
-          error("Expected closing ] in array header")
+          error(s"Expected closing ] in array header${in.locationSuffix}")
         if (bracketStart >= 0) {
           val bracketEnd = rawKey.indexOf(']', bracketStart)
           val braceStart = rawKey.indexOf('{', bracketEnd)
           if (braceStart >= 0 && rawKey.indexOf('}', braceStart) < 0)
-            error("Expected closing } in field list")
+            error(s"Expected closing } in field list${in.locationSuffix}")
         }
         val hasArrayNotation   = bracketStart >= 0 && rawKey.indexOf(']', bracketStart) > bracketStart
         val (fieldName, value) =
@@ -1279,7 +1280,7 @@ object ToonCodec {
               // A conflict is when we would overwrite a non-record with a different value
               if (in.isStrict) {
                 error(
-                  s"Path expansion conflict at key '$key': cannot overwrite existing value with new value in strict mode"
+                  s"Path expansion conflict at key '$key': cannot overwrite existing value with new value in strict mode${in.locationSuffix}"
                 )
               }
               value
@@ -1305,18 +1306,19 @@ object ToonCodec {
       val content      = in.peekTrimmedContent
       val bracketStart = content.indexOf('[')
       val bracketEnd   = content.indexOf(']', bracketStart)
-      if (bracketStart < 0 || bracketEnd < 0) error("Expected array header with []")
+      if (bracketStart < 0 || bracketEnd < 0) error(s"Expected array header with []${in.locationSuffix}")
       val bracketContent        = content.substring(bracketStart + 1, bracketEnd)
-      val (length, delim)       = parseLengthAndDelimiter(bracketContent)
+      val (length, delim)       = parseLengthAndDelimiter(in, bracketContent)
       var afterBracket          = bracketEnd + 1
       var fields: Array[String] = null
       if (afterBracket < content.length && content.charAt(afterBracket) == '{') {
         val braceEnd = content.indexOf('}', afterBracket)
-        if (braceEnd < 0) error("Expected closing } in field list")
+        if (braceEnd < 0) error(s"Expected closing } in field list${in.locationSuffix}")
         fields = parseFieldNames(content.substring(afterBracket + 1, braceEnd), delim)
         afterBracket = braceEnd + 1
       }
-      if (afterBracket >= content.length || content.charAt(afterBracket) != ':') error("Expected : after array header")
+      if (afterBracket >= content.length || content.charAt(afterBracket) != ':')
+        error(s"Expected : after array header${in.locationSuffix}")
       val inlineContent = content.substring(afterBracket + 1).trim
       in.advanceLine()
       in.setActiveDelimiter(delim)
@@ -1355,12 +1357,12 @@ object ToonCodec {
       val bracketStart          = rawKey.indexOf('[')
       val bracketEnd            = rawKey.indexOf(']', bracketStart)
       val bracketContent        = rawKey.substring(bracketStart + 1, bracketEnd)
-      val (length, delim)       = parseLengthAndDelimiter(bracketContent)
+      val (length, delim)       = parseLengthAndDelimiter(in, bracketContent)
       var fields: Array[String] = null
       val braceStart            = rawKey.indexOf('{', bracketEnd)
       val braceEnd              = rawKey.indexOf('}', braceStart)
       if (braceStart > 0) {
-        if (braceEnd < braceStart) error("Expected closing } in field list")
+        if (braceEnd < braceStart) error(s"Expected closing } in field list${in.locationSuffix}")
         fields = parseFieldNames(rawKey.substring(braceStart + 1, braceEnd), delim)
       }
       val builder    = ChunkBuilder.make[DynamicValue]()

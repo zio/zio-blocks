@@ -105,6 +105,14 @@ object Scala3DerivationSpec extends ZIOSpecDefault {
         )
       }
     ),
+    suite("Predefined type constructors")(
+      test("TypeId.of[List] equals TypeId.list and unapplied List[Int]") {
+        assertTrue(
+          TypeId.of[List] == TypeId.list,
+          TypeId.unapplied(TypeId.of[List[Int]]) == TypeId.list
+        )
+      }
+    ),
     suite("Opaque Types")(
       test("opaque types are detected correctly") {
         val emailId = TypeId.of[OpaqueTypes.Email]
