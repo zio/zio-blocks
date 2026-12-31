@@ -816,6 +816,52 @@ object AsyncCoverageSpec extends ZIOSpecDefault {
         observeLong(Async.failTrusted(boom)) == "trusted:step",
         observeLong(pendingLong.asInstanceOf[Async[Long]]) == "pending"
       )
+    },
+    test("default trustedFailure delegates to failure for every step fold") {
+      val boom = new RuntimeException("trusted-default")
+
+      def observe[A](async: Async[A]): String =
+        Async.foldStep(async)(new Async.StepFold[A, String] {
+          def success(value: A): String              = "success:" + value
+          def failure(cause: Throwable): String      = "failure:" + cause.getMessage
+          def pending(pollable: Pollable[A]): String = "pending"
+        })
+
+      def observeDouble(async: Async[Double]): String =
+        Async.foldDoubleStep(async)(new Async.DoubleStepFold[String] {
+          def successDouble(value: Double): String              = "success:" + value
+          def failureDouble(cause: Throwable): String           = "failure:" + cause.getMessage
+          def pendingDouble(pollable: Pollable[Double]): String = "pending"
+        })
+
+      def observeFloat(async: Async[Float]): String =
+        Async.foldFloatStep(async)(new Async.FloatStepFold[String] {
+          def successFloat(value: Float): String              = "success:" + value
+          def failureFloat(cause: Throwable): String          = "failure:" + cause.getMessage
+          def pendingFloat(pollable: Pollable[Float]): String = "pending"
+        })
+
+      def observeInt(async: Async[Int]): String =
+        Async.foldIntStep(async)(new Async.IntStepFold[String] {
+          def successInt(value: Int): String              = "success:" + value
+          def failureInt(cause: Throwable): String        = "failure:" + cause.getMessage
+          def pendingInt(pollable: Pollable[Int]): String = "pending"
+        })
+
+      def observeLong(async: Async[Long]): String =
+        Async.foldLongStep(async)(new Async.LongStepFold[String] {
+          def successLong(value: Long): String              = "success:" + value
+          def failureLong(cause: Throwable): String         = "failure:" + cause.getMessage
+          def pendingLong(pollable: Pollable[Long]): String = "pending"
+        })
+
+      assertTrue(
+        observe(Async.failTrusted(boom)) == "failure:trusted-default",
+        observeDouble(Async.failTrusted(boom)) == "failure:trusted-default",
+        observeFloat(Async.failTrusted(boom)) == "failure:trusted-default",
+        observeInt(Async.failTrusted(boom)) == "failure:trusted-default",
+        observeLong(Async.failTrusted(boom)) == "failure:trusted-default"
+      )
     }
   )
 }

@@ -89,6 +89,25 @@ object AsyncPromiseCompileErrorSpec extends ZIOSpecDefault {
         fa
         """
       }.map(result => assert(result)(isRight))
+    },
+    test("Async.promise rejects a typed binder followed by an inline unit expression") {
+      typeCheck {
+        """
+        import zio.blocks.async._
+        inline def unit(): Unit = ()
+        val fa: Async[String] = Async.promise[String] { (c: Completer[String]) => c.succeed("x"); unit() }
+        fa
+        """
+      }.map(result => assert(result)(isLeft))
+    },
+    test("Async.promise rejects a typed binder followed by a nested unit block") {
+      typeCheck {
+        """
+        import zio.blocks.async._
+        val fa: Async[String] = Async.promise[String] { (c: Completer[String]) => c.succeed("x"); { () } }
+        fa
+        """
+      }.map(result => assert(result)(isLeft))
     }
   )
 }
