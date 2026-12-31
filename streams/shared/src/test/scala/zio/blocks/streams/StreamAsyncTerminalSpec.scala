@@ -19,7 +19,6 @@ package zio.blocks.streams
 import java.util.concurrent.atomic.AtomicInteger
 
 import scala.concurrent.ExecutionContext
-import scala.util.Try
 
 import zio._
 import zio.blocks.async._
@@ -367,6 +366,38 @@ object StreamAsyncTerminalSpec extends StreamsBaseSpec {
         _          <- run(reader.started)
         second      = fa.toFuture
         _           = reader.resume()
+        firstDone  <- ZIO.fromFuture(_ => first)
+        secondDone <- ZIO.fromFuture(_ => second)
+      } yield assertTrue(firstDone == 1, secondDone == 1)
+    },
+    test("AsyncInterpreter raw read wakes a registered driver on a synchronous terminal poll") {
+      val started = new Completer[Unit]
+      final class Gate extends Pollable[Any] {
+        @volatile var ready                        = false
+        private var polls                          = 0
+        def poll(onComplete: Runnable): Async[Any] =
+          if (ready) Async.succeed(1)
+          else {
+            val first = synchronized { polls += 1; polls == 1 }
+            if (first) started.succeed(())
+            this
+          }
+      }
+      val gate   = new Gate
+      val source = new Reader.AsyncReader[Any] {
+        def close(): Async[Unit]                  = Async.succeed(())
+        def isClosed: Async[Boolean]              = Async.succeed(false)
+        def readable(): Async[Boolean]            = Async.succeed(false)
+        def read[A >: Any](sentinel: A): Async[A] = gate.asInstanceOf[Async[A]]
+      }
+      val interpreter = new AsyncInterpreter(source)
+      val fa          = interpreter.read[Any]("done")
+      val first       = fa.toFuture
+      for {
+        _          <- run(started)
+        _          <- Live.live(ZIO.sleep(zio.Duration.fromMillis(50)))
+        _           = gate.ready = true
+        second      = fa.toFuture
         firstDone  <- ZIO.fromFuture(_ => first)
         secondDone <- ZIO.fromFuture(_ => second)
       } yield assertTrue(firstDone == 1, secondDone == 1)
