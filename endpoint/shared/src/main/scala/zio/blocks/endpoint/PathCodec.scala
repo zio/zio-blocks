@@ -95,7 +95,7 @@ sealed trait PathCodec[A] { self =>
    * Matches this path or `that` one, both literal-only (`notes` or `memos`).
    * Decoding tries both; formatting writes this path. Both sides must capture
    * nothing, which the compiler checks: a capturing codec mapped to `Unit`,
-   * such as `PathCodec.int("id").transform(_ => (), _ => 0)`, does not compile
+   * such as `PathCodec.int("id").transform(_ => ())(_ => 0)`, does not compile
    * here.
    *
    * Use one literal segment per branch. A branch of two or more literal
@@ -125,10 +125,11 @@ sealed trait PathCodec[A] { self =>
 
   /**
    * Expands `orElse` branches into one literal-only path per branch, without
-   * duplicates. A path without `orElse` gives itself. The empty path gives an
-   * empty list, and an empty branch, as in `orElse(PathCodec.empty)`, gives no
-   * path: a known bug. Throws `IllegalStateException` when a branch is not a
-   * single literal, such as `PathCodec("api/v1")` or a literal passed through
+   * duplicates. A path without `orElse` gives itself, and the empty path gives
+   * a single empty path, so a root route can be stored in a [[RouteTree]]. An
+   * empty branch, as in `orElse(PathCodec.empty)`, gives that empty path.
+   * Throws `IllegalStateException` when a branch is not a single literal or the
+   * empty path, such as `PathCodec("api/v1")` or a literal passed through
    * `transform` (see `orElse`).
    */
   final def alternatives: List[PathCodec[A]] =
@@ -173,11 +174,12 @@ sealed trait PathCodec[A] { self =>
       }
 
   /**
-   * Writes `value` into the path, with a leading slash. Captured strings are
-   * copied into the path as they are, without checks, so validate values that
-   * come from users. It returns `Left` when a `transformOrFail` encoder fails
-   * or the path contains an `unused` part. For an `orElse` path it writes the
-   * first branch.
+   * Writes `value` into the path, with a leading slash. A captured string stays
+   * one segment, even when it contains `/` or `..`; [[zio.http.Path#encode]]
+   * percent-encodes it, while [[zio.http.Path#render]] shows it raw. Validate
+   * values that are rendered without encoding. It returns `Left` when a
+   * `transformOrFail` encoder fails or the path contains an `unused` part. For
+   * an `orElse` path it writes the first branch.
    *
    * {{{
    * val notePath = PathCodec("notes") / PathCodec.int("id")
@@ -192,9 +194,9 @@ sealed trait PathCodec[A] { self =>
    * Tests whether `path` matches, like `decode(path).isRight` but without
    * building the decoded value for literal and capturing segments; a
    * `transform` or `transformOrFail` still runs its decoder. They agree when
-   * every `orElse` branch is one literal segment. With an empty branch
-   * (`orElse(PathCodec.empty)`) or a branch of several segments, `matches` can
-   * return `false` where `decode` succeeds: a known bug.
+   * every `orElse` branch is one literal segment or the empty path. With a
+   * branch of several segments, `matches` can return `false` where `decode`
+   * succeeds: a known bug.
    */
   final def matches(path: Path): Boolean =
     PathCodecRuntime.matchesCodec(self, path.segments)
@@ -215,7 +217,7 @@ sealed trait PathCodec[A] { self =>
    *
    * final case class NoteId(value: Int)
    *
-   * val noteId = PathCodec.int("id").transform(NoteId(_), (id: NoteId) => id.value)
+   * val noteId = PathCodec.int("id").transform(NoteId(_))((id: NoteId) => id.value)
    *
    * noteId.decode(Path("/42")) // Right(NoteId(42))
    * noteId.format(NoteId(7))   // Right(/7)
@@ -230,13 +232,11 @@ sealed trait PathCodec[A] { self =>
    *   a path codec with the transformed value type and the same route shape as
    *   `self`
    */
-  final def transform[B, PV](decode: A => B, encode: B => A)(implicit
-    ev: SegmentCodec.CombinePathVars[self.PathVars, SegmentCodec.NoPathVars, PV]
+  final def transform[B, PV](decode: A => B)(encode: B => A)(implicit
+    ev: SegmentCodec.TransformPathVars[self.PathVars, A, B, PV]
   ): PathCodec[B] { type PathVars = PV } = {
-    // `ev` reifies `self`'s registry to a concrete type (identity
-    // concatenation with the empty registry). The result never carries an
-    // abstract projection, which keeps Scala 2.13 codegen stable on the modules
-    // that still cross-build there.
+    // `ev` retypes a single capture's registry entry (and leaves a multi-capture
+    // or empty registry unchanged); see `SegmentCodec.TransformPathVars`.
     val _ = ev
     PathCodec
       .Transform(self, (value: A) => Right(decode(value)), (value: B) => Right(encode(value)))
@@ -256,7 +256,8 @@ sealed trait PathCodec[A] { self =>
    * import zio.http.Path
    *
    * val positive = PathCodec.int("id").transformOrFail(
-   *   (id: Int) => if (id > 0) Right(id) else Left("not positive: " + id),
+   *   (id: Int) => if (id > 0) Right(id) else Left("not positive: " + id)
+   * )(
    *   (id: Int) => if (id > 0) Right(id) else Left("not positive")
    * )
    *
@@ -275,13 +276,13 @@ sealed trait PathCodec[A] { self =>
    *   `self`
    */
   final def transformOrFail[B, PV](
-    decode: A => Either[String, B],
+    decode: A => Either[String, B]
+  )(
     encode: B => Either[String, A]
-  )(implicit ev: SegmentCodec.CombinePathVars[self.PathVars, SegmentCodec.NoPathVars, PV]): PathCodec[B] {
+  )(implicit ev: SegmentCodec.TransformPathVars[self.PathVars, A, B, PV]): PathCodec[B] {
     type PathVars = PV
   } = {
-    // Registry reification: see `transform` (identity concatenation with the
-    // empty registry).
+    // Registry retyping: see `transform`.
     val _ = ev
     PathCodec.Transform(self, decode, encode).asInstanceOf[PathCodec[B] { type PathVars = PV }]
   }

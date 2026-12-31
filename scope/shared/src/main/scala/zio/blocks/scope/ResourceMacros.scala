@@ -250,17 +250,39 @@ private[scope] object ResourceMacros {
     val wireMap  = scala.collection.mutable.Map[String, WireInfo]()
     val aliasMap = scala.collection.mutable.Map[String, String]()
 
-    def resolveWire(targetType: TypeRepr, chain: List[String]): Unit = {
+    def abortIfCycle(path: List[String], key: String): Unit =
+      abortIfCanonicalCycle(path, path, key)
+
+    def abortIfCanonicalCycle(path: List[String], canonicalPath: List[String], key: String): Unit =
+      if (path.contains(key)) {
+        val cycleStart = path.indexOf(key)
+        val cyclePath  = List.newBuilder[String]
+        var idx        = cycleStart
+        while (idx < path.length) {
+          val name      = path(idx)
+          val canonical = if (idx < canonicalPath.length) canonicalPath(idx) else null
+          cyclePath.addOne(name)
+          if ((canonical ne null) && canonical != name) cyclePath.addOne(canonical)
+          idx += 1
+        }
+        cyclePath.addOne(key)
+        MacroCore.abortDependencyCycle(cyclePath.result())
+      }
+
+    def resolveWire(targetType: TypeRepr, chain: List[String], canonicalChain: List[String]): Unit = {
       val requiredKey = typeKey(targetType)
 
-      // Check if we already have an alias for this type
-      if (aliasMap.contains(requiredKey)) return
+      // Check for a cycle before the alias early return: every ancestor on
+      // `chain` is already registered in `aliasMap`, so checking `aliasMap`
+      // first would hide the cycle and let code generation fail later.
+      abortIfCanonicalCycle(chain, canonicalChain, requiredKey)
 
-      // Check for cycle using required key
-      if (chain.contains(requiredKey)) {
-        val cycleStart = chain.indexOf(requiredKey)
-        val cyclePath  = chain.drop(cycleStart) :+ requiredKey
-        MacroCore.abortDependencyCycle(cyclePath)
+      // Check if we already have an alias for this type
+      aliasMap.get(requiredKey) match {
+        case Some(canonicalKey) =>
+          abortIfCycle(canonicalChain, canonicalKey)
+          return
+        case None =>
       }
 
       // Find matching wire from explicit wires (including subtype matches)
@@ -289,6 +311,10 @@ private[scope] object ResourceMacros {
       // Use the wire's output type as the canonical key
       val canonicalKey = typeKey(wire.outType)
 
+      // A wire whose output is already being expanded is a cycle even when
+      // reached through a different required type (e.g. a subtype alias).
+      abortIfCycle(canonicalChain, canonicalKey)
+
       // Register the alias from required type to canonical type
       aliasMap(requiredKey) = canonicalKey
 
@@ -297,15 +323,16 @@ private[scope] object ResourceMacros {
         wireMap(canonicalKey) = wire
 
         // Recurse into dependencies using canonical key in chain
-        val newChain = chain :+ requiredKey
+        val newChain          = chain :+ requiredKey
+        val newCanonicalChain = canonicalChain :+ canonicalKey
         wire.inTypes.foreach { depType =>
-          resolveWire(depType, newChain)
+          resolveWire(depType, newChain, newCanonicalChain)
         }
       }
     }
 
     // Start resolution from T
-    resolveWire(tpe, Nil)
+    resolveWire(tpe, Nil, Nil)
 
     // Validate: check for duplicate parameter types within constructors
     wireMap.values.foreach { we =>

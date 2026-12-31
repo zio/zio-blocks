@@ -34,7 +34,7 @@ import zio.blocks.schema.json.Json
 import java.math.{BigDecimal => JBigDecimal, BigInteger => JBigInteger}
 import java.time._
 import java.util.{Currency, UUID}
-import scala.util.control.NoStackTrace
+import scala.util.control.{NoStackTrace, NonFatal}
 import scala.jdk.CollectionConverters._
 
 /**
@@ -163,18 +163,10 @@ object BsonEncoder {
  * [[BsonDecoder.Error]] that carries the path to the bad value. A derived
  * [[BsonCodec]] holds one; adapt one with `map` or `mapOrFail`.
  *
- * Only a [[BsonDecoder.Error]] becomes a `Left`. A known bug lets other
- * exceptions escape: a string that does not parse as a `UUID`, `Currency`,
- * `ZoneId` or `java.time` value, or a `DayOfWeek` or `Month` that is not an
- * upper-case name, throws its parser's exception: `IllegalArgumentException`
- * for `UUID`, `Currency`, `DayOfWeek` and `Month`, a
- * `java.time.DateTimeException` or one of its subclasses for `Year`,
- * `YearMonth`, `ZoneId` and `ZoneOffset`, and [[zio.blocks.schema.SchemaError]]
- * for the ISO-8601 types such as `Instant`, `LocalDate` and `Duration`. Through
- * `decode`, a primitive or record value of the wrong BSON type throws
- * `org.bson.BsonInvalidOperationException` instead of returning `Left`, and a
- * `Char` string that is not exactly one character long throws
- * `RuntimeException`.
+ * A [[BsonDecoder.Error]], a failed parser (`UUID`, `Currency`, `ZoneId`, or a
+ * `java.time` value), a wrong BSON type, and a recursive value nested deeper
+ * than [[BsonDecoder.MaxNestingDepth]] all become a `Left`; the safe methods
+ * never throw a decoding exception.
  *
  * {{{
  * import org.bson.BsonDocument
@@ -200,24 +192,29 @@ trait BsonDecoder[A] { self =>
   /**
    * Reads one value at the current position of `reader` and returns it, or the
    * [[BsonDecoder.Error]] that stopped it. A record reads a whole document, so
-   * it can start at the top of an `org.bson.BsonDocumentReader`. Other
-   * exceptions are thrown, not returned (a known bug; see [[BsonDecoder]]).
+   * it can start at the top of an `org.bson.BsonDocumentReader`. Parser,
+   * reader, wrong-type and recursion failures are also returned as a `Left`.
    */
   def decode(reader: BsonReader): Either[BsonDecoder.Error, A] =
-    try Right(decodeUnsafe(reader, Nil, BsonDecoder.BsonDecoderContext.default))
+    try Right(BsonDecoder.nested(Nil)(decodeUnsafe(reader, Nil, BsonDecoder.BsonDecoderContext.default)))
     catch {
-      case e: BsonDecoder.Error => Left(e)
+      case e: BsonDecoder.Error  => Left(e)
+      case e if NonFatal(e)      => Left(BsonDecoder.Error(Nil, BsonDecoder.errorMessage(e)))
+      case _: StackOverflowError => Left(BsonDecoder.Error(Nil, "Maximum recursion depth exceeded"))
     }
 
   /**
    * Converts `value`, such as a `BsonDocument` read from MongoDB, and returns
    * the result or the [[BsonDecoder.Error]] that stopped it. A string that its
-   * parser rejects throws instead (a known bug; see [[BsonDecoder]]).
+   * parser rejects, a value of the wrong BSON type, and an over-deep recursive
+   * value all return a `Left`.
    */
   def fromBsonValue(value: BsonValue): Either[BsonDecoder.Error, A] =
-    try Right(fromBsonValueUnsafe(value, Nil, BsonDecoder.BsonDecoderContext.default))
+    try Right(BsonDecoder.nested(Nil)(fromBsonValueUnsafe(value, Nil, BsonDecoder.BsonDecoderContext.default)))
     catch {
-      case e: BsonDecoder.Error => Left(e)
+      case e: BsonDecoder.Error  => Left(e)
+      case e if NonFatal(e)      => Left(BsonDecoder.Error(Nil, BsonDecoder.errorMessage(e)))
+      case _: StackOverflowError => Left(BsonDecoder.Error(Nil, "Maximum recursion depth exceeded"))
     }
 
   /**
@@ -310,6 +307,37 @@ object BsonDecoder {
   }
 
   /**
+   * The maximum number of nested documents, arrays and variants that a derived
+   * decoder enters, matching MongoDB's maximum BSON nesting depth. Deeper input
+   * fails with `Maximum recursion depth exceeded`.
+   */
+  final val MaxNestingDepth: Int = 100
+
+  private val nestingDepth = new ThreadLocal[Integer] {
+    override def initialValue(): Integer = Integer.valueOf(0)
+  }
+
+  private[bson] def nested[A](trace: List[BsonTrace])(body: => A): A = {
+    val depth = nestingDepth.get.intValue()
+    if (depth >= MaxNestingDepth) throw Error(trace, "Maximum recursion depth exceeded")
+    nestingDepth.set(Integer.valueOf(depth + 1))
+    try body
+    finally nestingDepth.set(Integer.valueOf(depth))
+  }
+
+  private[bson] def errorMessage(error: Throwable): String = {
+    val msg = error.getMessage
+    if (msg eq null) s"${error.getClass.getName}: (no message)" else msg
+  }
+
+  private[bson] def protect[A](trace: List[BsonTrace])(body: => A): A =
+    try body
+    catch {
+      case e: BsonDecoder.Error => throw e
+      case e if NonFatal(e)     => throw Error(trace, errorMessage(e))
+    }
+
+  /**
    * A decoding failure: what went wrong in `message`, such as
    * `Expected INT32 but got STRING` or `Missing required field: total`, and
    * where in `trace`, innermost step first. Its `getMessage` is
@@ -333,11 +361,13 @@ object BsonDecoder {
    */
   val bigInteger: BsonDecoder[JBigInteger] = new BsonDecoder[JBigInteger] {
     def decodeUnsafe(reader: BsonReader, trace: List[BsonTrace], ctx: BsonDecoderContext): JBigInteger =
-      new JBigInteger(reader.readString())
+      BsonDecoder.protect(trace)(new JBigInteger(reader.readString()))
 
     def fromBsonValueUnsafe(value: BsonValue, trace: List[BsonTrace], ctx: BsonDecoderContext): JBigInteger =
-      if (value.isString) new JBigInteger(value.asString().getValue)
-      else throw Error(trace, s"Expected STRING but got ${value.getBsonType}")
+      BsonDecoder.protect(trace) {
+        if (value.isString) new JBigInteger(value.asString().getValue)
+        else throw Error(trace, s"Expected STRING but got ${value.getBsonType}")
+      }
   }
 }
 
@@ -351,14 +381,13 @@ object BsonDecoder {
  * class field, in declaration order, named after its `Modifier.rename`, or else
  * after the field name as the case class's `Modifier.fieldNaming` maps it, if
  * it has one. It leaves out `Modifier.transient` fields, and on decode fills a
- * missing field with its default value or fails with
- * `Missing required field: <name>`. A collection becomes an array and a map
- * with `String` keys a document. A sealed trait is stored as
- * [[BsonSchemaCodec.SumTypeHandling]] says, and so is `Option`: with the
- * default setting, as a `{"Some": {"value": ...}}` or `{"None": {}}`
- * sub-document rather than the value or `null` (a known bug). The companion's
- * codecs list the BSON type of each primitive; `java.time` values, `UUID`,
- * `BigInt` and `Char` are strings.
+ * missing field with its default value (or `None` for an `Option` field) or
+ * fails with `Missing required field: <name>`. A collection becomes an array
+ * and a map with `String` keys a document. A sealed trait is stored as
+ * [[BsonSchemaCodec.SumTypeHandling]] says; `Option` is not affected, storing
+ * `None` as BSON `null` and `Some(x)` as `x`. The companion's codecs list the
+ * BSON type of each primitive; `java.time` values, `UUID`, `BigInt` and `Char`
+ * are strings.
  *
  * {{{
  * import org.bson.types.ObjectId
@@ -438,9 +467,9 @@ object BsonCodec {
     },
     new BsonDecoder[A] {
       def decodeUnsafe(reader: BsonReader, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): A =
-        readValue(reader)
+        BsonDecoder.protect(trace)(readValue(reader))
       def fromBsonValueUnsafe(value: BsonValue, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): A =
-        fromBson(value, trace)
+        BsonDecoder.protect(trace)(fromBson(value, trace))
     }
   )
 
@@ -466,30 +495,59 @@ object BsonCodec {
       else throw BsonDecoder.Error(trace, s"Expected BOOLEAN but got ${v.getBsonType}")
   )
 
+  private def checkedInt32[A](
+    writeValue: (BsonWriter, A) => Unit,
+    toBson: A => BsonValue,
+    fromInt: Int => A,
+    min: Int,
+    max: Int,
+    name: String
+  ): BsonCodec[A] = {
+    def check(value: Int, trace: List[BsonTrace]): A =
+      if (value >= min && value <= max) fromInt(value)
+      else throw BsonDecoder.Error(trace, s"Value $value is out of range for $name")
+    BsonCodec(
+      new BsonEncoder[A] {
+        def encode(writer: BsonWriter, value: A, ctx: BsonEncoder.EncoderContext): Unit =
+          writeValue(writer, value)
+        def toBsonValue(value: A): BsonValue = toBson(value)
+      },
+      new BsonDecoder[A] {
+        def decodeUnsafe(reader: BsonReader, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): A =
+          BsonDecoder.protect(trace)(check(reader.readInt32(), trace))
+        def fromBsonValueUnsafe(value: BsonValue, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): A =
+          BsonDecoder.protect(trace) {
+            if (value.isInt32) check(value.asInt32().getValue, trace)
+            else throw BsonDecoder.Error(trace, s"Expected INT32 but got ${value.getBsonType}")
+          }
+      }
+    )
+  }
+
   /**
-   * Writes a `Byte` as BSON `INT32`. Decoding keeps the low 8 bits of the
-   * `INT32` without a range check, so `300` decodes as `44` (a known bug).
+   * Writes a `Byte` as BSON `INT32`. Decoding rejects an `INT32` outside the
+   * `Byte` range with `Value ... is out of range for Byte`.
    */
-  val byte: BsonCodec[Byte] = primitive[Byte](
+  val byte: BsonCodec[Byte] = checkedInt32[Byte](
     (w, v) => w.writeInt32(v.toInt),
     v => new org.bson.BsonInt32(v.toInt),
-    r => r.readInt32().toByte,
-    (v, trace) =>
-      if (v.isInt32) v.asInt32().getValue.toByte
-      else throw BsonDecoder.Error(trace, s"Expected INT32 but got ${v.getBsonType}")
+    _.toByte,
+    Byte.MinValue,
+    Byte.MaxValue,
+    "Byte"
   )
 
   /**
-   * Writes a `Short` as BSON `INT32`. Decoding keeps the low 16 bits of the
-   * `INT32` without a range check, so `70000` decodes as `4464` (a known bug).
+   * Writes a `Short` as BSON `INT32`. Decoding rejects an `INT32` outside the
+   * `Short` range with `Value ... is out of range for Short`.
    */
-  val short: BsonCodec[Short] = primitive[Short](
+  val short: BsonCodec[Short] = checkedInt32[Short](
     (w, v) => w.writeInt32(v.toInt),
     v => new org.bson.BsonInt32(v.toInt),
-    r => r.readInt32().toShort,
-    (v, trace) =>
-      if (v.isInt32) v.asInt32().getValue.toShort
-      else throw BsonDecoder.Error(trace, s"Expected INT32 but got ${v.getBsonType}")
+    _.toShort,
+    Short.MinValue,
+    Short.MaxValue,
+    "Short"
   )
 
   /** Writes an `Int` as BSON `INT32`. */
@@ -543,8 +601,7 @@ object BsonCodec {
 
   /**
    * Writes a `Char` as a one-character BSON `STRING`. Decoding a string that is
-   * not exactly one character long fails, with a [[BsonDecoder.Error]] through
-   * `fromBsonValue` and a `RuntimeException` through `decode` (a known bug).
+   * not exactly one character long fails with a [[BsonDecoder.Error]].
    */
   val char: BsonCodec[Char] = primitive[Char](
     (w, v) => w.writeString(v.toString),
@@ -633,10 +690,10 @@ object BsonCodec {
       private val decoderContext = org.bson.codecs.DecoderContext.builder().build()
 
       def decodeUnsafe(reader: BsonReader, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): Json =
-        bsonValueToJson(bsonValueCodec.decode(reader, decoderContext), trace)
+        BsonDecoder.protect(trace)(bsonValueToJson(bsonValueCodec.decode(reader, decoderContext), trace))
 
       def fromBsonValueUnsafe(value: BsonValue, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): Json =
-        bsonValueToJson(value, trace)
+        BsonDecoder.protect(trace)(bsonValueToJson(value, trace))
     }
   )
 
@@ -724,8 +781,8 @@ object BsonCodec {
 
   /**
    * Writes a `DayOfWeek` as a BSON `STRING` such as `FRIDAY`. Decoding accepts
-   * only that upper-case name; another string throws `IllegalArgumentException`
-   * instead of returning `Left` (a known bug).
+   * only that upper-case name; another string fails with a
+   * [[BsonDecoder.Error]].
    */
   val dayOfWeek: BsonCodec[DayOfWeek] = stringBased[DayOfWeek](
     _.toString,
@@ -789,8 +846,8 @@ object BsonCodec {
 
   /**
    * Writes a `Month` as a BSON `STRING` such as `NOVEMBER`. Decoding accepts
-   * only that upper-case name; another string throws `IllegalArgumentException`
-   * instead of returning `Left` (a known bug).
+   * only that upper-case name; another string fails with a
+   * [[BsonDecoder.Error]].
    */
   val month: BsonCodec[Month] = stringBased[Month](
     _.toString,
@@ -893,19 +950,20 @@ object BsonCodec {
       def toBsonValue(value: Unit): BsonValue = new BsonDocument()
     },
     new BsonDecoder[Unit] {
-      def decodeUnsafe(reader: BsonReader, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): Unit = {
-        reader.readStartDocument()
-        while (reader.readBsonType() != org.bson.BsonType.END_OF_DOCUMENT) {
-          reader.readName()
-          reader.skipValue()
+      def decodeUnsafe(reader: BsonReader, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): Unit =
+        BsonDecoder.protect(trace) {
+          reader.readStartDocument()
+          while (reader.readBsonType() != org.bson.BsonType.END_OF_DOCUMENT) {
+            reader.readName()
+            reader.skipValue()
+          }
+          reader.readEndDocument()
         }
-        reader.readEndDocument()
-      }
       def fromBsonValueUnsafe(
         value: BsonValue,
         trace: List[BsonTrace],
         ctx: BsonDecoder.BsonDecoderContext
-      ): Unit = ()
+      ): Unit = BsonDecoder.protect(trace)(())
     }
   )
 

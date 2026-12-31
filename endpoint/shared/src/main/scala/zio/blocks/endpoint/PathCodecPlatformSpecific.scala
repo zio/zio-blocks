@@ -65,4 +65,21 @@ private[endpoint] trait PathCodecPlatformSpecific {
     name: N
   ): PathCodec[java.util.UUID] { type PathVars = PathVar[N, java.util.UUID] } =
     PathCodec.apply(SegmentCodec.uuid(name))
+
+  /**
+   * Captures one segment as `A`, using a [[PathCodecOf]] instance. Primitive
+   * instances exist for `Boolean`, `Int`, `Long`, `String` and
+   * `java.util.UUID`; single-field wrappers and opaque types are derived from a
+   * companion `apply` plus an accessor.
+   *
+   * The name is supplied in the second application so only `A` is written
+   * explicitly:
+   *
+   * {{{
+   * final case class CustomerId(value: java.util.UUID)
+   *
+   * val customer = PathCodec.param[CustomerId]("customerId")
+   * }}}
+   */
+  def param[A]: PathCodecParam[A] = new PathCodecParam[A]
 }

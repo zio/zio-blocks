@@ -78,14 +78,13 @@ object SpanId {
 
   /**
    * Parses 16 hex digits, in either case, into a span id, or returns `None`
-   * when `s` is not 16 characters long or not hexadecimal. Sixteen zeros give
+   * when `s` is not 16 characters long or not hexadecimal. Signs such as `+`
+   * and `-` are not hexadecimal digits and are rejected. Sixteen zeros give
    * `Some(SpanId.invalid)`, so check `isValid`.
-   *
-   * A known bug: a leading `+` is accepted in place of the first digit, so
-   * `"+0f067aa0ba902b7"` gives `Some(SpanId(00f067aa0ba902b7))`.
    */
   def fromHex(s: String): Option[SpanId] =
-    if (s.length != 16) None
+    if (s == null || s.length != 16) None
+    else if (!TraceId.isHex(s, 0, 16)) None
     else {
       try {
         val value = java.lang.Long.parseUnsignedLong(s, 16)

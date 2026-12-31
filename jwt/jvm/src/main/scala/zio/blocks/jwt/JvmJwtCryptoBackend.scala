@@ -260,10 +260,7 @@ object JvmJwtCryptoBackend extends JwtCryptoBackend {
     }
 
   private def validateHmacKeyOrThrow(key: Array[Byte], minBytes: Int, algorithm: String): Unit =
-    if (key.length < minBytes)
-      throw new IllegalArgumentException(
-        s"HMAC key too short: ${key.length} bytes, minimum $minBytes bytes required for $algorithm"
-      )
+    HmacKeyValidation.validate(key, minBytes, algorithm)
 
   private def validateRsaKey(key: java.security.Key, minBits: Int, alg: Algorithm): Unit = {
     val bits = key match {

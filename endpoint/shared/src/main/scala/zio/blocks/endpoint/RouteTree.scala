@@ -68,15 +68,15 @@ final case class RouteTree[A](
 
   /**
    * Adds `value` under every method and path that `pattern.alternatives` gives
-   * (so `Method.ANY` adds it under all nine standard methods). A route with the
+   * (so `Method.ANY` adds it under all ten standard methods). A route with the
    * same method and segment shapes as an existing one replaces it; the capture
    * names do not count, so `/notes/{id}` and `/notes/{n}` (both `Int`) are the
    * same route.
    *
-   * A pattern with an empty path adds nothing, so a route for `/` cannot be
-   * stored: a known bug (see [[RoutePattern.alternatives]]). Throws
-   * `IllegalStateException` for an `orElse` branch that is not a single
-   * literal, such as `PathCodec("api/v1")`.
+   * A pattern with an empty path stores a route for `/`, and an `orElse` branch
+   * that is the empty path adds its alternative too. Throws
+   * `IllegalStateException` for an `orElse` branch that is not a single literal
+   * or the empty path, such as `PathCodec("api/v1")`.
    */
   def add[A1 >: A](pattern: RoutePattern[?], value: A1): RouteTree[A1] =
     pattern.alternatives.foldLeft(this.asInstanceOf[RouteTree[A1]]) { (tree, alternative) =>

@@ -33,7 +33,7 @@ package zio.blocks.codegen.ir
  * // Field with default value
  * val ageField = Field("age", TypeRef.Int, Some("0"))
  *
- * // Field with annotations and documentation (the emitter drops the doc)
+ * // Field with annotations and documentation
  * val emailField = Field(
  *   "email",
  *   TypeRef.String,
@@ -45,6 +45,7 @@ package zio.blocks.codegen.ir
  * val itemsField = Field("items", TypeRef.list(TypeRef.String))
  *
  * ScalaEmitter.emitField(emailField, EmitterConfig.default)
+ * // (Scaladoc comment: User email address)
  * // @required
  * // email: String
  * }}}
@@ -59,8 +60,9 @@ package zio.blocks.codegen.ir
  * @param annotations
  *   List of annotations on the field (defaults to empty list)
  * @param doc
- *   Optional documentation of the field (defaults to None). The emitter never
- *   writes it (a known bug).
+ *   Optional documentation of the field (defaults to None), written as a
+ *   Scaladoc comment above the field (inline before the parameter inside a
+ *   Scala 3 enum case).
  *
  * @see
  *   [[https://zioblocks.com/reference/codegen/field/ Field]]

@@ -30,12 +30,12 @@ import scala.scalajs.js
  * JavaScript cannot block, so unlike the JVM `AsyncAwaitBlockSpec` (which
  * drives the result with `.block`), these assertions drive the resulting
  * `Async` through a `Future` and run as effectful ZIO tests. This single spec
- * covers both JS Scala 3 cells:
- *   - Scala 3.3.7 → dotty-cps-async `flatMap`-chain rewrite;
- *   - Scala 3.8+ → native `js.async` / `js.await`.
+ * covers the Scala.js direct-style paths:
+ *   - native `js.async` / `js.await` for direct-position awaits;
+ *   - dotty-cps-async `flatMap`-chain rewrite for fallback shapes.
  *
- * The same source compiling and passing on both cells is what keeps the JS
- * direct-style API honest across the DCA and js-native implementations.
+ * The same source passing through both arms is what keeps the JS direct-style
+ * API honest across the js-native and DCA implementations.
  */
 object AsyncJsAwaitSpec extends ZIOSpecDefault {
 
@@ -573,12 +573,12 @@ object AsyncJsAwaitSpec extends ZIOSpecDefault {
       ZIO.fromFuture(_ => run(prog)).map(r => assertTrue(r.toList == List(1, 3)))
     },
     // Backend-agreement semantics: readiness, delivered-value identity, error
-    // identity, and execution order must agree between the DCA rewrite
-    // (Scala 3 < 3.8) and the native `js.async`/`js.await` backend (3.8+) —
-    // this spec compiles and runs on both cells, which is what keeps them honest.
+    // identity, and execution order must agree between the DCA rewrite and the
+    // native `js.async`/`js.await` backend — this spec compiles and runs on
+    // both arms, which is what keeps them honest.
     test("an async block whose awaits are all ready is itself ready (`.block` returns the value)") {
-      // Every other cell (JVM, JS DCA, Scala 2) rewrites ready awaits into a
-      // ready flatMap chain; the value must be observable synchronously.
+      // The JVM and DCA paths rewrite ready awaits into a ready flatMap chain;
+      // the value must be observable synchronously.
       val prog = Async.async(Async.succeed(7).await + 1)
       val r    = scala.util.Try(prog.block)
       ZIO.succeed(assertTrue(r == scala.util.Success(8)))
@@ -653,7 +653,7 @@ object AsyncJsAwaitSpec extends ZIOSpecDefault {
       ZIO.fromFuture(_ => run(prog)).map(r => assertTrue(r == 42))
     },
     test("a ready-failure block does not leave an unhandled promise rejection behind") {
-      // The 3.8+ native arm reports a ready failure through the synchronous
+      // The native arm reports a ready failure through the synchronous
       // channel; the rejection of the underlying js.async promise must be
       // marked handled so the JS engine raises no unhandledRejection event.
       val proc                                  = js.Dynamic.global.process
@@ -858,8 +858,8 @@ object AsyncJsAwaitSpec extends ZIOSpecDefault {
     test("a throwing finalizer attaches the in-flight awaited failure as suppressed") {
       // Plain-Scala replacement semantics PLUS error-graph preservation: the
       // finalizer's throw wins and the original failure stays reachable via
-      // getSuppressed (legal here: non-null, distinct). The DCA cells (JVM 3.x,
-      // JS 3.3.7) honor this via AsyncCpsMonad.withAction; the 3.8+ native arm
+      // getSuppressed (legal here: non-null, distinct). The DCA path (JVM and
+      // JS fallback) honors this via AsyncCpsMonad.withAction; the native arm
       // keeps the bare try/finally on the js.async transport, which drops the
       // in-flight failure irrecoverably.
       val primary            = new RuntimeException("primary")
@@ -951,9 +951,8 @@ object AsyncJsAwaitSpec extends ZIOSpecDefault {
     },
     test("a Nothing-typed awaited body under try/finally propagates the cause and runs the finalizer once") {
       // `Async.fail(t).await` types as Nothing; with no widening catch arm the
-      // try expression itself is Nothing-typed. Both JS Scala 3 cells (DCA and
-      // the 3.8+ hybrid fallback) must accept it and keep plain try/finally
-      // semantics.
+      // try expression itself is Nothing-typed. Both JS arms (native and DCA
+      // fallback) must accept it and keep plain try/finally semantics.
       var fin                           = 0
       def failedNothing: Async[Nothing] = Async.fail(Boom)
       val prog                          = Async.async[Int] {
@@ -1147,8 +1146,8 @@ object AsyncJsAwaitSpec extends ZIOSpecDefault {
     },
     test("a pending Async[Unit] awaited directly compiles and completes") {
       // The boxed promise transport keeps the underlying js.Promise element
-      // type non-Unit, so this shape must work on Scala.js 3.8.3 too (the raw
-      // `js.await(js.Promise[Unit])` compiler limitation does not apply).
+      // type non-Unit, so this shape compiles despite the raw
+      // `js.await(js.Promise[Unit])` compiler limitation.
       val pending: Async[Unit] = Async.promiseInternal[Unit] { c =>
         js.timers.setTimeout(0.0)(c.succeed(())); ()
       }
@@ -1440,7 +1439,7 @@ object AsyncJsAwaitSpec extends ZIOSpecDefault {
       ZIO.fromFuture(_ => run(prog)).map(r => assertTrue(r == 3))
     },
     test("a lazy val initializer containing await is rejected with a named diagnostic") {
-      // Every Scala 3 backend (DCA and the 3.8+ native arm) shares the same
+      // Every Scala 3 backend (DCA and the native arm) shares the same
       // rejection: suspending lazy initialization is unsupported, and silently
       // forcing the initializer eagerly (or surfacing a raw js.await error)
       // would be a miscompile.
@@ -1495,22 +1494,21 @@ object AsyncJsAwaitSpec extends ZIOSpecDefault {
       ZIO.fromFuture(_ => run(prog)).map(r => assertTrue(r == 16))
     },
     test(
-      "a built-but-undriven Async.async block: DCA stays inert, native self-drives (documented platform divergence)"
+      "a built-but-undriven Async.async block self-drives (documented platform divergence)"
     ) {
       // `Async` is eager up to its first unresolved suspension: the synchronous
       // prefix (and any READY awaits) run at construction on every cell. At a
       // genuinely PENDING await the platforms diverge BY DESIGN, following each
       // platform's fastest suspension primitive (see docs/reference/async.md
       // "Eager up to suspension"):
-      //   - DCA cells (this file on Scala 3.3.x JS; all JVM cells): the value is
-      //     a poll-driven Pollable with no ambient driver, so the continuation
-      //     after the pending await runs only when something drives it — here,
-      //     nothing does, so the effect stays un-run.
-      //   - Native arm (Scala 3.8+ JS): `js.async`/`js.await` compile to a real
-      //     JS async function whose driver IS the event loop, so once the awaited
-      //     value settles the continuation self-resumes off the microtask queue
-      //     even though no one polls the outer `Async`. This is the same
-      //     event-loop driving that makes await-heavy blocks 5-9x faster than DCA.
+      //   - JVM cells: the value is a poll-driven Pollable with no ambient
+      //     driver, so the continuation after the pending await runs only when
+      //     something drives it — here, nothing does, so the effect stays un-run.
+      //   - Scala.js: `js.async`/`js.await` compile to a real JS async function
+      //     whose driver IS the event loop, so once the awaited value settles
+      //     the continuation self-resumes off the microtask queue even though
+      //     no one polls the outer `Async`. This is the same event-loop driving
+      //     that makes await-heavy blocks 5-9x faster than DCA.
       val effect            = new java.util.concurrent.atomic.AtomicBoolean(false)
       val gate              = new Completer[Int]
       val built: Async[Int] = Async.async {
@@ -1519,13 +1517,8 @@ object AsyncJsAwaitSpec extends ZIOSpecDefault {
         v + 1
       }
       val _ = built // never driven
-      gate.succeed(5) // settle the awaited value; only the native arm acts on it
-      // Native (3.8+) self-drives → effect runs; DCA (3.3.x) stays inert.
-      val nativeArm = zio.blocks.async.BuildInfo.scalaVersion.split('.') match {
-        case Array("3", minor, _*) => minor.toInt >= 8
-        case _                     => false
-      }
-      Live.live(ZIO.sleep(150.millis)).as(assertTrue(effect.get() == nativeArm))
+      gate.succeed(5) // settle the awaited value; the native arm acts on it
+      Live.live(ZIO.sleep(150.millis)).as(assertTrue(effect.get()))
     }
   )
 }

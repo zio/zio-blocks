@@ -548,6 +548,35 @@ object AdditionalCoverageSpec extends ZIOSpecDefault {
           )
         }
       },
+      test("log every and atMost macros keep independent call-site state") {
+        val processor = new TestLogProcessor
+        val logger    = LoggerProvider.builder.addLogRecordProcessor(processor).build().get("macro-rate")
+
+        def firstSite(): Unit    = log.infoEvery(2, "first")
+        def secondSite(): Unit   = log.infoEvery(2, "second")
+        def atMostFirst(): Unit  = log.infoAtMost(60000L, "atMost-first")
+        def atMostSecond(): Unit = log.infoAtMost(60000L, "atMost-second")
+        def sameLinePair(): Unit = { log.infoEvery(2, "same-line-a"); log.infoEvery(2, "same-line-b") }
+
+        withRestoredGlobalLogState {
+          log.install(logger, Severity.Trace)
+          firstSite()
+          firstSite()
+          firstSite()
+          secondSite()
+          secondSite()
+          atMostFirst()
+          atMostFirst()
+          atMostSecond()
+          sameLinePair()
+          sameLinePair()
+
+          assertTrue(
+            processor.emitted.map(_.body.value).toList ==
+              List("first", "second", "atMost-first", "atMost-second", "same-line-a", "same-line-b")
+          )
+        }
+      },
       test("log writer clearWriters withMinSeverity and addProcessor work together") {
         val baseProcessor  = new TestLogProcessor
         val extraProcessor = new TestLogProcessor

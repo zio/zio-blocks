@@ -52,7 +52,7 @@ trait BindingCompanionVersionSpecific {
    * On Scala 3, a structural record type needs a build of this library with
    * Scala 3.5 or later; a union of structural types does not. Both Scala 3
    * artifacts are such builds (`zio-blocks-schema` with Scala 3.9,
-   * `zio-blocks-next-schema` with Scala 3.10). (In 0.0.56, `zio-blocks-schema`
+   * `zio-blocks-next-schema` with Scala 3.10). (In 0.0.58, `zio-blocks-schema`
    * was built with Scala 3.3 and rejected structural record types at compile
    * time.)
    *

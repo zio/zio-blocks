@@ -87,10 +87,9 @@ object Import {
   final case class RenameImport(path: String, from: String, to: String) extends Import
 
   /**
-   * A group import that imports multiple names from a package. Give it at least
-   * one name: an empty list is emitted as `import path.{}`, and sorting a
-   * file's imports throws `NoSuchElementException` when one of two or more
-   * imports is an empty group (a known bug).
+   * A group import that imports multiple names from a package. A group with an
+   * empty name list is dropped when a file's imports are organized, and
+   * `emitImport` emits an empty string for it.
    *
    * @param path
    *   The package path (e.g., "com.example")

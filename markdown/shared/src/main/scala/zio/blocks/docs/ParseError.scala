@@ -19,25 +19,29 @@ package zio.blocks.docs
 /**
  * The error [[Parser.parse]] returns, with the position it found it at.
  *
- * [[Parser]] reports three problems: a text whose first line is `---` and that
+ * [[Parser]] reports these problems: a text whose first line is `---` and that
  * has another `---` line at least two lines further down (`Frontmatter is not
  * supported`), a line that starts with more than six `#` characters (`Invalid
- * heading level: 7 (max is 6)`), and a code fence that is never closed
- * (`Unclosed code fence`). Inside a list item the last two are not reported:
- * the item's text becomes a plain paragraph.
+ * heading level: 7 (max is 6)`), a code fence that is never closed (`Unclosed
+ * code fence`), an ordered-list marker above 2147483647 (`Invalid ordered list
+ * start: ...`), and block quotes or list items nested deeper than 100 levels
+ * (`Nesting too deep (max is 100)`). Inside a list item the invalid heading,
+ * unclosed fence and ordered-list marker errors are not reported: the item's
+ * text becomes a plain paragraph. Nesting-depth errors are still reported.
  *
  * @param message
  *   The human-readable message
  * @param line
  *   The 1-based line number. For an unclosed code fence it is the number of the
  *   input's last line (a final newline adds an empty last line), not the line
- *   of the opening fence. Inside a block quote, lines are counted from the
- *   first line of the quote
+ *   of the opening fence. Inside a block quote or list item, lines are counted
+ *   from the first line of that nested content
  * @param column
  *   The 1-based column; [[Parser]] always reports 1
  * @param input
  *   The text of the line the error is about: the opening fence of an unclosed
- *   code block, the `---` line of a frontmatter, or the heading line
+ *   code block, the `---` line of a frontmatter, the heading line, or the
+ *   nesting line
  *
  * @example
  *   {{{

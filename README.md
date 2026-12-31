@@ -21,11 +21,10 @@ The philosophy is simple: **use what you need, nothing more**. Each block is ind
 
 - **Zero Lock-In**: No dependency on ZIO, Cats Effect, or any other effect system. Use a block with whatever stack you already have.
 - **Modular**: Each block is a separate artifact. Depend on exactly what you need.
-- **Cross-Platform**: Most blocks build for JVM and Scala.js on Scala 3.9 (LTS) and 3.10 (Scala Next). Five foundation modules — `chunk`, `typeid`, `maybe`, `markdown` and `schema` — also build for Scala 2.13, on the JVM only. The catalog below records the versions per block.
+- **Cross-Platform**: Most blocks build for JVM and Scala.js on Scala 3.9 (LTS) and 3.10 (Scala Next). Six foundation modules — `bytes`, `chunk`, `typeid`, `maybe`, `markdown` and `schema` — also build for Scala 2.13, on the JVM only. The catalog below records the versions per block.
 - **High Performance**: Implementations that avoid boxing, minimize allocations, and use platform-specific features where they pay off.
 - **Type Safety**: Scala's type system carries the correctness guarantees, without runtime overhead.
 
-To call ZIO Blocks from a ZIO or cats-effect application, see [How to Use ZIO Blocks in a ZIO or cats-effect Application](docs/./guides/use-zio-blocks-in-zio-or-cats-effect.md).
 
 ## Getting Started
 
@@ -34,7 +33,7 @@ type to adopt:
 
 ```scala
 // ZIO Blocks schema module
-libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.58"
 ```
 
 That line is for Scala 2.13 and Scala 3.9. On Scala 3.10 and newer, use `zio-blocks-next-schema` and add `scalacOptions += "-experimental"`. See [How to Add ZIO Blocks to Your Build](docs/./getting-started/installation.md) for Scala.js, scala-cli, and cross-building.
@@ -55,16 +54,16 @@ val jsonStr = alice.toJsonString                      // {"name":"Alice","age":3
 val parsed  = """{"name":"Bob","age":25}""".fromJson[Person]
 ```
 
-New to ZIO Blocks? [Getting Started](docs/./getting-started/index.md) is a short tour of the core ideas, and the [Your First Schema](docs/./guides/your-first-schema.md) tutorial is the first hands-on lesson.
+New to ZIO Blocks? Start with [Getting Started](docs/./getting-started/index.md), a short tour of the core ideas, and then read the [Your First Schema](docs/./guides/your-first-schema.md) tutorial for the first hands-on lesson.
 
-The four blocks below get a full walkthrough because they have no close
-equivalent elsewhere in Scala. Every other block is one row away in the catalog,
-and each row links to its own reference page.
+To call ZIO Blocks from a ZIO or cats-effect application, see [How to Use ZIO Blocks in a ZIO or cats-effect Application](docs/./guides/use-zio-blocks-in-zio-or-cats-effect.md).
+
+Every block is listed in the catalog below. Each row links to its own reference page, and the [Getting Started](docs/./getting-started/index.md) tour explains the ideas the blocks share.
 
 ## All Blocks
 
 Every block is published under the `dev.zio` organization. Most build for **Scala 3.9 and 3.10**
-on **JVM and Scala.js**. The five foundation modules — `chunk`, `typeid`, `maybe`, `markdown` and
+on **JVM and Scala.js**. The six foundation modules — `bytes`, `chunk`, `typeid`, `maybe`, `markdown` and
 `schema` — additionally build for **Scala 2.13, on the JVM only**; every other module is Scala 3
 only. Each row records its own versions.
 
@@ -161,6 +160,7 @@ All of these ship in `zio-blocks-scope`.
 
 | Block | Artifact | Platform | Scala | Description |
 |-------|----------|----------|-------|-------------|
+| [Bytes](docs/./reference/bytes.md) | `zio-blocks-bytes` | JVM · JS | 2.13 (JVM) · 3.x | Effect-free region-oriented byte sources and sinks with explicit ownership |
 | [Chunk](docs/./reference/chunk.md) | `zio-blocks-chunk` | JVM · JS | 2.13 (JVM) · 3.x | High-performance immutable indexed sequences with zero-boxing builders |
 | [Maybe](docs/./reference/maybe.md) | `zio-blocks-maybe` | JVM · JS | 2.13 (JVM) · 3.x | Optional values that store a present reference as is, without a wrapper object (Scala 3) |
 | [Combinators](docs/./reference/combinators.md) | `zio-blocks-combinators` | JVM · JS | 3.x | Compile-time composition and decomposition of tuples, eithers, and unions |
@@ -220,7 +220,7 @@ val thriftCodec  = Schema[Person].derive(ThriftFormat)      // Thrift
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.58"
 ```
 
 See the [Schemas & Serialization](#schemas--serialization) rows above for the optional format modules.
@@ -319,7 +319,7 @@ Scope.global.scoped { scope =>
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-scope" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-scope" % "0.0.58"
 ```
 
 ### Example
@@ -381,6 +381,7 @@ import zio.blocks.async._
 // Constructors collapse to bare values; transformers inline with no allocation
 val computed: Int =
   Async.succeed(20).map(_ + 1).flatMap(n => Async.succeed(n * 2)).block
+// computed: Int = 42
 ```
 
 ### Key Features
@@ -393,7 +394,7 @@ val computed: Int =
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-async" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-async" % "0.0.58"
 ```
 
 ### Example
@@ -459,10 +460,10 @@ val frag = sql"SELECT * FROM user WHERE email = ${"alice@example.com"}"
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "0.0.58"
 
 // Optional ZIO integration
-libraryDependencies += "dev.zio" %% "zio-blocks-sql-zio" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-sql-zio" % "0.0.58"
 ```
 
 ### Example
@@ -509,7 +510,6 @@ ZIO Blocks works with any Scala stack:
 | Plain Scala | ✅ |
 
 Each block has zero dependencies on effect systems. Use the blocks directly, or integrate them with your effect system of choice.
-
 ## Guides
 
 - [How to Add ZIO Blocks to Your Build](docs/./getting-started/installation.md) - Pick the modules you need and add them to an sbt or scala-cli build, for any Scala version and for Scala.js
@@ -520,7 +520,7 @@ Each block has zero dependencies on effect systems. Use the blocks directly, or 
 - [Build a Small JSON Backend from Blocks](docs/./guides/small-json-backend-from-blocks.md) - Capstone: combine schema, config, scope, SQL, the HTTP model and telemetry into one small JSON backend
 - [Share One Model Between a Scala.js Page and a JVM Server](docs/./guides/share-one-model-between-scala-js-and-the-jvm.md) - Describe one model with `Schema`, encode it on a JVM server and decode it in Scala.js
 
-These six follow the learning path, from installing the library to a small working backend. The [guides index](https://zioblocks.com/guides/) on the website lists every tutorial, how-to guide, migration guide and deep dive.
+These guides follow the learning path, from installing the library to a small working backend. The [guides index](https://zioblocks.com/guides/) on the website lists every tutorial, how-to guide, migration guide and deep dive.
 
 ## Full API Reference
 

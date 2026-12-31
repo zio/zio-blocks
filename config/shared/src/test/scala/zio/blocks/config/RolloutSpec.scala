@@ -83,6 +83,18 @@ object RolloutSpec extends ConfigBaseSpec {
       test("reject empty selector after @") {
         val result = Rollout.parseChoices("value@")
         assertTrue(result.isLeft)
+      },
+      test("reject percentage with too many digits without throwing") {
+        val huge      = "9" * 40
+        val result    = Rollout.parseChoices(s"on@prod/${huge}%")
+        val selected  = Rollout.select(s"on@prod/${huge}%", "prod", 0)
+        val validated = Rollout.validate(s"on@prod/${huge}%")
+        assertTrue(
+          result.isLeft,
+          result.left.exists(_.message.contains("percentage <= 100")),
+          selected == Maybe.absent,
+          validated.isLeft
+        )
       }
     ),
     suite("evaluateIndex")(

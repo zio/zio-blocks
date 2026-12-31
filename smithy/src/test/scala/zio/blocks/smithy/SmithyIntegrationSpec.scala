@@ -954,15 +954,16 @@ object SmithyIntegrationSpec extends ZIOSpecDefault {
       }
     ),
     suite("unknown escape in string")(
-      test("unknown escape sequence is preserved literally") {
+      test("unknown escape sequence is rejected") {
         val input =
           """$version: "2"
             |metadata s = "hello\xworld"
             |namespace com.example
             |string Foo""".stripMargin
-        val model = parseOk(input)
+        val result = SmithyModel.parse(input)
         assertTrue(
-          model.metadata("s") == NodeValue.String("hello\\xworld")
+          result.isLeft,
+          result.swap.toOption.get.message == "Unknown string escape: \\x"
         )
       }
     )

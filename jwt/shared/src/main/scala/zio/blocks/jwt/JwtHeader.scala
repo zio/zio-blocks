@@ -25,7 +25,8 @@ import zio.blocks.chunk.ChunkBuilder
  * `Jwt.sign` writes `JwtHeader(alg)` unless it is given a header, and
  * `Jwt.decode` compares the header's `alg` with the expected algorithm; it does
  * not check the value of `typ` and does not use `kid` to pick a key. Parsing
- * reads `alg`, `typ` and `kid` and ignores the other header fields.
+ * reads `alg`, `typ` and `kid`, rejects a `crit` header because no critical
+ * extensions are supported, and ignores the other header fields.
  *
  * {{{
  * JwtHeader.render(JwtHeader(Algorithm.ES256, kid = Some("key-2026-01")))
@@ -57,9 +58,12 @@ object JwtHeader {
    * `InvalidClaim("alg", "must be a string")` when it is not a string, and
    * `UnsupportedAlgorithm` with the raw value for a name that
    * `Algorithm.fromString` does not know, such as `"none"`. A `typ` or `kid`
-   * that is not a string gives `InvalidClaim` with "must be a string", and a
-   * segment or JSON over the limits gives a size or shape error such as
-   * `SegmentTooLarge` or `TooDeep`. Invalid Base64URL or JSON gives
+   * that is not a string gives `InvalidClaim` with "must be a string". A `crit`
+   * header is always rejected with `InvalidClaim`, because RFC 7515 §4.1.11
+   * requires rejecting critical extensions that the recipient does not
+   * understand and this module supports none. A segment or JSON over the limits
+   * gives a size or shape error such as `SegmentTooLarge` or `TooDeep`. Invalid
+   * Base64URL, invalid UTF-8, duplicate JSON field names or invalid JSON gives
    * `InvalidToken`.
    */
   def parse(base64urlEncoded: String): Either[JwtError, JwtHeader] =
@@ -71,16 +75,31 @@ object JwtHeader {
    */
   def parse(base64urlEncoded: String, limits: JwtLimits): Either[JwtError, JwtHeader] =
     for {
-      _      <- checkSegmentSize(base64urlEncoded, limits)
-      bytes  <- Base64Url.decode(base64urlEncoded)
-      jsonStr = JwtText.decodeUtf8(bytes)
-      _      <- checkJsonSize(jsonStr, limits)
-      fields <- JwtJson.parseObject(jsonStr, limits)
-      algRaw <- JwtJson.requiredString(fields, "alg")
-      alg    <- Algorithm.fromString(algRaw).toRight[JwtError](JwtError.UnsupportedAlgorithm(algRaw))
-      typ    <- JwtJson.optionalString(fields, "typ")
-      kid    <- JwtJson.optionalString(fields, "kid")
+      _       <- checkSegmentSize(base64urlEncoded, limits)
+      bytes   <- Base64Url.decode(base64urlEncoded)
+      jsonStr <- JwtText.decodeUtf8(bytes)
+      _       <- checkJsonSize(jsonStr, limits)
+      fields  <- JwtJson.parseObject(jsonStr, limits)
+      _       <- rejectCritical(fields)
+      algRaw  <- JwtJson.requiredString(fields, "alg")
+      alg     <- Algorithm.fromString(algRaw).toRight[JwtError](JwtError.UnsupportedAlgorithm(algRaw))
+      typ     <- JwtJson.optionalString(fields, "typ")
+      kid     <- JwtJson.optionalString(fields, "kid")
     } yield JwtHeader(alg = alg, typ = typ.getOrElse("JWT"), kid = kid)
+
+  private def rejectCritical(fields: Map[String, JwtValue]): Either[JwtError, Unit] =
+    fields.get("crit") match {
+      case None                      => Right(())
+      case Some(JwtValue.Arr(items)) =>
+        if (items.isEmpty) Left(JwtError.InvalidClaim("crit", "must not be empty"))
+        else if (items.exists { case JwtValue.Str(name) => name.isEmpty; case _ => true })
+          Left(JwtError.InvalidClaim("crit", "must be an array of non-empty strings"))
+        else {
+          val names = items.collect { case JwtValue.Str(name) => name }
+          Left(JwtError.InvalidClaim("crit", s"unsupported critical header: ${names.mkString(",")}"))
+        }
+      case Some(_) => Left(JwtError.InvalidClaim("crit", "must be an array of non-empty strings"))
+    }
 
   /**
    * Renders `h` as compact JSON in the order `alg`, `typ`, `kid`, leaving out

@@ -204,8 +204,8 @@ Header.AcceptEncoding.parse("gzip")
 Header.AcceptEncoding.parse("!!!")
 ```
 
-:::warning[`AcceptEncoding` falls back to `GZip` on unknown values]
-`Header.AcceptEncoding` matches a fixed set of encoding names and returns `GZip` for anything it does not recognize, rather than reporting a parse failure. A request with `accept-encoding: bogus` — or a typo like `identityy` — reads as if the client asked for gzip. `Header.AcceptEncoding.parse` rejects only values with no non-empty comma-separated part, so almost any string succeeds. A server choosing a response encoding from this header should read the raw value instead of trusting the parsed variant. Tracked as [zio/zio-blocks#1618](https://github.com/zio/zio-blocks/issues/1618).
+:::note[Unknown encodings are ignored]
+`Header.AcceptEncoding` matches `gzip`, `deflate`, `br`, `compress`, `identity` and `*` with a locale-invariant case mapping. Other coding names, such as `zstd`, are ignored, and `parse` returns `ParseError` only when no recognized coding remains. Weights accept optional whitespace around `;` and `=` (`gzip; q=0`) and must be between `0.0` and `1.0`; a malformed or out-of-range weight is dropped.
 :::
 
 ### `Headers#getLast` — last parseable match
@@ -458,13 +458,14 @@ Both report a message rather than throwing:
 import zio.http.Headers
 ```
 
-A structurally invalid name and a CR/LF-bearing value are each rejected with a reason:
+A structurally invalid name and a CR/LF-bearing or control-bearing value are each rejected with a reason:
 
 ```scala mdoc
 Headers.validateName("x-trace")
 Headers.validateName("x trace")
 Headers.validateValue("ok")
 Headers.validateValue("evil\r\nSet-Cookie: admin=true")
+Headers.validateValue("nul\u0000byte")
 ```
 
 :::danger[The mutating methods throw]
@@ -477,7 +478,7 @@ Note that the raw *read* methods validate their name argument too, so `headers.r
 
 `Headers#equals` compares `Headers#toList`, so equality is order-sensitive and name-case-insensitive — names were lowercased on the way in, but two collections holding the same headers in a different order are not equal. `Headers#hashCode` is derived from the same list, so it agrees.
 
-`Headers#toString` renders every name and raw value:
+`Headers#toString` renders every name and value, masking the values of sensitive headers:
 
 ```scala mdoc:silent:reset
 import zio.http.Headers
@@ -485,14 +486,14 @@ import zio.http.Headers
 val withAuth = Headers("authorization" -> "Bearer sk-live-1234567890")
 ```
 
-The value appears in full, which matters wherever a `Headers` reaches a log:
+The `authorization`, `proxy-authorization`, `cookie` and `set-cookie` values appear as `<redacted>`, so those header values do not leak when a `Headers`, `Request` or `Response` is logged. Other headers still appear in full, and a `Request`'s URL (including query parameters) and body are not masked:
 
 ```scala mdoc
 withAuth.toString
 ```
 
-:::warning[`toString` prints credentials]
-There is no redaction. `authorization`, `cookie`, and `set-cookie` values are rendered verbatim, and anything that logs a `Request` or `Response` logs its headers. Strip or replace sensitive entries with `Headers#remove` or `Headers#set` before logging.
+:::note[`toString` masks credentials]
+`authorization`, `proxy-authorization`, `cookie` and `set-cookie` values are printed as `<redacted>`; `Header.Authorization`, `Header.ProxyAuthorization` and the cookie types mask their credential values in `toString` too. Use `toList`, `rawGet` or `rawGetAll` when you need the real values.
 :::
 
 `Headers#toList` and `Headers#toChunk` expose the same pairs for iteration, differing only in collection type.
@@ -510,7 +511,7 @@ All 75 built-in headers, grouped the way the module's own test suites group them
 | `Header.WWWAuthenticate`           | `www-authenticate`     | `scheme: String`, `params: Map[String, String]` |
 | `Header.ProxyAuthenticate`         | `proxy-authenticate`   | `scheme: String`, `params: Map[String, String]` |
 
-`Unparsed` is the escape hatch: a scheme the ADT does not model is preserved rather than rejected, so an unknown authentication scheme survives a parse-render round trip.
+`Unparsed` is the escape hatch: a scheme the ADT does not model is preserved rather than rejected, so an unknown authentication scheme survives a parse-render round trip. `toString` on `Basic`, `Bearer`, `Digest` and `Unparsed` masks the password, token or parameters as `<redacted>`; rendering a header still writes the full value.
 
 [How to Protect Pages with Basic Auth or a Session Cookie](../../guides/protect-pages-with-basic-auth-or-a-session-cookie.md) reads `Header.Authorization.Basic` from requests and answers with a `Header.WWWAuthenticate` challenge.
 

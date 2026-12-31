@@ -116,6 +116,76 @@ object ParserSpec extends MarkdownBaseSpec {
             )
           )
         )
+      },
+      test("parses backslash escapes for Markdown punctuation") {
+        val result = Parser.parse("\\*not\\* and \\[brackets\\] and \\\\")
+        assertTrue(
+          result == Right(
+            Doc(Chunk(Paragraph(Chunk(Text("*not* and [brackets] and \\")))))
+          )
+        )
+      },
+      test("decodes backslash escapes in link destinations and titles") {
+        val result = Parser.parse("[x](a\\)b \"t\\\"q\")")
+        assertTrue(
+          result == Right(
+            Doc(Chunk(Paragraph(Chunk(Link(Chunk(Text("x")), "a)b", Some("t\"q"))))))
+          )
+        )
+      },
+      test("keeps a backslash before a non-punctuation character") {
+        val result = Parser.parse("a\\b")
+        assertTrue(result == Right(Doc(Chunk(Paragraph(Chunk(Text("a\\b")))))))
+      },
+      test("a closing emphasis delimiter does not stop at an escaped delimiter") {
+        val result = Parser.parse("*a\\*b*")
+        assertTrue(
+          result == Right(Doc(Chunk(Paragraph(Chunk(Emphasis(Chunk(Text("a*b"))))))))
+        )
+      },
+      test("does not start underscore emphasis inside a word") {
+        val result = Parser.parse("snake_case_name")
+        assertTrue(result == Right(Doc(Chunk(Paragraph(Chunk(Text("snake_case_name")))))))
+      },
+      test("does not close underscore emphasis inside a word") {
+        val unclosed = Parser.parse("_foo_bar")
+        val closed   = Parser.parse("_foo_bar_")
+        assertTrue(
+          unclosed == Right(Doc(Chunk(Paragraph(Chunk(Text("_foo_bar")))))),
+          closed == Right(Doc(Chunk(Paragraph(Chunk(Emphasis(Chunk(Text("foo_bar"))))))))
+        )
+      },
+      test("still reads underscore emphasis at word boundaries") {
+        val result = Parser.parse("a _b_ c")
+        assertTrue(
+          result == Right(
+            Doc(Chunk(Paragraph(Chunk(Text("a "), Emphasis(Chunk(Text("b"))), Text(" c")))))
+          )
+        )
+      },
+      test("stops a bare URL before trailing punctuation") {
+        val result = Parser.parse("see http://a.b, ok")
+        assertTrue(
+          result == Right(
+            Doc(Chunk(Paragraph(Chunk(Text("see "), Autolink("http://a.b", false), Text(", ok")))))
+          )
+        )
+      },
+      test("stops a bare URL before an unmatched closing parenthesis") {
+        val result = Parser.parse("(http://a.b)")
+        assertTrue(
+          result == Right(
+            Doc(Chunk(Paragraph(Chunk(Text("("), Autolink("http://a.b", false), Text(")")))))
+          )
+        )
+      },
+      test("keeps balanced parentheses in a bare URL") {
+        val result = Parser.parse("http://a.b/x_(y)")
+        assertTrue(
+          result == Right(
+            Doc(Chunk(Paragraph(Chunk(Autolink("http://a.b/x_(y)", false)))))
+          )
+        )
       }
     ),
     suite("Code blocks")(

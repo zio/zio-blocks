@@ -289,13 +289,13 @@ The code above:
 - `metric.counter("bookstore.books.restocked")` creates a counter. We create it once, as a `val`, and reuse it: every call to `metric.counter` registers a new instrument, even with a name that already exists.
 - `booksRestocked.add(copies.toLong, "title" -> title)` adds the copies to the total for that title. The `title` attribute splits the counter into one series per title.
 
-To read the totals, ask the counter for its current data. A counter's data is a `MetricData.SumData` with one point per distinct set of attributes:
+To read the totals, ask the counter for its current data. A counter's data is a `MetricData.SumData` with one point per distinct set of attributes; its `isMonotonic` flag is `true` for a counter and `false` for an `UpDownCounter`, and its temporality is cumulative (so the pattern below ignores those two metadata fields with `_`, `_`):
 
 ```scala mdoc
 val titleKey = AttributeKey.string("title")
 
 RestockJob.booksRestocked.collect() match {
-  case MetricData.SumData(points) =>
+  case MetricData.SumData(points, _, _) =>
     points.sortBy(_.attributes.get(titleKey)).foreach { p =>
       println(s"${p.attributes.get(titleKey).getOrElse("?")}: ${p.value}")
     }

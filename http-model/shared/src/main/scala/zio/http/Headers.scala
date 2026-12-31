@@ -48,8 +48,10 @@ import zio.blocks.maybe.Maybe
  * headers.get(Header.ContentLength) // Maybe.present(ContentLength(512))
  * }}}
  *
- * `toString` prints every value, credentials in `authorization` and `cookie`
- * included; this is a known bug, so remove those headers before logging.
+ * `toString` masks the values of `authorization`, `proxy-authorization`,
+ * `cookie` and `set-cookie` as `<redacted>`, so those header values do not leak
+ * into logs. Every other value is printed in full. Use `toList`, `rawGet` or
+ * `rawGetAll` to read the real values.
  *
  * @see
  *   [[https://zioblocks.com/reference/http-model/headers/ Header]]
@@ -347,7 +349,8 @@ sealed abstract class Headers private[http] () {
    * existing entries with the same name.
    *
    * @throws java.lang.IllegalArgumentException
-   *   if `name` is not a valid header name or `value` contains CR or LF
+   *   if `name` is not a valid header name or `value` contains CR, LF or
+   *   another disallowed control character
    */
   def add(name: String, value: String): Headers = {
     val lowerName = Headers.validatedLowerName(name)
@@ -360,7 +363,8 @@ sealed abstract class Headers private[http] () {
    * entry with `value`. The new entry goes last, after the other headers.
    *
    * @throws java.lang.IllegalArgumentException
-   *   if `name` is not a valid header name or `value` contains CR or LF
+   *   if `name` is not a valid header name or `value` contains CR, LF or
+   *   another disallowed control character
    */
   def set(name: String, value: String): Headers = {
     val lowerName = Headers.validatedLowerName(name)
@@ -504,18 +508,20 @@ sealed abstract class Headers private[http] () {
   }
 
   /**
-   * Renders the entries as `Headers(name: value, ...)`. Every value is printed
-   * in full, including `authorization`, `cookie` and `set-cookie` values; this
-   * is a known bug, so remove or replace those entries before logging.
+   * Renders the entries as `Headers(name: value, ...)`. The values of
+   * `authorization`, `proxy-authorization`, `cookie` and `set-cookie` are
+   * printed as `<redacted>`; every other value is printed in full.
    */
   override def toString: String = {
     val sb = new StringBuilder("Headers(")
     var i  = 0
     while (i < size) {
       if (i > 0) sb.append(", ")
-      sb.append(nameAt(i))
+      val name = nameAt(i)
+      sb.append(name)
       sb.append(": ")
-      sb.append(valueAt(i))
+      if (Headers.isSensitiveName(name)) sb.append(Headers.Redacted)
+      else sb.append(valueAt(i))
       i += 1
     }
     sb.append(')')
@@ -526,6 +532,14 @@ sealed abstract class Headers private[http] () {
 /** Creates [[Headers]] and checks header names and values. */
 object Headers {
   private[http] final class ParsedValue(val codec: Header.Codec[?], val value: AnyRef)
+
+  private[http] final val Redacted: String = "<redacted>"
+
+  private[http] def isSensitiveName(lowerName: String): Boolean =
+    lowerName == "authorization" ||
+      lowerName == "proxy-authorization" ||
+      lowerName == "cookie" ||
+      lowerName == "set-cookie"
 
   private[http] final val Utf8 = "UTF-8"
 
@@ -557,14 +571,17 @@ object Headers {
   }
 
   /**
-   * Checks that `value` contains no carriage return or line feed. Rejecting
-   * them prevents response splitting and header injection when the value is
-   * written into an HTTP message. No other character is checked: leading and
-   * trailing spaces, tabs and other control characters are accepted.
+   * Checks that `value` contains no carriage return or line feed, and no other
+   * C0 control character or DEL (horizontal tab is allowed). Rejecting them
+   * prevents response splitting, header injection and parser differentials on
+   * characters such as NUL when the value is written into an HTTP message.
+   * Printable ASCII and non-ASCII characters are accepted, as are leading and
+   * trailing spaces and tabs.
    *
    * {{{
    * Headers.validateValue("no-cache")                       // Right(())
    * Headers.validateValue("ok\r\nSet-Cookie: admin=true") // Left(Header value cannot contain CR or LF)
+   * Headers.validateValue("ok\u0000hidden")                // Left(Header value cannot contain control characters)
    * }}}
    */
   def validateValue(value: String): Either[String, Unit] = {
@@ -572,6 +589,7 @@ object Headers {
     while (i < value.length) {
       val c = value.charAt(i)
       if (c == '\r' || c == '\n') return Left("Header value cannot contain CR or LF")
+      if ((c < 0x20 && c != '\t') || c == 0x7f) return Left("Header value cannot contain control characters")
       i += 1
     }
     Right(())
@@ -586,8 +604,9 @@ object Headers {
    * Header names must be ASCII tokens (the rule [[validateName]] enforces) and
    * are matched case-insensitively over the bytes; their original letter case
    * is not preserved when the names are materialised. Values are UTF-8 and must
-   * not contain CR or LF (the rule [[validateValue]] enforces). Nothing is
-   * decoded until a name or value is materialised.
+   * not contain CR, LF or another control character other than horizontal tab
+   * (the rule [[validateValue]] enforces). Nothing is decoded until a name or
+   * value is materialised.
    *
    * The arrays are `IArray`s, so they are immutable by type: `Headers` reads
    * them in place and no ownership transfer is needed.
@@ -633,6 +652,7 @@ object Headers {
       while (k < valueLength) {
         val c = bytes(valueOffset + k) & 0xff
         if (c == '\r' || c == '\n') return Left("Header value cannot contain CR or LF")
+        if ((c < 0x20 && c != '\t') || c == 0x7f) return Left("Header value cannot contain control characters")
         k += 1
       }
 
@@ -1039,7 +1059,8 @@ final class HeadersBuilder private (
    * Appends an entry with `name` in lower case and `value` as given.
    *
    * @throws java.lang.IllegalArgumentException
-   *   if `name` is not a valid header name or `value` contains CR or LF
+   *   if `name` is not a valid header name or `value` contains CR, LF or
+   *   another disallowed control character
    */
   def add(name: String, value: String): Unit = {
     val lowerName = Headers.validatedLowerName(name)
@@ -1053,11 +1074,12 @@ final class HeadersBuilder private (
   /**
    * Appends an entry whose name is already lower-cased and known to be a valid
    * header name, as the schema codecs precompute at derivation time. It skips
-   * name validation and lower-casing, but still rejects values with CR or LF,
-   * so header-injection protection is unchanged.
+   * name validation and lower-casing, but still rejects values with CR, LF or
+   * another disallowed control character, so header-injection protection is
+   * unchanged.
    *
    * @throws java.lang.IllegalArgumentException
-   *   if `value` contains CR or LF
+   *   if `value` contains a disallowed control character
    */
   private[http] def addTrustedName(lowerName: String, value: String): Unit = {
     Headers.validateValueOrThrow(value)

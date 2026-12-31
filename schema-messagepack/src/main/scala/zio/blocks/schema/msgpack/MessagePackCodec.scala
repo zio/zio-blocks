@@ -17,7 +17,7 @@
 package zio.blocks.schema.msgpack
 
 import zio.blocks.chunk.Chunk
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.{DynamicOptic, SchemaError}
 import zio.blocks.schema.SchemaError.ExpectationMismatch
 import zio.blocks.schema.json.Json
@@ -37,10 +37,11 @@ import scala.util.control.NonFatal
  * mismatch that carries the reader's message and the path to the value that
  * failed, such as `Expected string header, got: 1 at: .sensor`, where the
  * number after `got:` is the unexpected format byte in decimal. A `decode`
- * method reads one value from the start of its input and ignores any bytes
- * after it. The `encode` methods do not validate the value: they throw only
- * what the codecs of its parts throw, and, for a `ByteBuffer`, what
- * `ByteBuffer#put` throws.
+ * method reads one value from the start of its input and returns `Left` if
+ * bytes follow the value, with `Trailing bytes after the MessagePack value`.
+ * The `encode` methods do not validate the value: they throw only what the
+ * codecs of its parts throw, and, for a `ByteBuffer`, what `ByteBuffer#put`
+ * throws.
  *
  * {{{
  * import zio.blocks.schema._
@@ -60,7 +61,7 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/messagepack/ MessagePack]]
  */
-abstract class MessagePackCodec[A] extends BinaryCodec[A] {
+abstract class MessagePackCodec[A] extends Codec[A] {
 
   /**
    * Reads one value of type `A` from `in`, which is positioned at its first
@@ -102,7 +103,8 @@ abstract class MessagePackCodec[A] extends BinaryCodec[A] {
    * Decodes one value from the bytes between the buffer's position and its
    * limit. A buffer with an accessible array (`hasArray`) is read in place and
    * keeps its position; any other buffer, such as a direct or read-only one, is
-   * copied first, which moves its position to its limit.
+   * copied first, which moves its position to its limit. Bytes after the value
+   * fail with `Trailing bytes after the MessagePack value`.
    *
    * {{{
    * import java.nio.ByteBuffer
@@ -113,7 +115,7 @@ abstract class MessagePackCodec[A] extends BinaryCodec[A] {
    * buffer.position()                          // 0
    * }}}
    */
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = {
+  def decode(input: ByteBuffer): Either[SchemaError, A] = {
     var reader = MessagePackCodec.readerPool.get
     if (reader.isInUse) reader = new MessagePackReader()
     try {
@@ -129,7 +131,9 @@ abstract class MessagePackCodec[A] extends BinaryCodec[A] {
         offset = 0
       }
       reader.reset(bytes, offset, length)
-      new Right(decodeValue(reader))
+      val value = decodeValue(reader)
+      if (reader.hasRemaining) error("Trailing bytes after the MessagePack value")
+      new Right(value)
     } catch {
       case error if NonFatal(error) => new Left(toError(error))
     } finally reader.release()
@@ -153,7 +157,7 @@ abstract class MessagePackCodec[A] extends BinaryCodec[A] {
    * MessagePackCodec.doubleCodec.decode(buffer) // Right(21.5)
    * }}}
    */
-  override def encode(value: A, output: ByteBuffer): Unit = {
+  def encode(value: A, output: ByteBuffer): Unit = {
     var writer = MessagePackCodec.writerPool.get
     if (writer.isInUse) writer = new MessagePackWriter()
     writer.reset()
@@ -165,19 +169,30 @@ abstract class MessagePackCodec[A] extends BinaryCodec[A] {
 
   /**
    * Decodes one value from the start of `input`, or returns `Left` with the
-   * first problem found. Bytes after the value are ignored.
+   * first problem found. Bytes after the value fail with
+   * `Trailing bytes after the MessagePack value`.
    *
    * {{{
    * MessagePackCodec.intCodec.decode(Array[Byte](0xcd.toByte, 0x03, 0xf5.toByte)) // Right(1013)
    * MessagePackCodec.intCodec.decode(MessagePackCodec.stringCodec.encode("1013")) // Left(zio.blocks.schema.SchemaError: Expected int value, got: 164 at: .)
    * }}}
    */
-  def decode(input: Array[Byte]): Either[SchemaError, A] = {
+  def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, 0, input.length)
+
+  /**
+   * Decodes one value from the bytes of `input` between `from` (inclusive) and
+   * `to` (exclusive). Bytes after the value within the range fail with
+   * `Trailing bytes after the MessagePack value`; bytes outside the range are
+   * ignored.
+   */
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] = {
     var reader = MessagePackCodec.readerPool.get
     if (reader.isInUse) reader = new MessagePackReader()
     try {
-      reader.reset(input, 0, input.length)
-      new Right(decodeValue(reader))
+      reader.reset(input, from, to - from)
+      val value = decodeValue(reader)
+      if (reader.hasRemaining) error("Trailing bytes after the MessagePack value")
+      new Right(value)
     } catch {
       case error if NonFatal(error) => new Left(toError(error))
     } finally reader.release()
@@ -287,9 +302,8 @@ object MessagePackCodec {
   /**
    * Writes a `Byte` as a fixint, or as `int8` below -32. Reads a fixint, `int8`
    * or `uint8`, and fails with `Expected byte value, got: ...` for any other
-   * format, `int16` included. A `uint8` above 127 wraps to a negative `Byte`
-   * (200 reads as -56), a known bug: the wider integer codecs reject values out
-   * of their range.
+   * format, `int16` included, and with `Value ... exceeds Byte range` for a
+   * `uint8` above 127.
    */
   val byteCodec: MessagePackCodec[Byte] = new MessagePackCodec[Byte] {
     def decodeValue(in: MessagePackReader): Byte = in.readByteValue()
@@ -361,13 +375,10 @@ object MessagePackCodec {
   /**
    * Writes a `Char` as a string of its one to three UTF-8 bytes (a lone
    * surrogate gets three bytes that are not valid UTF-8). Reads a string of one
-   * to three bytes whose first byte starts a sequence of that length, and fails
-   * otherwise, for example with
-   * `Expected single char, got string of length 0 bytes`. A known bug: it
-   * checks neither the end of the input nor the bytes after the first, so a
-   * truncated string fails with an index-out-of-bounds message, a heap
-   * `ByteBuffer` is read past its limit, and malformed UTF-8 such as `c3 41`
-   * reads as one char.
+   * to three bytes whose leading byte and continuation bytes match a character
+   * sequence of that length, and fails otherwise, for example with
+   * `Expected single char, got string of length 0 bytes` or
+   * `Invalid 2-byte UTF-8 sequence`.
    */
   val charCodec: MessagePackCodec[Char] = new MessagePackCodec[Char] {
     def decodeValue(in: MessagePackReader): Char = in.readChar()
@@ -426,18 +437,29 @@ object MessagePackCodec {
    */
   val durationCodec: MessagePackCodec[Duration] = new MessagePackCodec[Duration] {
     def decodeValue(in: MessagePackReader): Duration = {
-      val len = in.readMapHeader()
-      if (len != 2) error(s"Expected Duration map of 2, got: $len")
-      var seconds: Long = 0L
-      var nanos: Int    = 0
-      var i             = 0
-      while (i < 2) {
-        if (in.readFieldNameEquals(MessagePackReader.SecondsName)) seconds = in.readLongValue()
-        else if (in.readFieldNameEquals(MessagePackReader.NanosName)) nanos = in.readIntValue()
-        else error(s"Unexpected Duration field")
-        i += 1
-      }
-      Duration.ofSeconds(seconds, nanos.toLong)
+      in.enterNested()
+      try {
+        val len = in.readMapHeader()
+        if (len != 2) error(s"Expected Duration map of 2, got: $len")
+        var seconds: Long = 0L
+        var nanos: Int    = 0
+        var seenSeconds   = false
+        var seenNanos     = false
+        var i             = 0
+        while (i < 2) {
+          if (in.readFieldNameEquals(MessagePackReader.SecondsName)) {
+            if (seenSeconds) error("Duplicate Duration field: seconds")
+            seenSeconds = true
+            seconds = in.readLongValue()
+          } else if (in.readFieldNameEquals(MessagePackReader.NanosName)) {
+            if (seenNanos) error("Duplicate Duration field: nanos")
+            seenNanos = true
+            nanos = in.readIntValue()
+          } else error(s"Unexpected Duration field")
+          i += 1
+        }
+        Duration.ofSeconds(seconds, nanos.toLong)
+      } finally in.exitNested()
     }
 
     def encodeValue(x: Duration, out: MessagePackWriter): Unit = {
@@ -499,18 +521,29 @@ object MessagePackCodec {
    */
   val monthDayCodec: MessagePackCodec[MonthDay] = new MessagePackCodec[MonthDay] {
     def decodeValue(in: MessagePackReader): MonthDay = {
-      val len = in.readMapHeader()
-      if (len != 2) error(s"Expected MonthDay map of 2, got: $len")
-      var month: Int = 0
-      var day: Int   = 0
-      var i          = 0
-      while (i < 2) {
-        if (in.readFieldNameEquals(MessagePackReader.MonthName)) month = in.readIntValue()
-        else if (in.readFieldNameEquals(MessagePackReader.DayName)) day = in.readIntValue()
-        else error(s"Unexpected MonthDay field")
-        i += 1
-      }
-      MonthDay.of(month, day)
+      in.enterNested()
+      try {
+        val len = in.readMapHeader()
+        if (len != 2) error(s"Expected MonthDay map of 2, got: $len")
+        var month: Int = 0
+        var day: Int   = 0
+        var seenMonth  = false
+        var seenDay    = false
+        var i          = 0
+        while (i < 2) {
+          if (in.readFieldNameEquals(MessagePackReader.MonthName)) {
+            if (seenMonth) error("Duplicate MonthDay field: month")
+            seenMonth = true
+            month = in.readIntValue()
+          } else if (in.readFieldNameEquals(MessagePackReader.DayName)) {
+            if (seenDay) error("Duplicate MonthDay field: day")
+            seenDay = true
+            day = in.readIntValue()
+          } else error(s"Unexpected MonthDay field")
+          i += 1
+        }
+        MonthDay.of(month, day)
+      } finally in.exitNested()
     }
 
     def encodeValue(x: MonthDay, out: MessagePackWriter): Unit = {
@@ -549,20 +582,35 @@ object MessagePackCodec {
    */
   val periodCodec: MessagePackCodec[Period] = new MessagePackCodec[Period] {
     def decodeValue(in: MessagePackReader): Period = {
-      val len = in.readMapHeader()
-      if (len != 3) error(s"Expected Period map of 3, got: $len")
-      var years: Int  = 0
-      var months: Int = 0
-      var days: Int   = 0
-      var i           = 0
-      while (i < 3) {
-        if (in.readFieldNameEquals(MessagePackReader.YearsName)) years = in.readIntValue()
-        else if (in.readFieldNameEquals(MessagePackReader.MonthsName)) months = in.readIntValue()
-        else if (in.readFieldNameEquals(MessagePackReader.DaysName)) days = in.readIntValue()
-        else error(s"Unexpected Period field")
-        i += 1
-      }
-      Period.of(years, months, days)
+      in.enterNested()
+      try {
+        val len = in.readMapHeader()
+        if (len != 3) error(s"Expected Period map of 3, got: $len")
+        var years: Int  = 0
+        var months: Int = 0
+        var days: Int   = 0
+        var seenYears   = false
+        var seenMonths  = false
+        var seenDays    = false
+        var i           = 0
+        while (i < 3) {
+          if (in.readFieldNameEquals(MessagePackReader.YearsName)) {
+            if (seenYears) error("Duplicate Period field: years")
+            seenYears = true
+            years = in.readIntValue()
+          } else if (in.readFieldNameEquals(MessagePackReader.MonthsName)) {
+            if (seenMonths) error("Duplicate Period field: months")
+            seenMonths = true
+            months = in.readIntValue()
+          } else if (in.readFieldNameEquals(MessagePackReader.DaysName)) {
+            if (seenDays) error("Duplicate Period field: days")
+            seenDays = true
+            days = in.readIntValue()
+          } else error(s"Unexpected Period field")
+          i += 1
+        }
+        Period.of(years, months, days)
+      } finally in.exitNested()
     }
 
     def encodeValue(x: Period, out: MessagePackWriter): Unit = {
@@ -589,18 +637,29 @@ object MessagePackCodec {
    */
   val yearMonthCodec: MessagePackCodec[YearMonth] = new MessagePackCodec[YearMonth] {
     def decodeValue(in: MessagePackReader): YearMonth = {
-      val len = in.readMapHeader()
-      if (len != 2) error(s"Expected YearMonth map of 2, got: $len")
-      var year: Int  = 0
-      var month: Int = 0
-      var i          = 0
-      while (i < 2) {
-        if (in.readFieldNameEquals(MessagePackReader.YearName)) year = in.readIntValue()
-        else if (in.readFieldNameEquals(MessagePackReader.MonthName)) month = in.readIntValue()
-        else error(s"Unexpected YearMonth field")
-        i += 1
-      }
-      YearMonth.of(year, month)
+      in.enterNested()
+      try {
+        val len = in.readMapHeader()
+        if (len != 2) error(s"Expected YearMonth map of 2, got: $len")
+        var year: Int  = 0
+        var month: Int = 0
+        var seenYear   = false
+        var seenMonth  = false
+        var i          = 0
+        while (i < 2) {
+          if (in.readFieldNameEquals(MessagePackReader.YearName)) {
+            if (seenYear) error("Duplicate YearMonth field: year")
+            seenYear = true
+            year = in.readIntValue()
+          } else if (in.readFieldNameEquals(MessagePackReader.MonthName)) {
+            if (seenMonth) error("Duplicate YearMonth field: month")
+            seenMonth = true
+            month = in.readIntValue()
+          } else error(s"Unexpected YearMonth field")
+          i += 1
+        }
+        YearMonth.of(year, month)
+      } finally in.exitNested()
     }
 
     def encodeValue(x: YearMonth, out: MessagePackWriter): Unit = {

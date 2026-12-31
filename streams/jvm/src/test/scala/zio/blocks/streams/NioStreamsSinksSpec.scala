@@ -91,6 +91,26 @@ object NioStreamsSinksSpec extends StreamsBaseSpec {
           val result = NioStreams.fromChannel(ch).runCollect
           assertTrue(result == Right(Chunk.empty))
         },
+        test("rejects a non-blocking channel at construction") {
+          val pipe = Pipe.open()
+          pipe.source().configureBlocking(false)
+          val managed = try {
+            NioStreams.fromChannel(pipe.source())
+            None
+          } catch { case e: IllegalArgumentException => Some(e) }
+          val unmanaged = try {
+            NioStreams.fromChannelUnmanaged(pipe.source())
+            None
+          } catch { case e: IllegalArgumentException => Some(e) }
+          val stillOpen = pipe.source().isOpen
+          pipe.source().close()
+          pipe.sink().close()
+          assertTrue(
+            managed.exists(_.getMessage.contains("blocking")),
+            unmanaged.exists(_.getMessage.contains("blocking")),
+            stillOpen
+          )
+        },
         test("unmanaged channel remains open after the stream completes") {
           val ch     = Channels.newChannel(new java.io.ByteArrayInputStream(Array[Byte](1, 2, 3)))
           val result = NioStreams.fromChannelUnmanaged(ch).runCollect

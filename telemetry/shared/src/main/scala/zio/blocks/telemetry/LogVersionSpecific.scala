@@ -73,11 +73,9 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * (`"key" -> value`), an exception (a `Throwable`) or a new level (a
    * [[Severity]]), as [[LogEnrichment]] lists.
    *
-   * A `Throwable` adds the `exception.type` and `exception.message` attributes
-   * and keeps the exception for its stack trace. On Scala 3, an argument whose
-   * static type is a subclass of `Throwable`, such as `java.io.IOException`,
-   * fails to compile with "No LogEnrichment instance found", a known bug:
-   * ascribe it as `Throwable`.
+   * A `Throwable` (including any subtype, such as `java.io.IOException`, passed
+   * inline) adds the `exception.type` and `exception.message` attributes and
+   * keeps the exception for its stack trace.
    *
    * {{{
    * // scala-3-only
@@ -91,8 +89,7 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * }
    * log.install(LoggerProvider.builder.addLogRecordProcessor(inMemory).build().get("payments"))
    *
-   * val failure: Throwable = new java.io.IOException("connection reset")
-   * log.error("payment failed", failure, "orderId" -> "ord-123", "attempt" -> 2)
+   * log.error("payment failed", new java.io.IOException("connection reset"), "orderId" -> "ord-123", "attempt" -> 2)
    *
    * records.head.attributes.get(AttributeKey.string("exception.type")) // Some(java.io.IOException)
    * records.head.throwable // Some(java.io.IOException: connection reset)
@@ -114,8 +111,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * site (the `every`-th, the `2 * every`-th, and so on), and never when
    * `every` is 0 or less.
    *
-   * Call sites share 4096 counters, chosen by a hash of the file and line, so
-   * two sites can share a counter and count each other's calls.
+   * Each call site has its own counter, keyed by its file, line and column, so
+   * unrelated sites never share a count.
    */
   inline def traceEvery(every: Int, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logEveryImpl('self, 'every, 'message, 'enrichments, '{ Severity.Trace }) }
@@ -125,8 +122,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * site (the `every`-th, the `2 * every`-th, and so on), and never when
    * `every` is 0 or less.
    *
-   * Call sites share 4096 counters, chosen by a hash of the file and line, so
-   * two sites can share a counter and count each other's calls.
+   * Each call site has its own counter, keyed by its file, line and column, so
+   * unrelated sites never share a count.
    */
   inline def debugEvery(every: Int, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logEveryImpl('self, 'every, 'message, 'enrichments, '{ Severity.Debug }) }
@@ -136,8 +133,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * site (the `every`-th, the `2 * every`-th, and so on), and never when
    * `every` is 0 or less.
    *
-   * Call sites share 4096 counters, chosen by a hash of the file and line, so
-   * two sites can share a counter and count each other's calls.
+   * Each call site has its own counter, keyed by its file, line and column, so
+   * unrelated sites never share a count.
    */
   inline def infoEvery(every: Int, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logEveryImpl('self, 'every, 'message, 'enrichments, '{ Severity.Info }) }
@@ -147,8 +144,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * site (the `every`-th, the `2 * every`-th, and so on), and never when
    * `every` is 0 or less.
    *
-   * Call sites share 4096 counters, chosen by a hash of the file and line, so
-   * two sites can share a counter and count each other's calls.
+   * Each call site has its own counter, keyed by its file, line and column, so
+   * unrelated sites never share a count.
    *
    * {{{
    * // scala-3-only
@@ -177,8 +174,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * site (the `every`-th, the `2 * every`-th, and so on), and never when
    * `every` is 0 or less.
    *
-   * Call sites share 4096 counters, chosen by a hash of the file and line, so
-   * two sites can share a counter and count each other's calls.
+   * Each call site has its own counter, keyed by its file, line and column, so
+   * unrelated sites never share a count.
    */
   inline def errorEvery(every: Int, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logEveryImpl('self, 'every, 'message, 'enrichments, '{ Severity.Error }) }
@@ -188,8 +185,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * site (the `every`-th, the `2 * every`-th, and so on), and never when
    * `every` is 0 or less.
    *
-   * Call sites share 4096 counters, chosen by a hash of the file and line, so
-   * two sites can share a counter and count each other's calls.
+   * Each call site has its own counter, keyed by its file, line and column, so
+   * unrelated sites never share a count.
    */
   inline def fatalEvery(every: Int, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logEveryImpl('self, 'every, 'message, 'enrichments, '{ Severity.Fatal }) }
@@ -198,8 +195,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * Logs `message` at `Severity.Trace` at most once per `intervalMillis`
    * milliseconds from this call site; the first call logs.
    *
-   * Call sites share 4096 timestamps, chosen by a hash of the file and line, so
-   * two sites can share one and log less often.
+   * Each call site has its own timestamp, keyed by its file, line and column,
+   * so unrelated sites never share a window.
    */
   inline def traceAtMost(intervalMillis: Long, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logAtMostImpl('self, 'intervalMillis, 'message, 'enrichments, '{ Severity.Trace }) }
@@ -208,8 +205,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * Logs `message` at `Severity.Debug` at most once per `intervalMillis`
    * milliseconds from this call site; the first call logs.
    *
-   * Call sites share 4096 timestamps, chosen by a hash of the file and line, so
-   * two sites can share one and log less often.
+   * Each call site has its own timestamp, keyed by its file, line and column,
+   * so unrelated sites never share a window.
    */
   inline def debugAtMost(intervalMillis: Long, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logAtMostImpl('self, 'intervalMillis, 'message, 'enrichments, '{ Severity.Debug }) }
@@ -218,8 +215,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * Logs `message` at `Severity.Info` at most once per `intervalMillis`
    * milliseconds from this call site; the first call logs.
    *
-   * Call sites share 4096 timestamps, chosen by a hash of the file and line, so
-   * two sites can share one and log less often.
+   * Each call site has its own timestamp, keyed by its file, line and column,
+   * so unrelated sites never share a window.
    */
   inline def infoAtMost(intervalMillis: Long, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logAtMostImpl('self, 'intervalMillis, 'message, 'enrichments, '{ Severity.Info }) }
@@ -228,8 +225,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * Logs `message` at `Severity.Warn` at most once per `intervalMillis`
    * milliseconds from this call site; the first call logs.
    *
-   * Call sites share 4096 timestamps, chosen by a hash of the file and line, so
-   * two sites can share one and log less often.
+   * Each call site has its own timestamp, keyed by its file, line and column,
+   * so unrelated sites never share a window.
    */
   inline def warnAtMost(intervalMillis: Long, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logAtMostImpl('self, 'intervalMillis, 'message, 'enrichments, '{ Severity.Warn }) }
@@ -238,8 +235,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * Logs `message` at `Severity.Error` at most once per `intervalMillis`
    * milliseconds from this call site; the first call logs.
    *
-   * Call sites share 4096 timestamps, chosen by a hash of the file and line, so
-   * two sites can share one and log less often.
+   * Each call site has its own timestamp, keyed by its file, line and column,
+   * so unrelated sites never share a window.
    */
   inline def errorAtMost(intervalMillis: Long, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logAtMostImpl('self, 'intervalMillis, 'message, 'enrichments, '{ Severity.Error }) }
@@ -248,8 +245,8 @@ private[telemetry] trait LogVersionSpecific { self: log.type =>
    * Logs `message` at `Severity.Fatal` at most once per `intervalMillis`
    * milliseconds from this call site; the first call logs.
    *
-   * Call sites share 4096 timestamps, chosen by a hash of the file and line, so
-   * two sites can share one and log less often.
+   * Each call site has its own timestamp, keyed by its file, line and column,
+   * so unrelated sites never share a window.
    */
   inline def fatalAtMost(intervalMillis: Long, inline message: String, inline enrichments: Any*): Unit =
     ${ LogMacros.logAtMostImpl('self, 'intervalMillis, 'message, 'enrichments, '{ Severity.Fatal }) }

@@ -35,7 +35,8 @@ package object json {
      *
      * Text that is not valid JSON gives a [[ConfigError.ParseError]] with an
      * empty path and no cause, so the error does not say where the text is
-     * wrong.
+     * wrong. A document nested deeper than 256 levels also gives a
+     * `ParseError`, whose expected type names the nesting limit.
      *
      * {{{
      * import zio.blocks.config._
@@ -54,5 +55,9 @@ package object json {
      */
     def fromJson(json: String, sourceId: String = "json:string"): Either[ConfigError, ConfigSource] =
       JsonConfigSource.fromString(json, sourceId)
+
+    /** Like `fromJson` with an explicit maximum nesting depth. */
+    def fromJson(json: String, sourceId: String, maxNestingDepth: Int): Either[ConfigError, ConfigSource] =
+      JsonConfigSource.fromString(json, sourceId, maxNestingDepth)
   }
 }

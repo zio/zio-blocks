@@ -23,10 +23,10 @@ import java.sql.Connection
  * A transactor whose methods return ZIO effects. `connect` and `transact` run a
  * synchronous block, as [[zio.blocks.sql.JdbcTransactor]] does, on ZIO's
  * blocking thread pool. `connectZIO` and `transactZIO` take a block that
- * returns a ZIO effect, so database work can mix with other effects; they open
- * the connection with `ZIO.acquireRelease`, so it is closed when the effect
- * ends, fails or is interrupted. Each call opens a new connection from the
- * connection factory.
+ * returns a ZIO effect, so database work can mix with other effects; they
+ * bracket the connection with `ZIO.acquireRelease` or `ZIO.acquireReleaseExit`,
+ * so it is closed when the effect ends, fails or is interrupted. Each call
+ * opens a new connection from the connection factory.
  *
  * {{{
  * import zio._
@@ -148,20 +148,16 @@ class TransactorZIO(
    * // program succeeds with 2
    * }}}
    *
-   * The connection comes straight from the connection factory, so on SQLite it
-   * gets none of the settings `connect` applies.
+   * On SQLite, the connection gets the same busy timeout and `IMMEDIATE`
+   * transaction mode as `connect`.
    */
   def connectZIO[R, E, A](f: DbCon ?=> ZIO[R, E, A]): ZIO[R, E | Throwable, A] =
     ZIO.scoped[R] {
       ZIO
-        .acquireRelease(ZIO.attemptBlocking {
-          val conn   = connectionFactory()
-          val dbConn = new JdbcConnection(conn)
-          (conn, dbConn)
-        }) { case (_, dbConn) =>
+        .acquireRelease(ZIO.attemptBlocking(JdbcTransactor.openConnection(connectionFactory, dialect))) { dbConn =>
           ZIO.attemptBlocking(dbConn.close()).ignore
         }
-        .flatMap { case (_, dbConn) =>
+        .flatMap { dbConn =>
           val con = new DbCon {
             val connection: DbConnection = dbConn
             val dialect: SqlDialect      = TransactorZIO.this.dialect
@@ -172,12 +168,13 @@ class TransactorZIO(
     }
 
   /**
-   * Returns an effect that opens a connection with `ZIO.acquireRelease`, turns
-   * auto-commit off, runs the effect `f` builds with the connection as the
-   * given [[zio.blocks.sql.DbTx]], commits when that effect succeeds and rolls
-   * back when it fails or dies, then restores auto-commit and closes the
-   * connection. The driver's isolation level and read-only flag are left as
-   * they are. Wrap each statement in `ZIO.attemptBlocking`.
+   * Returns an effect that opens a connection with `ZIO.acquireReleaseExit`,
+   * turns auto-commit off, runs the effect `f` builds with the connection as
+   * the given [[zio.blocks.sql.DbTx]], and commits when that effect succeeds.
+   * It rolls back before restoring auto-commit and closing the connection when
+   * the body fails, dies, throws while being built or is interrupted. The
+   * driver's isolation level and read-only flag are left as they are. Wrap each
+   * statement in `ZIO.attemptBlocking`.
    *
    * {{{
    * import zio._
@@ -203,13 +200,12 @@ class TransactorZIO(
    * // program succeeds with (Right(40),Left(over the limit),List(40))
    * }}}
    *
-   * Two known bugs in 0.0.56: the statements already run are committed, not
-   * rolled back, when `f` throws while building its effect (outside any ZIO
-   * constructor) or when the running transaction is interrupted, for example by
-   * `timeout`. And the connection comes straight from the connection factory,
-   * so on SQLite the transaction is `DEFERRED` with the driver's busy timeout,
-   * unlike `transact`: two transactions that each read and then write can fail
-   * with `SQLITE_BUSY`.
+   * On SQLite, the connection gets the same 5-second busy timeout and
+   * `IMMEDIATE` transaction mode as `transact`.
+   *
+   * The body is evaluated lazily, and the transaction is rolled back before
+   * auto-commit is restored when `f` throws while building its effect, fails,
+   * dies, or is interrupted (for example by `timeout`).
    */
   def transactZIO[R, E, A](f: DbTx ?=> ZIO[R, E, A]): ZIO[R, E | Throwable, A] =
     transactZIOInternal(None, None)(f)
@@ -218,8 +214,7 @@ class TransactorZIO(
    * Like `transactZIO(f)`, with the isolation level and read-only flag set for
    * the transaction and the previous values restored afterwards. A failure to
    * set the isolation level fails the effect before `f` runs, and closes the
-   * connection; a failure to set the read-only flag is ignored. The known bugs
-   * of `transactZIO(f)` apply.
+   * connection; a failure to set the read-only flag is ignored.
    */
   def transactZIO[R, E, A](isolation: TransactionIsolation, readOnly: Boolean)(
     f: DbTx ?=> ZIO[R, E, A]
@@ -233,9 +228,9 @@ class TransactorZIO(
   )(f: DbTx ?=> ZIO[R, E, A]): ZIO[R, E | Throwable, A] =
     ZIO.scoped[R] {
       ZIO
-        .acquireRelease(ZIO.attemptBlocking {
-          val conn   = connectionFactory()
-          val dbConn = new JdbcConnection(conn)
+        .acquireReleaseExit(ZIO.attemptBlocking {
+          val dbConn = JdbcTransactor.openConnection(connectionFactory, dialect)
+          val conn   = dbConn.underlying
           try {
             val prevAutoCommit = conn.getAutoCommit
             val prevIsolation  = isolation.map(_ => conn.getTransactionIsolation)
@@ -256,7 +251,14 @@ class TransactorZIO(
             // Fail fast: if autoCommit cannot be disabled, do not run the body
             // outside a transaction.
             conn.setAutoCommit(false)
-            (conn, dbConn, prevAutoCommit, prevIsolation, prevReadOnly)
+            (
+              conn,
+              dbConn,
+              prevAutoCommit,
+              prevIsolation,
+              prevReadOnly,
+              new java.util.concurrent.atomic.AtomicBoolean(false)
+            )
           } catch {
             case e: Throwable =>
               // Setup failed before the acquire completed, so the release
@@ -265,8 +267,16 @@ class TransactorZIO(
               catch { case _: Throwable => () }
               throw e
           }
-        }) { case (conn, dbConn, prevAutoCommit, prevIsolation, prevReadOnly) =>
+        }) { case ((conn, dbConn, prevAutoCommit, prevIsolation, prevReadOnly, settled), _) =>
           ZIO.attemptBlocking {
+            // A transaction that neither committed nor rolled back explicitly
+            // (failure, defect, eager throw, or interruption) is rolled back
+            // before auto-commit is restored, since changing auto-commit
+            // commits an open transaction.
+            if (!settled.get()) {
+              try conn.rollback()
+              catch { case _: Throwable => () }
+            }
             prevReadOnly.foreach(ro =>
               try conn.setReadOnly(ro)
               catch { case _: Throwable => () }
@@ -280,7 +290,7 @@ class TransactorZIO(
             dbConn.close()
           }.ignore
         }
-        .flatMap { case (conn, dbConn, _, _, _) =>
+        .flatMap { case (conn, dbConn, _, _, _, settled) =>
           val tx = new DbTx {
             val connection: DbConnection                = dbConn
             val dialect: SqlDialect                     = TransactorZIO.this.dialect
@@ -290,16 +300,16 @@ class TransactorZIO(
             override def release(name: String): Unit    = dbConn.release(name)
             override def rollbackTo(name: String): Unit = dbConn.rollbackTo(name)
           }
-          f(using tx).exit.flatMap {
-            case Exit.Success(value) =>
-              ZIO.attemptBlocking(conn.commit()).as(value).catchAll { commitError =>
+          ZIO.suspendSucceed(f(using tx)).flatMap { value =>
+            ZIO
+              .attemptBlocking(conn.commit())
+              .as(value)
+              .catchAll { commitError =>
                 ZIO.attemptBlocking(conn.rollback()).catchAll { rollbackError =>
                   ZIO.succeed(commitError.addSuppressed(rollbackError))
-                } *> ZIO.fail(commitError)
+                } *> ZIO.succeed(settled.set(true)) *> ZIO.fail(commitError)
               }
-
-            case Exit.Failure(cause) =>
-              ZIO.attemptBlocking(conn.rollback()).ignore *> ZIO.refailCause(cause)
+              .flatMap(value => ZIO.succeed(settled.set(true)).as(value))
           }
         }
     }
@@ -311,7 +321,9 @@ object TransactorZIO {
   /**
    * Returns a transactor that opens each connection with
    * `DriverManager.getConnection(url)`, with no pooling. Unlike
-   * `JdbcTransactor.fromUrl`, it passes no SQLite properties.
+   * `JdbcTransactor.fromUrl`, it passes no SQLite driver properties on the URL;
+   * SQLite connections are still configured by `connect`/`transact` and by
+   * `connectZIO`/`transactZIO`.
    */
   def fromUrl(url: String, dialect: SqlDialect): TransactorZIO =
     new TransactorZIO(() => java.sql.DriverManager.getConnection(url), dialect)

@@ -23,13 +23,23 @@ import _root_.zio.blocks.maybe.Maybe
  * An element reference in htmx's extended selector syntax: `this`, a relative
  * form (`closest`, `find`, `next`, `previous`) or a plain CSS selector.
  *
- * `hxTarget` and `hxInclude` take an `HxTarget`, and it also names the element
- * in [[HxSync]], `HxTrigger#from`, `HxSwapOob.using` and the `target` of
- * [[zio.http.htmx.headers.HxLocation]]. htmx resolves the relative forms from
- * the element that carries the attribute. The `hx-swap-oob` selector and the
- * `HX-Location` target have no such element, so pass an `HxTarget.css` target
- * there: a relative form such as `closest` renders without complaint and then
- * fails in the browser (a known bug).
+ * `hxTarget`, `hxInclude`, `hxIndicator` and `hxDisabledElt` take an
+ * `HxTarget`, and it also names the element in [[HxSync]], `HxTrigger#from`,
+ * [[HxSwap]]'s targeted `scroll` and `show` modifiers, `HxSwapOob.using` and
+ * the `target` of [[zio.http.htmx.headers.HxLocation]].
+ *
+ * htmx resolves the relative forms of `hxTarget`, `hxInclude`, `hxIndicator`,
+ * `hxDisabledElt`, `hxSync` and `HxTrigger#from` from the element that triggers
+ * the request; for `hxTarget`, `hxInclude`, `hxIndicator`, `hxDisabledElt` and
+ * `hxSync`, `this` instead names the closest element that carries the
+ * attribute. The targeted `scroll`/`show` forms resolve from the first settled
+ * element (`show:window` is special-cased), and htmx splits `hx-swap` on
+ * whitespace, so those targets must be single tokens: `HxTrigger#from` and the
+ * targeted `scroll`/`show` forms reject [[HxTarget.This]], and the targeted
+ * forms reject whitespace-bearing relative selectors such as `closest` or
+ * `find`. The `hx-swap-oob` selector and the `HX-Location` target have no
+ * element context, so they accept only `HxTarget.css` targets and reject the
+ * relative forms and `this`.
  *
  * {{{
  * import zio.blocks.html._

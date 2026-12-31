@@ -1,6 +1,6 @@
 //> using scala 3.9.0
 //> using options -experimental
-//> using dep dev.zio::zio-blocks-schema:0.0.56
+//> using dep dev.zio::zio-blocks-schema:0.0.58
 //> using file SensorModel.scala PackedFormat.scala
 // Run from this folder: scala-cli run CompleteExample.scala
 // Or from schema-examples: sbt "runMain customwireformat.CompleteExample"

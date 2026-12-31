@@ -440,7 +440,7 @@ ticksCounter.add(1L, "symbol" -> "ACME", "venue" -> "XNAS")
 acmeOnXnas.add(1L)
 
 ticksCounter.collect() match {
-  case MetricData.SumData(points) => points.map(_.value)
+  case MetricData.SumData(points, _, _) => points.map(_.value)
   case _                          => Nil
 }
 ```

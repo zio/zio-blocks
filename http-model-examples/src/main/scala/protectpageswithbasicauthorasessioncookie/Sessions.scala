@@ -3,6 +3,7 @@ package protectpageswithbasicauthorasessioncookie
 import java.security.SecureRandom
 import java.util.Base64
 import scala.collection.concurrent.TrieMap
+import zio.blocks.maybe.Maybe
 import zio.http._
 
 final case class Session(user: String, expiresAtSeconds: Long)
@@ -52,10 +53,10 @@ object SessionCookie {
     ResponseCookie(
       sessionCookieName,
       id,
-      path = Some(Path.root),
-      maxAge = Some(Sessions.lifetimeSeconds),
+      path = Maybe.present(Path.root),
+      maxAge = Maybe.present(Sessions.lifetimeSeconds),
       isSecure = true,
       isHttpOnly = true,
-      sameSite = Some(SameSite.Lax)
+      sameSite = Maybe.present(SameSite.Lax)
     )
 }

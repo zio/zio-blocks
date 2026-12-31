@@ -105,9 +105,10 @@ object MuxError {
 
   /**
    * A misuse of the API: returned by `Mux#open` for an id that is already
-   * registered (`Stream <id> already exists`), and by `MuxStream#send` and
-   * `MuxStream#offerInbound` for a `null` message (`null message`). Callers may
-   * also pass it as a `reason` to `Mux#cancel` or `Mux#closeAll`.
+   * registered (`Stream <id> already exists`) or a `null` id (`null stream
+   * id`), and by `MuxStream#send` and `MuxStream#offerInbound` for a `null`
+   * message (`null message`). Callers may also pass it as a `reason` to
+   * `Mux#cancel` or `Mux#closeAll`.
    */
   final case class ProtocolError(message: String) extends MuxError
 }

@@ -81,19 +81,28 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
   private val initSem: Semaphore
 ) extends ProjectionStore[A] {
 
+  private def quoted(s: String): String = "\"" + s.replace("\"", "\"\"") + "\""
+
   private val entityPath = summon[EntityPath[A]]
   private val table      = Table.derived[A]
   private val tblName    = table.name
-  private val allCols    = table.columns.mkString(", ")
   private val codec      = table.codec
   private val idColumn   = SqlNameMapper.SnakeCase(entityPath.entityIdField)
-  private val metaTable  = "_projection_meta"
-  private val metaKey    = tblName
+
+  validateColumnName(idColumn)
+  require(
+    table.columns.contains(idColumn),
+    s"ID column '$idColumn' not found in table '$tblName' columns: ${table.columns.mkString(", ")}"
+  )
+
+  private val allCols        = table.columns.map(quoted).mkString(", ")
+  private val quotedTblName  = quoted(tblName)
+  private val quotedIdColumn = quoted(idColumn)
+  private val metaTable      = "_projection_meta"
+  private val metaKey        = tblName
 
   private val validatedIdColumn = idColumn
   private val validatedTblName  = tblName
-
-  private def quoted(s: String): String = "\"" + s.replace("\"", "\"\"") + "\""
 
   private def validateField(field: String): Unit =
     if (!table.columns.contains(field))
@@ -129,7 +138,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
                          try ps2.executeUpdate()
                          finally ps2.close()
                          val idxSql =
-                           s"CREATE UNIQUE INDEX IF NOT EXISTS idx_${validatedTblName}_${validatedIdColumn} ON ${quoted(validatedTblName)} (${quoted(validatedIdColumn)})"
+                           s"CREATE UNIQUE INDEX IF NOT EXISTS idx_${validatedTblName}_${validatedIdColumn} ON $quotedTblName ($quotedIdColumn)"
                          val ps3 = conn.prepareStatement(idxSql)
                          try ps3.executeUpdate()
                          finally ps3.close()
@@ -206,7 +215,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
             val conn         = con.connection
             val values       = codec.toDbValues(a)
             val placeholders = List.fill(values.size)("?").mkString(", ")
-            val sql          = s"INSERT INTO $validatedTblName ($allCols) VALUES ($placeholders)"
+            val sql          = s"INSERT INTO $quotedTblName ($allCols) VALUES ($placeholders)"
             val ps           = conn.prepareStatement(sql)
             try {
               val pw = ps.paramWriter
@@ -236,9 +245,9 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
             val excludedSets = nonIdCols.map(col => s"${quoted(col)}=excluded.${quoted(col)}").mkString(", ")
             val sql          =
               if (excludedSets.nonEmpty)
-                s"INSERT INTO ${quoted(validatedTblName)} ($allCols) VALUES ($placeholders) ON CONFLICT(${quoted(validatedIdColumn)}) DO UPDATE SET $excludedSets"
+                s"INSERT INTO $quotedTblName ($allCols) VALUES ($placeholders) ON CONFLICT($quotedIdColumn) DO UPDATE SET $excludedSets"
               else
-                s"INSERT OR REPLACE INTO ${quoted(validatedTblName)} ($allCols) VALUES ($placeholders)"
+                s"INSERT OR REPLACE INTO $quotedTblName ($allCols) VALUES ($placeholders)"
             try {
               val ps = conn.prepareStatement(sql)
               try {
@@ -256,7 +265,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
                 // Log original and fallback only for SQLException (not all Throwables)
                 java.lang.System.err
                   .println(s"upsert ON CONFLICT failed: ${e.getMessage}, falling back to INSERT OR REPLACE")
-                val fallback = s"INSERT OR REPLACE INTO ${quoted(validatedTblName)} ($allCols) VALUES ($placeholders)"
+                val fallback = s"INSERT OR REPLACE INTO $quotedTblName ($allCols) VALUES ($placeholders)"
                 val ps2      = conn.prepareStatement(fallback)
                 try {
                   val pw = ps2.paramWriter
@@ -298,7 +307,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
               val conn = con.connection
               // Ensure row exists before atomic updates: INSERT OR IGNORE with defaults for all columns
               val placeholderAll = List.fill(table.columns.size)("?").mkString(", ")
-              val ensureSql      = s"INSERT OR IGNORE INTO ${quoted(validatedTblName)} ($allCols) VALUES ($placeholderAll)"
+              val ensureSql      = s"INSERT OR IGNORE INTO $quotedTblName ($allCols) VALUES ($placeholderAll)"
               val psEnsure       = conn.prepareStatement(ensureSql)
               try {
                 val pw = psEnsure.paramWriter
@@ -315,7 +324,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
               updates.foreach {
                 case FieldUpdate.Set(field, value) =>
                   val col = quoted(field)
-                  val sql = s"UPDATE ${quoted(validatedTblName)} SET $col = ? WHERE ${quoted(validatedIdColumn)} = ?"
+                  val sql = s"UPDATE $quotedTblName SET $col = ? WHERE $quotedIdColumn = ?"
                   val ps  = conn.prepareStatement(sql)
                   try {
                     val pw = ps.paramWriter
@@ -327,7 +336,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
                 case FieldUpdate.Increment(field, by) =>
                   val col = quoted(field)
                   val sql =
-                    s"UPDATE ${quoted(validatedTblName)} SET $col = COALESCE($col, 0) + ? WHERE ${quoted(validatedIdColumn)} = ?"
+                    s"UPDATE $quotedTblName SET $col = COALESCE($col, 0) + ? WHERE $quotedIdColumn = ?"
                   val ps = conn.prepareStatement(sql)
                   try {
                     val pw = ps.paramWriter
@@ -339,7 +348,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
                 case FieldUpdate.Decrement(field, by) =>
                   val col = quoted(field)
                   val sql =
-                    s"UPDATE ${quoted(validatedTblName)} SET $col = COALESCE($col, 0) - ? WHERE ${quoted(validatedIdColumn)} = ?"
+                    s"UPDATE $quotedTblName SET $col = COALESCE($col, 0) - ? WHERE $quotedIdColumn = ?"
                   val ps = conn.prepareStatement(sql)
                   try {
                     val pw = ps.paramWriter
@@ -351,7 +360,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
                 case FieldUpdate.Max(field, value) =>
                   val col = quoted(field)
                   val sql =
-                    s"UPDATE ${quoted(validatedTblName)} SET $col = MAX(COALESCE($col, ?), ?) WHERE ${quoted(validatedIdColumn)} = ?"
+                    s"UPDATE $quotedTblName SET $col = MAX(COALESCE($col, ?), ?) WHERE $quotedIdColumn = ?"
                   val ps = conn.prepareStatement(sql)
                   try {
                     val pw = ps.paramWriter
@@ -364,7 +373,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
                 case FieldUpdate.Min(field, value) =>
                   val col = quoted(field)
                   val sql =
-                    s"UPDATE ${quoted(validatedTblName)} SET $col = MIN(COALESCE($col, ?), ?) WHERE ${quoted(validatedIdColumn)} = ?"
+                    s"UPDATE $quotedTblName SET $col = MIN(COALESCE($col, ?), ?) WHERE $quotedIdColumn = ?"
                   val ps = conn.prepareStatement(sql)
                   try {
                     val pw = ps.paramWriter
@@ -387,7 +396,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
           tx.connect {
             val con  = summon[DbCon]
             val conn = con.connection
-            val sql  = s"DELETE FROM $validatedTblName WHERE $validatedIdColumn = ?"
+            val sql  = s"DELETE FROM $quotedTblName WHERE $quotedIdColumn = ?"
             val ps   = conn.prepareStatement(sql)
             try {
               ps.paramWriter.setString(1, entityId)
@@ -406,7 +415,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
           tx.connect {
             val con  = summon[DbCon]
             val conn = con.connection
-            val sql  = s"DELETE FROM $validatedTblName"
+            val sql  = s"DELETE FROM $quotedTblName"
             val ps   = conn.prepareStatement(sql)
             try ps.executeUpdate()
             finally ps.close()
@@ -423,7 +432,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
           tx.connect {
             val con  = summon[DbCon]
             val conn = con.connection
-            val sql  = s"SELECT $allCols FROM $validatedTblName WHERE $validatedIdColumn = ?"
+            val sql  = s"SELECT $allCols FROM $quotedTblName WHERE $quotedIdColumn = ?"
             val ps   = conn.prepareStatement(sql)
             try {
               ps.paramWriter.setString(1, entityId)
@@ -547,7 +556,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
             val con  = summon[DbCon]
             val conn = con.connection
             // Drop existing table if exists, then recreate via Table.derived DDL + index + meta
-            val dropSql = s"DROP TABLE IF EXISTS ${quoted(validatedTblName)}"
+            val dropSql = s"DROP TABLE IF EXISTS $quotedTblName"
             val psDrop  = conn.prepareStatement(dropSql)
             try psDrop.executeUpdate()
             finally psDrop.close()
@@ -558,7 +567,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
             try ps1.executeUpdate()
             finally ps1.close()
             val idxSql =
-              s"CREATE UNIQUE INDEX IF NOT EXISTS idx_${validatedTblName}_${validatedIdColumn} ON ${quoted(validatedTblName)} (${quoted(validatedIdColumn)})"
+              s"CREATE UNIQUE INDEX IF NOT EXISTS idx_${validatedTblName}_${validatedIdColumn} ON $quotedTblName ($quotedIdColumn)"
             val ps3 = conn.prepareStatement(idxSql)
             try ps3.executeUpdate()
             finally ps3.close()
@@ -569,10 +578,15 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
   /**
    * Adds the column with `ALTER TABLE ... ADD COLUMN`, unless the table has it
    * already. Fails with an `IllegalArgumentException` if the name is not made
-   * of ASCII letters, digits and `_`, or starts with a digit.
+   * of ASCII letters, digits and `_`, or starts with a digit, or if `sqlType`
+   * is not a SQL type name with optional precision/scale and `[]` suffix
+   * without constraints or SQL clauses.
    */
   override def addColumn(columnName: String, sqlType: String): Task[Unit] =
-    ZIO.attempt(validateColumnName(columnName)).flatMap { _ =>
+    ZIO.attempt {
+      validateColumnName(columnName)
+      SqlIdentifier.validateSqlType("column type", sqlType)
+    }.flatMap { validatedType =>
       ensureTables *>
         cache.get(path).flatMap { tx =>
           ZIO.attemptBlocking {
@@ -580,7 +594,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
               val con  = summon[DbCon]
               val conn = con.connection
               // Check if column already exists via PRAGMA table_info
-              val pragma = conn.prepareStatement(s"PRAGMA table_info(${quoted(validatedTblName)})")
+              val pragma = conn.prepareStatement(s"PRAGMA table_info($quotedTblName)")
               try {
                 val rs = pragma.executeQuery()
                 try {
@@ -590,7 +604,7 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
                     if (colName == columnName) exists = true
                   }
                   if (!exists) {
-                    val addSql = s"ALTER TABLE ${quoted(validatedTblName)} ADD COLUMN ${quoted(columnName)} $sqlType"
+                    val addSql = s"ALTER TABLE $quotedTblName ADD COLUMN ${quoted(columnName)} $validatedType"
                     val psAdd  = conn.prepareStatement(addSql)
                     try psAdd.executeUpdate()
                     finally psAdd.close()
@@ -621,9 +635,10 @@ object SQLiteProjectionStore {
    */
   def make[A: Schema: EntityPath](path: String, cache: TransactorCache): Task[SQLiteProjectionStore[A]] =
     for {
-      flag <- Ref.make(false)
-      sem  <- Semaphore.make(1)
-    } yield new SQLiteProjectionStore[A](path, cache, flag, sem)
+      flag  <- Ref.make(false)
+      sem   <- Semaphore.make(1)
+      store <- ZIO.attempt(new SQLiteProjectionStore[A](path, cache, flag, sem))
+    } yield store
 
   /**
    * Like `make`, but runs the effect at once on the default ZIO runtime and
@@ -640,9 +655,10 @@ object SQLiteProjectionStore {
       Runtime.default.unsafe
         .run(
           for {
-            flag <- Ref.make(false)
-            sem  <- Semaphore.make(1)
-          } yield new SQLiteProjectionStore[A](path, cache, flag, sem)
+            flag  <- Ref.make(false)
+            sem   <- Semaphore.make(1)
+            store <- ZIO.attempt(new SQLiteProjectionStore[A](path, cache, flag, sem))
+          } yield store
         )
         .getOrThrow()
     }

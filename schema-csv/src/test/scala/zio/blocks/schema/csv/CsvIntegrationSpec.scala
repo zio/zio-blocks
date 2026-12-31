@@ -19,7 +19,7 @@ package zio.blocks.schema.csv
 import zio.blocks.schema._
 import zio.test._
 
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 
 object CsvIntegrationSpec extends SchemaBaseSpec {
 
@@ -79,19 +79,12 @@ object CsvIntegrationSpec extends SchemaBaseSpec {
     s.derive(CsvFormat)
 
   private def roundTrip[A](codec: CsvCodec[A], value: A): Either[SchemaError, A] = {
-    val buf = CharBuffer.allocate(8192)
-    codec.encode(value, buf)
-    buf.flip()
-    val encoded = buf.toString
-    codec.decode(CharBuffer.wrap(encoded))
+    val bytes = codec.encode(value)
+    codec.decode(bytes)
   }
 
-  private def encodeToString[A](codec: CsvCodec[A], value: A): String = {
-    val buf = CharBuffer.allocate(8192)
-    codec.encode(value, buf)
-    buf.flip()
-    buf.toString
-  }
+  private def encodeToString[A](codec: CsvCodec[A], value: A): String =
+    new String(codec.encode(value), UTF_8)
 
   def spec = suite("CsvIntegrationSpec")(
     suite("schema.derive(CsvFormat) API")(
@@ -119,7 +112,7 @@ object CsvIntegrationSpec extends SchemaBaseSpec {
       }
     ),
     suite("full encode/decode cycle")(
-      test("Employee round-trips through CharBuffer") {
+      test("Employee round-trips through bytes") {
         val codec    = deriveCodec[Employee]
         val employee = Employee(1, "Alice", BigDecimal("75000.50"), java.time.LocalDate.of(2023, 1, 15), true)
         assertTrue(roundTrip(codec, employee) == Right(employee))
@@ -179,7 +172,7 @@ object CsvIntegrationSpec extends SchemaBaseSpec {
       },
       test("very long field round-trips") {
         val codec     = deriveCodec[SimpleRecord]
-        val longValue = "x" * 500
+        val longValue = "x" * 10000
         val value     = SimpleRecord(longValue)
         assertTrue(roundTrip(codec, value) == Right(value))
       },
@@ -222,22 +215,22 @@ object CsvIntegrationSpec extends SchemaBaseSpec {
     suite("error handling")(
       test("wrong field count returns error") {
         val codec  = deriveCodec[Employee]
-        val result = codec.decode(CharBuffer.wrap("1,Alice,75000"))
+        val result = codec.decode("1,Alice,75000".getBytes(UTF_8))
         assertTrue(result.isLeft)
       },
       test("invalid type in field returns error") {
         val codec  = deriveCodec[Employee]
-        val result = codec.decode(CharBuffer.wrap("not_int,Alice,75000.50,2023-01-15,true"))
+        val result = codec.decode("not_int,Alice,75000.50,2023-01-15,true".getBytes(UTF_8))
         assertTrue(result.isLeft)
       },
       test("invalid boolean returns error") {
         val codec  = deriveCodec[Employee]
-        val result = codec.decode(CharBuffer.wrap("1,Alice,75000.50,2023-01-15,maybe"))
+        val result = codec.decode("1,Alice,75000.50,2023-01-15,maybe".getBytes(UTF_8))
         assertTrue(result.isLeft)
       },
       test("invalid date returns error") {
         val codec  = deriveCodec[Employee]
-        val result = codec.decode(CharBuffer.wrap("1,Alice,75000.50,not-a-date,true"))
+        val result = codec.decode("1,Alice,75000.50,not-a-date,true".getBytes(UTF_8))
         assertTrue(result.isLeft)
       }
     ),

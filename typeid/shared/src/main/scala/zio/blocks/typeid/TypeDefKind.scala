@@ -141,8 +141,7 @@ object TypeDefKind {
    * @param parentEnum
    *   a reference to the enum the case belongs to
    * @param ordinal
-   *   the position of the case in its enum; the Scala 3 macro writes `-1` (a
-   *   known bug)
+   *   the zero-based position of the case in its enum
    * @param isObjectCase
    *   `true` for a case without parameters (`case Red`), `false` for a case
    *   with parameters (`case Custom(rgb: Int)`)

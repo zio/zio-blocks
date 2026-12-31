@@ -23,9 +23,9 @@ package zio.blocks.typeid
  *   - type constructors such as `List` and `Option` have kind `* -> *`;
  *   - higher-kinded types such as `Functor` have kind `(* -> *) -> *`.
  *
- * [[TypeParam#kind]] holds the kind of a type parameter. The macros do not
- * compute kinds: every derived [[TypeParam]] has kind [[Kind.Type]] (a known
- * bug).
+ * [[TypeParam#kind]] holds the kind of a type parameter. A derived
+ * [[TypeParam]] records the kind of the parameter it describes, so `F` in
+ * `Functor[F[_]]` has kind [[Kind.Star1]].
  */
 sealed trait Kind {
 

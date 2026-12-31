@@ -147,7 +147,7 @@ object NioBinaryTelemetryWalkthrough extends App {
   // every replay cycle (Reader.setLimit/setSkip contract: store derived window
   // bounds, not raw skip/limit values); re-deriving [skip, skip+limit) on
   // reset() leaks readings that were outside the slice.
-  // This section FAILS on zio-blocks 0.0.56 and on main: a known bug in
+  // This section FAILS on zio-blocks 0.0.58 and on main: a known bug in
   // ByteBufferReader.reset() re-derives the window from the raw skip and
   // limit, so the second pass reads 30, 40, 50, 60 instead of repeating
   // 30, 40. No regression test covers it yet.

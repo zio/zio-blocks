@@ -86,7 +86,9 @@ object NioReaders {
    *
    * `ch` must be in blocking mode: a channel read that returns no bytes is
    * taken as the end of the data (`readByte()` returns `-1`), although
-   * `isClosed` stays `false`.
+   * `isClosed` stays `false`. A non-blocking
+   * [[java.nio.channels.SelectableChannel]] is rejected at construction with
+   * `IllegalArgumentException` instead of silently truncating the data.
    */
   def fromChannel(ch: ReadableByteChannel, bufSize: Int = 8192): Reader.SyncReader[Byte] =
     new ChannelReader(ch, bufSize)

@@ -538,7 +538,7 @@ val fieldDeriver = ToonCodecDeriver.withDiscriminatorKind(DiscriminatorKind.Fiel
 
 ## ToonFormat
 
-Integration point with ZIO Schema's format system. Provides `BinaryFormat[ToonCodec]` to enable `Schema[A].derive(ToonFormat)` for any supported type.
+Integration point with ZIO Schema's format system. Provides `Format[ToonCodec]` to enable `Schema[A].derive(ToonFormat)` for any supported type.
 
 ### Using ToonFormat
 
@@ -557,7 +557,7 @@ object Sensor {
 val codec = Sensor.schema.derive(ToonFormat)
 ```
 
-`ToonFormat` is a singleton object extending `BinaryFormat[ToonCodec]` with the MIME type `"text/toon"` and the `ToonCodecDeriver` as its derivation strategy.
+`ToonFormat` is a singleton object extending `Format[ToonCodec]` with the MIME type `"text/toon"` and the `ToonCodecDeriver` as its derivation strategy.
 
 ---
 
@@ -637,6 +637,8 @@ val config = ReaderConfig.withStrict(false)
 // Allows lenient parsing (default: true for strict compliance)
 ```
 
+Strict mode rejects unknown escapes in quoted values everywhere, including inline arrays and table rows. Indentation depth is bounded at 1000 levels; deeper input fails with `Maximum nesting depth 1000 exceeded`.
+
 ---
 
 ## ArrayFormat
@@ -682,15 +684,12 @@ encodeBoth(ArrayFormat.Inline)
 
 ### Tabular Format
 
-`ArrayFormat.Tabular` writes an array of records as a table: a header with the field names, then one row per record. An array of primitive values is written in list form:
+`ArrayFormat.Tabular` writes an array of records as a table: a header with the field names, then one row per record. An array of primitive values is written in list form, and so is a record array with a field that is not tabular-eligible, such as a list or a nested record:
 
 ```scala mdoc
 encodeBoth(ArrayFormat.Tabular)
 ```
 
-:::caution[Known bugs in 0.0.56]
-Three known bugs affect tables in 0.0.56. A record with a non-primitive field, such as `tags: List[String]`, is not written in list form as the `ArrayFormat.Tabular` Scaladoc says; the codec writes a row that it cannot decode ([#1778](https://github.com/zio/zio-blocks/issues/1778)). A top-level `List` of records written as a table cannot be decoded, even when the same codec wrote it ([#1779](https://github.com/zio/zio-blocks/issues/1779)). And `ToonCodecDeriver.withFieldNameMapper` is not applied to the field names in a table header ([#1780](https://github.com/zio/zio-blocks/issues/1780)).
-:::
 
 ### List Format
 
@@ -1007,7 +1006,7 @@ The TOON codec module integrates seamlessly with ZIO Schema and other ZIO Blocks
 **With ZIO Schema:**
 - The module uses `Schema[A]` to derive codecs automatically
 - Supports all schema types: primitives, records, variants, sequences, maps, options
-- Integrates through the standard `BinaryFormat` mechanism
+- Integrates through the standard `Format` mechanism
 
 **Internal Type Relationships:**
 - `ToonCodecDeriver` drives all codec derivation, through `Schema#derive(ToonCodecDeriver)` or `Schema#derive(ToonFormat)`
@@ -1025,7 +1024,7 @@ The TOON codec module integrates seamlessly with ZIO Schema and other ZIO Blocks
 
 ## Error Handling
 
-TOON decoding errors include location traces showing the path through nested structures where the error occurred.
+TOON decoding errors include the path through nested structures where the error occurred, and reader errors also carry the input line and column where the error was detected, for example `Expected int, got: invalid (line: 2, column: 7) at: .port`.
 
 ### Understanding Error Traces
 

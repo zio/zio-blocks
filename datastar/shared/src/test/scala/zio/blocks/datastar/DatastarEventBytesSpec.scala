@@ -189,13 +189,13 @@ object DatastarEventBytesSpec extends ZIOSpecDefault {
         val lfWire =
           "event: datastar-patch-signals\n" +
             "data: signals a\n" +
-            "data: b\n" +
-            "data: c\n" +
+            "data: signals b\n" +
+            "data: signals c\n" +
             "\n"
         val crlfWire =
           "event: datastar-patch-signals\n" +
             "data: signals a\n" +
-            "data: b\n" +
+            "data: signals b\n" +
             "\n"
         val lf   = DatastarEvent.patchSignalsRaw("a\nb\nc")
         val crlf = DatastarEvent.patchSignalsRaw("a\r\nb")
@@ -211,7 +211,7 @@ object DatastarEventBytesSpec extends ZIOSpecDefault {
         val wire =
           "event: datastar-patch-signals\n" +
             "data: signals a\n" +
-            "data: \n" +
+            "data: signals \n" +
             "\n"
         val lf   = DatastarEvent.patchSignalsRaw("a\n")
         val crlf = DatastarEvent.patchSignalsRaw("a\r\n")
@@ -220,11 +220,11 @@ object DatastarEventBytesSpec extends ZIOSpecDefault {
         assertTrue(crlf.renderSSE == wire) &&
         assertTrue(crlf.renderSSEBytes.sameElements(utf8(wire)))
       },
-      test("multiline elements split and the prefix stays on the first line") {
+      test("multiline elements split with the key on every line") {
         val wire =
           "event: datastar-patch-elements\n" +
             "data: elements <div>a\n" +
-            "data: b</div>\n" +
+            "data: elements b</div>\n" +
             "\n"
         val event = DatastarEvent.patchElements(element("div")("a\nb"))
         assertTrue(event.renderSSE == wire) &&
@@ -236,7 +236,7 @@ object DatastarEventBytesSpec extends ZIOSpecDefault {
         val wire =
           "event: datastar-patch-signals\n" +
             "data: signals héllo\n" +
-            "data: wörld\n" +
+            "data: signals wörld\n" +
             "\n"
         val event = DatastarEvent.patchSignalsRaw("héllo\nwörld")
         assertTrue(event.renderSSE == wire) &&
@@ -259,7 +259,7 @@ object DatastarEventBytesSpec extends ZIOSpecDefault {
         val wire =
           "event: datastar-patch-signals\n" +
             "data: signals a\uD83D\uDE00\n" +
-            "data: b</div>\n" +
+            "data: signals b</div>\n" +
             "\n"
         val expected: Array[Byte] = Array[Byte](
           0x65,
@@ -317,6 +317,14 @@ object DatastarEventBytesSpec extends ZIOSpecDefault {
           0x74,
           0x61,
           0x3a,
+          0x20,
+          0x73,
+          0x69,
+          0x67,
+          0x6e,
+          0x61,
+          0x6c,
+          0x73,
           0x20,
           0x62,
           0x3c,

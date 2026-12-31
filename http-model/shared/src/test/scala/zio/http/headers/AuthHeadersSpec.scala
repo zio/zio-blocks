@@ -91,6 +91,22 @@ object AuthHeadersSpec extends ZIOSpecDefault {
         val original = Authorization.Bearer("abc123")
         val rendered = Authorization.render(original)
         assertTrue(Authorization.parse(rendered) == (original))
+      },
+      test("toString masks credentials") {
+        val basic    = Authorization.Basic("ada", "s3cret").toString
+        val bearer   = Authorization.Bearer("live-token").toString
+        val digest   = Authorization.Digest(Map("username" -> "ada", "response" -> "abcdef")).toString
+        val unparsed = Authorization.Unparsed("Custom", "secret-params").toString
+        assertTrue(
+          basic == "Basic(ada,<redacted>)",
+          !basic.contains("s3cret"),
+          !bearer.contains("live-token"),
+          bearer.contains("<redacted>"),
+          !digest.contains("abcdef"),
+          digest.contains("<redacted>"),
+          !unparsed.contains("secret-params"),
+          unparsed.contains("<redacted>")
+        )
       }
     ),
     suite("ProxyAuthorization")(
@@ -119,6 +135,22 @@ object AuthHeadersSpec extends ZIOSpecDefault {
         val original = ProxyAuthorization.Bearer("xyz")
         val rendered = ProxyAuthorization.render(original)
         assertTrue(ProxyAuthorization.parse(rendered) == (original))
+      },
+      test("toString masks credentials") {
+        val basic    = ProxyAuthorization.Basic("ada", "s3cret").toString
+        val bearer   = ProxyAuthorization.Bearer("live-token").toString
+        val digest   = ProxyAuthorization.Digest(Map("username" -> "ada", "response" -> "abcdef")).toString
+        val unparsed = ProxyAuthorization.Unparsed("Custom", "secret-params").toString
+        assertTrue(
+          basic == "Basic(ada,<redacted>)",
+          !basic.contains("s3cret"),
+          !bearer.contains("live-token"),
+          bearer.contains("<redacted>"),
+          !digest.contains("abcdef"),
+          digest.contains("<redacted>"),
+          !unparsed.contains("secret-params"),
+          unparsed.contains("<redacted>")
+        )
       },
       test("parse Digest") {
         val result = ProxyAuthorization.parse("""Digest username="bob", realm="proxy"""")
@@ -216,6 +248,41 @@ object AuthHeadersSpec extends ZIOSpecDefault {
         val original = ProxyAuthenticate("Basic", Map.empty)
         val rendered = ProxyAuthenticate.render(original)
         assertTrue(ProxyAuthenticate.parse(rendered) == (original))
+      }
+    ),
+    suite("quoted parameter strings")(
+      test("parse a comma and escapes inside quoted WWW-Authenticate values") {
+        val input    = "Bearer realm=\"bookstore\", error_description=\"token \\\"abc\\\", retry \\\\ later\""
+        val expected = "token \"abc\", retry \\ later"
+        val result   = WWWAuthenticate.parse(input)
+        assertTrue(
+          result == WWWAuthenticate("Bearer", Map("realm" -> "bookstore", "error_description" -> expected))
+        )
+      },
+      test("render escapes quotes and backslashes and round-trips all four headers") {
+        val params = Map("error_description" -> "token \"a\", path C:\\tmp")
+        val auth   = Authorization.Digest(params)
+        val proxy  = ProxyAuthorization.Digest(params)
+        val www    = WWWAuthenticate("Bearer", params)
+        val pa     = ProxyAuthenticate("Bearer", params)
+        assertTrue(
+          Authorization.parse(Authorization.render(auth)) == auth,
+          ProxyAuthorization.parse(ProxyAuthorization.render(proxy)) == proxy,
+          WWWAuthenticate.parse(WWWAuthenticate.render(www)) == www,
+          ProxyAuthenticate.parse(ProxyAuthenticate.render(pa)) == pa,
+          !WWWAuthenticate.render(www).contains("token \"a\"")
+        )
+      },
+      test("a lone double quote returns ParseError instead of throwing") {
+        val attempts = List(
+          scala.util.Try(Authorization.parse("Digest nonce=\"")),
+          scala.util.Try(ProxyAuthorization.parse("Digest nonce=\"")),
+          scala.util.Try(WWWAuthenticate.parse("Bearer realm=\"")),
+          scala.util.Try(ProxyAuthenticate.parse("Bearer realm=\""))
+        )
+        assertTrue(
+          attempts.forall(t => t.isSuccess && t.get.isInstanceOf[ParseError])
+        )
       }
     )
   )

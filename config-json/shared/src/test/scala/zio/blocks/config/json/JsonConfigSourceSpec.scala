@@ -124,6 +124,36 @@ object JsonConfigSourceSpec extends ZIOSpecDefault {
       assertTrue(result.toOption.get.get("a.b.c.d").isDefined) &&
       assertTrue(result.toOption.get.get("a.b.c.d").get.value == "value")
     },
+    test("rejects nesting beyond the default depth limit") {
+      val depth  = JsonConfigSource.MaxNestingDepth + 1
+      val json   = "{\"a\":" * depth + "\"leaf\"" + "}" * depth
+      val result = JsonConfigSource.fromString(json, "json:deep")
+      assertTrue(result.isLeft) &&
+      assertTrue(
+        result.left.toOption.get.message.contains("nesting depth") &&
+          result.left.toOption.get.message.contains("json:deep")
+      )
+    },
+    test("accepts nesting at exactly the default depth limit") {
+      val depth  = JsonConfigSource.MaxNestingDepth
+      val json   = "{\"a\":" * depth + "\"leaf\"" + "}" * depth
+      val result = JsonConfigSource.fromString(json, "json:ok")
+      val key    = List.fill(depth)("a").mkString(".")
+      assertTrue(result.isRight && result.toOption.get.get(key).exists(_.value == "leaf"))
+    },
+    test("honours an explicit nesting depth limit") {
+      val json        = """{"a": {"b": 1}}"""
+      val allowed     = ConfigSource.fromJson(json, "json:custom", 2)
+      val tooDeep     = ConfigSource.fromJson(json, "json:custom", 1)
+      val nonPositive = JsonConfigSource.fromString(json, "json:custom", 0)
+      assertTrue(
+        allowed.isRight,
+        tooDeep.isLeft,
+        tooDeep.left.exists(_.message.contains("nesting depth 1")),
+        nonPositive.isLeft,
+        nonPositive.left.exists(_.message.contains("maxNestingDepth"))
+      )
+    },
     test("handles empty objects and arrays") {
       val json   = """{"empty_obj": {}, "empty_arr": []}"""
       val result = JsonConfigSource.fromString(json)

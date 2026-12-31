@@ -20,7 +20,7 @@ import zio.http.ParseError
 
 import _root_.zio.blocks.html.CssSelector
 import _root_.zio.blocks.maybe.Maybe
-import _root_.zio.blocks.schema.json.Json
+import _root_.zio.blocks.schema.json.{Json, WriterConfig}
 import _root_.zio.http.htmx.{HxSwap, HxTarget, HxUrlUpdate}
 import _root_.zio.http.{Header, Path, URL}
 
@@ -67,33 +67,41 @@ object HxEventPayload {
   }
 
   /**
-   * Events with data, as JSON, rendered in compact form.
+   * Events with data, as a JSON object, rendered in compact form with non-ASCII
+   * characters written as `\u` escapes so the header value stays ASCII.
    *
-   * htmx 2 reads the value as JSON only when it starts with `{`, but any
-   * [[zio.blocks.schema.json.Json Json]] is accepted, so an array renders and
-   * then fires no useful event (a known bug). Non-ASCII characters are written
-   * unescaped into the header value, which some servers reject (a known bug).
+   * htmx 2 reads the value as JSON only when it starts with `{`, and its keys
+   * are event names, so only a
+   * [[zio.blocks.schema.json.Json.Object Json.Object]] is accepted.
    */
-  final case class JsonValue(json: Json) extends HxEventPayload {
+  final case class JsonValue(json: Json.Object) extends HxEventPayload {
 
-    /** Renders the JSON with `Json#print`. */
-    def render: String = json.print
+    /** Renders the JSON with `Json#print`, escaping non-ASCII characters. */
+    def render: String = json.print(HeaderJsonConfig)
   }
 
   /**
-   * Parses a header value, after trimming it. A value that starts with `{` or
-   * `[` is parsed as JSON into a [[JsonValue]] (a `Left` with the parser's
+   * Parses a header value, after trimming it. A value that starts with `{` is
+   * parsed as a JSON object into a [[JsonValue]] (a `Left` with the parser's
    * message if it is malformed); any other non-blank value becomes one
    * [[Event]], commas included. A blank value gives
    * `Left("HTMX event name must be non-empty")`.
    */
   def parse(value: String): Either[String, HxEventPayload] = {
     val trimmed = value.trim
-    if (trimmed.startsWith("{") || trimmed.startsWith("[")) Json.parse(trimmed).left.map(_.message).map(JsonValue.apply)
+    if (trimmed.startsWith("{"))
+      Json.parse(trimmed).left.map(_.message).flatMap {
+        case obj: Json.Object => Right(JsonValue(obj))
+        case _                => Left("HTMX event payload must be a JSON object")
+      }
     else if (trimmed.isEmpty) Left("HTMX event name must be non-empty")
     else Right(Event(trimmed))
   }
 }
+
+/** Header JSON is ASCII-only so HTTP servers accept it. */
+private[headers] val HeaderJsonConfig: WriterConfig =
+  WriterConfig.withEscapeUnicode(true)
 
 /** Parsing helpers shared by the header codecs. */
 private[headers] object HtmxHeaderSupport {
@@ -109,7 +117,26 @@ private[headers] object HtmxHeaderSupport {
     else Right(trimmed)
   }
 
-  def parseUrlUpdate(value: String): Either[String, HxUrlUpdate] = HxUrlUpdate.parse(value)
+  /**
+   * Parses an `HX-Push-Url` or `HX-Replace-Url` header value. htmx 2 treats
+   * only the exact literal `false` as the disabled value and reads anything
+   * else, including `true`, as the URL path to push or replace.
+   */
+  def parseHeaderUrlUpdate(value: String): Either[String, HxUrlUpdate] = {
+    val trimmed = value.trim
+    if (trimmed.isEmpty) Left("Empty URL value")
+    else if (trimmed == "false") Right(HxUrlUpdate.Disabled)
+    else Right(HxUrlUpdate(trimmed))
+  }
+
+  def requireHeaderUrlUpdate(value: HxUrlUpdate, header: String): Unit = value match {
+    case HxUrlUpdate.Enabled =>
+      throw new IllegalArgumentException(
+        header + " accepts a URL or HxUrlUpdate.Disabled; HxUrlUpdate.Enabled is attribute-only because htmx 2 " +
+          "reads `true` in this header as the relative URL `true`"
+      )
+    case _ => ()
+  }
 
   def parseNonEmpty(value: String, label: String): Either[String, String] = {
     val trimmed = value.trim
@@ -437,13 +464,15 @@ object HxPrompt extends Header.Typed[HxPrompt] {
  * The `HX-Location` response header: htmx loads another URL with an htmx
  * request, without a full page reload, and pushes it into the history.
  *
- * The value is a JSON object with a `path` and optional fields such as `target`
- * and `swap`. `HxLocation(path, target, swap)` builds the common case; the case
- * class constructor takes any [[zio.blocks.schema.json.Json]] object. htmx 2
- * resolves `target` from the document, so pass a CSS target: a relative one
- * such as `HxTarget.closest("main")` makes htmx fire `htmx:targetError` and do
- * nothing (a known bug). Non-ASCII characters are written unescaped into the
- * header value, which some servers reject (a known bug).
+ * The wire value is either a plain URL string or a JSON object with a `path`
+ * and optional fields such as `target` and `swap`. `HxLocation(path, target,
+ * swap)` builds the JSON form, which `render` always emits;
+ * [[HxLocation.parse]] accepts both forms and turns a plain URL into a
+ * path-only object. htmx 2 resolves `target` from the document, so pass a CSS
+ * target: a relative one such as `HxTarget.closest("main")` or `HxTarget.This`
+ * makes htmx fire `htmx:targetError` and do nothing. The factories and parser
+ * reject those relative targets. The JSON is rendered with non-ASCII characters
+ * written as `\u` escapes so the header value stays ASCII.
  *
  * {{{
  * import zio.blocks.maybe.Maybe
@@ -460,13 +489,15 @@ object HxPrompt extends Header.Typed[HxPrompt] {
  * @see
  *   [[https://zioblocks.com/reference/htmx/response-headers/ Request and Response Headers]]
  */
-final case class HxLocation(value: Json.Object) extends Header {
+final case class HxLocation private (value: Json.Object) extends Header {
 
   /** Returns [[HxLocation.name]]. */
   def headerName: String = HxLocation.name
 
-  /** Returns the JSON object in compact form. */
-  def renderedValue: String = value.print
+  /**
+   * Returns the JSON object in compact form with non-ASCII characters escaped.
+   */
+  def renderedValue: String = value.print(HeaderJsonConfig)
 }
 
 /**
@@ -480,30 +511,61 @@ object HxLocation extends Header.Typed[HxLocation] {
   val name: String = "hx-location"
 
   /**
-   * Parses a JSON object. Malformed JSON gives a `ParseError` with the parser's
-   * message, and other JSON, such as an array or a string, gives
-   * `ParseError("HX-Location must be a JSON object")`.
+   * Parses a header value, after trimming it. A value that starts with `{` is
+   * parsed as a JSON object; a malformed one gives a `ParseError` with the
+   * parser's message. A JSON object must have a string `path` field; a missing
+   * or non-string `path` gives a `ParseError`. A JSON `target` field that is
+   * not a string, or is a relative [[HxTarget]] such as `closest` or `this`,
+   * gives a `ParseError`. Any other non-blank value is a plain URL and becomes
+   * a path-only object `{"path": <value>}`. A blank value gives
+   * `ParseError("Empty URL value")`.
    */
-  def parse(value: String): HxLocation | ParseError =
-    (Json.parse(value).left.map(_.message).flatMap {
-      case obj: Json.Object => Right(HxLocation(obj))
-      case _                => Left("HX-Location must be a JSON object")
-    }) match {
+  def parse(value: String): HxLocation | ParseError = {
+    val trimmed                            = value.trim
+    val result: Either[String, HxLocation] =
+      if (trimmed.isEmpty) Left("Empty URL value")
+      else if (trimmed.startsWith("{"))
+        Json.parse(trimmed).left.map(_.message).flatMap {
+          case obj: Json.Object => validateObject(obj).map(_ => new HxLocation(obj))
+          case _                => Left("HX-Location must be a JSON object")
+        }
+      else Right(apply(trimmed))
+    result match {
       case Right(v) => v
       case Left(m)  => ParseError(m)
     }
+  }
 
-  /** Renders the JSON object in compact form. */
+  /**
+   * Wraps a JSON object after checking that it has a string `path` field and
+   * that its `target`, when present, is a CSS selector string.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `path` is missing or not a string, or if `target` is not a string or
+   *   is a relative `HxTarget`
+   */
+  def apply(value: Json.Object): HxLocation =
+    validateObject(value) match {
+      case Right(_)  => new HxLocation(value)
+      case Left(msg) => throw new IllegalArgumentException(msg)
+    }
+
+  /**
+   * Renders the JSON object in compact form with non-ASCII characters escaped.
+   */
   def render(h: HxLocation): String = h.renderedValue
 
   /**
    * Builds the JSON object `{"path": ...}`, with `target` and `swap` fields
    * when they are given, rendered with their `render` methods. `path` is
    * written as given, without percent-encoding or a check that it is non-empty.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `target` is present and is not an `HxTarget.css` target
    */
   def apply(path: String, target: Maybe[HxTarget] = Maybe.absent, swap: Maybe[HxSwap] = Maybe.absent): HxLocation = {
     val fields = scala.collection.mutable.ListBuffer[(String, Json)]("path" -> Json.String(path))
-    target.foreach(v => fields += (("target", Json.String(v.render))))
+    target.foreach(v => fields += (("target", Json.String(requireCssTarget(v)))))
     swap.foreach(v => fields += (("swap", Json.String(v.render))))
     new HxLocation(Json.Object(fields.toList*))
   }
@@ -521,13 +583,47 @@ object HxLocation extends Header.Typed[HxLocation] {
    */
   def apply(path: URL, target: Maybe[HxTarget], swap: Maybe[HxSwap]): HxLocation =
     apply(path.encode, target, swap)
+
+  private def requireCssTarget(target: HxTarget): String = target match {
+    case css: HxTarget.Css =>
+      val rendered = css.render
+      if (rendered.trim.isEmpty) throw new IllegalArgumentException("HX-Location target must be non-empty")
+      else rendered
+    case other =>
+      throw new IllegalArgumentException(
+        "HX-Location target must be a CSS selector: " + other.render
+      )
+  }
+
+  private def validateObject(obj: Json.Object): Either[String, Unit] = {
+    val hasPath = obj.fields.exists {
+      case ("path", _: Json.String) => true
+      case _                        => false
+    }
+    if (!hasPath) Left("HX-Location must have a string path field")
+    else
+      obj.fields.find(_._1 == "target") match {
+        case Some((_, Json.String(target))) =>
+          HxTarget.parse(target) match {
+            case Right(_: HxTarget.Css) => Right(())
+            case Right(other)           => Left("HX-Location target must be a CSS selector: " + other.render)
+            case Left(message)          => Left(message)
+          }
+        case Some(_) => Left("HX-Location target must be a string")
+        case None    => Right(())
+      }
+  }
 }
 
 /**
  * The `HX-Push-Url` response header: the URL htmx pushes into the browser
- * history, `true` for the request URL, or `false` to push nothing.
+ * history, or `false` to push nothing.
+ *
+ * htmx 2 reads this header as a URL or the literal `false`; unlike the
+ * `hx-push-url` attribute, it has no `true` value and treats `true` as the
+ * relative URL `true`. [[HxUrlUpdate.Enabled]] is therefore rejected.
  */
-final case class HxPushUrl(value: HxUrlUpdate) extends Header {
+final case class HxPushUrl private (value: HxUrlUpdate) extends Header {
 
   /** Returns [[HxPushUrl.name]]. */
   def headerName: String = HxPushUrl.name
@@ -547,11 +643,25 @@ object HxPushUrl extends Header.Typed[HxPushUrl] {
   val name: String = "hx-push-url"
 
   /**
-   * Parses the value with [[zio.http.htmx.HxUrlUpdate.parse]]: `true` or
-   * `false` in any letter case, or else a non-blank URL.
+   * Wraps an [[zio.http.htmx.HxUrlUpdate]] and rejects
+   * [[zio.http.htmx.HxUrlUpdate.Enabled]], which this header does not support.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `value` is [[zio.http.htmx.HxUrlUpdate.Enabled]]
+   */
+  def apply(value: HxUrlUpdate): HxPushUrl = {
+    HtmxHeaderSupport.requireHeaderUrlUpdate(value, "HX-Push-Url header")
+    new HxPushUrl(value)
+  }
+
+  /**
+   * Parses the value: the exact literal `false` gives
+   * [[zio.http.htmx.HxUrlUpdate.Disabled]], and any other non-blank value is a
+   * URL, including `true`, which htmx reads as the relative URL `true`. A blank
+   * value gives `ParseError("Empty URL value")`.
    */
   def parse(value: String): HxPushUrl | ParseError =
-    (HtmxHeaderSupport.parseUrlUpdate(value).map(HxPushUrl.apply)) match {
+    (HtmxHeaderSupport.parseHeaderUrlUpdate(value).map(apply)) match {
       case Right(v) => v
       case Left(m)  => ParseError(m)
     }
@@ -562,10 +672,13 @@ object HxPushUrl extends Header.Typed[HxPushUrl] {
 
 /**
  * The `HX-Replace-Url` response header: the URL htmx puts in place of the
- * current history entry, `true` for the request URL, or `false` to change
- * nothing.
+ * current history entry, or `false` to change nothing.
+ *
+ * htmx 2 reads this header as a URL or the literal `false`; unlike the
+ * `hx-replace-url` attribute, it has no `true` value and treats `true` as the
+ * relative URL `true`. [[HxUrlUpdate.Enabled]] is therefore rejected.
  */
-final case class HxReplaceUrl(value: HxUrlUpdate) extends Header {
+final case class HxReplaceUrl private (value: HxUrlUpdate) extends Header {
 
   /** Returns [[HxReplaceUrl.name]]. */
   def headerName: String = HxReplaceUrl.name
@@ -585,11 +698,25 @@ object HxReplaceUrl extends Header.Typed[HxReplaceUrl] {
   val name: String = "hx-replace-url"
 
   /**
-   * Parses the value with [[zio.http.htmx.HxUrlUpdate.parse]]: `true` or
-   * `false` in any letter case, or else a non-blank URL.
+   * Wraps an [[zio.http.htmx.HxUrlUpdate]] and rejects
+   * [[zio.http.htmx.HxUrlUpdate.Enabled]], which this header does not support.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `value` is [[zio.http.htmx.HxUrlUpdate.Enabled]]
+   */
+  def apply(value: HxUrlUpdate): HxReplaceUrl = {
+    HtmxHeaderSupport.requireHeaderUrlUpdate(value, "HX-Replace-Url header")
+    new HxReplaceUrl(value)
+  }
+
+  /**
+   * Parses the value: the exact literal `false` gives
+   * [[zio.http.htmx.HxUrlUpdate.Disabled]], and any other non-blank value is a
+   * URL, including `true`, which htmx reads as the relative URL `true`. A blank
+   * value gives `ParseError("Empty URL value")`.
    */
   def parse(value: String): HxReplaceUrl | ParseError =
-    (HtmxHeaderSupport.parseUrlUpdate(value).map(HxReplaceUrl.apply)) match {
+    (HtmxHeaderSupport.parseHeaderUrlUpdate(value).map(apply)) match {
       case Right(v) => v
       case Left(m)  => ParseError(m)
     }

@@ -24,7 +24,7 @@ object CompleteExample {
 
   def arrivals(request: Request): Response = {
     val number    = opened.incrementAndGet()
-    val lastSeen  = request.headers.rawGet("last-event-id").flatMap(_.toIntOption).getOrElse(0)
+    val lastSeen  = request.headers.rawGet("last-event-id").toOption.flatMap(_.toIntOption).getOrElse(0)
     val remaining = arrivalsAfter(lastSeen)
     if (remaining.isEmpty) {
       println(s"stream $number: the client has every book, 204")

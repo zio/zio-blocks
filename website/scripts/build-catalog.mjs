@@ -34,7 +34,7 @@ export const REFERENCE_FOLDS = [
 
 /** Principle texts shown instead of the (first sentence of the) text in docs/index.md. */
 export const PRINCIPLE_TEXT = {
-  'Cross-Platform': 'Most blocks build for JVM and Scala.js on Scala 3.9 and 3.10. The five foundation modules also build for Scala 2.13, on the JVM only.',
+  'Cross-Platform': 'Most blocks build for JVM and Scala.js on Scala 3.9 and 3.10. The six foundation modules also build for Scala 2.13, on the JVM only.',
 };
 
 /** Category headings shown under a different name than the `###` heading in docs/index.md. Empty, as for splits. */
@@ -48,8 +48,27 @@ export const BRAND_ASSETS = [
   'zio-blocks-social-og.png',
 ];
 
+/**
+ * The landing page's text: the hero, the principles, the four "Four Blocks, in Code" walkthroughs and the compatibility
+ * table. They live in docs/dev/landing.md, not in docs/index.md, so the Overview page (/overview) shows only the catalog,
+ * the install line and the guides. docs/dev/ is never published (docusaurus.config.js `exclude`), and mdoc still
+ * compiles the walkthrough code there.
+ */
+export const LANDING_SOURCE = 'docs/dev/landing.md';
+
+/**
+ * docs/index.md (the tagline and catalog) followed by the landing source, parsed as one document. The landing source
+ * links to pages with `../guides/...` (it sits in docs/dev/, so its links are relative to that folder, which the fresh
+ * website check needs); they are read here as the `./guides/...` links of docs/, which parseIndex expects.
+ */
+export async function readLandingDocument(repoRoot = REPO_ROOT) {
+  const index = await readFile(join(repoRoot, 'docs/index.md'), 'utf8');
+  const landing = await readFile(join(repoRoot, LANDING_SOURCE), 'utf8');
+  return `${index}\n${landing.replaceAll('](../', '](./')}`;
+}
+
 export async function build({ repoRoot = REPO_ROOT, outDir = LANDING_ROOT, version } = {}) {
-  const parsed = parseIndex(await readFile(join(repoRoot, 'docs/index.md'), 'utf8'), {
+  const parsed = parseIndex(await readLandingDocument(repoRoot), {
     exists: (rel) => existsSync(join(repoRoot, 'docs', rel)),
   });
   const resolved = version ?? (await resolveVersion());

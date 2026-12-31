@@ -57,10 +57,10 @@ There are 41 published modules; `config` and its three format adapters count as 
 | combinators | `zio-blocks-combinators` | JVM, JS | all | — | no |
 | context | `zio-blocks-context` | JVM, JS | all | typeid | partial (inside the scope guide) |
 | scope | `zio-blocks-scope` | JVM, JS | all | context, chunk | **yes** |
-| async | `zio-blocks-async` | JVM, JS | all (+3.8.3 Golem cross-test) | combinators | **yes** |
+| async | `zio-blocks-async` | JVM, JS | 3.9, 3.10 | combinators | **yes** |
 | ringbuffer | `zio-blocks-ringbuffer` | JVM, JS (primitive variants JVM only) | all | — | no |
 | mux | `zio-blocks-mux` | JVM, JS | all | ringbuffer (JVM only) | **yes** |
-| streams | `zio-blocks-streams` | JVM, JS | all (+3.8.3) | scope, chunk, combinators, ringbuffer, async | no |
+| streams | `zio-blocks-streams` | JVM, JS | 3.9, 3.10 | scope, chunk, combinators, ringbuffer, async | no |
 | schema | `zio-blocks-schema` | JVM, JS | all | typeid, chunk, markdown, maybe | partial (migration-from-zio-schema; Query DSL series) |
 | schema-avro | `zio-blocks-schema-avro` | JVM | all | schema (+ apache avro) | no |
 | schema-bson | `zio-blocks-schema-bson` | JVM | all | schema (+ mongodb bson) | no |
@@ -1547,7 +1547,7 @@ There are no examples and no guide. A how-to is probably low priority; correctin
 - `Async.async { … .await }`, implemented three ways:
   - dotty-cps-async on Scala 3;
   - macros on Scala 2;
-  - a native backend on JS for Scala 3.8.
+  - a native backend on Scala.js.
 - `start`, `collectAll`, `selector`.
 - Syntax: `map`, `flatMap`, `catchAll`, `mapError`, `foldCause`, `either`, `zip`, `tap`, `ensuring`, `orElse`, `block`, `await`.
   - On JS, `block` throws if the value is still pending.
@@ -1559,7 +1559,6 @@ There are no examples and no guide. A how-to is probably low priority; correctin
 **Dependencies.**
 - Depends on `combinators`.
 - Used by `streams` (every `*Async` terminal returns `Async[Either[E,Z]]`) and by `http-model` (`Body.textAsync`).
-- `streams` and `async` are also cross-tested against Scala 3.8.3 for the external golemcloud/golem Scala SDK (the `golemStreamsAsyncVersion` alias).
 
 **Use cases.**
 - An order-fulfilment pipeline (`AsyncShowcaseExample`).
@@ -1585,7 +1584,6 @@ There are no examples and no guide. A how-to is probably low priority; correctin
 **Examples.**
 - `async-examples/src/main/scala/async/AsyncShowcaseExample.scala` (332 lines).
 - `async-examples/src/main/scala/zio/blocks/async/gettingstarted/`: `ReadyValues`, `ErrorHandling`, `DirectStyle`, `Attempt`, `CallbackBridge`, `Forking`, `Complete`.
-- The showcase's run instruction refers to the in-repo `golemStreamsAsyncVersion` alias, which looks stale for a standalone build (unverified).
 
 **Maturity.**
 - **Very new**: 2 commits (#1496 and #1672).

@@ -16,7 +16,7 @@
 
 package zio.blocks.data.migration
 
-import zio.blocks.sql.{DbCon, Dialect, Table}
+import zio.blocks.sql.{DbCon, Dialect, SqlIdentifier, Table}
 
 /**
  * Carries out a [[TargetStrategy]] for a table: names the table to write to,
@@ -93,9 +93,12 @@ object TargetStrategyApplier {
         val sfx        = QueueTable.SqlId.validate("suffix", suffix)
         val shadowName = s"${tbl}_$sfx"
         val oldName    = s"${tbl}_old_$sfx"
+        val qTbl       = SqlIdentifier.quote(tbl)
+        val qOld       = SqlIdentifier.quote(oldName)
+        val qShadow    = SqlIdentifier.quote(shadowName)
         List(
-          s"ALTER TABLE $tbl RENAME TO $oldName",
-          s"ALTER TABLE $shadowName RENAME TO $tbl"
+          s"ALTER TABLE $qTbl RENAME TO $qOld",
+          s"ALTER TABLE $qShadow RENAME TO $qTbl"
         )
     }
 }

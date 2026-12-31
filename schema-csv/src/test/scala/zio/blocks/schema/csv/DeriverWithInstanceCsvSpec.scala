@@ -20,7 +20,7 @@ import zio.blocks.schema._
 import zio.blocks.typeid.TypeId
 import zio.test._
 
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import scala.util.control.NonFatal
@@ -32,12 +32,12 @@ object DeriverWithInstanceCsvSpec extends SchemaBaseSpec {
   private val yyyymmddLocalDateCodec: CsvCodec[LocalDate] = new CsvCodec[LocalDate] {
     val headerNames: IndexedSeq[String] = IndexedSeq("value")
 
-    def encode(value: LocalDate, output: CharBuffer): Unit =
-      output.put(value.format(basicIsoFmt))
+    def encode(value: LocalDate): Array[Byte] = value.format(basicIsoFmt).getBytes(UTF_8)
 
-    def decode(input: CharBuffer): Either[SchemaError, LocalDate] = {
-      val str = input.toString
-      input.position(input.limit())
+    def decode(input: Array[Byte]): Either[SchemaError, LocalDate] = decode(input, 0, input.length)
+
+    protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, LocalDate] = {
+      val str = new String(input, from, to - from, UTF_8)
       try Right(LocalDate.parse(str, basicIsoFmt))
       catch { case NonFatal(e) => Left(SchemaError(e.getMessage)) }
     }
@@ -49,18 +49,12 @@ object DeriverWithInstanceCsvSpec extends SchemaBaseSpec {
   }
 
   private def csvRoundTrip(codec: CsvCodec[Meeting], value: Meeting): Either[SchemaError, Meeting] = {
-    val buf = CharBuffer.allocate(4096)
-    codec.encode(value, buf)
-    buf.flip()
-    codec.decode(CharBuffer.wrap(buf.toString))
+    val bytes = codec.encode(value)
+    codec.decode(bytes)
   }
 
-  private def csvEncode(codec: CsvCodec[Meeting], value: Meeting): String = {
-    val buf = CharBuffer.allocate(4096)
-    codec.encode(value, buf)
-    buf.flip()
-    buf.toString
-  }
+  private def csvEncode(codec: CsvCodec[Meeting], value: Meeting): String =
+    new String(codec.encode(value), UTF_8)
 
   def spec = suite("DeriverWithInstanceCsvSpec")(
     test("withInstance overrides LocalDate codec") {
