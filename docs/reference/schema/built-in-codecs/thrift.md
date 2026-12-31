@@ -410,6 +410,8 @@ val codec = Sensor.schema.derive(ThriftFormat)
 
 Thrift decoding errors include location traces showing the path through nested structures where the error occurred. Decoding is bounded by libthrift's message-size limit (100 MB by default), its container-size validation, and its recursion limit (64 struct levels by default); values nested deeper, negative or oversized container counts, truncated payloads, missing required fields, mismatched field types and trailing bytes return a `Left`. To raise the limits, call `decodeValue` with a protocol over a custom `org.apache.thrift.TConfiguration`.
 
+These limits apply to decoding only. `encode` writes a value however deeply it is nested, so it can produce bytes that `decode` rejects with a recursion-depth error; a reader of such data needs a higher limit. Encoding recurses on the thread stack, so an extremely deep value can still overflow it.
+
 ### Understanding Error Traces
 
 Errors render as `DynamicOptic` paths such as `.field.at(0).nested.value`: a record field is `.name`, a sequence index is `.at(0)`, a map value is `.atKey(...)` and a variant case is `.when[Case]`. Errors from the Thrift library start with `Thrift protocol error:`. The path shows exactly where decoding failed:
