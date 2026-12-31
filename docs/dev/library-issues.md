@@ -9971,187 +9971,6 @@ println("[" + Beta.expression + "]")
 
 **Suggested fix.** Trim in `resolveInitialExpression` (or in `initSnapshot`), and add a `DynamicFlagSpec` test with a padded default expression followed by `reload` of the trimmed text.
 
-### typeid: `TypeId.of` gives your own `Either`, `List`, `Map`, ... the standard library's identity (constructors on Scala 3; type arguments and parents on both versions)
-
-Found 2026-11-04 while writing the typeid Scaladoc (base `7b51118b7`); amended after review (type arguments and parents). Same at v0.0.56. For the type constructor, Scala 2 is not affected (it matches the full name). Type arguments and parents are matched by simple name on both versions.
-
-**Summary.** On Scala 3, an applied type whose constructor's simple name is `List`, `Option`, `Some`, `Map`, `Either`, `Set`, `Vector`, `Seq` or `IndexedSeq` gets the predefined standard-library id with the type arguments added, whatever package the constructor lives in. A user's `shop.Either[Int, String]` is reported as `scala.util.Either`: wrong name, owner, type parameters, kind and runtime class, and it compares equal to the real `Either[Int, String]`.
-
-**Reproduction.**
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-typeid:0.0.56
-package shop
-
-import zio.blocks.typeid.*
-
-final case class Either[A, B](left: A, right: B)
-
-@main def run(): Unit = {
-  val id = TypeId.of[shop.Either[Int, String]]
-  println(id.fullName)
-  println(id.typeParams)
-  println(id.defKind)
-  println(id.isCaseClass)
-  println(id.clazz)
-}
-// scala.util.Either
-// List(+A, +B)
-// Unknown
-// false
-// Some(class scala.util.Either)
-```
-
-With `//> using scala 2.13.18` (and `import zio.blocks.typeid._`, an `object` with `main`), the same type gives `shop.Either`, `List(A, B)`, `Class(true,false,true,false,List())`, `true`, `Some(class shop.Either)`.
-
-The same lookup by simple name maps a **type argument** or a **parent** of your own named `Int`, `String`, `Long`, `Boolean`, `Double`, `Float`, `Byte`, `Short`, `Char`, `Unit`, `List`, `Option`, `Map`, `Either`, `Set` or `Vector` to the predefined id (and `Any`, `Nothing`, `Null` to the special reprs), on both versions:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-typeid:0.0.56
-package shop
-
-import zio.blocks.typeid.*
-
-final case class Option(flag: String)
-trait Set
-final class Tags extends Set
-
-@main def run(): Unit = {
-  val arg = TypeId.of[List[shop.Option]].typeArgs
-  println(arg)
-  println(arg.collect { case TypeRepr.Ref(id) => id.fullName })
-  println(TypeId.of[Tags].parents.collect { case TypeRepr.Ref(id) => id.fullName })
-  println(TypeId.of[Tags].isSubtypeOf(TypeId.of[shop.Set]))
-}
-// List(Ref(Option[+A]))
-// List(scala.Option)
-// List(scala.collection.immutable.Set)
-// false
-```
-
-The Scala 2 copy (`//> using scala 2.13.18`, `import zio.blocks.typeid._`, an `object Repro` with `def main`) prints the same four lines.
-
-**Expected.** `shop.Either`, invariant `A` and `B`, a final case class, its own class; `shop.Option` as the type argument, `shop.Set` as the parent, and `Tags` a subtype of `shop.Set`.
-
-**Root cause.** `deriveAppliedTypeNew` looks the constructor up with `getPredefinedTypeConstructor(tyconName)`, where `tyconName = tyconSym.name` is the simple name (`typeid/shared/src/main/scala-3/zio/blocks/typeid/TypeIdMacros.scala:802`, table at `:862-873`). The Scala 2 macro matches `sym.fullName` for the constructor (`typeid/shared/src/main/scala-2/zio/blocks/typeid/TypeIdMacros.scala:159-178`). For type arguments and parents, both macros match `sym.name`: Scala 2 `buildTypeReprFromSymbol` (`scala-2/.../TypeIdMacros.scala:432-455`, used for type arguments at `:420`/`:425` and for parents at `:641-645`) and `buildTypeReprMinimal` (`:768-795`); Scala 3 `analyzeTypeReprMinimal` (`scala-3/.../TypeIdMacros.scala:421-458`, parents via `:475-479`), `buildTypeRefRepr` (`:1262-1287`, type arguments) and `buildTypeReprMinimal` (`:1417-1449`).
-
-**Impact.** Silent misidentification: registries keyed by `TypeId`, schema derivation and codecs treat a user type named like a standard collection as that collection, and two different types compare equal.
-
-**Test gap.** No test derives an id for a user type whose name collides with a standard one (`grep -rn "class Either\|class List\|class Map" typeid/shared/src/test` finds none), and none uses such a type as a type argument or parent.
-
-**Suggested fix.** Match on `tyconSym.fullName` (with the `scala.package` / `Predef` aliases dealiased first), as the Scala 2 macro does, match type arguments and parents by full name too (the four helpers named above), and add tests with a user `Either` as a constructor, a type argument and a parent.
-
-### typeid (Scala 3): ids of type aliases with type parameters, or of aliases of applied types, are wrong
-
-Found 2026-11-04 while writing the typeid Scaladoc (base `7b51118b7`). Same at v0.0.56. Scala 2 gives the expected results for the same aliases.
-
-**Summary.** On Scala 3:
-- an alias of an applied type reports the type parameters of the aliased class: `type Coords = (Int, Int)` has `T1`, `T2` (arity 2), `type Names = List[String]` has `A`;
-- an applied alias with type parameters loses its type arguments: `StrMap[Int]` for `type StrMap[V] = Map[String, V]` has no `typeArgs` and the parameters `K, +V` of `Map`, so `StrMap[Int] == StrMap[Long]` is `true` and `StrMap[Int] != Map[String, Int]`;
-- `TypeId.normalize` returns both aliases unchanged, so `isTuple` is `false` for `Coords`;
-- `TypeId.of[List]` derives the `scala.package.List` alias, which equals neither `TypeId.list` nor `TypeId.unapplied(TypeId.of[List[Int]])`.
-
-**Reproduction.**
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-typeid:0.0.56
-package geo
-
-import zio.blocks.typeid.*
-
-type Coords = (Int, Int)
-type Names = List[String]
-type StrMap[V] = Map[String, V]
-
-@main def run(): Unit = {
-  val coords = TypeId.of[Coords]
-  println(s"Coords: params=${coords.typeParams} arity=${coords.arity} isTuple=${coords.isTuple} normalize=${TypeId.normalize(coords)}")
-  val names = TypeId.of[Names]
-  println(s"Names: params=${names.typeParams} arity=${names.arity}")
-  val strMap = TypeId.of[StrMap[Int]]
-  println(s"StrMap[Int]: params=${strMap.typeParams} args=${strMap.typeArgs} normalize=${TypeId.normalize(strMap)}")
-  println(s"StrMap[Int] == Map[String, Int]: ${strMap == TypeId.of[Map[String, Int]]}")
-  println(s"StrMap[Int] == StrMap[Long]: ${strMap == TypeId.of[StrMap[Long]]}")
-  val list = TypeId.of[List]
-  println(s"List: fullName=${list.fullName} isAlias=${list.isAlias}")
-  println(s"of[List] == TypeId.list: ${list == TypeId.list}")
-  println(s"of[List] == unapplied(List[Int]): ${list == TypeId.unapplied(TypeId.of[List[Int]])}")
-}
-// Coords: params=List(+T1, +T2) arity=2 isTuple=false normalize=Coords[+T1, +T2]
-// Names: params=List(+A) arity=1
-// StrMap[Int]: params=List(K, +V) args=List() normalize=StrMap[K, +V]
-// StrMap[Int] == Map[String, Int]: false
-// StrMap[Int] == StrMap[Long]: true
-// List: fullName=scala.package.List isAlias=true
-// of[List] == TypeId.list: false
-// of[List] == unapplied(List[Int]): false
-```
-
-On Scala 2.13.18 the same aliases (declared in an `object`) give `Coords` arity 0, `isTuple == true`, normalized to `Tuple2[Int, Int]`; `Names` arity 0; `StrMap[Int]` with `typeArgs == List(Ref(Int))`, normalized to `Map[String, Int]`; and `TypeId.of[List[_]] == TypeId.list`.
-
-**Expected.** An alias reports its own type parameters (none for `Coords` and `Names`, `V` for `StrMap`), an applied alias keeps its type arguments, `normalize` resolves both to the aliased type, `StrMap[Int] == Map[String, Int]`, `StrMap[Int] != StrMap[Long]`, and `TypeId.of[List] == TypeId.list`.
-
-**Root cause.**
-- `analyzeTypeParams` reads `sym.declaredTypes.filter(_.isTypeParam)` (`typeid/shared/src/main/scala-3/zio/blocks/typeid/TypeIdMacros.scala:400-419`); for an alias symbol this returns the type parameters of the class it dealiases to, not the alias's own.
-- `deriveAppliedTypeAlias` ignores its `args` (marked `@annotation.unused`, `:903-929`) and passes `Nil` as `typeArgs`, so the arguments are lost.
-- The alias target is a `TypeRepr.Tuple` (for `Coords`) or a `TypeRepr.TypeLambda` (for `StrMap`, `List`), and `TypeIdOps.normalizeWithArgs` follows only `Ref` and `Applied(Ref(...))` targets (`typeid/shared/src/main/scala/zio/blocks/typeid/TypeIdOps.scala:54-75`).
-- `TypeId.of[List]` reaches `deriveNew` → `deriveTypeAlias` for the non-user alias `scala.package.List` (`TypeIdMacros.scala:734-735, 977`), since `getPredefinedTypeId` only resolves `String`, `BigInt` and `BigDecimal`.
-
-**Impact.** Two different types compare equal (`StrMap[Int] == StrMap[Long]`), registry lookups by alias fail, `isTuple` is wrong for tuple aliases, and the reference page's `TypeId.unapplied` claim ("returns the equivalent of `TypeId.of[List]`") is false on Scala 3.
-
-**Test gap.** `TypeIdDerivationSpec` "Type Aliases" (`typeid/shared/src/test/scala/zio/blocks/typeid/TypeIdDerivationSpec.scala:647-680`) asserts only `name`, `isAlias` and that `aliasedTo` names `Map`; nothing checks `typeParams`, `typeArgs`, `normalize` or equality of an applied alias, or `TypeId.of[List]` against `TypeId.list`.
-
-**Suggested fix.** In `analyzeTypeParams`, read an alias's own parameters (`sym.typeMembers`/`TypeLambda` params of `sym.info`), pass `args` through in `deriveAppliedTypeAlias`, teach `normalizeWithArgs` to apply a `TypeLambda` target to the alias's arguments and to treat a `Tuple` target as `TupleN`, and dealias `scala.package`/`Predef` aliases of type constructors to their class in `deriveTypeIdCore`. Add the reproduction as Scala 3 tests.
-
-### typeid: derived `TypeParam`s never record a kind or bounds
-
-Found 2026-11-04 while writing the typeid Scaladoc (base `7b51118b7`). Same at v0.0.56. Verified on Scala 2.13.18 and 3.9.0 (identical output).
-
-**Summary.** `TypeParam` has `bounds` and `kind` fields, and the reference page shows `Runnable[F[_]]`'s parameter with kind `* -> *`, but both macros build `TypeParam(name, index, variance)` only. A derived higher-kinded parameter has kind `Kind.Type` (`isTypeConstructor == false`), and a bounded parameter is `TypeBounds.Unbounded`.
-
-**Reproduction.**
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-typeid:0.0.56
-import zio.blocks.typeid._
-
-trait Functor[F[_]]
-class Bounded[A <: AnyVal]
-
-object Repro {
-  def main(args: Array[String]): Unit = {
-    val f = TypeId.of[Functor[List]].typeParams.head
-    println(f)
-    println(f.kind)
-    println(f.isTypeConstructor)
-    val b = TypeId.of[Bounded[Int]].typeParams.head
-    println(b.bounds)
-    println(b.hasUpperBound)
-  }
-}
-// F
-// Type
-// false
-// TypeBounds(None,None)
-// false
-```
-
-`//> using scala 3.9.0` prints the same.
-
-**Expected.** `F[_]`, `Arrow(List(Type),Type)`, `true`, an upper bound of `AnyVal`, `true`.
-
-**Root cause.** `analyzeTypeParams` returns `TypeParam(p.name, idx, variance)` (`typeid/shared/src/main/scala-3/zio/blocks/typeid/TypeIdMacros.scala:417`); the Scala 2 `buildTypeParams` emits `TypeParam($paramName, $idx, $varianceExpr)` (`typeid/shared/src/main/scala-2/zio/blocks/typeid/TypeIdMacros.scala:576-593`). Neither reads the parameter's bounds or its own type parameters.
-
-**Impact.** `TypeParam#kind`, `isTypeConstructor`, `isProperType`, `hasUpperBound`, `hasLowerBound` and `bounds` are wrong for every derived id; two types that differ only in a bound or a parameter kind cannot be told apart.
-
-**Test gap.** The only `kind` assertions use hand-built parameters (`TypeIdAdvancedSpec.scala:318-327`, `TypeParam.higherKinded`); no test derives an id for a higher-kinded or bounded type and checks its parameter.
-
-**Suggested fix.** Compute `Kind` from the parameter symbol's own type parameters (recursively) and `TypeBounds` from its declared bounds (Scala 3: `p.info` as `TypeBounds`; Scala 2: `p.typeSignature`), and add derived-id tests for `Functor[F[_]]` and `Bounded[A <: AnyVal]`.
-
 ### typeid: `isSubtypeOf` is `false` for standard-library subtypes (`Some` of `Option`, `List` of `Seq`) and for `Product`
 
 Found 2026-11-04 while writing the typeid Scaladoc (base `7b51118b7`). Same at v0.0.56. Verified on Scala 2.13.18 and 3.9.0 (identical output).
@@ -12156,45 +11975,6 @@ println(attr.print)
 
 **Suggested fix.** Split `]]>` in CDATA output; validate or replace `--` in comments; escape whitespace control characters in attribute values. Add tests.
 
-### schema-xml: `XmlReader` does not resolve namespaces, so a namespaced element does not round-trip
-
-**Where found.** `schema-xml` Scaladoc fact-check (`XmlName.scala`, `XmlReader.scala`), 2026-11-05, commit a7014433f. Same at 0.0.56: yes.
-
-**Summary.** `XmlName` has a `namespace` field and the writer turns it into an `xmlns` declaration, but the reader never fills it: `xmlns` and `xmlns:p` stay ordinary attributes and `namespace` is always `None`. So `XmlReader.read(e.print) != e` for any element with a namespace. The closing-tag check also compares local names only, so `<a:item></b:item>` is accepted.
-
-**Reproducer.** `Repro.sc`:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-xml:0.0.56
-import zio.blocks.schema.xml._
-
-val feed = Xml.Element("feed", "http://www.w3.org/2005/Atom")
-println(feed.print)
-// <feed xmlns="http://www.w3.org/2005/Atom"/>
-val back = XmlReader.read(feed.print)
-println(back)
-// Element(feed,Chunk((xmlns,http://www.w3.org/2005/Atom)),Chunk())
-println(back == feed)
-// false
-println(back.asInstanceOf[Xml.Element].name.namespace)
-// None
-println(XmlReader.read("<atom:feed xmlns:atom=\"http://www.w3.org/2005/Atom\"/>"))
-// Element(atom:feed,Chunk((xmlns:atom,http://www.w3.org/2005/Atom)),Chunk())
-println(XmlReader.read("<a:item></b:item>"))
-// Element(a:item,Chunk(),Chunk())
-```
-
-**Expected.** Either the reader resolves prefixes and default namespaces into `XmlName.namespace` (and drops or keeps the declarations consistently with the writer), or `XmlName.namespace` and the writer's `xmlns` emission are documented as write-only. A mismatched prefix in a closing tag is an error.
-
-**Root cause.** `parseName` splits on `:` into `localName` and `prefix` and never sets `namespace` (`schema-xml/shared/src/main/scala/zio/blocks/schema/xml/XmlReader.scala:106-118`); attributes are parsed with the same function and kept as is (`:120-138`). `parseClosingTag` compares `closingName.localName != expectedName.localName` (`:194`). The writer emits a declaration for `name.namespace` (`XmlWriter.scala:85-91`). Lines at v0.0.56 = a7014433f.
-
-**Impact.** Code that builds namespaced trees and reads them back (or compares) sees different values; `XmlSelection#get` and `XmlPatch` match by local name, so documents mixing namespaces cannot be told apart. Derived codecs ignore namespaces on decode, which hides this for the codec path.
-
-**Test gap.** `XmlReaderSpec` "parse element with namespace prefix" (`:244`) checks only the prefix; no test reads back an element built with `XmlName(..., namespace)` or checks `namespace` after reading.
-
-**Suggested fix.** Track `xmlns` scopes in `XmlReaderImpl` and fill `namespace` for elements and prefixed attributes; compare full qualified names in `parseClosingTag`. Add round-trip tests.
-
 ### schema-xml: `XmlType` prints as `<function1>`, so `XmlSelection` error messages are unreadable
 
 **Where found.** `schema-xml` Scaladoc fact-check (`XmlSelection.scala`, `XmlType.scala`), 2026-11-05, commit a7014433f. Same at 0.0.56: yes.
@@ -13728,99 +13508,6 @@ object OverrideIgnored {
 **Test gap.** "respects BindingInstance override for primitive codec" (`QueryCodecSpec.scala:140-160`, `HeaderCodecSpec.scala:108`) overrides `Int` only in a top-level `Schema[Int]`, never in a record.
 
 **Suggested fix.** In `deriveRecord`, when the field's binding is a `BindingInstance`, adapt the user codec to a `FieldCodec` (encode into a scratch builder and read its `value` entries; decode by building `QueryParams("value" -> ...)` from the field's raw values). Otherwise document that overrides apply to top-level schemas only, and fix the reference page.
-
-### combinators (Scala 3): `Tuples.separate` flattens a part when both sides are tuples and one holds a nested tuple
-
-**Where found.** Writing the Scaladoc of `Tuples.Tuples#separate`, 2026-11-05, base `c2e4a39fd`. Same at `v0.0.56`: yes.
-
-**Summary.** On Scala 3, combining two tuples (`tupleTuple`) flattens tuples nested inside either side at any depth: `((8080, "localhost"), true)` with `(3, 'x')` is `(8080, localhost, true, 3, x)`. `separate` then splits that flat tuple at the flattened size of the left side and casts the pieces to `L` and `R`, so a left (or right) side that held a nested tuple comes back flat, typed as the nested shape; reading it throws `ClassCastException`. `separate(combine(l, r)) == (l, r)` fails. The depth of flattening also depends on the shape: a tuple with a value (`tupleValue`) keeps nested tuples, a tuple with a tuple flattens them, and `Tuple1(3)` on the right flattens where `3` does not.
-
-**Reproducer** (`Repro.scala`, `scala-cli run --server=false Repro.scala`):
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-combinators:0.0.56
-
-import zio.blocks.combinators.Tuples
-import scala.util.Try
-
-object Repro {
-  def separated[L, R](l: L, r: R)(implicit t: Tuples.Tuples[L, R]): (L, R) =
-    t.separate(t.combine(l, r))
-
-  def main(args: Array[String]): Unit = {
-    val left: ((Int, String), Boolean) = ((8080, "localhost"), true)
-
-    println(Tuples.combine(left, (3, 'x')))
-    println(Tuples.combine(left, 3))
-    println(Tuples.combine(left, Tuple1(3)))
-
-    val parts = separated(left, (3, 'x'))
-    println(Try(parts._1: Any))
-    println(Try(parts._1._1._1))
-  }
-}
-// (8080,localhost,true,3,x)
-// ((8080,localhost),true,3)
-// (8080,localhost,true,3)
-// Success((8080,localhost,true))
-// Failure(java.lang.ClassCastException: class scala.Tuple3 cannot be cast to class scala.Tuple2 (scala.Tuple3 and scala.Tuple2 are in unnamed module of loader 'app'))
-```
-
-**Expected.** `separate` returns `(((8080, "localhost"), true), (3, 'x'))`, and `parts._1._1._1` is `8080`. Either `combine` flattens only the top level of each side (as `tupleValue` and `valueTuple` do), or `Out` keeps enough shape for `separate` to rebuild `L` and `R`.
-
-**Root cause.** `tupleTuple` (`combinators/shared/src/main/scala-3/zio/blocks/combinators/Tuples.scala:81-82`, lines at v0.0.56 = c2e4a39fd) passes `constValue[Tuple.Size[Flatten[L]]]`; `TupleTupleInstance.combine` (`:96-97`) runs the recursive `flattenTuple` (`:141-145`) over `left ++ right`, and `separate` (`:99-103`) does `splitAt(flatLeftSize)` and casts each half to `L` and `R` without rebuilding the nesting.
-
-**Impact.** Code that combines tuples that themselves hold tuples (for example zipped results, or path codecs built from tuple parts) cannot get the parts back; the failure is a `ClassCastException` far from the call.
-
-**Test gap.** `TuplesRecursiveFlatteningSpec` (`combinators/shared/src/test/scala-3/.../TuplesRecursiveFlatteningSpec.scala:24-55`) asserts `combine` results for nested inputs, but its `separate` tests (`:57-150`) use flat tuples only (`(1, "a")` with `true`, `(1, "a", true)` with `3.0`).
-
-**Suggested fix.** Rebuild `L` and `R` in `separate` (their shapes are known when the given is inlined), which keeps `combine` as it is. Flattening one level per side in `tupleTuple` (`Tuple.Concat[L, R]`) would also fix `separate`, but it is a behaviour change: recursive flattening of `combine` is asserted by `TuplesRecursiveFlatteningSpec.scala:24-43`. Add round-trip tests with a nested tuple on each side (a nested right side fails too: `separated((1, 2), ((3, 4), 5))._2._2` throws `ClassCastException`). Cross-reference: the existing Scala 2 entry ("combinators: on Scala 2, `Tuples` nests a tuple on the right ...") suggests moving these recursive-flattening cases to the shared tests; a Scala 2 macro taught to flatten recursively would inherit this `separate` bug unless `separate` is fixed with it.
-
-### context: `Context#update` with a supertype adds a second entry instead of replacing the value
-
-**Where found.** Writing the Scaladoc of `Context#update`, 2026-11-05, base `c2e4a39fd`. Same at `v0.0.56`: yes.
-
-**Summary.** `update[A](f)` finds the value as `getOption[A]` does (exact key, then a stored subtype), but stores `f`'s result under the key `A`. When `A` is a supertype of the stored type, the old value stays under its own key and the result is added beside it: the context grows from 1 to 2 entries, `get[ConsoleLogger]` still returns the old value, and `get[Logger]` the new one. Same on Scala 3.9.0.
-
-**Reproducer** (`Repro.scala`, `scala-cli run --server=false Repro.scala`):
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-context:0.0.56
-package app
-
-import zio.blocks.context._
-
-trait Logger
-final case class ConsoleLogger(prefix: String) extends Logger
-final case class FileLogger(path: String) extends Logger
-
-object Repro {
-  def main(args: Array[String]): Unit = {
-    val ctx     = Context(ConsoleLogger("[app]"))
-    val updated = ctx.update[Logger](_ => FileLogger("/var/log/app.log"))
-    println(updated)
-    println(updated.size)
-    println(updated.get[ConsoleLogger])
-    println(updated.get[Logger])
-  }
-}
-// Context(app.Logger -> FileLogger(/var/log/app.log), app.ConsoleLogger -> ConsoleLogger([app]))
-// 2
-// ConsoleLogger([app])
-// FileLogger(/var/log/app.log)
-```
-
-**Expected.** One entry: the transformed value replaces the one it was computed from (or `update` requires an exact key).
-
-**Root cause.** `Context#update` (`context/shared/src/main/scala/zio/blocks/context/Context.scala:149-162`, lines at v0.0.56 = c2e4a39fd) reads with `getOption[A]` (`:150`) but writes with `entries.updated(ev.typeIdErased, result)` (`:158-159`), the key of `A`, not the key the value was found under.
-
-**Impact.** `update` on a service interface leaves two values for one service; which one a later lookup returns depends on the requested type.
-
-**Test gap.** `ContextSpec` "update modifies existing service" (`ContextSpec.scala:202-206`) updates `Config` under its own type only.
-
-**Suggested fix.** Have `ContextEntries` return the matching key with the value, and replace that entry; add a supertype `update` test.
 
 ### schema (Scala 2): `MigrationComplete.derive` checks nothing, so an incomplete migration compiles and fails at run time
 
@@ -23641,3 +23328,328 @@ object Repro {
 Impact for endpoints: a server that encodes typed errors with this codec answers with the wrong status and body for the more specific error, a common shape for sealed error hierarchies; with erased generics it can write a value with the wrong schema. The Scaladoc on `Endpoint#orOutError`, `ErrorBuilder.unionError` and `Alternator#separate` now describes it.
 
 Test gap for endpoints: `EndpointSpec` "orOutError builds union-aware fallback codec" (`scala-3/.../EndpointSpec.scala:688-706`) separates only `String` vs `Int`; "orOutError rejects overlapping union types" (`:708-720`) covers identical types only.
+
+### typeid: `TypeId.of` gives your own `Either`, `List`, `Map`, ... the standard library's identity (constructors on Scala 3; type arguments and parents on both versions)
+
+**Fixed in #2150.**
+
+Found 2026-11-04 while writing the typeid Scaladoc (base `7b51118b7`); amended after review (type arguments and parents). Same at v0.0.56. For the type constructor, Scala 2 is not affected (it matches the full name). Type arguments and parents are matched by simple name on both versions.
+
+**Summary.** On Scala 3, an applied type whose constructor's simple name is `List`, `Option`, `Some`, `Map`, `Either`, `Set`, `Vector`, `Seq` or `IndexedSeq` gets the predefined standard-library id with the type arguments added, whatever package the constructor lives in. A user's `shop.Either[Int, String]` is reported as `scala.util.Either`: wrong name, owner, type parameters, kind and runtime class, and it compares equal to the real `Either[Int, String]`.
+
+**Reproduction.**
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-typeid:0.0.56
+package shop
+
+import zio.blocks.typeid.*
+
+final case class Either[A, B](left: A, right: B)
+
+@main def run(): Unit = {
+  val id = TypeId.of[shop.Either[Int, String]]
+  println(id.fullName)
+  println(id.typeParams)
+  println(id.defKind)
+  println(id.isCaseClass)
+  println(id.clazz)
+}
+// scala.util.Either
+// List(+A, +B)
+// Unknown
+// false
+// Some(class scala.util.Either)
+```
+
+With `//> using scala 2.13.18` (and `import zio.blocks.typeid._`, an `object` with `main`), the same type gives `shop.Either`, `List(A, B)`, `Class(true,false,true,false,List())`, `true`, `Some(class shop.Either)`.
+
+The same lookup by simple name maps a **type argument** or a **parent** of your own named `Int`, `String`, `Long`, `Boolean`, `Double`, `Float`, `Byte`, `Short`, `Char`, `Unit`, `List`, `Option`, `Map`, `Either`, `Set` or `Vector` to the predefined id (and `Any`, `Nothing`, `Null` to the special reprs), on both versions:
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-typeid:0.0.56
+package shop
+
+import zio.blocks.typeid.*
+
+final case class Option(flag: String)
+trait Set
+final class Tags extends Set
+
+@main def run(): Unit = {
+  val arg = TypeId.of[List[shop.Option]].typeArgs
+  println(arg)
+  println(arg.collect { case TypeRepr.Ref(id) => id.fullName })
+  println(TypeId.of[Tags].parents.collect { case TypeRepr.Ref(id) => id.fullName })
+  println(TypeId.of[Tags].isSubtypeOf(TypeId.of[shop.Set]))
+}
+// List(Ref(Option[+A]))
+// List(scala.Option)
+// List(scala.collection.immutable.Set)
+// false
+```
+
+The Scala 2 copy (`//> using scala 2.13.18`, `import zio.blocks.typeid._`, an `object Repro` with `def main`) prints the same four lines.
+
+**Expected.** `shop.Either`, invariant `A` and `B`, a final case class, its own class; `shop.Option` as the type argument, `shop.Set` as the parent, and `Tags` a subtype of `shop.Set`.
+
+**Root cause.** `deriveAppliedTypeNew` looks the constructor up with `getPredefinedTypeConstructor(tyconName)`, where `tyconName = tyconSym.name` is the simple name (`typeid/shared/src/main/scala-3/zio/blocks/typeid/TypeIdMacros.scala:802`, table at `:862-873`). The Scala 2 macro matches `sym.fullName` for the constructor (`typeid/shared/src/main/scala-2/zio/blocks/typeid/TypeIdMacros.scala:159-178`). For type arguments and parents, both macros match `sym.name`: Scala 2 `buildTypeReprFromSymbol` (`scala-2/.../TypeIdMacros.scala:432-455`, used for type arguments at `:420`/`:425` and for parents at `:641-645`) and `buildTypeReprMinimal` (`:768-795`); Scala 3 `analyzeTypeReprMinimal` (`scala-3/.../TypeIdMacros.scala:421-458`, parents via `:475-479`), `buildTypeRefRepr` (`:1262-1287`, type arguments) and `buildTypeReprMinimal` (`:1417-1449`).
+
+**Impact.** Silent misidentification: registries keyed by `TypeId`, schema derivation and codecs treat a user type named like a standard collection as that collection, and two different types compare equal.
+
+**Test gap.** No test derives an id for a user type whose name collides with a standard one (`grep -rn "class Either\|class List\|class Map" typeid/shared/src/test` finds none), and none uses such a type as a type argument or parent.
+
+**Suggested fix.** Match on `tyconSym.fullName` (with the `scala.package` / `Predef` aliases dealiased first), as the Scala 2 macro does, match type arguments and parents by full name too (the four helpers named above), and add tests with a user `Either` as a constructor, a type argument and a parent.
+
+### typeid (Scala 3): ids of type aliases with type parameters, or of aliases of applied types, are wrong
+
+**Fixed in #2150.**
+
+Found 2026-11-04 while writing the typeid Scaladoc (base `7b51118b7`). Same at v0.0.56. Scala 2 gives the expected results for the same aliases.
+
+**Summary.** On Scala 3:
+- an alias of an applied type reports the type parameters of the aliased class: `type Coords = (Int, Int)` has `T1`, `T2` (arity 2), `type Names = List[String]` has `A`;
+- an applied alias with type parameters loses its type arguments: `StrMap[Int]` for `type StrMap[V] = Map[String, V]` has no `typeArgs` and the parameters `K, +V` of `Map`, so `StrMap[Int] == StrMap[Long]` is `true` and `StrMap[Int] != Map[String, Int]`;
+- `TypeId.normalize` returns both aliases unchanged, so `isTuple` is `false` for `Coords`;
+- `TypeId.of[List]` derives the `scala.package.List` alias, which equals neither `TypeId.list` nor `TypeId.unapplied(TypeId.of[List[Int]])`.
+
+**Reproduction.**
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-typeid:0.0.56
+package geo
+
+import zio.blocks.typeid.*
+
+type Coords = (Int, Int)
+type Names = List[String]
+type StrMap[V] = Map[String, V]
+
+@main def run(): Unit = {
+  val coords = TypeId.of[Coords]
+  println(s"Coords: params=${coords.typeParams} arity=${coords.arity} isTuple=${coords.isTuple} normalize=${TypeId.normalize(coords)}")
+  val names = TypeId.of[Names]
+  println(s"Names: params=${names.typeParams} arity=${names.arity}")
+  val strMap = TypeId.of[StrMap[Int]]
+  println(s"StrMap[Int]: params=${strMap.typeParams} args=${strMap.typeArgs} normalize=${TypeId.normalize(strMap)}")
+  println(s"StrMap[Int] == Map[String, Int]: ${strMap == TypeId.of[Map[String, Int]]}")
+  println(s"StrMap[Int] == StrMap[Long]: ${strMap == TypeId.of[StrMap[Long]]}")
+  val list = TypeId.of[List]
+  println(s"List: fullName=${list.fullName} isAlias=${list.isAlias}")
+  println(s"of[List] == TypeId.list: ${list == TypeId.list}")
+  println(s"of[List] == unapplied(List[Int]): ${list == TypeId.unapplied(TypeId.of[List[Int]])}")
+}
+// Coords: params=List(+T1, +T2) arity=2 isTuple=false normalize=Coords[+T1, +T2]
+// Names: params=List(+A) arity=1
+// StrMap[Int]: params=List(K, +V) args=List() normalize=StrMap[K, +V]
+// StrMap[Int] == Map[String, Int]: false
+// StrMap[Int] == StrMap[Long]: true
+// List: fullName=scala.package.List isAlias=true
+// of[List] == TypeId.list: false
+// of[List] == unapplied(List[Int]): false
+```
+
+On Scala 2.13.18 the same aliases (declared in an `object`) give `Coords` arity 0, `isTuple == true`, normalized to `Tuple2[Int, Int]`; `Names` arity 0; `StrMap[Int]` with `typeArgs == List(Ref(Int))`, normalized to `Map[String, Int]`; and `TypeId.of[List[_]] == TypeId.list`.
+
+**Expected.** An alias reports its own type parameters (none for `Coords` and `Names`, `V` for `StrMap`), an applied alias keeps its type arguments, `normalize` resolves both to the aliased type, `StrMap[Int] == Map[String, Int]`, `StrMap[Int] != StrMap[Long]`, and `TypeId.of[List] == TypeId.list`.
+
+**Root cause.**
+- `analyzeTypeParams` reads `sym.declaredTypes.filter(_.isTypeParam)` (`typeid/shared/src/main/scala-3/zio/blocks/typeid/TypeIdMacros.scala:400-419`); for an alias symbol this returns the type parameters of the class it dealiases to, not the alias's own.
+- `deriveAppliedTypeAlias` ignores its `args` (marked `@annotation.unused`, `:903-929`) and passes `Nil` as `typeArgs`, so the arguments are lost.
+- The alias target is a `TypeRepr.Tuple` (for `Coords`) or a `TypeRepr.TypeLambda` (for `StrMap`, `List`), and `TypeIdOps.normalizeWithArgs` follows only `Ref` and `Applied(Ref(...))` targets (`typeid/shared/src/main/scala/zio/blocks/typeid/TypeIdOps.scala:54-75`).
+- `TypeId.of[List]` reaches `deriveNew` → `deriveTypeAlias` for the non-user alias `scala.package.List` (`TypeIdMacros.scala:734-735, 977`), since `getPredefinedTypeId` only resolves `String`, `BigInt` and `BigDecimal`.
+
+**Impact.** Two different types compare equal (`StrMap[Int] == StrMap[Long]`), registry lookups by alias fail, `isTuple` is wrong for tuple aliases, and the reference page's `TypeId.unapplied` claim ("returns the equivalent of `TypeId.of[List]`") is false on Scala 3.
+
+**Test gap.** `TypeIdDerivationSpec` "Type Aliases" (`typeid/shared/src/test/scala/zio/blocks/typeid/TypeIdDerivationSpec.scala:647-680`) asserts only `name`, `isAlias` and that `aliasedTo` names `Map`; nothing checks `typeParams`, `typeArgs`, `normalize` or equality of an applied alias, or `TypeId.of[List]` against `TypeId.list`.
+
+**Suggested fix.** In `analyzeTypeParams`, read an alias's own parameters (`sym.typeMembers`/`TypeLambda` params of `sym.info`), pass `args` through in `deriveAppliedTypeAlias`, teach `normalizeWithArgs` to apply a `TypeLambda` target to the alias's arguments and to treat a `Tuple` target as `TupleN`, and dealias `scala.package`/`Predef` aliases of type constructors to their class in `deriveTypeIdCore`. Add the reproduction as Scala 3 tests.
+
+### typeid: derived `TypeParam`s never record a kind or bounds
+
+**Fixed in #2150.**
+
+Found 2026-11-04 while writing the typeid Scaladoc (base `7b51118b7`). Same at v0.0.56. Verified on Scala 2.13.18 and 3.9.0 (identical output).
+
+**Summary.** `TypeParam` has `bounds` and `kind` fields, and the reference page shows `Runnable[F[_]]`'s parameter with kind `* -> *`, but both macros build `TypeParam(name, index, variance)` only. A derived higher-kinded parameter has kind `Kind.Type` (`isTypeConstructor == false`), and a bounded parameter is `TypeBounds.Unbounded`.
+
+**Reproduction.**
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-typeid:0.0.56
+import zio.blocks.typeid._
+
+trait Functor[F[_]]
+class Bounded[A <: AnyVal]
+
+object Repro {
+  def main(args: Array[String]): Unit = {
+    val f = TypeId.of[Functor[List]].typeParams.head
+    println(f)
+    println(f.kind)
+    println(f.isTypeConstructor)
+    val b = TypeId.of[Bounded[Int]].typeParams.head
+    println(b.bounds)
+    println(b.hasUpperBound)
+  }
+}
+// F
+// Type
+// false
+// TypeBounds(None,None)
+// false
+```
+
+`//> using scala 3.9.0` prints the same.
+
+**Expected.** `F[_]`, `Arrow(List(Type),Type)`, `true`, an upper bound of `AnyVal`, `true`.
+
+**Root cause.** `analyzeTypeParams` returns `TypeParam(p.name, idx, variance)` (`typeid/shared/src/main/scala-3/zio/blocks/typeid/TypeIdMacros.scala:417`); the Scala 2 `buildTypeParams` emits `TypeParam($paramName, $idx, $varianceExpr)` (`typeid/shared/src/main/scala-2/zio/blocks/typeid/TypeIdMacros.scala:576-593`). Neither reads the parameter's bounds or its own type parameters.
+
+**Impact.** `TypeParam#kind`, `isTypeConstructor`, `isProperType`, `hasUpperBound`, `hasLowerBound` and `bounds` are wrong for every derived id; two types that differ only in a bound or a parameter kind cannot be told apart.
+
+**Test gap.** The only `kind` assertions use hand-built parameters (`TypeIdAdvancedSpec.scala:318-327`, `TypeParam.higherKinded`); no test derives an id for a higher-kinded or bounded type and checks its parameter.
+
+**Suggested fix.** Compute `Kind` from the parameter symbol's own type parameters (recursively) and `TypeBounds` from its declared bounds (Scala 3: `p.info` as `TypeBounds`; Scala 2: `p.typeSignature`), and add derived-id tests for `Functor[F[_]]` and `Bounded[A <: AnyVal]`.
+
+### schema-xml: `XmlReader` does not resolve namespaces, so a namespaced element does not round-trip
+
+**Fixed in #2150.**
+
+**Where found.** `schema-xml` Scaladoc fact-check (`XmlName.scala`, `XmlReader.scala`), 2026-11-05, commit a7014433f. Same at 0.0.56: yes.
+
+**Summary.** `XmlName` has a `namespace` field and the writer turns it into an `xmlns` declaration, but the reader never fills it: `xmlns` and `xmlns:p` stay ordinary attributes and `namespace` is always `None`. So `XmlReader.read(e.print) != e` for any element with a namespace. The closing-tag check also compares local names only, so `<a:item></b:item>` is accepted.
+
+**Reproducer.** `Repro.sc`:
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-schema-xml:0.0.56
+import zio.blocks.schema.xml._
+
+val feed = Xml.Element("feed", "http://www.w3.org/2005/Atom")
+println(feed.print)
+// <feed xmlns="http://www.w3.org/2005/Atom"/>
+val back = XmlReader.read(feed.print)
+println(back)
+// Element(feed,Chunk((xmlns,http://www.w3.org/2005/Atom)),Chunk())
+println(back == feed)
+// false
+println(back.asInstanceOf[Xml.Element].name.namespace)
+// None
+println(XmlReader.read("<atom:feed xmlns:atom=\"http://www.w3.org/2005/Atom\"/>"))
+// Element(atom:feed,Chunk((xmlns:atom,http://www.w3.org/2005/Atom)),Chunk())
+println(XmlReader.read("<a:item></b:item>"))
+// Element(a:item,Chunk(),Chunk())
+```
+
+**Expected.** Either the reader resolves prefixes and default namespaces into `XmlName.namespace` (and drops or keeps the declarations consistently with the writer), or `XmlName.namespace` and the writer's `xmlns` emission are documented as write-only. A mismatched prefix in a closing tag is an error.
+
+**Root cause.** `parseName` splits on `:` into `localName` and `prefix` and never sets `namespace` (`schema-xml/shared/src/main/scala/zio/blocks/schema/xml/XmlReader.scala:106-118`); attributes are parsed with the same function and kept as is (`:120-138`). `parseClosingTag` compares `closingName.localName != expectedName.localName` (`:194`). The writer emits a declaration for `name.namespace` (`XmlWriter.scala:85-91`). Lines at v0.0.56 = a7014433f.
+
+**Impact.** Code that builds namespaced trees and reads them back (or compares) sees different values; `XmlSelection#get` and `XmlPatch` match by local name, so documents mixing namespaces cannot be told apart. Derived codecs ignore namespaces on decode, which hides this for the codec path.
+
+**Test gap.** `XmlReaderSpec` "parse element with namespace prefix" (`:244`) checks only the prefix; no test reads back an element built with `XmlName(..., namespace)` or checks `namespace` after reading.
+
+**Suggested fix.** Track `xmlns` scopes in `XmlReaderImpl` and fill `namespace` for elements and prefixed attributes; compare full qualified names in `parseClosingTag`. Add round-trip tests.
+
+### combinators (Scala 3): `Tuples.separate` flattens a part when both sides are tuples and one holds a nested tuple
+
+**Fixed in #2150.**
+
+**Where found.** Writing the Scaladoc of `Tuples.Tuples#separate`, 2026-11-05, base `c2e4a39fd`. Same at `v0.0.56`: yes.
+
+**Summary.** On Scala 3, combining two tuples (`tupleTuple`) flattens tuples nested inside either side at any depth: `((8080, "localhost"), true)` with `(3, 'x')` is `(8080, localhost, true, 3, x)`. `separate` then splits that flat tuple at the flattened size of the left side and casts the pieces to `L` and `R`, so a left (or right) side that held a nested tuple comes back flat, typed as the nested shape; reading it throws `ClassCastException`. `separate(combine(l, r)) == (l, r)` fails. The depth of flattening also depends on the shape: a tuple with a value (`tupleValue`) keeps nested tuples, a tuple with a tuple flattens them, and `Tuple1(3)` on the right flattens where `3` does not.
+
+**Reproducer** (`Repro.scala`, `scala-cli run --server=false Repro.scala`):
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-combinators:0.0.56
+
+import zio.blocks.combinators.Tuples
+import scala.util.Try
+
+object Repro {
+  def separated[L, R](l: L, r: R)(implicit t: Tuples.Tuples[L, R]): (L, R) =
+    t.separate(t.combine(l, r))
+
+  def main(args: Array[String]): Unit = {
+    val left: ((Int, String), Boolean) = ((8080, "localhost"), true)
+
+    println(Tuples.combine(left, (3, 'x')))
+    println(Tuples.combine(left, 3))
+    println(Tuples.combine(left, Tuple1(3)))
+
+    val parts = separated(left, (3, 'x'))
+    println(Try(parts._1: Any))
+    println(Try(parts._1._1._1))
+  }
+}
+// (8080,localhost,true,3,x)
+// ((8080,localhost),true,3)
+// (8080,localhost,true,3)
+// Success((8080,localhost,true))
+// Failure(java.lang.ClassCastException: class scala.Tuple3 cannot be cast to class scala.Tuple2 (scala.Tuple3 and scala.Tuple2 are in unnamed module of loader 'app'))
+```
+
+**Expected.** `separate` returns `(((8080, "localhost"), true), (3, 'x'))`, and `parts._1._1._1` is `8080`. Either `combine` flattens only the top level of each side (as `tupleValue` and `valueTuple` do), or `Out` keeps enough shape for `separate` to rebuild `L` and `R`.
+
+**Root cause.** `tupleTuple` (`combinators/shared/src/main/scala-3/zio/blocks/combinators/Tuples.scala:81-82`, lines at v0.0.56 = c2e4a39fd) passes `constValue[Tuple.Size[Flatten[L]]]`; `TupleTupleInstance.combine` (`:96-97`) runs the recursive `flattenTuple` (`:141-145`) over `left ++ right`, and `separate` (`:99-103`) does `splitAt(flatLeftSize)` and casts each half to `L` and `R` without rebuilding the nesting.
+
+**Impact.** Code that combines tuples that themselves hold tuples (for example zipped results, or path codecs built from tuple parts) cannot get the parts back; the failure is a `ClassCastException` far from the call.
+
+**Test gap.** `TuplesRecursiveFlatteningSpec` (`combinators/shared/src/test/scala-3/.../TuplesRecursiveFlatteningSpec.scala:24-55`) asserts `combine` results for nested inputs, but its `separate` tests (`:57-150`) use flat tuples only (`(1, "a")` with `true`, `(1, "a", true)` with `3.0`).
+
+**Suggested fix.** Rebuild `L` and `R` in `separate` (their shapes are known when the given is inlined), which keeps `combine` as it is. Flattening one level per side in `tupleTuple` (`Tuple.Concat[L, R]`) would also fix `separate`, but it is a behaviour change: recursive flattening of `combine` is asserted by `TuplesRecursiveFlatteningSpec.scala:24-43`. Add round-trip tests with a nested tuple on each side (a nested right side fails too: `separated((1, 2), ((3, 4), 5))._2._2` throws `ClassCastException`). Cross-reference: the existing Scala 2 entry ("combinators: on Scala 2, `Tuples` nests a tuple on the right ...") suggests moving these recursive-flattening cases to the shared tests; a Scala 2 macro taught to flatten recursively would inherit this `separate` bug unless `separate` is fixed with it.
+
+### context: `Context#update` with a supertype adds a second entry instead of replacing the value
+
+**Fixed in #2150.**
+
+**Where found.** Writing the Scaladoc of `Context#update`, 2026-11-05, base `c2e4a39fd`. Same at `v0.0.56`: yes.
+
+**Summary.** `update[A](f)` finds the value as `getOption[A]` does (exact key, then a stored subtype), but stores `f`'s result under the key `A`. When `A` is a supertype of the stored type, the old value stays under its own key and the result is added beside it: the context grows from 1 to 2 entries, `get[ConsoleLogger]` still returns the old value, and `get[Logger]` the new one. Same on Scala 3.9.0.
+
+**Reproducer** (`Repro.scala`, `scala-cli run --server=false Repro.scala`):
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-context:0.0.56
+package app
+
+import zio.blocks.context._
+
+trait Logger
+final case class ConsoleLogger(prefix: String) extends Logger
+final case class FileLogger(path: String) extends Logger
+
+object Repro {
+  def main(args: Array[String]): Unit = {
+    val ctx     = Context(ConsoleLogger("[app]"))
+    val updated = ctx.update[Logger](_ => FileLogger("/var/log/app.log"))
+    println(updated)
+    println(updated.size)
+    println(updated.get[ConsoleLogger])
+    println(updated.get[Logger])
+  }
+}
+// Context(app.Logger -> FileLogger(/var/log/app.log), app.ConsoleLogger -> ConsoleLogger([app]))
+// 2
+// ConsoleLogger([app])
+// FileLogger(/var/log/app.log)
+```
+
+**Expected.** One entry: the transformed value replaces the one it was computed from (or `update` requires an exact key).
+
+**Root cause.** `Context#update` (`context/shared/src/main/scala/zio/blocks/context/Context.scala:149-162`, lines at v0.0.56 = c2e4a39fd) reads with `getOption[A]` (`:150`) but writes with `entries.updated(ev.typeIdErased, result)` (`:158-159`), the key of `A`, not the key the value was found under.
+
+**Impact.** `update` on a service interface leaves two values for one service; which one a later lookup returns depends on the requested type.
+
+**Test gap.** `ContextSpec` "update modifies existing service" (`ContextSpec.scala:202-206`) updates `Config` under its own type only.
+
+**Suggested fix.** Have `ContextEntries` return the matching key with the value, and replace that entry; add a supertype `update` test.
