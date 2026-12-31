@@ -49,6 +49,24 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
       },
       test("header name") {
         assertTrue(Host("example.com", Maybe.absent).headerName == "host")
+      },
+      test("parses IPv6 literals with and without a port") {
+        assertTrue(
+          Host.parse("[::1]") == Host("[::1]", Maybe.absent),
+          Host.parse("[::1]:8080") == Host("[::1]", Maybe.present(8080)),
+          Host.parse("[::1]:+80").isLeft,
+          Host.parse("example.com:+80").isLeft,
+          Host.parse("a:b:c").isLeft
+        )
+      },
+      test("rejects malformed bracketed and port values") {
+        assertTrue(
+          Host.parse("[::1").isLeft,
+          Host.parse("[::1]junk").isLeft,
+          Host.parse(":80").isLeft,
+          Host.parse("example.com:").isLeft,
+          Host.parse("example.com:99999999999999999999").isLeft
+        )
       }
     ),
     suite("Location")(
@@ -94,6 +112,25 @@ object RoutingHeadersSpec extends ZIOSpecDefault {
       },
       test("header name") {
         assertTrue(Origin.Null_.headerName == "origin")
+      },
+      test("parses IPv6 literals with and without a port") {
+        assertTrue(
+          Origin.parse("http://[::1]") == Origin.Value("http", "[::1]", Maybe.absent),
+          Origin.parse("http://[::1]:8080") == Origin.Value("http", "[::1]", Maybe.present(8080)),
+          Origin.parse("http://[::1]:+80").isLeft,
+          Origin.parse("http://example.com:+80").isLeft
+        )
+      },
+      test("rejects malformed bracketed and port values") {
+        assertTrue(
+          Origin.parse("http://").isLeft,
+          Origin.parse("http://[::1").isLeft,
+          Origin.parse("http://[::1]junk").isLeft,
+          Origin.parse("http://[::1]:").isLeft,
+          Origin.parse("http://:80").isLeft,
+          Origin.parse("http://a:b:c").isLeft,
+          Origin.parse("http://example.com:99999999999999999999").isLeft
+        )
       }
     ),
     suite("Referer")(

@@ -267,7 +267,7 @@ tx.connect {
 }
 ```
 
-In a left join, the missing side's columns are SQL `NULL`. Decoding them as a plain case class doesn't fail: SQL `NULL` decodes to `0` for an `Int` and to `null` for a `String`. To tell a missing row apart, decode that side into a row type with the same fields as `Option`s:
+In a left join, the missing side's columns are SQL `NULL`. Decoding them as a plain case class fails with `IllegalStateException` because the fields are not optional. To tell a missing row apart, decode that side into a row type with the same fields as `Option`s:
 
 ```scala mdoc
 case class InvoiceColumns(invoiceId: Option[Int], buyerId: Option[Int], year: Option[Int], totalCents: Option[Long])

@@ -118,10 +118,8 @@ class ToonCodecDeriver private (
    * Returns a deriver that names the fields of every record with
    * `fieldNameMapper`, such as `NameMapper.SnakeCase`, unless the field has
    * `@Modifier.rename`. A name that is not a plain identifier, such as a
-   * kebab-case name, is written in quotes: `"user-name": ada`.
-   *
-   * A known bug: the header of a table uses the case name mapper, not this one,
-   * for the field names.
+   * kebab-case name, is written in quotes: `"user-name": ada`. The same names
+   * appear in the header of a tabular array.
    *
    * {{{
    * import zio.blocks.schema._
@@ -206,9 +204,8 @@ class ToonCodecDeriver private (
    * Returns a deriver that separates inline array values, table rows and table
    * header fields with `delimiter`, and records it in each array header when it
    * is not the comma, as in `codes[2|]: 3|7`. The default is `Delimiter.Comma`.
-   * Decoding takes the delimiter from each header, so a record field reads any
-   * of them whatever the setting. A known bug: a top-level sequence written
-   * with `Delimiter.Tab` cannot be decoded, even by the codec that wrote it.
+   * Decoding takes the delimiter from each header, so a record field or a
+   * top-level sequence reads any of them whatever the setting.
    */
   def withDelimiter(delimiter: Delimiter): ToonCodecDeriver = copy(delimiter = delimiter)
 
@@ -530,25 +527,12 @@ class ToonCodecDeriver private (
                 if (in.isListItem && currentDepth <= startDepth) return setMissingAndConstruct(missing, regs)
                 if (!in.hasMoreContent || in.peekTrimmedContent.isEmpty) in.advanceLine()
                 else {
-                  val rawKey  = in.readKeyWithArrayNotation()
-                  var isArray = false
-                  val key     = {
-                    val bracketIdx =
-                      if (rawKey.startsWith("\"")) {
-                        val closeQuoteIdx = rawKey.indexOf('"', 1)
-                        if (closeQuoteIdx > 0) rawKey.indexOf('[', closeQuoteIdx + 1)
-                        else rawKey.indexOf('[')
-                      } else rawKey.indexOf('[')
-                    if (bracketIdx > 0) {
-                      isArray = true
-                      stripQuotes(rawKey, 0, bracketIdx)
-                    } else stripQuotes(rawKey, 0, rawKey.length)
-                  }
-                  val fieldInfo = fieldIndex.get(key)
+                  val (key, arrayNotation) = in.readKeyWithArrayNotationSplit()
+                  val fieldInfo            = fieldIndex.get(key)
                   if (fieldInfo ne null) {
                     missing(fieldInfo.idx) = false
                     try {
-                      if (isArray) fieldInfo.readArrayFieldValue(in, regs, rawKey)
+                      if (arrayNotation.isDefined) fieldInfo.readArrayFieldValue(in, regs, arrayNotation.get)
                       else fieldInfo.readValue(in, regs)
                     } catch {
                       case err if NonFatal(err) => error(fieldInfo.span, err)
@@ -558,10 +542,6 @@ class ToonCodecDeriver private (
               }
               setMissingAndConstruct(missing, regs)
             }
-
-            private def stripQuotes(s: String, from: Int, to: Int): String =
-              if (to - from >= 2 && s.charAt(from) == '"' && s.charAt(to - 1) == '"') s.substring(from + 1, to - 1)
-              else s.substring(from, to)
 
             private def skipOrReject(in: ToonReader, key: String): Unit =
               if (doReject && ((discriminatorField eq null) || discriminatorField.name != key)) {
@@ -617,22 +597,28 @@ class ToonCodecDeriver private (
 
             override def encodeTabularRow(x: A, out: ToonWriter, delimiter: Delimiter): Unit = {
               out.ensureIndent()
+              val savedDelimiter = out.getActiveDelimiter
+              out.setActiveDelimiter(delimiter)
               out.enterInlineContext()
-              val fieldLen = fieldInfos.length
-              val regs     = Registers(usedRegisters)
-              deconstructor.deconstruct(regs, 0, x)
-              var idx      = 0
-              var nonFirst = false
-              while (idx < fieldLen) {
-                val fieldInfo = fieldInfos(idx)
-                if (fieldInfo.nonTransient) {
-                  if (nonFirst) out.writeDelimiter(delimiter)
-                  else nonFirst = true
-                  fieldInfo.writeTabularValue(out, regs, delimiter)
+              try {
+                val fieldLen = fieldInfos.length
+                val regs     = Registers(usedRegisters)
+                deconstructor.deconstruct(regs, 0, x)
+                var idx      = 0
+                var nonFirst = false
+                while (idx < fieldLen) {
+                  val fieldInfo = fieldInfos(idx)
+                  if (fieldInfo.nonTransient) {
+                    if (nonFirst) out.writeDelimiter(delimiter)
+                    else nonFirst = true
+                    fieldInfo.writeTabularValue(out, regs, delimiter)
+                  }
+                  idx += 1
                 }
-                idx += 1
+              } finally {
+                out.exitInlineContext()
+                out.setActiveDelimiter(savedDelimiter)
               }
-              out.exitInlineContext()
             }
 
             override def decodeTabularRow(in: ToonReader, values: Array[String], fieldNames: Array[String]): A = {
@@ -649,7 +635,7 @@ class ToonCodecDeriver private (
                   val rawValue = values(valueIdx).trim
                   val value    =
                     if (rawValue.startsWith("\"") && rawValue.endsWith("\"") && rawValue.length >= 2) {
-                      unescapeQuoted(rawValue)
+                      in.unescapeQuoted(rawValue)
                     } else rawValue
                   try fieldInfo.readTabularValue(value, regs)
                   catch {
@@ -851,7 +837,7 @@ class ToonCodecDeriver private (
                             if (key == discriminatorFieldName) {
                               discriminatorValue = lineContent.substring(colonIdx + 1).trim
                               if (discriminatorValue.startsWith("\"")) {
-                                discriminatorValue = unescapeQuoted(discriminatorValue)
+                                discriminatorValue = in.unescapeQuoted(discriminatorValue)
                               }
                             }
                           }
@@ -1020,14 +1006,23 @@ class ToonCodecDeriver private (
     if (binding.isInstanceOf[Binding[?, ?]]) {
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { elemCodec =>
+        def isTabularField(reflect: Reflect[F, ?]): Boolean =
+          reflect.isPrimitive ||
+            (enumValuesAsStrings && reflect.isEnumeration) ||
+            (reflect.isOption && reflect.optionInnerType.exists(inner => isTabularField(inner))) ||
+            reflect.asWrapperUnknown.exists(unknown => isTabularField(unknown.wrapper.wrapped))
         val useInline = arrayFormat match {
           case ArrayFormat.Auto | ArrayFormat.Inline => element.isPrimitive
           case _                                     => false
         }
         val configuredDelimiter = delimiter
         val isRecordElement     = element.isRecord
-        val useTabular          = arrayFormat match {
-          case ArrayFormat.Tabular => isRecordElement
+        val onlyPrimitiveFields =
+          isRecordElement && element.asRecord.get.fields.forall(_.value.isPrimitive)
+        val tabularEligibleFields =
+          isRecordElement && element.asRecord.get.fields.forall(field => isTabularField(field.value))
+        val useTabular = arrayFormat match {
+          case ArrayFormat.Tabular => tabularEligibleFields
           case _                   => false
         }
         new ToonCodec[Col[Elem]] {
@@ -1039,9 +1034,8 @@ class ToonCodecDeriver private (
           private val useInlineFormat        = useInline
           private val useTabularFormat       = useTabular
           private val isRecordElement        = element.isRecord
-          private val hasOnlyPrimitiveFields =
-            isRecordElement && element.asRecord.get.fields.forall(_.value.isPrimitive)
-          private val fieldNames =
+          private val hasOnlyPrimitiveFields = onlyPrimitiveFields
+          private val fieldNames             =
             if (isRecordElement) {
               element.asRecord.get.fields.map { field =>
                 var name: String = null
@@ -1049,7 +1043,7 @@ class ToonCodecDeriver private (
                   case m: Modifier.rename => if (name eq null) name = m.name
                   case _                  =>
                 }
-                if (name eq null) name = caseNameMapper(field.name)
+                if (name eq null) name = fieldNameMapper(field.name)
                 name
               }.toArray
             } else Array.empty[String]
@@ -1061,68 +1055,18 @@ class ToonCodecDeriver private (
               in.advanceLine()
               return constructor.empty(using elemClassTag)
             }
-            val header = in.parseArrayHeader(useInlineFormat)
+            val header = in.parseArrayHeader(true)
             val length = header.length
-            if (useInlineFormat) decodeInlineArray(in, in.readInlineArray(), length)
-            else {
-              val builder     = constructor.newBuilder[Elem]()(using elemClassTag)
-              var actualCount = 0
-              if (header.fields != null && header.fields.nonEmpty) {
-                var idx = 0
-                while (idx < length && in.hasMoreLines) {
-                  in.skipBlankLinesInArray(idx == 0)
-                  val values = in.readInlineArray()
-                  if (values.nonEmpty) {
-                    val firstValue =
-                      if (values(0).startsWith("\"")) unescapeQuoted(values(0))
-                      else values(0)
-                    try {
-                      constructor.add(builder, elementCodec.decodeValue(createReaderForValue(firstValue)))
-                      actualCount += 1
-                    } catch {
-                      case err if NonFatal(err) => error(DynamicOptic.Node.AtIndex(idx), err)
-                    }
-                  }
-                  idx += 1
-                }
-              } else {
-                var idx = 0
-                while (idx < length && in.hasMoreLines) {
-                  in.skipBlankLinesInArray(idx == 0)
-                  if (in.isListItem) {
-                    in.consumeListItemMarker()
-                    try {
-                      constructor.add(builder, elementCodec.decodeValue(in))
-                      actualCount += 1
-                    } catch {
-                      case err if NonFatal(err) => error(DynamicOptic.Node.AtIndex(idx), err)
-                    }
-                  } else if (in.hasMoreContent) {
-                    val values = in.readInlineArray()
-                    values.foreach { v =>
-                      val wasQuoted = v.startsWith("\"") && v.endsWith("\"")
-                      val value     =
-                        if (wasQuoted) unescapeQuoted(v)
-                        else v
-                      try {
-                        constructor.add(
-                          builder,
-                          if (wasQuoted && (elementCodec eq stringCodec)) value.asInstanceOf[Elem]
-                          else elementCodec.decodeValue(createReaderForValue(value))
-                        )
-                        actualCount += 1
-                      } catch {
-                        case err if NonFatal(err) => error(DynamicOptic.Node.AtIndex(idx), err)
-                      }
-                      idx += 1
-                    }
-                    idx -= 1
-                  }
-                  idx += 1
-                }
-              }
-              if (actualCount != length) error(s"Array count mismatch: expected $length items but got $actualCount")
-              constructor.result[Elem](builder)
+            if (header.fields != null && header.fields.nonEmpty) {
+              in.advanceLine()
+              in.skipBlankLines()
+              decodeTabularArray(in, header.fields, length, header.delimiter)
+            } else if (in.peekTrimmedContent.nonEmpty) {
+              decodeInlineArray(in, in.readInlineArray(), length)
+            } else {
+              in.advanceLine()
+              in.skipBlankLines()
+              decodeListArray(in, length)
             }
           }
 
@@ -1142,16 +1086,21 @@ class ToonCodecDeriver private (
               } else encodeAsListFormat(null, x, size, out)
             } else if (useInlineFormat && size > 0) {
               out.writeArrayHeaderInline(null, size, inlineDelimiter)
+              val savedDelimiter = out.getActiveDelimiter
               out.setActiveDelimiter(inlineDelimiter)
               out.enterInlineContext()
-              val iter     = deconstructor.deconstruct(x)
-              var nonFirst = false
-              while (iter.hasNext) {
-                if (nonFirst) out.writeDelimiter(inlineDelimiter)
-                else nonFirst = true
-                elementCodec.encodeValue(iter.next(), out)
+              try {
+                val iter     = deconstructor.deconstruct(x)
+                var nonFirst = false
+                while (iter.hasNext) {
+                  if (nonFirst) out.writeDelimiter(inlineDelimiter)
+                  else nonFirst = true
+                  elementCodec.encodeValue(iter.next(), out)
+                }
+              } finally {
+                out.exitInlineContext()
+                out.setActiveDelimiter(savedDelimiter)
               }
-              out.exitInlineContext()
               out.newLine()
             } else encodeAsListFormat(null, x, size, out)
           }
@@ -1194,16 +1143,21 @@ class ToonCodecDeriver private (
                 } else encodeAsListFormat(fieldName, x, size, out)
               } else if (useInlineFormat) {
                 out.writeArrayHeaderInline(fieldName, size, inlineDelimiter)
+                val savedDelimiter = out.getActiveDelimiter
                 out.setActiveDelimiter(inlineDelimiter)
                 out.enterInlineContext()
-                val iter     = deconstructor.deconstruct(x)
-                var nonFirst = false
-                while (iter.hasNext) {
-                  if (nonFirst) out.writeDelimiter(inlineDelimiter)
-                  else nonFirst = true
-                  elementCodec.encodeValue(iter.next(), out)
+                try {
+                  val iter     = deconstructor.deconstruct(x)
+                  var nonFirst = false
+                  while (iter.hasNext) {
+                    if (nonFirst) out.writeDelimiter(inlineDelimiter)
+                    else nonFirst = true
+                    elementCodec.encodeValue(iter.next(), out)
+                  }
+                } finally {
+                  out.exitInlineContext()
+                  out.setActiveDelimiter(savedDelimiter)
                 }
-                out.exitInlineContext()
                 out.newLine()
               } else encodeAsListFormat(fieldName, x, size, out)
             }
@@ -1219,7 +1173,7 @@ class ToonCodecDeriver private (
               val v         = values(idx)
               val wasQuoted = v.startsWith("\"") && v.endsWith("\"")
               val value     =
-                if (wasQuoted) unescapeQuoted(v)
+                if (wasQuoted) in.unescapeQuoted(v)
                 else v
               try {
                 constructor.add(
@@ -1253,7 +1207,7 @@ class ToonCodecDeriver private (
                 values.foreach { v =>
                   val wasQuoted = v.startsWith("\"") && v.endsWith("\"")
                   val value     =
-                    if (wasQuoted) unescapeQuoted(v)
+                    if (wasQuoted) in.unescapeQuoted(v)
                     else v
                   try {
                     constructor.add(

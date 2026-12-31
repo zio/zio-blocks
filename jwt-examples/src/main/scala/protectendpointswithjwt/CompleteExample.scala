@@ -76,7 +76,7 @@ object CompleteExample {
       .addHeader(Header.WWWAuthenticate("Bearer", Map("realm" -> realm, "error" -> "insufficient_scope")))
 
   def bearerToken(request: Request): Option[String] =
-    request.header(Header.Authorization).collect { case Header.Authorization.Bearer(token) => token }
+    request.header(Header.Authorization).toOption.collect { case Header.Authorization.Bearer(token) => token }
 
   def authenticated(verify: Verifier, requiredRole: Option[String] = None)(
     handler: (Caller, Request) => Response

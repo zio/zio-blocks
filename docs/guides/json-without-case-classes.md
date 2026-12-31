@@ -119,7 +119,7 @@ println(Json.parse("""{"title": "Zionomicon", "price": 49.99,}"""))
 println(Json.parse("""{"title": "Zionomicon" "price": 49.99}"""))
 ```
 
-The message says what the parser expected and, after `at:`, where in the document structure it was (`.` is the root object). It gives no line or column: in this release, a parse error never carries a character offset, so for a large document you have to find the spot by its path in the structure.
+The message says what the parser expected, after `at:` where in the document structure it was (`.` is the root object), and for `String`, `CharSequence`, `Array[Byte]`, `Chunk[Byte]` or array-backed `ByteBuffer` input the line, column and byte offset of the failure. For a direct `ByteBuffer`, it reports the byte offset without line and column. The offset is the reader's current next-unread position: it points at the offending byte for value-position errors such as `expected JSON value`, and one byte past it for token-expectation errors such as `expected '"'`.
 
 `Json.parse` also accepts `Array[Byte]`, `java.nio.ByteBuffer` and `Chunk[Byte]`, so a raw HTTP request body needs no conversion to `String` first. When the input is trusted, such as a resource file shipped with your program, `Json.parseUnsafe` returns the `Json` directly and throws the `SchemaError` on malformed input.
 
@@ -252,9 +252,11 @@ val published: Json = withAvailability.modify(p".books[*]")(_.delete(p".stock"))
 println(published.get(p".books[*]").toChunk.map(_.print).mkString("\n"))
 ```
 
-:::warning
-Do not write `withAvailability.delete(p".books[*].stock")` in this release. A known bug in 0.0.56 removes every book that has no `stock` field, together with the field: here, `Functional Programming in Scala` would disappear from the array. Deleting inside each element with `modify(p".books[*]")(_.delete(p".stock"))`, as above, keeps every book.
-:::
+`Json#delete` on a wildcard path keeps elements where the rest of the path does not match. Deleting `isbn` from every book whose `isbn` is optional therefore keeps the books without it, and leaves the document unchanged (with `deleteOrFail` returning `Left`) when no element matches. The example above could equally be written:
+
+```scala mdoc
+println(withAvailability.delete(p".books[*].stock") == published)
+```
 
 A change at a path that doesn't exist does nothing and reports nothing, so a typo in a path changes nothing silently. When the path must exist, use the `OrFail` variant of the method (`Json#modifyOrFail`, `Json#setOrFail`, `Json#deleteOrFail`, `Json#insertOrFail`), which returns `Either[SchemaError, Json]`. With the key `currency` misspelled:
 
@@ -327,9 +329,13 @@ The new book is the last element of the array:
 println(fourBooks.get(p".books[*].title").asAll[String])
 ```
 
-:::warning
-Build decimal numbers from a `BigDecimal` or a `String`, not from a `Double`. In this release, a known bug in 0.0.56 makes `Json.Number(49.99)` print as `49.990` and `Json.Number(2.5)` as `2.50`. `Json.Number(BigDecimal("49.99"))` prints `49.99`. `Int` and `Long` values are not affected.
-:::
+A `Json.Number` built from a `Double` or a `Float` keeps the shortest decimal form that reads back as the same value, without redundant trailing fractional zeros: `Json.Number(49.99).print` is `49.99` and `Json.Number(2.5)` prints `2.5`. Whole values in plain range keep one fractional digit (`Json.Number(10.0)` prints `10.0`). A `BigDecimal` or a `String` remains the choice when a value must keep its exact written scale.
+
+```scala mdoc
+println(Json.Number(49.99).print)
+
+println(Json.Number(2.5).print)
+```
 
 ### With the `json"..."` Interpolator (Scala 3)
 

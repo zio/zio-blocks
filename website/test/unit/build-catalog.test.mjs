@@ -30,13 +30,13 @@ test('build writes site.json with the version substituted and copies brand asset
     'Schema', 'Avro Codec', 'BSON Codec', 'CSV Codec', 'MessagePack Codec', 'Thrift Codec', 'TOON Codec', 'XML Codec', 'YAML Codec',
   ]);
   assert.equal(typeof serialization.note, 'string'); // the docs note about the format modules
-  assert.deepEqual(site.categories.find((c) => c.name === 'Types & Abstractions').blocks.map((x) => x.name), ['Chunk', 'Maybe', 'Combinators', 'TypeId']);
+  assert.deepEqual(site.categories.find((c) => c.name === 'Types & Abstractions').blocks.map((x) => x.name), ['Bytes', 'Chunk', 'Maybe', 'Combinators', 'TypeId']);
   // Resource Management comes before Dependency Injection, so Wire (zio-blocks-scope) folds into Scope, not the reverse.
   assert.deepEqual(site.categories.find((c) => c.name === 'Resource Management').blocks.map((x) => x.name), ['Scope']);
   // The Cross-Platform principle is shown with a shorter text than docs/index.md has.
   assert.equal(
     site.principles.find((p) => p.name === 'Cross-Platform').text,
-    'Most blocks build for JVM and Scala.js on Scala 3.9 and 3.10. The five foundation modules also build for Scala 2.13, on the JVM only.',
+    'Most blocks build for JVM and Scala.js on Scala 3.9 and 3.10. The six foundation modules also build for Scala 2.13, on the JVM only.',
   );
   assert.equal(JSON.stringify(site).includes('@VERSION@'), false);
   // The /reference/ directory keeps the docs headings, folds the codecs into Schema and the same-artifact rows into Scope.

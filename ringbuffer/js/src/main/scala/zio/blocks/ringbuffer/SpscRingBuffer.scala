@@ -138,9 +138,12 @@ final class SpscRingBuffer[A <: AnyRef](val capacity: Int) {
    *
    * @throws java.lang.IllegalArgumentException
    *   if `limit` is negative
+   * @throws java.lang.NullPointerException
+   *   if `consumer` is `null`; no element is removed
    */
   def drain(consumer: A => Unit, limit: Int): Int = {
     if (limit < 0) throw new IllegalArgumentException(s"limit is negative: $limit")
+    if (consumer == null) throw new NullPointerException("drain: consumer is null")
     var count = 0
     while (count < limit) {
       val cIdx = consumerIndex
@@ -169,11 +172,12 @@ final class SpscRingBuffer[A <: AnyRef](val capacity: Int) {
    * @throws java.lang.IllegalArgumentException
    *   if `limit` is negative
    * @throws java.lang.NullPointerException
-   *   if `supplier` returns `null`; the elements appended before stay in the
-   *   buffer
+   *   if `supplier` is `null` (no element is added), or `supplier` returns
+   *   `null` (the elements appended before stay in the buffer)
    */
   def fill(supplier: () => A, limit: Int): Int = {
     if (limit < 0) throw new IllegalArgumentException(s"limit is negative: $limit")
+    if (supplier == null) throw new NullPointerException("fill: supplier is null")
     var count = 0
     while (count < limit) {
       val pIdx = producerIndex

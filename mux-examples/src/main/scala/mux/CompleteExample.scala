@@ -56,9 +56,9 @@ import zio.blocks.mux._
   println()
   streams.zipWithIndex.foreach { case (stream, idx) =>
     stream.takeOutbound() match {
-      case Some(msg) =>
+      case msg: String =>
         println(s"✓ Protocol will send on stream ${idx + 1}: '$msg'")
-      case None =>
+      case MuxEmpty =>
         println(s"✗ Stream ${idx + 1} has no outbound messages")
       case _: MuxError =>
         println(s"✗ Stream ${idx + 1} takeOutbound failed")
@@ -87,9 +87,9 @@ import zio.blocks.mux._
   println()
   streams.zipWithIndex.foreach { case (stream, idx) =>
     stream.receive() match {
-      case Some(msg) =>
+      case msg: String =>
         println(s"✓ Stream ${idx + 1} received: '$msg'")
-      case None =>
+      case MuxEmpty =>
         println(s"✗ Stream ${idx + 1} has no inbound messages")
       case _: MuxError =>
         println(s"✗ Stream ${idx + 1} receive failed")

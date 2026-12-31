@@ -343,7 +343,7 @@ val replaced = ctx3.get[Config]
 
 #### `Context#update`
 
-Transforms an existing value if it is present. If the type is not found, the context is returned unchanged:
+Transforms the value stored under exactly the given type. If no entry is stored under that exact type, the context is returned unchanged; in particular, updating through a supertype (`update[Animal]` on a context that stores only a `Dog`) is a no-op, because the transformed value could not safely replace the `Dog` entry. Use `add` to add a value under the supertype:
 
 ```scala mdoc:compile-only
 import zio.blocks.context._
@@ -373,7 +373,7 @@ val merged = left ++ right
 
 #### `Context#prune`
 
-Narrows a context to contain only specified types. All other entries are discarded:
+Narrows a context to contain only specified types (an entry stored under a subtype of a specified type is kept). All other entries are discarded:
 
 ```scala mdoc:compile-only
 import zio.blocks.context._

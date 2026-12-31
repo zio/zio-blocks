@@ -39,6 +39,17 @@ object SecretSpec extends ZIOSpecDefault {
     },
     test("Secret toString redacts values") {
       assertTrue(Secret("hunter2").toString == "<secret>")
+    },
+    test("Provenance.Resolved toString redacts raw value for sensitive key") {
+      val secret = Provenance.Resolved("env", "db.password", zio.blocks.maybe.Maybe.present("hunter2"))
+      assertTrue(
+        !secret.toString.contains("hunter2"),
+        secret.toString.contains("<secret>")
+      )
+    },
+    test("Provenance.Resolved toString keeps raw value for non-sensitive key") {
+      val host = Provenance.Resolved("env", "db.host", zio.blocks.maybe.Maybe.present("localhost"))
+      assertTrue(host.toString.contains("localhost"))
     }
   )
 }

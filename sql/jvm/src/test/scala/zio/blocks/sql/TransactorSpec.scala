@@ -622,6 +622,26 @@ object TransactorSpec extends ZIOSpecDefault {
           logger.successes.isEmpty
         )
       },
+      test("frag.queryChunked surfaces result-set column mismatch as Left with exactly one error log") {
+        val (tx, conn) = sharedConnTransactor()
+        try {
+          tx.connect {
+            Frag.literal("CREATE TABLE stream_short_cols (id INTEGER NOT NULL)").update
+            sql"INSERT INTO stream_short_cols VALUES (${DbValue.DbInt(1)})".update
+            ()
+          }
+          val logger = new RecordingLogger
+          val result = loggedCon(conn, logger) {
+            sql"SELECT id FROM stream_short_cols".queryChunked[User](1).runCollect
+          }
+          assertTrue(
+            result.isLeft,
+            logger.errors.size == 1,
+            logger.successes.isEmpty,
+            logger.errors.head.sql == "SELECT id FROM stream_short_cols"
+          )
+        } finally conn.close()
+      },
       test("frag.queryChunked emits exactly one success log with the decoded row count") {
         val (tx, conn) = sharedConnTransactor()
         tx.connect {

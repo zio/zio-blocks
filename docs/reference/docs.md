@@ -1118,6 +1118,7 @@ result match {
 - Inline formatting (emphasis, strong, strikethrough)
 - Links and images with optional titles
 - Autolinks (`<url>` or `<email>`)
+- Backslash escapes for ASCII punctuation
 - HTML blocks and inline HTML
 - Soft and hard line breaks
 
@@ -1232,6 +1233,8 @@ Renderer.renderInline(inline: Inline): String
 ### Normalization During Rendering
 
 The renderer does not normalize; use `doc.normalize` before rendering if normalization is needed.
+
+The renderer writes text without escaping Markdown syntax. Link and image URLs and titles escape backslashes, closing parentheses and double quotes. A centered table column is written as `:---:`, and a code span or code block whose content contains backticks uses a longer backtick fence so it parses back unchanged.
 
 ### Round-Trip Semantics
 

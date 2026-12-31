@@ -603,9 +603,12 @@ ZIO Blocks' `JsonPatch` is **not** an implementation of [RFC 6902](https://datat
 | String changes | LCS-based `StringEdit` | `replace` only |
 | Array changes | LCS-aligned insert/delete | `add`, `remove`, `replace` at absolute indices |
 | Serialization | Via ZIO Blocks `Schema` in any format | Always JSON |
+| Error behavior | `Strict`, `Lenient` or `Clobber` mode | Atomic: the first failure rejects the whole patch |
 | Composition | `++` operator | Array concatenation |
 
 Use `JsonPatch` when working within ZIO Blocks. Its `Schema` JSON is not RFC 6902, and reformatting it is not enough: number deltas and string edits must become `replace` operations whose values come from the source document, and list indices shift as earlier operations apply. [How to Compute, Store and Replay Changes with Diff and Patch](../../../../guides/diff-and-patch.md#convert-a-jsonpatch-to-rfc-6902) shows a converter that does this.
+
+A separate RFC 6902 patch API is not provided. `JsonPatch` is a typed delta format built around `DynamicOptic`, `PatchMode` and `Schema` serialization, while RFC 6902 is a JSON wire format with JSON Pointer paths, six operations and atomic failure semantics. Supporting it would duplicate patch semantics and add a separate pointer-parsing and validation surface; convert outbound patches with the guide's helper, and apply inbound RFC 6902 patches with a dedicated JSON Patch library (or extend that helper).
 
 ## Advanced Usage
 

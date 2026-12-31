@@ -16,8 +16,10 @@
 
 package zio.blocks.schema.xml
 
+import zio.blocks.bytes.ByteSource
 import zio.blocks.schema.SchemaBaseSpec
 import zio.test._
+import java.nio.charset.StandardCharsets.UTF_8
 
 object XmlCodecSpec extends SchemaBaseSpec {
   def spec: Spec[TestEnvironment, Any] = suite("XmlCodecSpec")(
@@ -266,6 +268,22 @@ object XmlCodecSpec extends SchemaBaseSpec {
         val value  = BigDecimal("1.23E+10")
         val result = codec.decode(codec.encode(value))
         assertTrue(result == Right(value))
+      }
+    ),
+    suite("byte ranges")(
+      test("decode and decodeFrom honor a nonzero offset and trimmed suffix") {
+        val codec   = XmlCodec.stringCodec
+        val payload = codec.encode("hello")
+        val prefix  = "pre".getBytes(UTF_8)
+        val suffix  = "<extra/>".getBytes(UTF_8)
+        val input   = prefix ++ payload ++ suffix
+        val from    = prefix.length
+        val to      = from + payload.length
+        assertTrue(
+          codec.decode(input, from, to) == Right("hello"),
+          codec.decodeFrom(ByteSource(input, from, to)) == Right("hello"),
+          codec.decode(input, from, from).isLeft
+        )
       }
     )
   )

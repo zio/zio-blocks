@@ -44,6 +44,16 @@ val annotated = Field(
 )
 ```
 
+With documentation:
+
+```scala mdoc:compile-only
+import zio.blocks.codegen.ir._
+
+val email = Field("email", TypeRef.String, doc = Some("The user's email address"))
+```
+
+The emitter writes a field's `doc` as a Scaladoc comment above the field (inline before the parameter inside a Scala 3 enum case).
+
 ## Key Operations
 
 All `Field` instances support these operations:

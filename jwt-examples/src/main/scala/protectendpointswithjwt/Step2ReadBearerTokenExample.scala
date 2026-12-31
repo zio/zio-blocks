@@ -15,7 +15,7 @@ import zio.http._
 object Step2ReadBearerTokenExample {
 
   def bearerToken(request: Request): Option[String] =
-    request.header(Header.Authorization).collect { case Header.Authorization.Bearer(token) => token }
+    request.header(Header.Authorization).toOption.collect { case Header.Authorization.Bearer(token) => token }
 
   def ordersRequest(authorization: Option[String]): Request = {
     val request = Request.get(URL.parse("/orders").fold(error => sys.error(error), url => url))

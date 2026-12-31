@@ -24,7 +24,7 @@ package zio.blocks.sql
  * Every table and column parameter must be a bare SQL identifier
  * (`[A-Za-z_][A-Za-z0-9_]*`): not schema-qualified and not quoted. Each method
  * checks this first and throws `IllegalArgumentException` otherwise, then
- * writes the names into the SQL without quotes
+ * double-quotes the names in the SQL, so keywords and mixed-case names are safe
  * (`Dialect.SQLite.createShadowTableDDL` throws `UnsupportedOperationException`
  * for any input).
  *
@@ -87,12 +87,12 @@ trait SqlMigration {
  * object Product { implicit val schema: Schema[Product] = Schema.derived }
  *
  * val dequeue = Dialect.Postgres.dequeueSQL("product_queue", "sku", 50)
- * // SELECT sku FROM product_queue ORDER BY sku LIMIT 50 FOR UPDATE SKIP LOCKED
+ * // SELECT "sku" FROM "product_queue" ORDER BY "sku" LIMIT 50 FOR UPDATE SKIP LOCKED
  * val ddl = Dialect.Postgres.ddl(Table.derived[Product]).map(_.sql(SqlDialect.PostgreSQL))
- * // List(CREATE TABLE IF NOT EXISTS product (
- * //   sku TEXT NOT NULL,
- * //   price_cents BIGINT NOT NULL
- * // ), DROP TABLE IF EXISTS product)
+ * // List(CREATE TABLE IF NOT EXISTS "product" (
+ * //   "sku" TEXT NOT NULL,
+ * //   "price_cents" BIGINT NOT NULL
+ * // ), DROP TABLE IF EXISTS "product")
  * }}}
  *
  * @see
@@ -135,8 +135,8 @@ object Dialect {
      * describes.
      */
     def createQueueTableDDL(table: String, col: String): String = {
-      val t = SqlIdentifier.validate("table", table)
-      val c = SqlIdentifier.validate("column", col)
+      val t = SqlIdentifier.quote(SqlIdentifier.validate("table", table))
+      val c = SqlIdentifier.quote(SqlIdentifier.validate("column", col))
       s"CREATE TABLE IF NOT EXISTS $t (\n  $c TEXT NOT NULL PRIMARY KEY,\n  op TEXT NOT NULL DEFAULT 'I',\n  payload TEXT\n)"
     }
 
@@ -144,8 +144,8 @@ object Dialect {
      * Returns the claiming `SELECT`, as [[SqlMigration#dequeueSQL]] describes.
      */
     def dequeueSQL(table: String, col: String, batchSize: Int): String = {
-      val t = SqlIdentifier.validate("table", table)
-      val c = SqlIdentifier.validate("column", col)
+      val t = SqlIdentifier.quote(SqlIdentifier.validate("table", table))
+      val c = SqlIdentifier.quote(SqlIdentifier.validate("column", col))
       s"SELECT $c FROM $t ORDER BY $c LIMIT $batchSize FOR UPDATE SKIP LOCKED"
     }
 
@@ -154,8 +154,8 @@ object Dialect {
      * describes.
      */
     def createShadowTableDDL(shadowName: String, sourceTable: String): String = {
-      val shadow = SqlIdentifier.validate("table", shadowName)
-      val source = SqlIdentifier.validate("table", sourceTable)
+      val shadow = SqlIdentifier.quote(SqlIdentifier.validate("table", shadowName))
+      val source = SqlIdentifier.quote(SqlIdentifier.validate("table", sourceTable))
       s"CREATE TABLE IF NOT EXISTS $shadow (LIKE $source INCLUDING ALL)"
     }
 
@@ -173,7 +173,12 @@ object Dialect {
       val source   = SqlIdentifier.validate("table", sourceTable)
       val idCol    = SqlIdentifier.validate("column", sourceIdColumn)
       val keyCol   = SqlIdentifier.validate("column", queueKeyColumn)
-      val funcName = s"${queue}_notify"
+      val q        = SqlIdentifier.quote(queue)
+      val s        = SqlIdentifier.quote(source)
+      val id       = SqlIdentifier.quote(idCol)
+      val key      = SqlIdentifier.quote(keyCol)
+      val funcName = SqlIdentifier.quote(s"${queue}_notify")
+      val trigger  = SqlIdentifier.quote(s"trg_${queue}_mod")
       // s-interpolator renders $$ as one $, so build plpgsql dollar-quotes from a named value.
       val dollarQuote = "$$"
       val func        =
@@ -181,19 +186,19 @@ object Dialect {
            |RETURNS TRIGGER AS $dollarQuote
            |BEGIN
            |  IF TG_OP = 'DELETE' THEN
-           |    INSERT INTO $queue ($keyCol, op, payload) VALUES (OLD.$idCol, 'D', row_to_json(OLD)::text) ON CONFLICT ($keyCol) DO UPDATE SET op = 'D', payload = EXCLUDED.payload;
+           |    INSERT INTO $q ($key, op, payload) VALUES (OLD.$id, 'D', row_to_json(OLD)::text) ON CONFLICT ($key) DO UPDATE SET op = 'D', payload = EXCLUDED.payload;
            |  ELSIF TG_OP = 'INSERT' THEN
-           |    INSERT INTO $queue ($keyCol, op) VALUES (NEW.$idCol, 'I') ON CONFLICT ($keyCol) DO NOTHING;
+           |    INSERT INTO $q ($key, op) VALUES (NEW.$id, 'I') ON CONFLICT ($key) DO NOTHING;
            |  ELSIF TG_OP = 'UPDATE' THEN
-           |    INSERT INTO $queue ($keyCol, op) VALUES (NEW.$idCol, 'U') ON CONFLICT ($keyCol) DO NOTHING;
+           |    INSERT INTO $q ($key, op) VALUES (NEW.$id, 'U') ON CONFLICT ($key) DO NOTHING;
            |  END IF;
            |  RETURN NULL;
            |END;
            |$dollarQuote LANGUAGE plpgsql;""".stripMargin
       // CREATE OR REPLACE TRIGGER keeps re-running installTriggers idempotent (PG 14+).
-      val trigger =
-        s"CREATE OR REPLACE TRIGGER trg_${queue}_mod AFTER INSERT OR UPDATE OR DELETE ON $source FOR EACH ROW EXECUTE FUNCTION $funcName();"
-      List(func, trigger)
+      val trg =
+        s"CREATE OR REPLACE TRIGGER $trigger AFTER INSERT OR UPDATE OR DELETE ON $s FOR EACH ROW EXECUTE FUNCTION $funcName();"
+      List(func, trg)
     }
   }
 
@@ -211,8 +216,8 @@ object Dialect {
      * describes.
      */
     def createQueueTableDDL(table: String, col: String): String = {
-      val t = SqlIdentifier.validate("table", table)
-      val c = SqlIdentifier.validate("column", col)
+      val t = SqlIdentifier.quote(SqlIdentifier.validate("table", table))
+      val c = SqlIdentifier.quote(SqlIdentifier.validate("column", col))
       s"CREATE TABLE IF NOT EXISTS $t (\n  $c TEXT NOT NULL PRIMARY KEY,\n  op TEXT NOT NULL DEFAULT 'I',\n  payload TEXT\n)"
     }
 
@@ -220,8 +225,8 @@ object Dialect {
      * Returns the claiming `SELECT`, as [[SqlMigration#dequeueSQL]] describes.
      */
     def dequeueSQL(table: String, col: String, batchSize: Int): String = {
-      val t = SqlIdentifier.validate("table", table)
-      val c = SqlIdentifier.validate("column", col)
+      val t = SqlIdentifier.quote(SqlIdentifier.validate("table", table))
+      val c = SqlIdentifier.quote(SqlIdentifier.validate("column", col))
       s"SELECT $c FROM $t ORDER BY $c LIMIT $batchSize"
     }
 
@@ -249,10 +254,14 @@ object Dialect {
       val source = SqlIdentifier.validate("table", sourceTable)
       val idCol  = SqlIdentifier.validate("column", sourceIdColumn)
       val keyCol = SqlIdentifier.validate("column", queueKeyColumn)
+      val q      = SqlIdentifier.quote(queue)
+      val s      = SqlIdentifier.quote(source)
+      val id     = SqlIdentifier.quote(idCol)
+      val key    = SqlIdentifier.quote(keyCol)
       List(
-        s"CREATE TRIGGER IF NOT EXISTS trg_${queue}_insert AFTER INSERT ON $source BEGIN INSERT OR IGNORE INTO $queue ($keyCol, op) VALUES (NEW.$idCol, 'I'); END;",
-        s"CREATE TRIGGER IF NOT EXISTS trg_${queue}_update AFTER UPDATE ON $source BEGIN INSERT OR IGNORE INTO $queue ($keyCol, op) VALUES (NEW.$idCol, 'U'); END;",
-        s"CREATE TRIGGER IF NOT EXISTS trg_${queue}_delete AFTER DELETE ON $source BEGIN INSERT OR REPLACE INTO $queue ($keyCol, op) VALUES (OLD.$idCol, 'D'); END;"
+        s"CREATE TRIGGER IF NOT EXISTS ${SqlIdentifier.quote(s"trg_${queue}_insert")} AFTER INSERT ON $s BEGIN INSERT OR IGNORE INTO $q ($key, op) VALUES (NEW.$id, 'I'); END;",
+        s"CREATE TRIGGER IF NOT EXISTS ${SqlIdentifier.quote(s"trg_${queue}_update")} AFTER UPDATE ON $s BEGIN INSERT OR IGNORE INTO $q ($key, op) VALUES (NEW.$id, 'U'); END;",
+        s"CREATE TRIGGER IF NOT EXISTS ${SqlIdentifier.quote(s"trg_${queue}_delete")} AFTER DELETE ON $s BEGIN INSERT OR REPLACE INTO $q ($key, op) VALUES (OLD.$id, 'D'); END;"
       )
     }
   }

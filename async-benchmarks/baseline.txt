@@ -28,10 +28,11 @@
 #   - `collectAll` drains via a single iterative `CollectAllPollable` (constant
 #     stack and 0 B/op even at n=1000).
 #
-# Last measured: zio-blocks/async on Apple M3 Ultra, OpenJDK 26 (Homebrew),
-# JMH 1.37, `Jmh/run -wi 5 -i 5 -f 1 -prof gc zio.blocks.async.bench`
-# (Scala 3.8.3). Numbers are JDK/GC/hardware-specific; compare shapes and
-# ratios, not absolutes, against earlier records.
+# Last measured (historical record from the retired Scala 3.8.3 lane):
+# zio-blocks/async on Apple M3 Ultra, OpenJDK 26 (Homebrew),
+# JMH 1.37, `Jmh/run -wi 5 -i 5 -f 1 -prof gc zio.blocks.async.bench`.
+# Numbers are JDK/GC/hardware-specific; compare shapes and ratios, not
+# absolutes, against earlier records.
 
 Benchmark                                  (n)   Mode  Cnt            Score            Error  Units  alloc(B/op)
 AsyncAsyncOpBench.ce_asyncSync             N/A  thrpt    5       113584.330 ±       1228.174  ops/s     1344.035

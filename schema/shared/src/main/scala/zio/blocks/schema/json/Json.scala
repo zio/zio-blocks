@@ -39,6 +39,9 @@ import scala.util.hashing.MurmurHash3
  *   - A number holds a `BigDecimal`. `Json.parse` rounds a number to 34
  *     significant digits and rejects one with 308 or more digits or an exponent
  *     beyond the reader's scale limit.
+ *   - `Json.parse` accepts at most `ReaderConfig#maxDepth` nested arrays and
+ *     objects (1000 by default) and rejects deeper input with a `SchemaError`,
+ *     so untrusted input cannot exhaust the stack.
  *   - Navigation (`get`) returns a [[JsonSelection]], which holds zero or more
  *     values or an error.
  *   - `toString` prints the value indented by two spaces; `print` prints it
@@ -214,8 +217,9 @@ sealed trait Json {
    * Removes the field or element at `path`, or returns this value unchanged
    * when nothing is removed. Only field, index, `[*]` and schema-search steps
    * are followed; a path with other steps, such as a quoted key, and the root
-   * path change nothing. A last `[*]` empties the array, and through `[*]` an
-   * element where the rest of the path does not match is dropped (a known bug).
+   * path change nothing. A last `[*]` empties the array; a longer path through
+   * `[*]` keeps every element where the rest of the path does not match, and
+   * returns this value unchanged when no element changes.
    */
   def delete(path: DynamicOptic): Json = Json.deleteAtPath(this, path) match {
     case Some(json) => json
@@ -947,7 +951,9 @@ object Json {
 
     /**
      * Creates a JSON number from a Float, with the shortest decimal digits that
-     * read back as the same `Float`.
+     * read back as the same `Float`, with no redundant trailing fractional
+     * zeros and the same scale on the JVM and Scala.js. Whole values in plain
+     * range keep one fractional digit, such as `10.0`.
      *
      * @throws java.lang.IllegalArgumentException
      *   for NaN and the infinities
@@ -956,8 +962,9 @@ object Json {
 
     /**
      * Creates a JSON number from a Double, with the shortest decimal digits
-     * that read back as the same `Double`. The scale can keep one trailing
-     * zero, so `Json.Number(49.99).print` gives `49.990` (a known bug).
+     * that read back as the same `Double`, with no redundant trailing
+     * fractional zeros and the same scale on the JVM and Scala.js. Whole values
+     * in plain range keep one fractional digit, such as `10.0`.
      *
      * @throws java.lang.IllegalArgumentException
      *   for NaN and the infinities
@@ -1041,9 +1048,18 @@ object Json {
 
   /**
    * Parses one JSON value from `input`, or returns `Left` with the reader's
-   * message and path, such as `unexpected end of input at: .`. Text after the
-   * value, other than whitespace, is an error. Numbers are rounded to 34
-   * significant digits.
+   * message and path, such as `unexpected end of input at: . (line 1, column 1,
+   * byte offset 0)`. Text after the value, other than whitespace, is an error.
+   * Numbers are rounded to 34 significant digits. Nesting deeper than
+   * `ReaderConfig#maxDepth` (1000 by default) fails with
+   * `nesting depth exceeded 'maxDepth'` rather than overflowing the stack. For
+   * a `String`, `CharSequence`, `Array[Byte]`, `Chunk[Byte]` or array-backed
+   * `ByteBuffer`, the message ends with the one-based line and column and the
+   * zero-based byte offset; for a direct `ByteBuffer` it ends with the byte
+   * offset only. The offset is the reader's current next-unread position: it
+   * points at the offending byte for value-position errors such as
+   * `expected JSON value`, and one byte past it for token-expectation errors
+   * such as `expected '"'`.
    *
    * {{{
    * import zio.blocks.schema.json._
@@ -2163,11 +2179,29 @@ object Json {
       case _: DynamicOptic.Node.Elements.type =>
         json match {
           case arr: Array =>
-            new Some(if (isLast) { // Delete all elements
-              Array.empty
-            } else { // Apply delete to each element
-              new Array(arr.value.flatMap(e => deleteAtPathRecursive(e, nodes, idx + 1)))
-            })
+            val elems = arr.value
+            if (isLast) {
+              if (elems.isEmpty) None
+              else new Some(Array.empty)
+            } else {
+              val len     = elems.length
+              val results = new scala.Array[Json](len)
+              var changed = false
+              var i       = 0
+              while (i < len) {
+                val elem = elems(i)
+                deleteAtPathRecursive(elem, nodes, idx + 1) match {
+                  case Some(updated) =>
+                    changed = true
+                    results(i) = updated
+                  case _ =>
+                    results(i) = elem
+                }
+                i += 1
+              }
+              if (changed) new Some(new Array(Chunk.fromArray(results)))
+              else None
+            }
           case _ => None
         }
       case _: DynamicOptic.Node.TypeSearch =>
@@ -2547,6 +2581,8 @@ object Json {
 
   /** The codec that reads and writes any JSON value as itself. */
   val jsonCodec: JsonCodec[Json] = new JsonCodec[Json] {
+    override protected def includeErrorPosition: scala.Boolean = true
+
     override def decodeValue(in: JsonReader): Json = {
       var x = in.nextToken().toInt
       if (x == '"') {
@@ -2560,54 +2596,58 @@ object Json {
         in.rollbackToken()
         new Number(in.readBigDecimal())
       } else if (x == '[') {
-        if (in.isNextToken(']')) Array.empty
-        else {
-          in.rollbackToken()
-          var arr    = new scala.Array[Json](4)
-          var errIdx = 0
-          x = 0
-          try {
-            while ({
-              errIdx = x
-              arr(x) = decodeValue(in)
-              x += 1
-              errIdx = -1
-              in.isNextToken(',')
-            }) {
-              if (arr.length == x) arr = util.Arrays.copyOf(arr, x << 1)
+        in.nested[Json] {
+          if (in.isNextToken(']')) Array.empty
+          else {
+            in.rollbackToken()
+            var arr    = new scala.Array[Json](4)
+            var errIdx = 0
+            x = 0
+            try {
+              while ({
+                errIdx = x
+                arr(x) = decodeValue(in)
+                x += 1
+                errIdx = -1
+                in.isNextToken(',')
+              }) {
+                if (arr.length == x) arr = util.Arrays.copyOf(arr, x << 1)
+              }
+            } catch {
+              case err if NonFatal(err) && errIdx >= 0 => error(new DynamicOptic.Node.AtIndex(errIdx), err)
             }
-          } catch {
-            case err if NonFatal(err) && errIdx >= 0 => error(new DynamicOptic.Node.AtIndex(errIdx), err)
+            if (in.isCurrentToken(']')) {
+              if (arr.length != x) arr = util.Arrays.copyOf(arr, x)
+              new Array(Chunk.fromArray(arr))
+            } else in.arrayEndOrCommaError()
           }
-          if (in.isCurrentToken(']')) {
-            if (arr.length != x) arr = util.Arrays.copyOf(arr, x)
-            new Array(Chunk.fromArray(arr))
-          } else in.arrayEndOrCommaError()
         }
       } else if (x == '{') {
-        if (in.isNextToken('}')) Object.empty
-        else {
-          in.rollbackToken()
-          var arr                   = new scala.Array[(java.lang.String, Json)](4)
-          var key: java.lang.String = null
-          x = 0
-          try {
-            while ({
-              key = in.readKeyAsString()
-              arr(x) = new Tuple2(key, decodeValue(in))
-              x += 1
-              key = null
-              in.isNextToken(',')
-            }) {
-              if (arr.length == x) arr = util.Arrays.copyOf(arr, x << 1)
+        in.nested[Json] {
+          if (in.isNextToken('}')) Object.empty
+          else {
+            in.rollbackToken()
+            var arr                   = new scala.Array[(java.lang.String, Json)](4)
+            var key: java.lang.String = null
+            x = 0
+            try {
+              while ({
+                key = in.readKeyAsString()
+                arr(x) = new Tuple2(key, decodeValue(in))
+                x += 1
+                key = null
+                in.isNextToken(',')
+              }) {
+                if (arr.length == x) arr = util.Arrays.copyOf(arr, x << 1)
+              }
+            } catch {
+              case err if NonFatal(err) && (key ne null) => error(new DynamicOptic.Node.Field(key), err)
             }
-          } catch {
-            case err if NonFatal(err) && (key ne null) => error(new DynamicOptic.Node.Field(key), err)
+            if (in.isCurrentToken('}')) {
+              if (arr.length != x) arr = util.Arrays.copyOf(arr, x)
+              new Object(Chunk.fromArray(arr))
+            } else in.objectEndOrCommaError()
           }
-          if (in.isCurrentToken('}')) {
-            if (arr.length != x) arr = util.Arrays.copyOf(arr, x)
-            new Object(Chunk.fromArray(arr))
-          } else in.objectEndOrCommaError()
         }
       } else {
         in.rollbackToken()

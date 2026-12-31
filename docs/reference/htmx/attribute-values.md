@@ -119,7 +119,7 @@ div(
 
 `HxSwapOob` represents the `hx-swap-oob` attribute, enabling out-of-bounds swaps that update content outside the primary request target. This allows a single response to update multiple DOM regions simultaneously.
 
-Use `HxSwapOob(true)` for the boolean flag. `HxSwapOob(false)` does not turn the out-of-band swap off: htmx still swaps out of band (a known bug in 0.0.56):
+Use `HxSwapOob(true)` for the boolean flag. `HxSwapOob(false)` and `HxSwapOob.False` leave the attribute out, so the element stays in the main response: htmx 2 has no `false` value for `hx-swap-oob`, and writing `false` would still swap the element out of band:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -132,7 +132,7 @@ div(
 )
 ```
 
-Or use `HxSwapOob.using(swap)` to specify a swap strategy:
+Or use `HxSwapOob.using(swap)` to specify a swap strategy. htmx 2 accepts only a bare strategy or `strategy:CSS-selector` in `hx-swap-oob`, so a modifier-bearing `HxSwap`, such as `HxSwap.InnerHTML.swap(1.second)`, is rejected with an `IllegalArgumentException` instead of rendering a value htmx cannot parse:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -159,6 +159,8 @@ div(
   "Updated Status"
 )
 ```
+
+There is also a CSS-only overload taking a `CssSelector`, `HxSwapOob.using(HxSwap.InnerHTML, selector"#status")`. htmx resolves the `hx-swap-oob` selector from the document with no element context, so relative `HxTarget` forms (`closest`, `find`, `next`, `previous`) and `HxTarget.This` are rejected with an `IllegalArgumentException`, as is an empty selector; pass `HxTarget.css("#status")` or a non-empty `CssSelector` instead. `HxSwapOob.parse` reads the accepted forms back and rejects relative selectors, unknown strategies and modifiers.
 
 ### HxExtensions — HTMX Extensions
 
@@ -196,9 +198,9 @@ form(
 )
 ```
 
-### HxAttributeNames — Attribute Disinheritance
+### HxAttributeNames — Attribute Disinheritance and Inheritance
 
-`HxAttributeNames` represents the `hx-disinherit` attribute, preventing child elements from inheriting specific HTMX attributes from their ancestors. Pass attribute names as space-separated values:
+`HxAttributeNames` represents the `hx-disinherit` and `hx-inherit` attributes, preventing child elements from inheriting specific HTMX attributes from their ancestors, or enabling inheritance of specific attributes when `htmx.config.disableInheritance` is on. Pass attribute names as space-separated values, or `*` for all of them:
 
 ```scala
 import zio.http.htmx._
@@ -238,6 +240,37 @@ div(
     hxPost := "/child-action",
     "Child"
   )
+)
+```
+
+`hxInherit` is the complement used when `htmx.config.disableInheritance` is enabled, with the same builder shape:
+
+```scala mdoc:compile-only
+import zio.blocks.html._
+import zio.http.htmx._
+
+div(
+  hxTarget := HxTarget.css("#panel"),
+  hxInherit("hx-target"),
+  button(hxGet := "/panel", "Open")
+)
+```
+
+### Boolean Attribute Keys
+
+htmx 2 reads some boolean attributes by the literal value and others only by presence:
+
+- `hxDisable` and `hxPreserve` are presence-only. `hxDisable := true` renders `hx-disable="true"` and `hxPreserve := true` renders `hx-preserve="true"`; `false` leaves the attribute out, because htmx activates them whenever the attribute is present, including `="false"`.
+- `hxBoost`, `hxValidate` and `hxHistory` compare the value, so `hxBoost := true` renders `hx-boost="true"` (`false` renders `hx-boost="false"`, which overrides an inherited boost), `hxValidate := false` renders `hx-validate="false"` (the same as leaving it out), and `hxHistory := false` renders `hx-history="false"` (which keeps the page out of htmx's history cache).
+
+```scala mdoc:compile-only
+import zio.blocks.html._
+import zio.http.htmx._
+
+div(
+  hxDisable := false,  // no hx-disable attribute
+  hxPreserve := false, // no hx-preserve attribute
+  hxBoost := true
 )
 ```
 

@@ -450,7 +450,7 @@ The NIO constructors differ in who closes the channel they wrap, and a channel n
 | `NioWriters.fromChannel`           | Yes, when the writer closes                      |
 | `Stream.fromAcquireRelease`        | Yes, the release function runs when the run ends |
 
-All five NIO channel constructors work with bytes, not with `Long` or `Double` values. A known bug in 0.0.56: after a failed write, closing a `NioWriters.fromChannel` writer, or one from `Writer.fromOutputStream` or `Writer.fromWriter`, does not close the wrapped channel or stream, so close it yourself in that case.
+All five NIO channel constructors work with bytes, not with `Long` or `Double` values. Closing a `NioWriters.fromChannel` writer, or one from `Writer.fromOutputStream` or `Writer.fromWriter`, still flushes and closes the wrapped channel or stream once even after a failed write or flush; close-time `IOException`s are ignored.
 
 ## Measuring Bytes per Element
 

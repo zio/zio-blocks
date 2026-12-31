@@ -94,6 +94,12 @@ object FormSpec extends HttpModelBaseSpec {
       test("handles value containing equals sign") {
         val form = Form.fromString("expr=a=b=c")
         assertTrue(form.get("expr").contains("a=b=c"))
+      },
+      test("skips empty parts between separators") {
+        val form = Form.fromString("&&&a=b&&&&c=d&")
+        assertTrue(
+          form.entries == Chunk(("a", "b"), ("c", "d"))
+        )
       }
     ),
     suite("get")(

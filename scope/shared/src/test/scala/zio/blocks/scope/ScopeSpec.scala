@@ -700,6 +700,43 @@ object ScopeSpec extends ZIOSpecDefault {
         assertTrue(result == 100)
       }
     ),
+    suite("open child scopes")(
+      test("close runs finalizers once and is idempotent") {
+        val handle = Scope.global.open()
+        var ran    = 0
+        handle.scope.defer(ran += 1)
+        val first  = handle.close()
+        val second = handle.close()
+        assertTrue(ran == 1, first.isEmpty, second.isEmpty)
+      },
+      test("closing the parent closes an open child and its finalizers") {
+        val parentFins = new zio.blocks.scope.internal.Finalizers
+        val parent     = new Scope.Child[Scope.global.type](
+          Scope.global,
+          parentFins,
+          PlatformScope.captureOwner()
+        )
+        var childRan = false
+        val handle   = parent.open().asInstanceOf[Scope.OpenScope]
+        handle.scope.defer { childRan = true }
+        val _ = parent.close()
+        assertTrue(childRan, handle.scope.isClosed)
+      },
+      test("closing an open child detaches it from the parent") {
+        val parentFins = new zio.blocks.scope.internal.Finalizers
+        val parent     = new Scope.Child[Scope.global.type](
+          Scope.global,
+          parentFins,
+          PlatformScope.captureOwner()
+        )
+        val handle = parent.open().asInstanceOf[Scope.OpenScope]
+        var ran    = 0
+        handle.scope.defer(ran += 1)
+        val _ = handle.close()
+        val _ = parent.close()
+        assertTrue(ran == 1, parentFins.isClosed)
+      }
+    ),
     suite("closed scope defense")(
       test("isClosed is false while scope is open") {
         val result: Boolean = Scope.global.scoped { scope =>

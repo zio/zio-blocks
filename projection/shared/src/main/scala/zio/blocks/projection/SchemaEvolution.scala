@@ -196,11 +196,15 @@ object SchemaEvolution {
 
   /**
    * Takes the add-column shortcut if `migrationOpt` is a simple add-field
-   * migration: adds a column for each added field, named in snake_case and
-   * typed from `A` (or `TEXT` when the field is not a column of `A`), and saves
-   * `currentHash`. Returns `false`, changing nothing, when there is no such
-   * migration. A column that cannot be added is logged and skipped, and the
-   * result is still `true`.
+   * migration that fits the stored rows: every action adds a top-level field,
+   * the migration's source schema matches the store's saved schema hash, and
+   * its target schema matches `currentHash`. Adds a column for each added
+   * field, named in snake_case and typed from `A` (or `TEXT` when the field is
+   * not a column of `A`), and saves `currentHash`.
+   *
+   * Returns `false`, changing nothing, when there is no such migration, when
+   * the store has no saved hash, or when either hash does not match. A column
+   * that cannot be added is logged and skipped, and the result is still `true`.
    */
   @scala.annotation.nowarn
   def tryMigrationShortcut[A: Schema: EntityPath](
@@ -213,28 +217,35 @@ object SchemaEvolution {
       case Some(m) =>
         if (!isSimpleAddFieldMigration(m.asInstanceOf[Migration[?, ?]])) ZIO.succeed(false)
         else {
-          val addActions = m.dynamicMigration.actions.collect { case a: MigrationAction.AddField => a }
-          val table      = Table.derived[A]
-          val colMetaMap = table.columnsMeta.map(c => c.name -> c).toMap
-          ZIO
-            .foreachDiscard(addActions) { action =>
-              val fieldName = action.fieldName.getOrElse("")
-              val snake     = zio.blocks.sql.SqlNameMapper.SnakeCase(fieldName)
-              val sqlType   = colMetaMap.get(snake) match {
-                case Some(meta) => SqlDialect.SQLite.typeName(meta.dbValue)
-                case None       => "TEXT"
-              }
-              store
-                .addColumn(snake, sqlType)
-                .catchAll(e =>
-                  ZIO.logWarning(
-                    s"SchemaEvolution migration shortcut addColumn $snake failed: ${e.getMessage}"
-                  ) *> ZIO.unit
-                )
+          val sourceHash = SchemaHash.computeForSchema(m.sourceSchema)
+          val targetHash = SchemaHash.computeForSchema(m.targetSchema)
+          store.getSchemaHash.catchAll(_ => ZIO.succeed(None)).flatMap { stored =>
+            if (!stored.contains(sourceHash) || targetHash != currentHash) ZIO.succeed(false)
+            else {
+              val addActions = m.dynamicMigration.actions.collect { case a: MigrationAction.AddField => a }
+              val table      = Table.derived[A]
+              val colMetaMap = table.columnsMeta.map(c => c.name -> c).toMap
+              ZIO
+                .foreachDiscard(addActions) { action =>
+                  val fieldName = action.fieldName.getOrElse("")
+                  val snake     = zio.blocks.sql.SqlNameMapper.SnakeCase(fieldName)
+                  val sqlType   = colMetaMap.get(snake) match {
+                    case Some(meta) => SqlDialect.SQLite.typeName(meta.dbValue)
+                    case None       => "TEXT"
+                  }
+                  store
+                    .addColumn(snake, sqlType)
+                    .catchAll(e =>
+                      ZIO.logWarning(
+                        s"SchemaEvolution migration shortcut addColumn $snake failed: ${e.getMessage}"
+                      ) *> ZIO.unit
+                    )
+                }
+                .zipRight(store.updateSchemaHash(currentHash))
+                .as(true)
+                .catchAll(e => ZIO.logWarning(s"SchemaEvolution migration shortcut failed: ${e.getMessage}").as(false))
             }
-            .zipRight(store.updateSchemaHash(currentHash))
-            .as(true)
-            .catchAll(e => ZIO.logWarning(s"SchemaEvolution migration shortcut failed: ${e.getMessage}").as(false))
+          }
         }
     }
 

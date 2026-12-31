@@ -130,16 +130,12 @@ object Scheme {
   }
 
   /**
-   * Converts `s` to lower case and returns the matching built-in scheme
-   * (`http`, `https`, `ws` or `wss`), or a [[Custom]] holding the lower-cased
-   * text for any other input, including the empty string. Whitespace is kept:
-   * `" http"` gives `Custom(" http")`.
-   *
-   * The lower-casing uses the JVM's default locale, so under a Turkish or
-   * Azerbaijani locale `FILE` gives `Custom(fıle)`; this is a known bug. The
-   * four built-in names contain no `i`, so they are not affected.
+   * Converts `s` to lower case with a locale-invariant mapping and returns the
+   * matching built-in scheme (`http`, `https`, `ws` or `wss`), or a [[Custom]]
+   * holding the lower-cased text for any other input, including the empty
+   * string. Whitespace is kept: `" http"` gives `Custom(" http")`.
    */
-  def fromString(s: String): Scheme = s.toLowerCase match {
+  def fromString(s: String): Scheme = s.toLowerCase(java.util.Locale.ROOT) match {
     case "http"  => HTTP
     case "https" => HTTPS
     case "ws"    => WS

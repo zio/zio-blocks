@@ -25,19 +25,19 @@ object MetricSpec extends ZIOSpecDefault {
   private val euWest    = Attributes.of(regionKey, "eu-west-1")
 
   private def sumPoints(data: MetricData): List[SumDataPoint] = data match {
-    case MetricData.SumData(points)  => points
-    case MetricData.HistogramData(_) => Nil
-    case MetricData.GaugeData(_)     => Nil
+    case MetricData.SumData(points, _, _) => points
+    case MetricData.HistogramData(_)      => Nil
+    case MetricData.GaugeData(_)          => Nil
   }
 
   private def histogramPoints(data: MetricData): List[HistogramDataPoint] = data match {
-    case MetricData.SumData(_)            => Nil
+    case MetricData.SumData(_, _, _)      => Nil
     case MetricData.HistogramData(points) => points
     case MetricData.GaugeData(_)          => Nil
   }
 
   private def gaugePoints(data: MetricData): List[GaugeDataPoint] = data match {
-    case MetricData.SumData(_)        => Nil
+    case MetricData.SumData(_, _, _)  => Nil
     case MetricData.HistogramData(_)  => Nil
     case MetricData.GaugeData(points) => points
   }
@@ -92,6 +92,67 @@ object MetricSpec extends ZIOSpecDefault {
         val data   = MetricData.GaugeData(List(dp))
         val points = gaugePoints(data)
         assertTrue(points.size == 1 && points.head.value == 42.5 && points.head.timeNanos == 200L)
+      },
+      test("SumData defaults to a monotonic cumulative sum") {
+        val dp     = SumDataPoint(usEast, 0L, 100L, 1L)
+        val result = MetricData.SumData(List(dp)) match {
+          case MetricData.SumData(points, isMonotonic, temporality) =>
+            (points, isMonotonic, temporality)
+        }
+        assertTrue(
+          result._1 == List(dp),
+          result._2,
+          result._3 == AggregationTemporality.Cumulative
+        )
+      }
+    ),
+    suite("SumData metadata")(
+      test("Counter reports a monotonic cumulative sum") {
+        val counter = Counter("requests", "Total requests", "1")
+        counter.add(1L, usEast)
+        counter.collect() match {
+          case MetricData.SumData(points, isMonotonic, temporality) =>
+            assertTrue(points.size == 1 && isMonotonic && temporality == AggregationTemporality.Cumulative)
+          case _ => assertTrue(false)
+        }
+      },
+      test("UpDownCounter reports a non-monotonic cumulative sum") {
+        val counter = UpDownCounter("queue.size", "Queue depth", "1")
+        counter.add(1L, usEast)
+        counter.add(-2L, usEast)
+        counter.collect() match {
+          case MetricData.SumData(points, isMonotonic, temporality) =>
+            assertTrue(
+              points.size == 1 && points.head.value == -1L && !isMonotonic &&
+                temporality == AggregationTemporality.Cumulative
+            )
+          case _ => assertTrue(false)
+        }
+      },
+      test("ObservableCounter reports a monotonic cumulative sum") {
+        val counter = ObservableCounter("system.cpu.time", "CPU time", "s") { cb =>
+          cb.record(4.0, usEast)
+        }
+        counter.collect() match {
+          case MetricData.SumData(points, isMonotonic, temporality) =>
+            assertTrue(
+              points.size == 1 && points.head.value == 4L && isMonotonic && temporality == AggregationTemporality.Cumulative
+            )
+          case _ => assertTrue(false)
+        }
+      },
+      test("ObservableUpDownCounter reports a non-monotonic cumulative sum") {
+        val counter = ObservableUpDownCounter("pool.active", "Active connections", "1") { cb =>
+          cb.record(-2.0, usEast)
+        }
+        counter.collect() match {
+          case MetricData.SumData(points, isMonotonic, temporality) =>
+            assertTrue(
+              points.size == 1 && points.head.value == -2L && !isMonotonic &&
+                temporality == AggregationTemporality.Cumulative
+            )
+          case _ => assertTrue(false)
+        }
       }
     ),
     suite("Counter")(

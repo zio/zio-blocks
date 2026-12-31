@@ -180,7 +180,7 @@ requests.add(1, "method" -> "GET", "status" -> "200")
 
 val snapshots = metric.reader.collectAllMetrics()
 snapshots.foreach {
-  case MetricData.SumData(points)       => points.foreach(p => println(p.value))
+  case MetricData.SumData(points, _, _) => points.foreach(p => println(p.value))
   case MetricData.HistogramData(points) => points.foreach(p => println(p.count))
   case MetricData.GaugeData(points)     => points.foreach(p => println(p.value))
 }
@@ -283,7 +283,7 @@ def handleRequest(requestId: String): Unit =
 
 ### Rate-Limited Logging
 
-The `*Every` family of log methods emits at most once every N invocations per call site. The counter is keyed by the call site's file and line, so sites with the same interval value are normally independent — though the keys index a fixed 4096-slot table, so two sites can collide and share one counter:
+The `*Every` family of log methods emits at most once every N invocations per call site. The counter is keyed by the call site's file, line and column, so each site keeps an independent count:
 
 ```scala mdoc:compile-only
 import zio.blocks.telemetry._

@@ -11,8 +11,8 @@ keywords:
 ---
 
 Streams ships for Scala 3.9 and 3.10 only. Scala 2.13 support ended when the 2.13 lane in
-`zio-blocks` was reduced to the five foundation modules — `chunk`, `typeid`, `maybe`, `markdown`
-and `schema` — which do not include streams. No 2.13 artifact is published for this module.
+`zio-blocks` was reduced to the six foundation modules — `bytes`, `chunk`, `typeid`, `maybe`,
+`markdown` and `schema` — which do not include streams. No 2.13 artifact is published for this module.
 
 ## History
 

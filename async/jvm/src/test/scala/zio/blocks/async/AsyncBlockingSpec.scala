@@ -172,6 +172,30 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
         }
         assertTrue(mapSafe, alternatingSafe)
       },
+      test("flatMap chain whose continuations return new pending wrappers is driven in linear time") {
+        ZIO.attemptBlocking {
+          // Regression for quadratic re-descent: every step's continuation
+          // returns a fresh pending wrapper over `src`. The chain must be
+          // driven in O(n), not O(n^2). 20,000 steps are well under 100 ms
+          // linearly; the former quadratic algorithm took many seconds, so the
+          // 5 s budget is a wide margin against slow-CI noise while still
+          // catching a return to the quadratic restart.
+          val n               = 20000
+          val gate            = new Completer[Int]
+          val src: Async[Int] = gate.peek
+          var fa: Async[Int]  = src
+          var i               = 0
+          while (i < n) {
+            fa = fa.flatMap(_ => src.flatMap(x => Async.succeed(x + 1)))
+            i += 1
+          }
+          gate.succeed(0)
+          val started = System.nanoTime()
+          val result  = fa.block
+          val elapsed = System.nanoTime() - started
+          assertTrue(result == 1, elapsed < 5000000000L)
+        }
+      },
       test("cancelling a deep pending continuation chain is depth-safe") {
         val cancellations = new AtomicInteger(0)
         val leaf          = new Pollable[Int] {

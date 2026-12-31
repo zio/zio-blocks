@@ -171,7 +171,55 @@ object YamlConfigSourceSpec extends ZIOSpecDefault {
       assertTrue(result.isRight) &&
       assertTrue(result.toOption.get.get("count").map(_.value) == Maybe.present("42"))
     },
+    test("rejects nesting beyond the default depth limit") {
+      val depth  = YamlConfigSource.MaxNestingDepth + 1
+      val yaml   = ("{a: " * depth) + "leaf" + ("}" * depth)
+      val result = YamlConfigSource.fromString(yaml, "yaml:deep")
+      assertTrue(result.isLeft) &&
+      assertTrue(
+        result.left.toOption.get.message.contains("valid YAML") &&
+          result.left.toOption.get.message.contains("yaml:deep")
+      )
+    },
+    test("accepts nesting at exactly the default depth limit") {
+      val depth  = YamlConfigSource.MaxNestingDepth
+      val yaml   = ("{a: " * depth) + "leaf" + ("}" * depth)
+      val result = YamlConfigSource.fromString(yaml, "yaml:ok")
+      val key    = List.fill(depth)("a").mkString(".")
+      assertTrue(result.isRight && result.toOption.get.get(key).exists(_.value == "leaf"))
+    },
+    test("honours an explicit nesting depth limit") {
+      val yaml        = "a: {b: 1}"
+      val allowed     = ConfigSource.fromYaml(yaml, "yaml:custom", 2)
+      val tooDeep     = ConfigSource.fromYaml(yaml, "yaml:custom", 1)
+      val nonPositive = YamlConfigSource.fromString(yaml, "yaml:custom", 0)
+      assertTrue(
+        allowed.isRight,
+        tooDeep.isLeft,
+        tooDeep.left.exists(_.message.contains("nesting depth 1")),
+        nonPositive.isLeft,
+        nonPositive.left.exists(_.message.contains("maxNestingDepth"))
+      )
+    },
+    test("does not expand or accept YAML alias references") {
+      val yaml   = "base: &base [\"a\", \"b\"]\nref: *base\n"
+      val result = YamlConfigSource.fromString(yaml, "yaml:alias")
+      assertTrue(result.isLeft) &&
+      assertTrue(result.left.toOption.get.message.contains("valid YAML"))
+    },
+    test("rejects YAML tags instead of constructing typed values") {
+      val yaml   = "payload: !!python/object/apply:os.system [\"echo pwned\"]\n"
+      val result = YamlConfigSource.fromString(yaml, "yaml:tag")
+      assertTrue(result.isLeft) &&
+      assertTrue(result.left.toOption.get.message.contains("valid YAML"))
+    },
     suite("parse error redaction")(
+      test("unterminated YAML constructs return ParseError") {
+        val examples = List("key: \"unterminated", "key: 'unterminated", "items: [a, b", "map: {a: 1")
+        val results  = examples.map(input => YamlConfigSource.fromString(input, "yaml:strict"))
+        assertTrue(results.forall(_.isLeft)) &&
+        assertTrue(results.forall(_.left.exists(_.message.contains("valid YAML"))))
+      },
       test("invalid YAML does not leak document excerpt or cause, contains source and expected format") {
         // `bad: "` triggers StringIndexOutOfBounds via unquoteDouble substring bounds, while secret is in prior line
         val secret   = "SENTINEL_YAML_SECRET_7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0"

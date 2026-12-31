@@ -159,6 +159,38 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
         assertTrue(thrown.contains(boom))
       },
+      test("fromCompletionStage: already-failed ExecutionException is unwrapped to its cause") {
+        val down = new IllegalStateException("already down")
+        val cf   = new CompletableFuture[Int]()
+        cf.completeExceptionally(new ExecutionException(down))
+        val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
+        assertTrue(thrown.contains(down))
+      },
+      test("fromCompletionStage: pending ExecutionException is unwrapped to its cause") {
+        val down = new IllegalStateException("later down")
+        val cf   = new CompletableFuture[Int]()
+        val fa   = AsyncInterop.fromCompletionStage(cf)
+        cf.completeExceptionally(new ExecutionException(down))
+        val thrown = scala.util.Try(fa.block).failed.toOption
+        assertTrue(thrown.contains(down))
+      },
+      test(
+        "fromCompletionStage: already-done stage completed with CompletionException(ExecutionException) matches pending unwrapping"
+      ) {
+        val down    = new IllegalStateException("nested down")
+        val already = new CompletableFuture[Int]()
+        already.completeExceptionally(new CompletionException(new ExecutionException(down)))
+        val pending  = new CompletableFuture[Int]()
+        val pendingA = AsyncInterop.fromCompletionStage(pending)
+        pending.completeExceptionally(new CompletionException(new ExecutionException(down)))
+        val alreadyCause                                         = AsyncInterop.fromCompletionStage(already).either.block.left.toOption
+        val pendingCause                                         = pendingA.either.block.left.toOption
+        def isNestedExecution(cause: Option[Throwable]): Boolean = cause.exists {
+          case ee: ExecutionException => ee.getCause eq down
+          case _                      => false
+        }
+        assertTrue(isNestedExecution(alreadyCause), isNestedExecution(pendingCause))
+      },
       test("fromCompletionStage: cancelled stage surfaces the CancellationException") {
         // A cancelled future is done; `get()` throws a CancellationException,
         // which is neither a CompletionException nor an ExecutionException, so
@@ -167,6 +199,28 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         cf.cancel(true)
         val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
         assertTrue(thrown.exists(_.isInstanceOf[CancellationException]))
+      },
+      test("fromCompletionStage: cancelling a pending run cancels the CompletableFuture") {
+        val cf      = new CompletableFuture[Int]()
+        val running = AsyncInterop.fromCompletionStage(cf).start
+        running.cancel()
+        assertTrue(
+          cf.isCancelled,
+          AsyncTestSupport.isPending(running.poll(AsyncTestSupport.noopRunnable))
+        )
+      },
+      test("fromCompletionStage: cancellation propagates through map") {
+        val cf      = new CompletableFuture[Int]()
+        val running = AsyncInterop.fromCompletionStage(cf).map(_ + 1).start
+        running.cancel()
+        assertTrue(cf.isCancelled)
+      },
+      test("fromCompletionStage: an already-completed stage stays completed when cancelled") {
+        val cf      = CompletableFuture.completedFuture(5)
+        val fa      = AsyncInterop.fromCompletionStage(cf)
+        val running = fa.start
+        running.cancel()
+        assertTrue(!cf.isCancelled, !AsyncTestSupport.isPending(fa), fa.block == 5)
       },
       test("fromCompletionStage: pending stage completes asynchronously") {
         ZIO.attemptBlocking {

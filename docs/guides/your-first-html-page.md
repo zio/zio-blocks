@@ -177,7 +177,7 @@ The code above does not compile: `p(...)` is not a list item, so the mistake is 
 
 Pages often show text that users wrote, such as reviews and comments. That text can contain anything, including HTML. If it were pasted into the page as-is, a review containing `<script>` would run its code in every reader's browser. This attack is called cross-site scripting (XSS).
 
-With the HTML module, we don't need to remember to escape anything. A `String` passed as a child is always text, never markup, and `Dom#render` escapes it. Attributes that hold a URL, such as `href` and `src`, get an extra check: a `javascript:`, `vbscript:` or `data:text/html` link is prefixed with `unsafe:`, so the browser no longer treats it as code.
+With the HTML module, we don't need to remember to escape anything. A `String` passed as a child is always text, never markup, and `Dom#render` escapes it. Attributes that hold a URL, such as `href`, `src`, `poster` and each candidate of `srcset`, get an extra check: a `javascript:`, `vbscript:`, `data:text/html` or `data:image/svg+xml` link is prefixed with `unsafe:`, so the browser no longer treats it as code.
 
 Let's model a review that a user submitted, with a hostile message and a hostile website link:
 

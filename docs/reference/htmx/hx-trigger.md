@@ -157,7 +157,7 @@ HxTrigger.click.from(CssSelector.id("search"))
 HxTrigger.click.fromRaw("closest form")
 ```
 
-**`from(selector: CssSelector)` / `from(target: HxTarget)` / `fromRaw(selector: String)`** adds a `from:` modifier, listening for the trigger on a different element. The request still fires on the original element, but it listens for the trigger event on the specified source:
+**`from(selector: CssSelector)` / `from(target: HxTarget)` / `fromRaw(selector: String)`** adds a `from:` modifier, listening for the trigger on a different element. The request still fires on the original element, but it listens for the trigger event on the specified source. htmx resolves the selector from the element carrying `hx-trigger`; `HxTarget.closest`, `find`, `next` and `previous` work there, while `HxTarget.This` is rejected because htmx has no `this` keyword for `from:`:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -193,10 +193,10 @@ Control how requests queue when multiple triggers fire in quick succession:
 
 **`queue(strategy: HxTrigger.QueueStrategy)`** adds a `queue:` modifier. Valid strategies are:
 
-- `HxTrigger.QueueStrategy.First` — Queue the first request only; discard later ones until it completes.
-- `HxTrigger.QueueStrategy.Last` — Keep the most recent request; discard earlier queued ones.
-- `HxTrigger.QueueStrategy.All` — Queue all requests and fire them in order (default HTMX behavior).
-- `HxTrigger.QueueStrategy.None` — Abort pending requests and fire the new one immediately.
+- `HxTrigger.QueueStrategy.First` — Queue the first request that arrives while one is in flight; discard later ones.
+- `HxTrigger.QueueStrategy.Last` — Keep the most recent request and discard earlier queued ones (the default).
+- `HxTrigger.QueueStrategy.All` — Queue every request and fire them in order.
+- `HxTrigger.QueueStrategy.None` — Do not queue events that arrive while a request is in flight.
 
 Here are examples using different queue strategies:
 
@@ -297,7 +297,7 @@ div(
 )
 ```
 
-The duration can be any `FiniteDuration`. Polling triggers can be paused and resumed by HTMX via the `htmx:beforeRequest` and `htmx:afterRequest` events.
+The duration can be any `FiniteDuration`. htmx's `every` grammar reads only an optional `filter` on a polling trigger; adding another modifier such as `delay`, `from` or `once` throws an `IllegalArgumentException` because htmx would ignore it. Polling triggers can be paused and resumed by HTMX via the `htmx:beforeRequest` and `htmx:afterRequest` events.
 
 ## Rendering & Parsing
 

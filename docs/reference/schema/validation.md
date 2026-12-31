@@ -3,7 +3,7 @@ id: validation
 title: "Validation"
 ---
 
-`Validation` is a sealed trait in ZIO Blocks that represents declarative constraints on primitive values. Validations are attached to `PrimitiveType` instances and are checked by `DynamicSchema#check`. Decoding does not check them; a wrapper type built with `Schema#transform` is the way to enforce a rule while decoding.
+`Validation` is a sealed trait in ZIO Blocks that represents declarative constraints on primitive values. Validations are attached to `PrimitiveType` instances and are checked by `DynamicSchema#check`. The `http-model-schema` query/header accessors and derived codecs check them too; the other schema codecs (JSON, `fromDynamicValue`, and so on) do not, and a wrapper type built with `Schema#transform` is the way to enforce a rule in those decoders while decoding.
 
 ## Overview
 
@@ -123,7 +123,7 @@ SchemaError.Single
  ├── ConversionFailed(source, details, cause)  // transformation/validation failure
  ├── MissingField(source, fieldName)           // required field not present
  ├── DuplicatedField(source, fieldName)        // field appears multiple times
- ├── ExpectationMismatch(source, expectation)  // type mismatch
+ ├── ExpectationMismatch(source, expectation, suffix = "")  // type mismatch
  ├── UnknownCase(source, caseName)             // unknown variant case
  └── Message(source, details)                  // generic message
 ```
@@ -378,7 +378,7 @@ println(validatingSchema.fromDynamicValue(invalidValue).left.map(_.message))
 
 `Schema#toJsonSchema` derives a JSON Schema from a schema, and it does not include the `Validation` constraints in the output. A `minimum`, `maxLength` or `pattern` keyword is therefore absent from a JSON Schema that ZIO Blocks derives, even when the type has a constraint.
 
-The constraints do come back in the other direction. Parsing a JSON Schema with `Schema.fromJsonSchema` maps keywords such as `minimum`, `maxLength` and `pattern` to `Validation` instances.
+The constraints do come back in the other direction. Parsing a JSON Schema with `Schema.fromJsonSchema` maps keywords such as `minimum`, `maxLength` and `pattern` to `Validation` instances for required properties, and checks every property against the original schema when decoding.
 
 `Schema#toJsonSchema` also leaves out the `Validation` rules that a library attaches for you, such as the ones Iron's ZIO Blocks module adds for its refined types. [How to Use Iron Refined Types and Typed IDs with Schema](../../guides/use-iron-refined-types-and-typed-ids.md) shows where those rules appear and where they do not.
 

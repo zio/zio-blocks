@@ -46,6 +46,13 @@ object LogProcessorSpec extends ZIOSpecDefault {
       throw new IllegalStateException(message)
   }
 
+  private final class RecordingProcessor(override val minimumLevel: Int) extends LogRecordProcessor {
+    val received: ArrayBuffer[Severity]    = ArrayBuffer.empty
+    def onEmit(logRecord: LogRecord): Unit = { received += logRecord.severity; () }
+    def shutdown(): Unit                   = ()
+    def forceFlush(): Unit                 = ()
+  }
+
   private def captureStdout[A](body: => A): (A, String) = {
     val original = System.out
     val bytes    = new ByteArrayOutputStream()
@@ -165,7 +172,8 @@ object LogProcessorSpec extends ZIOSpecDefault {
     consoleLogRecordProcessorSuite,
     formattedLogRecordProcessorSuite,
     formattedLogEmitterSuite,
-    logWriterSuite
+    logWriterSuite,
+    minimumLevelFilteringSuite
   ) @@ TestAspect.sequential
 
   private val stdoutLogRecordProcessorSuite = suite("StdoutLogRecordProcessor")(
@@ -407,6 +415,101 @@ object LogProcessorSpec extends ZIOSpecDefault {
       assertTrue(
         rendered.contains("[zio-blocks-telemetry] write error: write failed"),
         builder.builderLen == 0
+      )
+    }
+  )
+
+  private val minimumLevelFilteringSuite = suite("per-processor minimumLevel filtering")(
+    test("a processor does not receive records below its own minimumLevel") {
+      // One processor wants everything; the other only errors and worse.
+      val verbose   = new RecordingProcessor(Severity.Trace.number)
+      val errorOnly = new RecordingProcessor(Severity.Error.number)
+
+      val logger = LoggerProvider.builder
+        .addLogRecordProcessor(verbose)
+        .addLogRecordProcessor(errorOnly)
+        .build()
+        .get("com.example")
+
+      logger.debug("a debug line")
+
+      assertTrue(
+        verbose.received.contains(Severity.Debug),
+        errorOnly.received.isEmpty
+      )
+    },
+    test("each processor receives exactly the records at or above its own minimumLevel") {
+      val verbose   = new RecordingProcessor(Severity.Trace.number)
+      val warnPlus  = new RecordingProcessor(Severity.Warn.number)
+      val errorPlus = new RecordingProcessor(Severity.Error.number)
+
+      val logger = LoggerProvider.builder
+        .addLogRecordProcessor(verbose)
+        .addLogRecordProcessor(warnPlus)
+        .addLogRecordProcessor(errorPlus)
+        .build()
+        .get("com.example")
+
+      logger.trace("trace")
+      logger.debug("debug")
+      logger.info("info")
+      logger.warn("warn")
+      logger.error("error")
+      logger.fatal("fatal")
+
+      assertTrue(
+        verbose.received.toList == List(
+          Severity.Trace,
+          Severity.Debug,
+          Severity.Info,
+          Severity.Warn,
+          Severity.Error,
+          Severity.Fatal
+        ),
+        warnPlus.received.toList == List(Severity.Warn, Severity.Error, Severity.Fatal),
+        errorPlus.received.toList == List(Severity.Error, Severity.Fatal)
+      )
+    },
+    test("Logger.emit applies each processor minimumLevel to pre-built records") {
+      val verbose   = new RecordingProcessor(Severity.Trace.number)
+      val errorOnly = new RecordingProcessor(Severity.Error.number)
+
+      val logger = LoggerProvider.builder
+        .addLogRecordProcessor(verbose)
+        .addLogRecordProcessor(errorOnly)
+        .build()
+        .get("com.example")
+
+      logger.emit(LogRecord.builder.setSeverity(Severity.Info).setBody("pre-built").build)
+
+      assertTrue(
+        verbose.received.toList == List(Severity.Info),
+        errorOnly.received.isEmpty
+      )
+    },
+    test("a single ConsoleLogRecordProcessor with a higher minimumLevel filters raw log calls") {
+      val processor = new ConsoleLogRecordProcessor {
+        override def minimumLevel: Int = Severity.Error.number
+      }
+      val logger = LoggerProvider.builder
+        .addLogRecordProcessor(processor)
+        .build()
+        .get("com.example")
+
+      val (_, rendered) = captureStdout {
+        log.install(logger, Severity.Trace)
+        try {
+          log.debug("a debug line")
+          log.error("an error line")
+        } finally {
+          log.clearAllOverrides()
+          log.removeAll()
+        }
+      }
+
+      assertTrue(
+        !rendered.contains("a debug line"),
+        rendered.contains("an error line")
       )
     }
   )

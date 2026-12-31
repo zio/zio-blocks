@@ -778,24 +778,21 @@ val json: String                       = jsonCodec.encodeJson(Person("Alice", 30
 val fromJson: Either[String, Person]   = jsonCodec.decodeJson(json)
 ```
 
-**After (ZIO Blocks Schema):** `Schema#encode` and `Schema#decode` work with every format. Binary formats, which include JSON, write to and read from a `java.nio.ByteBuffer`; text formats such as CSV use a `java.nio.CharBuffer`:
+**After (ZIO Blocks Schema):** `Schema#encode` and `Schema#decode` work with every format and exchange `Array[Byte]` — text formats such as JSON and CSV included, where the bytes are UTF-8:
 
 ```scala mdoc:silent
-import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 
 val person = Person("Alice", 30)
 
-val buffer = ByteBuffer.allocate(1024)
-Person.schema.encode(JsonFormat)(buffer)(person)
-buffer.flip()
+val bytes: Array[Byte] = Person.schema.encode(JsonFormat)(person)
 ```
 
-The buffer now holds the JSON bytes, and decoding reads them back:
+The array now holds the JSON bytes, and decoding reads them back:
 
 ```scala mdoc
-println(StandardCharsets.UTF_8.decode(buffer.duplicate()).toString)
-println(Person.schema.decode(JsonFormat)(buffer))
+println(new String(bytes, StandardCharsets.UTF_8))
+println(Person.schema.decode(JsonFormat)(bytes))
 ```
 
 The JSON codec also works with strings and byte arrays directly, which is the closest match to zio-json's `JsonEncoder#encodeJson` and `JsonDecoder#decodeJson`:

@@ -32,8 +32,10 @@ import scala.util.control.NonFatal
  *
  * Cancelling a run that waits on a `Completer` stops the driver, but the
  * `Completer` keeps the inherited no-op [[Pollable.cancel]], so the callback
- * source behind it is not cancelled. This is a known bug; keep the source's own
- * cancel handle and call it yourself.
+ * source behind it is not signalled. When the source returns a cancel handle,
+ * build the bridge with `Async.cancellable` instead of `Async.promise` so
+ * cancelling the run calls that handle; a bare `new Completer` source needs its
+ * own handle cancelled directly.
  *
  * {{{
  * def fetchQuote(symbol: String)(onQuote: BigDecimal => Unit, onError: Throwable => Unit): Unit =
@@ -111,9 +113,10 @@ final class Completer[A] extends Pollable[A] {
       if (state.compareAndSet(s, value)) {
         // Wake every registered waiter: one promise-backed Async may be
         // observed by several independent drivers (fan-out), each of which
-        // registered its own onComplete while pending. A throwing waker is a
-        // defect of that one driver — it must not starve the rest of the
-        // chain, nor surface inside the completing I/O callback.
+        // registered its own onComplete while pending. A non-fatal error from
+        // a waker is a defect of that one driver — it must not starve the rest
+        // of the chain, nor surface inside the completing I/O callback. A
+        // fatal error propagates to the caller.
         var w = s.asInstanceOf[WaitingMarker]
         while (w ne null) {
           try w.onComplete.run()

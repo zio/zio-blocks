@@ -278,7 +278,46 @@ object OtlpJsonEncoderSpec extends ZIOSpecDefault {
           json.contains("\"sum\":{"),
           json.contains("\"asInt\":\"42\""),
           json.contains("\"timeUnixNano\":\"1000000000\""),
+          json.contains("\"aggregationTemporality\":2"),
           json.contains("\"isMonotonic\":true")
+        )
+      },
+      test("encodes up-down counter sum as non-monotonic cumulative") {
+        val counter = UpDownCounter("queue.depth", "Queue depth", "1")
+        counter.add(-2L)
+        val json = jsonString(
+          OtlpJsonEncoder.encodeMetrics(
+            Seq(OtlpJsonEncoder.NamedMetric("queue.depth", "Queue depth", "1", counter.collect())),
+            testResource,
+            testScope
+          )
+        )
+
+        assertTrue(
+          json.contains("\"asInt\":\"-2\""),
+          json.contains("\"aggregationTemporality\":2"),
+          json.contains("\"isMonotonic\":false"),
+          !json.contains("\"isMonotonic\":true")
+        )
+      },
+      test("encodes delta sum temporality and monotonic flag from SumData metadata") {
+        val point  = SumDataPoint(Attributes.empty, 0L, 1000000000L, 5L)
+        val metric = MetricData.SumData(
+          List(point),
+          isMonotonic = false,
+          temporality = AggregationTemporality.Delta
+        )
+        val json = jsonString(
+          OtlpJsonEncoder.encodeMetrics(
+            Seq(OtlpJsonEncoder.NamedMetric("window.count", "", "1", metric)),
+            testResource,
+            testScope
+          )
+        )
+
+        assertTrue(
+          json.contains("\"aggregationTemporality\":1"),
+          json.contains("\"isMonotonic\":false")
         )
       },
       test("encodes histogram metric") {
@@ -311,7 +350,8 @@ object OtlpJsonEncoderSpec extends ZIOSpecDefault {
           json.contains("\"min\":1.0"),
           json.contains("\"max\":10.0"),
           json.contains("\"bucketCounts\":[\"2\",\"3\",\"5\"]"),
-          json.contains("\"explicitBounds\":[5.0,10.0]")
+          json.contains("\"explicitBounds\":[5.0,10.0]"),
+          json.contains("\"aggregationTemporality\":2")
         )
       },
       test("encodes gauge metric") {

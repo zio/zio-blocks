@@ -1,5 +1,5 @@
 //> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-avro:0.0.56
+//> using dep dev.zio::zio-blocks-schema-avro:0.0.58
 //> using options -experimental
 // Run from this folder:  scala-cli run Step5TypeMappingExample.scala
 // Or from schema-examples:  sbt "runMain avrorecords.Step5TypeMappingExample"

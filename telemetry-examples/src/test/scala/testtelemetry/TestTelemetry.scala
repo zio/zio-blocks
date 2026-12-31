@@ -51,7 +51,7 @@ object Metrics {
    */
   def total(counter: Counter, attributes: (String, String)*): Long =
     counter.collect() match {
-      case MetricData.SumData(points) =>
+      case MetricData.SumData(points, _, _) =>
         points.filter { p =>
           attributes.forall { case (key, value) => p.attributes.get(AttributeKey.string(key)).contains(value) }
         }

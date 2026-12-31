@@ -47,7 +47,7 @@ Every public type and member of `streams` has accurate Scaladoc that reads well 
 
 - Each snippet is wrapped with the import of its own module, worked out from the source path: a file under `streams/` gets `import zio.blocks.streams._`.
 - Wrapper object names carry the module name, so equal file names in two modules cannot collide.
-- The project must use Scala versions that every listed module supports. `schema` and `streams` both build on 2.13.18, 3.9.0 and 3.10.0 today. (`streams` and `async` also accept 3.8.3 only through the `golemStreamsAsyncVersion` alias, which the checker ignores.)
+- The project must use Scala versions that every listed module supports. `schema` and `streams` both build on 2.13.18, 3.9.0 and 3.10.0 today.
 - The `-experimental` handling stays as in the schema checker: dropped on the 3.9 main line, kept on 3.10+.
 - JDK 17: `streams` compiles on JDK 17 (it calls the virtual-thread API through reflection in `PlatformSpecific`), so the shared checker builds there too.
 - The `schema` snippets must keep compiling unchanged. The existing extractor tests pin this, plus one new test for `streams`.

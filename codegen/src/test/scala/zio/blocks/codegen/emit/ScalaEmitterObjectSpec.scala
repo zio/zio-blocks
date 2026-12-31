@@ -299,7 +299,7 @@ object ScalaEmitterObjectSpec extends ZIOSpecDefault {
       suite("emitCompanionObject")(
         test("empty companion") {
           val result = ScalaEmitter.emitCompanionObject("Foo", CompanionObject(), EmitterConfig.default)
-          assertTrue(result == "\nobject Foo")
+          assertTrue(result == "\nobject Foo {}")
         },
         test("companion with members") {
           val comp = CompanionObject(
@@ -468,7 +468,35 @@ object ScalaEmitterObjectSpec extends ZIOSpecDefault {
             isImplicit = true
           )
           val result = ScalaEmitter.emitMethod(method, EmitterConfig.default)
-          assertTrue(result == "given def codec[A]: Codec[A]")
+          assertTrue(result == "given codec[A]: Codec[A]")
+        },
+        test("implicit method with a using parameter list in Scala 3 emits using given") {
+          val method = Method(
+            "codec",
+            typeParams = List(TypeParam("A")),
+            params = List(
+              ParamList(
+                List(MethodParam("ev", TypeRef("Show", List(TypeRef("A"))))),
+                modifier = ParamListModifier.Using
+              )
+            ),
+            returnType = TypeRef("Codec", List(TypeRef("A"))),
+            isImplicit = true,
+            body = Some("make")
+          )
+          val result = ScalaEmitter.emitMethod(method, EmitterConfig.default)
+          assertTrue(result == "given codec[A](using ev: Show[A]): Codec[A] = make")
+        },
+        test("implicit method with an ordinary parameter list stays implicit def in Scala 3") {
+          val method = Method(
+            "encode",
+            params = List(ParamList(List(MethodParam("value", TypeRef("A"))))),
+            returnType = TypeRef.String,
+            isImplicit = true,
+            body = Some("\"\"")
+          )
+          val result = ScalaEmitter.emitMethod(method, EmitterConfig.default)
+          assertTrue(result == "implicit def encode(value: A): String = \"\"")
         },
         test("implicit method in Scala 2 emits implicit") {
           val method = Method(
@@ -522,7 +550,21 @@ object ScalaEmitterObjectSpec extends ZIOSpecDefault {
           assertTrue(
             result ==
               """|object Implicits {
-                 |  given val codec: Codec = derived
+                 |  given codec: Codec = derived
+                 |}""".stripMargin
+          )
+        },
+        test("implicit lazy val in Scala 3 emits a given alias") {
+          val obj = ObjectDef(
+            "Implicits",
+            members =
+              List(ObjectMember.ValMember("codec", TypeRef("Codec"), "derived", isLazy = true, isImplicit = true))
+          )
+          val result = ScalaEmitter.emitObjectDef(obj, EmitterConfig.default)
+          assertTrue(
+            result ==
+              """|object Implicits {
+                 |  given codec: Codec = derived
                  |}""".stripMargin
           )
         },

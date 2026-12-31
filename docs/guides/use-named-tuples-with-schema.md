@@ -50,7 +50,7 @@ In this guide, we derive a `Schema` for the named tuple instead. The field names
 This guide builds on [Your First Schema](./your-first-schema.md) (deriving a `Schema` and its JSON round trip) and [Navigate and Update Nested Data with Optics](./nested-data-with-optics.md) (lenses and `CompanionOptics`). Add the schema module to your `build.sbt` (see [How to Add ZIO Blocks to Your Build](../getting-started/installation.md) for the full setup):
 
 ```scala
-// Scala 3.7 and 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "@VERSION@"
 
 // Scala 3.10 and newer
@@ -58,7 +58,7 @@ libraryDependencies += "dev.zio" %% "zio-blocks-next-schema" % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
-Named tuples need Scala 3.7 or newer, the first release where they are a stable language feature. Scala 2.13 has no named tuples, so this guide is for Scala 3 only. We checked every example with the published `zio-blocks-schema` on Scala 3.7.0, 3.7.4 and 3.8.4, and with both artifacts on Scala 3.9.0.
+Named tuples need Scala 3.7 or newer, the first release where they are a stable language feature. Scala 2.13 has no named tuples, so this guide targets the supported Scala 3 versions: Scala 3.9 uses `zio-blocks-schema`, and Scala 3.10 and newer use `zio-blocks-next-schema` with `-experimental`.
 
 We use this import throughout:
 

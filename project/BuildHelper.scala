@@ -10,10 +10,6 @@ object BuildHelper {
   val Scala213: String   = "2.13.18"
   val Scala3: String     = "3.9.0"  // LTS
   val Scala3Next: String = "3.10.1" // Scala Next
-  // The Scala version pinned by the external golemcloud/golem Scala SDK (which depends on this
-  // repo's schema/streams). Used only to cross-test streams/async against it (see
-  // `golemStreamsAsyncVersion` in build.sbt) — zio-blocks itself has no Golem-specific code.
-  val Scala3Golem: String = "3.8.3"
 
   // Maven Central rate-limits parallel CI jobs with HTTP 429, so CI resolves through
   // Google's Maven Central mirror. The fallback uses repo.maven.apache.org because the
@@ -25,12 +21,12 @@ object BuildHelper {
   /**
    * The legacy Scala 2.13 lane.
    *
-   * 2.13 is kept only for the foundation modules (`chunk`, `typeid`, `maybe`,
-   * `markdown`, `schema`), and only on the JVM (see `jsSettingsNoScala2`).
-   * Every other module cross-builds Scala 3 only, so `stdSettings` defaults to
-   * the Scala 3 lines. Do not add modules here: the lane exists so downstream
-   * libraries that cannot move yet keep a foundation to build on, not as a
-   * general 2.13 build.
+   * 2.13 is kept only for the foundation modules (`bytes`, `chunk`, `typeid`,
+   * `maybe`, `markdown`, `schema`), and only on the JVM (see
+   * `jsSettingsNoScala2`). Every other module cross-builds Scala 3 only, so
+   * `stdSettings` defaults to the Scala 3 lines. Do not add modules here: the
+   * lane exists so downstream libraries that cannot move yet keep a foundation
+   * to build on, not as a general 2.13 build.
    */
   val Scala213FoundationVersions: Seq[String] = Seq(Scala3, Scala3Next, Scala213)
 
@@ -143,7 +139,7 @@ object BuildHelper {
         case Some((3, minor)) =>
           Seq(
             "-release",
-            if (minor < 8) "11" else "17",
+            "17",
             "-no-indent",
             "-explain",
             "-explain-cyclic",
@@ -168,7 +164,7 @@ object BuildHelper {
             "-Werror"
           ) ++ (if (scalaVersions.contains(Scala213))
                   Seq(
-                    // Only the five foundation modules still cross-build 2.13 (`Scala213FoundationVersions`), and their
+                    // Only the six foundation modules still cross-build 2.13 (`Scala213FoundationVersions`), and their
                     // shared sources must stay in Scala-2-compatible syntax. Every Scala-3-only module uses `?`/`&`/
                     // `using`/`xs*` and no longer needs these four silencers, so a new occurrence is a real warning there.
                     "-Wconf:msg=with as a type operator has been deprecated:s", // `with` works in both Scala 2 and 3, & only in Scala 3
@@ -178,30 +174,21 @@ object BuildHelper {
                   )
                 else Nil) ++ {
             // -experimental is only for the next line (3.10+, published as
-            // `zio-blocks-next-*`). The main line (3.9.x, and the Golem 3.8.3 build of
-            // streams/async) must not carry it: scalac marks every top-level definition of a
-            // module compiled with -experimental as `@experimental("Added by -experimental")`,
-            // so every Scala 3 user of that artifact would need -experimental too.
+            // `zio-blocks-next-*`). The main line (3.9.x) must not carry it: scalac
+            // marks every top-level definition of a module compiled with
+            // -experimental as `@experimental("Added by -experimental")`, so every
+            // Scala 3 user of that artifact would need -experimental too.
             // `scaladoc-check` compiles consumer code without the flag to guard this.
             //
             // Scala 3.10.0's backend optimizer crashes on some macro shapes
             // (scope/LeakMacros hits `AssertionError: NoType` in
             // BTypeLoader.buildInlineInfo), so the next line builds without
             // -opt until the compiler is fixed.
-            if (minor >= Scala3NextMinor) Seq("-experimental")
-            else if (minor >= 8) Seq("-opt")
-            else Seq.empty
-          } ++ {
-            // E230 exists only on Scala 3.9+; older compilers reject the unknown id and the
-            // parse warning itself is fatal under -Werror (bare `sbt docs/mdoc` and the Golem
-            // 3.8.2 job both compile below 3.9).
-            if (minor >= 9) {
-              Seq(
-                "-Wconf:id=E230:s",               // `$`-identifiers are deliberate public API (Scope.$, JsonSchema $defs), not compiler artifacts
-                "-Wconf:id=E028&src=.*/test/.*:s" // 3.9 "Illegal literal" syntax warning for `-1.toByte`-style test literals
-              )
-            } else Seq.empty
-          }
+            if (minor >= Scala3NextMinor) Seq("-experimental") else Seq("-opt")
+          } ++ Seq(
+            "-Wconf:id=E230:s",               // `$`-identifiers are deliberate public API (Scope.$, JsonSchema $defs), not compiler artifacts
+            "-Wconf:id=E028&src=.*/test/.*:s" // 3.9 "Illegal literal" syntax warning for `-1.toByte`-style test literals
+          )
         case _ =>
           Seq(
             "-release",
@@ -219,8 +206,8 @@ object BuildHelper {
       // produce bytecode compatible with the same JDK target.
       javacOptions ++= {
         val javaRelease = CrossVersion.partialVersion(scalaVersion.value) match {
-          case Some((3, minor)) if minor >= 8 => "17"
-          case _                              => "11"
+          case Some((3, _)) => "17"
+          case _            => "11"
         }
         Seq("--release", javaRelease)
       },

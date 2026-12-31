@@ -16,7 +16,7 @@ import Bookshop._
  */
 object Step4ResumeExample {
   def lastSeen(request: Request): Int =
-    request.headers.rawGet("last-event-id").flatMap(_.toIntOption).getOrElse(0)
+    request.headers.rawGet("last-event-id").toOption.flatMap(_.toIntOption).getOrElse(0)
 
   def arrivals(request: Request, intervalMillis: Long): Response = {
     val remaining = arrivalsAfter(lastSeen(request))

@@ -154,6 +154,34 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
       },
       test("NoPreference convenience value matches wildcard encoding") {
         assertTrue(AcceptEncoding.NoPreference == AcceptEncoding.Any(Maybe.absent))
+      },
+      test("parses weights with optional whitespace and preserves q=0") {
+        assertTrue(
+          AcceptEncoding.parse("gzip; q=0") == AcceptEncoding.GZip(Maybe.present(0.0)),
+          AcceptEncoding.parse("deflate; q=0.5") == AcceptEncoding.Deflate(Maybe.present(0.5)),
+          AcceptEncoding.parse("br; q=1") == AcceptEncoding.Br(Maybe.present(1.0)),
+          AcceptEncoding.parse("br, gzip; q=0") ==
+            AcceptEncoding.Multiple(Chunk(AcceptEncoding.Br(Maybe.absent), AcceptEncoding.GZip(Maybe.present(0.0))))
+        )
+      },
+      test("never turns an unknown coding into GZip") {
+        assertTrue(
+          AcceptEncoding.parse("zstd").isLeft,
+          AcceptEncoding.parse("bogus").isLeft,
+          AcceptEncoding.parse("gzip, zstd") == AcceptEncoding.GZip(Maybe.absent),
+          AcceptEncoding.parse("zstd, br;q=0.5") == AcceptEncoding.Br(Maybe.present(0.5))
+        )
+      },
+      test("drops out-of-range or malformed weights") {
+        assertTrue(
+          AcceptEncoding.parse("gzip;q=7") == AcceptEncoding.GZip(Maybe.absent),
+          AcceptEncoding.parse("gzip;q=abc") == AcceptEncoding.GZip(Maybe.absent),
+          AcceptEncoding.parse("gzip;q=NaN") == AcceptEncoding.GZip(Maybe.absent),
+          AcceptEncoding.parse("gzip;q=Infinity") == AcceptEncoding.GZip(Maybe.absent),
+          AcceptEncoding.parse("gzip; level=1") == AcceptEncoding.GZip(Maybe.absent),
+          AcceptEncoding.parse("gzip; q") == AcceptEncoding.GZip(Maybe.absent),
+          AcceptEncoding.parse("gzip; q=0.5; level=2") == AcceptEncoding.GZip(Maybe.present(0.5))
+        )
       }
     ),
     suite("AcceptLanguage")(
@@ -207,6 +235,21 @@ object NegotiationHeadersSpec extends ZIOSpecDefault {
       },
       test("Any convenience language range uses wildcard tag") {
         assertTrue(AcceptLanguage.Any == AcceptLanguage.LanguageRange("*"))
+      },
+      test("parses quality with optional whitespace") {
+        val result = AcceptLanguage.parse("en; q=0.5, fr;q=0.8")
+        assertTrue(
+          result == AcceptLanguage(
+            Chunk(AcceptLanguage.LanguageRange("en", 0.5), AcceptLanguage.LanguageRange("fr", 0.8))
+          )
+        )
+      },
+      test("keeps the default quality for malformed or non-q parameters") {
+        assertTrue(
+          AcceptLanguage.parse("en; q=abc") == AcceptLanguage(Chunk(AcceptLanguage.LanguageRange("en", 1.0))),
+          AcceptLanguage.parse("en; level=2") == AcceptLanguage(Chunk(AcceptLanguage.LanguageRange("en", 1.0))),
+          AcceptLanguage.parse("en; q") == AcceptLanguage(Chunk(AcceptLanguage.LanguageRange("en", 1.0)))
+        )
       }
     ),
     suite("AcceptRanges")(

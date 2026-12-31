@@ -27,7 +27,10 @@ import zio.http.{Headers, QueryParams, Request, Response}
  * `header`, `headerAll` and `headerOrElse` to [[zio.http.Headers]], `Request`
  * and [[zio.http.Response]]; on `Request` and `Response`, `header[T](name)`
  * does not compile, a known bug, so call it on `request.headers`. Failures are
- * a [[QueryParamError]] or a [[HeaderError]].
+ * a [[QueryParamError]] or a [[HeaderError]]; `queryOrElse` and `headerOrElse`
+ * fall back to their default only when the key or header is absent and throw
+ * `IllegalArgumentException` for a malformed value. Primitive schemas'
+ * `Validation` is checked after parsing.
  *
  * To read or write a whole case class at once, derive a [[QueryCodec]] with
  * `Schema[A].derive(DefaultQueryFormat)` or a [[HeaderCodec]] with

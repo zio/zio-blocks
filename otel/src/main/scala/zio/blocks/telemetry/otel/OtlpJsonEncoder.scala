@@ -57,8 +57,9 @@ final case class NamedMetric(
  * appears.
  *
  * A `Double` that is `NaN` or infinite, in a gauge or histogram point or in a
- * `Double` attribute, is written as a bare `NaN` or `Infinity`, which is not
- * valid JSON, a known bug.
+ * `Double` attribute, is written as the JSON string `"NaN"`, `"Infinity"` or
+ * `"-Infinity"`, as protobuf JSON mapping specifies, so the output is always
+ * valid JSON.
  *
  * {{{
  * import zio.blocks.telemetry._
@@ -140,11 +141,13 @@ object OtlpJsonEncoder {
    * set the start time of sum and histogram points to `0`, so their
    * `startTimeUnixNano` is `"0"`.
    *
-   * Sums and histograms are written without an `aggregationTemporality`, and
-   * every sum is marked monotonic, the sums of an `UpDownCounter` included, a
-   * known bug. A histogram point that holds no value yet (a series opened by
-   * `Histogram#bind`) is written with a `min` of `Double.MaxValue` and a `max`
-   * of `Double.MinValue`.
+   * A sum writes its `aggregationTemporality` (`1` for delta, `2` for
+   * cumulative) and `isMonotonic` from its `MetricData.SumData` metadata;
+   * instruments set `isMonotonic` to `false` for an `UpDownCounter` and an
+   * `ObservableUpDownCounter`. A histogram writes `aggregationTemporality` `2`,
+   * since this module's histograms never reset. A histogram point that holds no
+   * value yet (a series opened by `Histogram#bind`) omits `min` and `max`
+   * instead of writing sentinel extrema.
    *
    * {{{
    * import zio.blocks.telemetry._
@@ -156,7 +159,7 @@ object OtlpJsonEncoder {
    * val named = NamedMetric("orders.placed", "Orders placed", "1", orders.collect())
    * val bytes = OtlpJsonEncoder.encodeMetrics(Seq(named), Resource.empty, InstrumentationScope("checkout"))
    * val json  = new String(bytes, StandardCharsets.UTF_8)
-   * json.substring(json.indexOf("\"asInt\"")) // "asInt":"3"}],"isMonotonic":true}}]}]}]}
+   * json.substring(json.indexOf("\"asInt\"")) // "asInt":"3"}],"aggregationTemporality":2,"isMonotonic":true}}]}]}]}
    * }}}
    */
   def encodeMetrics(
@@ -265,8 +268,14 @@ object OtlpJsonEncoder {
 
   private def writeKeyDouble(sb: StringBuilder, key: String, value: Double): Unit = {
     writeKey(sb, key)
-    sb.append(value)
+    writeDoubleValue(sb, value)
   }
+
+  private def writeDoubleValue(sb: StringBuilder, value: Double): Unit =
+    if (value.isNaN) sb.append("\"NaN\"")
+    else if (value == Double.PositiveInfinity) sb.append("\"Infinity\"")
+    else if (value == Double.NegativeInfinity) sb.append("\"-Infinity\"")
+    else sb.append(value)
 
   private def writeKeyBool(sb: StringBuilder, key: String, value: Boolean): Unit = {
     writeKey(sb, key)
@@ -361,7 +370,7 @@ object OtlpJsonEncoder {
       seq.foreach { d =>
         if (!first) sb.append(',')
         sb.append("{\"doubleValue\":")
-        sb.append(d)
+        writeDoubleValue(sb, d)
         sb.append('}')
         first = false
       }
@@ -476,6 +485,11 @@ object OtlpJsonEncoder {
 
   // --- Metrics ---
 
+  private def temporalityToInt(temporality: AggregationTemporality): Int = temporality match {
+    case AggregationTemporality.Delta      => 1
+    case AggregationTemporality.Cumulative => 2
+  }
+
   private def writeNamedMetric(sb: StringBuilder, nm: NamedMetric): Unit = {
     sb.append('{')
     writeKeyString(sb, "name", nm.name)
@@ -486,7 +500,7 @@ object OtlpJsonEncoder {
     sb.append(',')
 
     nm.data match {
-      case MetricData.SumData(points) =>
+      case MetricData.SumData(points, isMonotonic, temporality) =>
         writeKey(sb, "sum")
         sb.append('{')
         writeKey(sb, "dataPoints")
@@ -494,7 +508,9 @@ object OtlpJsonEncoder {
         writeList(sb, points)(writeSumDataPoint)
         sb.append(']')
         sb.append(',')
-        writeKeyBool(sb, "isMonotonic", true)
+        writeKeyInt(sb, "aggregationTemporality", temporalityToInt(temporality))
+        sb.append(',')
+        writeKeyBool(sb, "isMonotonic", isMonotonic)
         sb.append('}')
 
       case MetricData.HistogramData(points) =>
@@ -504,6 +520,8 @@ object OtlpJsonEncoder {
         sb.append('[')
         writeList(sb, points)(writeHistogramDataPoint)
         sb.append(']')
+        sb.append(',')
+        writeKeyInt(sb, "aggregationTemporality", 2)
         sb.append('}')
 
       case MetricData.GaugeData(points) =>
@@ -548,10 +566,12 @@ object OtlpJsonEncoder {
     writeKeyLong(sb, "count", pt.count)
     sb.append(',')
     writeKeyDouble(sb, "sum", pt.sum)
-    sb.append(',')
-    writeKeyDouble(sb, "min", pt.min)
-    sb.append(',')
-    writeKeyDouble(sb, "max", pt.max)
+    if (pt.count > 0L) {
+      sb.append(',')
+      writeKeyDouble(sb, "min", pt.min)
+      sb.append(',')
+      writeKeyDouble(sb, "max", pt.max)
+    }
     sb.append(',')
 
     // bucketCounts as quoted strings
@@ -574,7 +594,7 @@ object OtlpJsonEncoder {
     i = 0
     while (i < pt.boundaries.length) {
       if (i > 0) sb.append(',')
-      sb.append(pt.boundaries(i))
+      writeDoubleValue(sb, pt.boundaries(i))
       i += 1
     }
     sb.append(']')

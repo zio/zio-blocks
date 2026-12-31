@@ -5,7 +5,7 @@ title: "YAML Codec Module"
 
 `zio-blocks-schema-yaml` is a **schema-driven YAML codec module** for serializing and deserializing Scala types to and from YAML format. It provides encoding and decoding for the ZIO Blocks Schema primitive types, records, variants, sequences and maps, with optional JSON interoperability, configuration options for pretty-printing, and automatic schema generation.
 
-The module integrates with a pure-Scala YAML parser and writer to provide human-readable serialization. Its reader is lenient: it does not report most YAML syntax errors, so read the [known limits](#known-limits) before you load files written by people.
+The module integrates with a pure-Scala YAML parser and writer to provide human-readable serialization. Its reader parses a practical YAML 1.2 subset and rejects malformed input; read the [known limits](#known-limits) for unsupported forms and error behavior.
 
 See also the [How to Read and Write YAML Documents](../../../guides/read-and-write-yaml.md) guide, which reads YAML into case classes, writes CI-style YAML, converts it to JSON, and lists the YAML forms the reader does not support.
 
@@ -296,7 +296,7 @@ println(flags.print)
 println(flags.printPretty)
 ```
 
-A known bug in 0.0.56: `YamlReader` keeps the text of each scalar but not whether it was quoted, so a tree read from text quotes every number and boolean when you print it again. This changes the types of the fields in a read-modify-write:
+`YamlReader` tags a quoted or block scalar whose text looks like a number, boolean or null with `YamlTag.Str`, so `toJson` keeps it as a string. An untagged plain scalar is still quoted by the writer when printed again:
 
 ```scala mdoc
 println(YamlReader.read("replicas: 3\n").print)
@@ -477,7 +477,7 @@ println(codec.encodeToString(Price(BigDecimal("49.99"), 2)))
 
 ### Record Type Support
 
-Case classes (records) are fully supported. Each field becomes a named key in the YAML mapping, and the key is the field name converted to kebab-case, so `zipCode` is written as `zip-code`:
+Case classes (records) are fully supported. Each field becomes a named key in the YAML mapping. By default, the key is the field name converted to kebab-case, so `zipCode` is written as `zip-code`:
 
 ```scala mdoc:silent:reset
 import zio.blocks.schema._
@@ -496,7 +496,64 @@ val codec = Address.schema.derive(YamlFormat)
 println(codec.encodeToString(Address("Unter den Linden 1", "Berlin", "10117")))
 ```
 
-A known bug in 0.0.56: the derived codec always uses kebab-case keys and ignores field modifiers, so `@Modifier.rename` has no effect and a `@Modifier.transient` field is written and read. A YAML file with camelCase keys cannot be decoded into a case class with this codec. The JSON codec honours the same modifiers.
+A known bug in 0.0.56: `@Modifier.transient` is ignored, so a transient field is written and read. The JSON codec honours this modifier.
+
+### Field Name Mapping
+
+By default, `YamlCodecDeriver` maps record field names to **kebab-case** (e.g. `firstName` → `first-name`). You can customize this with `withFieldNameMapper`, which accepts any `NameMapper`:
+
+```scala mdoc:silent:reset
+import zio.blocks.schema._
+import zio.blocks.schema.yaml._
+
+// Preserve Scala field names as-is
+val identity = YamlCodecDeriver.withFieldNameMapper(NameMapper.Identity)
+// firstName → firstName
+
+// Convert to snake_case
+val snake = YamlCodecDeriver.withFieldNameMapper(NameMapper.SnakeCase)
+// firstName → first_name
+
+// Convert to kebab-case (the default)
+val kebab = YamlCodecDeriver.withFieldNameMapper(NameMapper.KebabCase)
+// firstName → first-name
+
+// Custom transformation
+val upper = YamlCodecDeriver.withFieldNameMapper(NameMapper.Custom(_.toUpperCase))
+// firstName → FIRSTNAME
+
+case class User(firstName: String, emailAddress: String)
+
+object User {
+  implicit val schema: Schema[User] = Schema.derived
+}
+
+val codec = User.schema.derive(snake)
+```
+
+```scala mdoc
+println(codec.encodeToString(User("Ada", "ada@example.com")))
+```
+
+A record-level `@Modifier.fieldNaming(...)` annotation overrides the deriver default for that record, and a field-level `@Modifier.rename(...)` overrides the mapping for a single field:
+
+```scala mdoc:silent:reset
+import zio.blocks.schema._
+import zio.blocks.schema.yaml._
+
+@Modifier.fieldNaming("snake_case")
+case class Account(firstName: String, @Modifier.rename("login") userName: String)
+
+object Account {
+  implicit val schema: Schema[Account] = Schema.derived
+}
+
+val codec = Account.schema.derive(YamlFormat)
+```
+
+```scala mdoc
+println(codec.encodeToString(Account("Ada", "ada")))
+```
 
 ### Variant Type Support
 
@@ -571,7 +628,7 @@ With `YamlOptions.flow`, every mapping and sequence is written on one line:
 println(YamlWriter.write(endpoint, YamlOptions.flow))
 ```
 
-A known bug in 0.0.56: flow style writes a string that contains a comma, `]` or `}` without quotes. Inside a flow collection those characters end the item, so the output is invalid YAML for other readers, and `YamlReader` reads it back as different data without an error. A title such as `Scala, the Language` comes back as `Scala`. Use flow style only for values that contain none of these characters.
+Flow style quotes strings that contain `,`, `[`, `]`, `{` or `}`, so a title such as `Scala, the Language` stays one value and reads back unchanged.
 
 ---
 
@@ -648,13 +705,13 @@ Errors use zero-overhead exceptions (no stack traces) for efficient error report
 println(YamlWriter.write(YamlReader.read("name: api\nport: 8080\n"), YamlOptions.default))
 ```
 
-The reader does not keep the quotes of a scalar, and the writer quotes a number it reads, so the `8080` comes back quoted. This is the known bug described in [Printing YAML](#printing-yaml).
+A plain number read as an untagged scalar is quoted again by the writer, so the `8080` comes back quoted; a quoted scalar that looks typed carries `YamlTag.Str` and stays a string in `toJson`.
 
 ### Known Limits
 
-The reader does not report most syntax errors. It stops at the first line it cannot read, returns the lines before it, and drops the rest without an error. A key without a space after its colon, such as `pageSize:20`, makes the reader drop that line and every line after it, so `ConfigSource.fromYaml` in `config-yaml` loses every later setting. The reader also accepts an unterminated `"`, `'`, `[` or `{` and drops the last character of the value.
+The reader skips a leading UTF-8 BOM and rejects malformed input with a `YamlCodecError` instead of returning a partial tree: unterminated `"`, `'`, `[` or `{`, tabs used as indentation, inconsistent indentation, `: ` inside a plain scalar, content after a closing quote, duplicate mapping keys, multiple documents, anchors and aliases, and unsupported tags. A key without a space after its colon, such as `pageSize:20`, is therefore an error rather than a silently dropped line. Nesting is capped at a fixed depth.
 
-The writer leaves some strings unquoted that other readers treat as YAML syntax. A string that starts with `#`, such as an OpenAPI `$ref` (`#/components/schemas/Book`), is read by other YAML readers as a comment, so the value is lost. A known bug in 0.0.56 also affects the `yaml"..."` interpolator: it does not compile on Scala 2.13 in user code, while it compiles on Scala 3.
+The writer quotes strings that start with `#` or `- `, end with `:`, are document or sequence markers (`-`, `---`, `...`), start or end with whitespace, and flow delimiters in flow style, so other YAML readers do not interpret them as syntax. A known bug in 0.0.56 still affects the `yaml"..."` interpolator: it does not compile on Scala 2.13 in user code, while it compiles on Scala 3.
 
 The guide [How to Read and Write YAML Documents](../../../guides/read-and-write-yaml.md) has a table of the YAML forms that the reader and writer do not support, with what each one does:
 

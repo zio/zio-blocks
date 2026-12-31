@@ -28,8 +28,14 @@ object RepoKeysetSpec extends ZIOSpecDefault {
     implicit val schema: Schema[User] = Schema.derived
   }
 
+  case class Shipment(id: Int, @Modifier.rename("order") order: Int)
+  object Shipment {
+    implicit val schema: Schema[Shipment] = Schema.derived
+  }
+
   private val userTable              = Table.derived[User]
   private given DbCodec[User]        = User.schema.deriving(DbCodecDeriver).derive
+  private given DbCodec[Shipment]    = Shipment.schema.deriving(DbCodecDeriver).derive
   private given DbCodec[Int]         = implicitly[Schema[Int]].deriving(DbCodecDeriver).derive
   private val intCodec: DbCodec[Int] = summon[DbCodec[Int]]
   private val userRepo               = Repo(userTable, "id", intCodec, (_: User).id)
@@ -158,6 +164,25 @@ object RepoKeysetSpec extends ZIOSpecDefault {
             val frag = base ++ Frag.keysetAfter(userTable, "id", DbValue.DbInt(5), 3)
             val rows = frag.query[User]
             assertTrue(rows.map(_.id) == List(6, 7, 8))
+          }
+        }
+      },
+      test("Frag.keysetAfter paginates a keyword column through both overloads") {
+        withFreshDb { tx =>
+          val shipmentTable = Table.derived[Shipment]
+          val shipmentRepo  = Repo(shipmentTable, "id", intCodec, (_: Shipment).id)
+          tx.connect {
+            Frag.literal("CREATE TABLE \"shipment\" (\"id\" INTEGER PRIMARY KEY, \"order\" INTEGER NOT NULL)").update
+            shipmentRepo.insert(Shipment(1, 10))
+            shipmentRepo.insert(Shipment(2, 20))
+            shipmentRepo.insert(Shipment(3, 30))
+            val base        = Frag.literal("SELECT * FROM \"shipment\"")
+            val withTable   = (base ++ Frag.keysetAfter(shipmentTable, "order", DbValue.DbInt(10), 10)).query[Shipment]
+            val withoutArgs = (base ++ Frag.keysetAfter("order", DbValue.DbInt(20), 10)).query[Shipment]
+            assertTrue(
+              withTable.map(_.id) == List(2, 3),
+              withoutArgs.map(_.id) == List(3)
+            )
           }
         }
       }

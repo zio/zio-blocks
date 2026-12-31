@@ -29,17 +29,6 @@ trait TypeIdLowPriority {
    * instance, derived by a macro like [[TypeId.of]]. Ask for one with an
    * implicit parameter (`def describe[A](implicit id: TypeId[A])`) or, on Scala
    * 3, a `using` clause.
-   *
-   * Called directly, `TypeId.derived[Int]` reads the definition of `Int`
-   * instead of returning [[TypeId.int]]: [[TypeId.of]] has a shortcut for
-   * primitive types that this macro lacks. The two ids are equal.
-   *
-   * On Scala 2, for an applied type written with an alias from the `scala`
-   * package or `Predef`, such as `List[Int]` or `Map[String, Int]`, it derives
-   * the alias itself (`scala.package.List`), with the type arguments only
-   * inside [[TypeId#aliasedTo]] (a known bug). That id equals
-   * `TypeId.of[List[Int]]`, but its `fullName`, `typeArgs` and `toString`
-   * differ; call [[TypeId.of]] to get the id of the class.
    */
   inline given derived[A <: AnyKind]: TypeId[A] = ${ TypeIdMacros.derivedImpl[A] }
 }

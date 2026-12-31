@@ -47,6 +47,11 @@ object ConfigSpec extends ConfigBaseSpec {
     implicit val schema: Schema[NestedSecret] = Schema.derived[NestedSecret]
   }
 
+  case class NeutralSecret(blob: Secret, host: String)
+  object NeutralSecret {
+    implicit val schema: Schema[NeutralSecret] = Schema.derived[NeutralSecret]
+  }
+
   def spec = suite("ConfigSpec")(
     suite("Config.load")(
       test("loads a simple case class from MapSource") {
@@ -187,6 +192,22 @@ object ConfigSpec extends ConfigBaseSpec {
           dumped.contains("db.password"),
           dumped.contains("<secret>"),
           !dumped.contains("super-secret-password")
+        )
+      },
+      test("dump and provenanceOf redact Secret fields under neutral key names") {
+        val source = ConfigSource.fromMap(
+          Map("blob" -> "top-secret-value", "host" -> "localhost"),
+          "test-src"
+        )
+        val pm     = Config.loadWithProvenance[NeutralSecret](source).toOption.get
+        val dumped = pm.dump()
+        assertTrue(
+          dumped.contains("blob"),
+          dumped.contains("<secret>"),
+          !dumped.contains("top-secret-value"),
+          pm.provenanceOf("blob") == Maybe.present(
+            Provenance.Resolved("test-src", "blob", Maybe.present("<secret>"))
+          )
         )
       }
     ),

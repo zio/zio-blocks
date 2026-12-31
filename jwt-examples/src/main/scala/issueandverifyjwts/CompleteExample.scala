@@ -107,8 +107,19 @@ object CompleteExample extends App {
   println("-- verifier expects a different algorithm")
   report(Jwt.decode(token, publicKeyDer, Algorithm.RS512, catalogOptions))
 
-  println("-- algorithm confusion: HS256 signed with the public key bytes")
-  report(verify(signOrThrow(claims.copy(sub = Some("reader-0007")), publicKeyDer, Algorithm.HS256)))
+  println("-- algorithm confusion: public key bytes refused as an HS256 secret")
+  Jwt.sign(claims.copy(sub = Some("reader-0007")), publicKeyDer, Algorithm.HS256) match {
+    case Left(error) => println(s"rejected: ${error.getClass.getSimpleName}: ${error.message}")
+    case Right(_)    => println("accepted")
+  }
+  println("-- algorithm mismatch: HS256 token while the verifier expects RS256")
+  val confusedToken =
+    signOrThrow(
+      claims.copy(sub = Some("reader-0007")),
+      "sample-bookstore-secret-32-bytes".getBytes(UTF_8),
+      Algorithm.HS256
+    )
+  report(verify(confusedToken))
 
   println("-- wrong audience, missing audience, wrong issuer")
   report(verify(token, catalogOptions.copy(expectedAudience = Some("orders-api"))))

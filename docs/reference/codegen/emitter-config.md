@@ -305,8 +305,9 @@ The `scala3Syntax` field affects the code the emitter generates:
 
 When targeting Scala 3, the emitter uses:
 
-- **Enums**: `enum Color { case Red; case Blue }`
-- **Derives (case classes only)**: `derives Show, Eq` (sealed traits and enums do not emit derives)
+- **Enums**: `enum Color { case Red; case Blue }`, with type parameters, a companion object and a `derives` clause when the IR sets them
+- **Derives**: `derives Show, Eq` on case classes, sealed traits and enums
+- **Given instances**: an implicit `val` becomes `given name: Type = value`; an implicit `def` whose parameter lists are all using or implicit lists becomes `given name[A](using ...): Type = body`. Implicit defs with ordinary parameter lists stay `implicit def` because a Scala 3 given cannot take them
 - **Wildcard imports**: `import scala.collection.*`
 - **Rename imports**: `import foo.{bar as baz}`
 - **Opaque types**: `opaque type UserId = Long`
@@ -315,8 +316,9 @@ When targeting Scala 3, the emitter uses:
 
 When targeting Scala 2, the emitter uses:
 
-- **Sealed traits** instead of enums: `sealed trait Color` + `case object Red`
-- **Implicit/given** syntax converts to Scala 2 compatible form
+- **Sealed traits** instead of enums: `sealed trait Color` + `case object Red`; type parameters and companion members are kept
+- **Implicit syntax**: `implicit val` and `implicit def`
+- **Derives omitted**: Scala 2 has no `derives` clause
 - **Wildcard imports**: `import scala.collection._`
 - **Rename imports**: `import foo.{bar => baz}`
 - **Type aliases** instead of opaque types: `type UserId = Long`

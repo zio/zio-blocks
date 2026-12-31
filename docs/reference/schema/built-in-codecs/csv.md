@@ -10,17 +10,16 @@ import TabItem from '@theme/TabItem';
 
 See also the [How to Read and Write CSV and TSV Files](../../../guides/read-and-write-csv-and-tsv-files.md) guide, which reads files by header name, reports every bad row, writes TSV through `CsvReader` and `CsvWriter`, and processes large files one row at a time.
 
-The main public API is `CsvCodec[A]`, which extends `TextCodec[A]` and provides CSV-specific header support:
+The main public API is `CsvCodec[A]`, which extends `Codec[A]` and provides CSV-specific header support:
 
 ```scala mdoc:compile-only
-import java.nio.CharBuffer
 import zio.blocks.schema.SchemaError
 
 // API signature (conceptual - simplified for clarity)
 trait CsvCodec[A] {
   def headerNames: IndexedSeq[String]
-  def encode(value: A, output: CharBuffer): Unit
-  def decode(input: CharBuffer): Either[SchemaError, A]
+  def encode(value: A): Array[Byte]
+  def decode(input: Array[Byte]): Either[SchemaError, A]
 }
 ```
 
@@ -76,11 +75,10 @@ The CSV codec pipeline flows through these layers:
    - For primitives: type-specific encoders/decoders
    - For records: field-by-field composition
                  ↓
-4. CsvCodec#encode writes values to CSV rows (via CsvWriter)
-   CsvCodec#decode reads CSV rows to values (via CsvReader)
+4. CsvCodec#encode writes the fields into one UTF-8 byte array and quotes cells itself
+   CsvCodec#decode converts the row to text and parses it with CsvReader.readRow
                  ↓
-5. CsvReader/CsvWriter handle RFC 4180 quote escaping
-   CsvConfig customizes delimiters, terminators, quoting
+5. CsvReader handles RFC 4180 quote parsing; CsvConfig customizes delimiters, terminators and quoting for the standalone reader/writer helpers
                  ↓
 6. CsvError reports ParseError for malformed input; CsvCodec#decode reports a bad cell as SchemaError
 ```
@@ -98,8 +96,8 @@ Schema.derived (automatic via macro)
     ↓
 Use codec.headerNames for column names
     ↓
-Use codec.encode(person, buffer) to serialize
-Use codec.decode(buffer) to deserialize
+Use codec.encode(person) to serialize
+Use codec.decode(bytes) to deserialize
     ↓
 Handle the Left: CsvError (CsvReader) or SchemaError (CsvCodec#decode)
 ```
@@ -115,7 +113,7 @@ To derive and use a CSV codec for a record type:
 ```scala
 import zio.blocks.schema._
 import zio.blocks.schema.csv._
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 
 case class Person(name: String, age: Int, email: String)
 
@@ -125,10 +123,8 @@ object Person {
 
 val codec = Person.schema.derive(CsvFormat)
 val person = Person("Alice", 30, "alice@example.com")
-val buffer = CharBuffer.allocate(256)
-codec.encode(person, buffer)
-buffer.flip()
-val encoded = buffer.toString
+val bytes  = codec.encode(person)          // the row's UTF-8 bytes
+val encoded = new String(bytes, UTF_8)     // "Alice,30,alice@example.com\r\n"
 ```
 
 ### Pattern 2: Customize CSV Format with CsvConfig
@@ -157,7 +153,7 @@ A decode error names the bad value, so a file with several bad rows can report e
 ```scala mdoc:silent:reset
 import zio.blocks.schema._
 import zio.blocks.schema.csv._
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 
 case class Employee(id: Int, name: String, salary: BigDecimal)
 
@@ -176,7 +172,7 @@ CsvReader.readAll(csvData, CsvConfig.default) match {
   case Left(error) => println(s"Parse error: ${error.getMessage}")
   case Right((_, rows)) =>
     rows.zipWithIndex.foreach { case (cells, index) =>
-      codec.decode(CharBuffer.wrap(cells.mkString(","))) match {
+      codec.decode(cells.mkString(",").getBytes(UTF_8)) match {
         case Right(employee) => println(s"Row ${index + 2}: $employee")
         case Left(error)     => println(s"Row ${index + 2}: ${error.getMessage}")
       }
@@ -209,7 +205,7 @@ val headers = codec.headerNames
 
 ## CsvCodec[A]
 
-Abstract codec for encoding and decoding values to and from CSV format. Extends `TextCodec[A]` and provides CSV-specific header support.
+Abstract codec for encoding and decoding values to and from CSV format. Extends `Codec[A]` and provides CSV-specific header support.
 
 ### Construction
 
@@ -248,12 +244,12 @@ val headers: IndexedSeq[String] = codec.headerNames
 
 ### Encoding Values
 
-To serialize a value to CSV format in a `CharBuffer`:
+To serialize a value to CSV format, encode it to UTF-8 bytes and turn them into a line `String`:
 
 ```scala
 import zio.blocks.schema._
 import zio.blocks.schema.csv._
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 
 case class Item(name: String, quantity: Int)
 
@@ -263,20 +259,18 @@ object Item {
 
 val codec = Item.schema.derive(CsvFormat)
 val item = Item("Widget", 42)
-val buffer = CharBuffer.allocate(512)
-codec.encode(item, buffer)
-buffer.flip()
-val csvLine = buffer.toString
+val bytes = codec.encode(item)             // the row's UTF-8 bytes
+val csvLine = new String(bytes, UTF_8)     // "Widget,42\r\n"
 ```
 
 ### Decoding Values
 
-To parse one CSV row from a `CharBuffer` into a value, with its cells in the order of `CsvCodec#headerNames`, and without the header line:
+To parse one CSV row from its UTF-8 bytes into a value, with its cells in the order of `CsvCodec#headerNames`, and without the header line:
 
 ```scala mdoc:silent:reset
 import zio.blocks.schema._
 import zio.blocks.schema.csv._
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 
 case class Sales(product: String, amount: BigDecimal)
 
@@ -291,7 +285,7 @@ Printing `codec.headerNames` shows the cell order that `codec.decode` expects fo
 
 ```scala mdoc
 println(codec.headerNames)
-println(codec.decode(CharBuffer.wrap("Widget,99.99\r\n")))
+println(codec.decode("Widget,99.99\r\n".getBytes(UTF_8)))
 ```
 
 ---
@@ -331,6 +325,12 @@ val tsvConfig: CsvConfig = CsvConfig.tsv
 - **`lineTerminator`** (default: `"\r\n"`) — Sequence terminating each row (RFC 4180 standard is CRLF)
 - **`hasHeader`** (default: `true`) — Whether the first row contains column headers
 - **`nullValue`** (default: `""`) — String representation for null values. A known bug in 0.0.56: no code in the module reads this field, so changing it has no effect on `CsvReader`, `CsvWriter` or the derived codecs.
+
+`CsvReader` skips a leading UTF-8 BOM and rejects rows longer than a fixed 10,000,000-character limit (counting quotes and delimiters, not the line terminator) with `CsvError.ParseError`.
+
+### CSV Injection Safety
+
+`CsvWriter` preserves every cell verbatim: it does not prefix formula-like cells (for example `=SUM(A1:A2)`, `+1`, `-1` or `@cmd`) with an apostrophe, matching Commons CSV, `rust-csv` and `csv-parse`. If spreadsheets are a consumer, sanitize such cells or quote the whole field before export.
 
 ### Custom Configuration
 
@@ -550,7 +550,7 @@ Attempting to derive a codec for unsupported types (sealed traits, `Option` fiel
 
 ## CsvFormat
 
-Integration point with ZIO Blocks Schema's format system. Provides `TextFormat[CsvCodec]` to enable `Schema[A].derive(CsvFormat)` for any supported type.
+Integration point with ZIO Blocks Schema's format system. Provides `Format[CsvCodec]` to enable `Schema[A].derive(CsvFormat)` for any supported type.
 
 To derive a CSV codec using the standard format:
 
@@ -567,4 +567,4 @@ object Sensor {
 val codec = Sensor.schema.derive(CsvFormat)
 ```
 
-`CsvFormat` is a singleton object extending `TextFormat[CsvCodec]` with the MIME type `"text/csv"` and the `CsvCodecDeriver` as its derivation strategy.
+`CsvFormat` is a singleton object extending `Format[CsvCodec]` with the MIME type `"text/csv"` and the `CsvCodecDeriver` as its derivation strategy.

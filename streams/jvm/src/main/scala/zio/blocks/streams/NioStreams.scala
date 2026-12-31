@@ -17,7 +17,7 @@
 package zio.blocks.streams
 
 import java.nio.ByteBuffer
-import java.nio.channels.ReadableByteChannel
+import java.nio.channels.{ReadableByteChannel, SelectableChannel}
 
 /**
  * Streams over `java.nio` sources (JVM only): a `ByteBuffer` read as bytes or
@@ -72,15 +72,28 @@ object NioStreams {
    * example by `take`), and an `IOException` from `ch` ends the run with it as
    * the typed error (`Left(e)`).
    *
-   * `ch` must be in blocking mode: a channel read that returns no bytes ends
-   * the stream early, with no error.
+   * `ch` must be in blocking mode: on a blocking channel a read that returns no
+   * bytes ends the stream early, with no error. A non-blocking
+   * [[java.nio.channels.SelectableChannel]] is rejected with
+   * `IllegalArgumentException` when the stream is constructed.
    */
-  def fromChannel(ch: ReadableByteChannel, bufSize: Int = 8192): Stream[java.io.IOException, Byte] =
+  def fromChannel(ch: ReadableByteChannel, bufSize: Int = 8192): Stream[java.io.IOException, Byte] = {
+    requireBlockingChannel(ch, "NioStreams.fromChannel")
     Stream.fromAcquireRelease(ch, (c: ReadableByteChannel) => c.close())(c => fromChannelUnmanaged(c, bufSize))
+  }
 
   /**
    * [[fromChannel]] without closing `ch`: the caller owns `ch` and closes it.
    */
-  def fromChannelUnmanaged(ch: ReadableByteChannel, bufSize: Int = 8192): Stream[java.io.IOException, Byte] =
+  def fromChannelUnmanaged(ch: ReadableByteChannel, bufSize: Int = 8192): Stream[java.io.IOException, Byte] = {
+    requireBlockingChannel(ch, "NioStreams.fromChannelUnmanaged")
     Stream.fromReader(NioReaders.fromChannelUnmanaged(ch, bufSize))
+  }
+
+  private def requireBlockingChannel(ch: ReadableByteChannel, factory: String): Unit =
+    if (ch.isInstanceOf[SelectableChannel])
+      require(
+        ch.asInstanceOf[SelectableChannel].isBlocking,
+        s"$factory requires a channel in blocking mode; configure the channel blocking or use AsyncNioReaders with an AsynchronousByteChannel"
+      )
 }

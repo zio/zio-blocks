@@ -110,6 +110,100 @@ object MigrationBuildValidationSpec extends ZIOSpecDefault {
 
         assertTrue(result == Right(PersonV2(30L)))
       },
+      test("build succeeds when required field is optionalized") {
+        case class V1(age: Int)
+        case class V2(age: Option[Int])
+
+        given Schema[V1] = Schema.derived[V1]
+        given Schema[V2] = Schema.derived[V2]
+
+        val migration = Migration
+          .newBuilder[V1, V2]
+          .optionalizeField(_.age, _.age)
+          .build
+
+        val input  = V1(30)
+        val result = migration(input)
+
+        assertTrue(result == Right(V2(Some(30))))
+      },
+      test("optionalizeField fails to compile when source field is already Option") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(nickname: Option[String])
+          case class V2(nickname: Option[String])
+
+          given Schema[V1] = Schema.derived[V1]
+          given Schema[V2] = Schema.derived[V2]
+
+          Migration.newBuilder[V1, V2].optionalizeField(_.nickname, _.nickname).build
+          """
+        }.map { result =>
+          assertTrue(
+            result.isLeft,
+            result.left.exists(_.contains("non-optional"))
+          )
+        }
+      },
+      test("optionalizeField fails to compile when source field is already Maybe") {
+        typeCheck {
+          """
+          import zio.blocks.maybe.Maybe
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(nickname: Maybe[String])
+          case class V2(nickname: Maybe[String])
+
+          given Schema[V1] = Schema.derived[V1]
+          given Schema[V2] = Schema.derived[V2]
+
+          Migration.newBuilder[V1, V2].optionalizeField(_.nickname, _.nickname).build
+          """
+        }.map { result =>
+          assertTrue(result.isLeft)
+        }
+      },
+      test("mandateField fails to compile when source field is not optional") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(age: Int)
+          case class V2(age: Int)
+
+          given Schema[V1] = Schema.derived[V1]
+          given Schema[V2] = Schema.derived[V2]
+
+          Migration.newBuilder[V1, V2].mandateField(_.age, _.age, SchemaExpr.literal(0)).build
+          """
+        }.map { result =>
+          assertTrue(result.isLeft)
+        }
+      },
+      test("optionalizeField fails to compile when target field is not optional") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(age: Int)
+          case class V2(age: Int)
+
+          given Schema[V1] = Schema.derived[V1]
+          given Schema[V2] = Schema.derived[V2]
+
+          Migration.newBuilder[V1, V2].optionalizeField(_.age, _.age).build
+          """
+        }.map { result =>
+          assertTrue(result.isLeft)
+        }
+      },
       test("build fails to compile when target field is missing") {
         typeCheck {
           """
@@ -436,7 +530,324 @@ object MigrationBuildValidationSpec extends ZIOSpecDefault {
         }.map { result =>
           assertTrue(result.isRight)
         }
-      } @@ TestAspect.exceptJS
+      } @@ TestAspect.exceptJS,
+      test("build fails to compile on duplicate AddField for same target") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(name: String)
+          case class V2(name: String, age: Int)
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2]
+            .addField(_.age, SchemaExpr.literal(0))
+            .addField(_.age, SchemaExpr.literal(1))
+            .build
+          """
+        }.map { result =>
+          // The reported error is the call-site transition abort.
+          assertTrue(result.isLeft, result.left.exists(_.contains("already exists")))
+        }
+      },
+      test("build fails to compile when rename target collides with auto-mapped field") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(name: String, fullName: String)
+          case class V2(fullName: String)
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2]
+            .renameField(_.name, _.fullName)
+            .build
+          """
+        }.map { result =>
+          // The reported error is the call-site transition abort.
+          assertTrue(result.isLeft, result.left.exists(_.contains("already exists")))
+        }
+      },
+      test("build fails to compile when two ops provide the same target field") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(name: String, extra: String)
+          case class V2(name: String, total: Int)
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2]
+            .addField(_.total, SchemaExpr.literal(0))
+            .renameField(_.extra, _.total)
+            .build
+          """
+        }.map { result =>
+          // `addField` and `renameField` are structurally different Changeset members, so
+          // the type is NOT collapsed — the call-site name-based check catches it.
+          assertTrue(result.isLeft, result.left.exists(_.contains("already exists")))
+        }
+      },
+      test("build succeeds chaining rename and transform on disjoint targets") {
+        case class PersonV1(name: String, age: Int)
+        case class PersonV2(fullName: String, age: Long)
+
+        given Schema[PersonV1] = Schema.derived[PersonV1]
+        given Schema[PersonV2] = Schema.derived[PersonV2]
+
+        val migration = Migration
+          .newBuilder[PersonV1, PersonV2]
+          .renameField(_.name, _.fullName)
+          .transformField(_.age, _.age, literal(30L))
+          .build
+
+        val input  = PersonV1("Alice", 30)
+        val result = migration(input)
+
+        assertTrue(result == Right(PersonV2("Alice", 30L)))
+      },
+      test("build fails to compile when addField targets a field present in the source type") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(name: String, age: Int)
+          case class V2(name: String, age: Int)
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2]
+            .addField(_.age, SchemaExpr.literal(0))
+            .build
+          """
+        }.map { result =>
+          // The reported error is the call-site transition abort.
+          assertTrue(result.isLeft, result.left.exists(_.contains("already exists")))
+        }
+      },
+      test("build fails to compile when dropping an already-dropped field") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(name: String)
+          case class V2(name: String)
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2]
+            .dropField(_.name, SchemaExpr.literal("x"))
+            .dropField(_.name, SchemaExpr.literal("x"))
+            .build
+          """
+        }.map { result =>
+          // The reported error is the call-site transition abort.
+          assertTrue(result.isLeft, result.left.exists(_.contains("is not present")))
+        }
+      },
+      test("build fails to compile when rename targets an existing field") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(a: String, b: String)
+          case class V2(a: String, b: String)
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2]
+            .renameField(_.a, _.b)
+            .build
+          """
+        }.map { result =>
+          // The reported error is the call-site transition abort.
+          assertTrue(result.isLeft, result.left.exists(_.contains("already exists")))
+        }
+      },
+      test("build succeeds dropping then re-adding the same field") {
+        case class V1(name: String, legacy: Int)
+        case class V2(name: String, legacy: Int)
+
+        given Schema[V1] = Schema.derived[V1]
+        given Schema[V2] = Schema.derived[V2]
+
+        val migration = Migration
+          .newBuilder[V1, V2]
+          .dropField(_.legacy, literal(0))
+          .addField(_.legacy, literal(5))
+          .build
+
+        val input  = V1("x", 1)
+        val result = migration(input)
+
+        assertTrue(result == Right(V2("x", 5)))
+      },
+      test("build fails to compile when dropping a child of an already-dropped parent field") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class Address(street: String)
+          case class V1(name: String, address: Address)
+          case class V2(name: String)
+          given Schema[Address] = Schema.derived
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2]
+            .dropField(_.address, SchemaExpr.literal(Address("x")))
+            .dropField(_.address.street, SchemaExpr.literal(""))
+            .build
+          """
+        }.map { result =>
+          assertTrue(result.isLeft, result.left.exists(_.contains("is not present")))
+        }
+      },
+      test("build fails to compile when adding a nested field under a missing parent") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class Extra(zip: Int)
+          case class V1(name: String)
+          case class V2(name: String, extra: Extra)
+          given Schema[Extra] = Schema.derived
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2]
+            .addField(_.extra.zip, SchemaExpr.literal(0))
+            .build
+          """
+        }.map { result =>
+          assertTrue(result.isLeft, result.left.exists(_.contains("requires parent field")))
+        }
+      },
+      test("renameField fails to compile when source and target field names are identical") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(name: String)
+          case class V2(name: String)
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2].renameField(_.name, _.name).build
+          """
+        }.map { result =>
+          assertTrue(result.isLeft, result.left.exists(_.contains("different source and target field names")))
+        }
+      },
+      test("mandateField fails to compile when target field is optional") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(x: Option[Int])
+          case class V2(x: Option[Int])
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2].mandateField(_.x, _.x, SchemaExpr.literal(0)).build
+          """
+        }.map { result =>
+          assertTrue(result.isLeft, result.left.exists(_.contains("non-optional type")))
+        }
+      },
+      test("transformElements fails to compile on a field that was already dropped") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class V1(name: String, items: List[Int])
+          case class V2(name: String)
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2]
+            .dropField(_.items, SchemaExpr.literal(List.empty[Int]))
+            .transformElements(_.items, SchemaExpr.literal(0))
+            .build
+          """
+        }.map { result =>
+          assertTrue(result.isLeft, result.left.exists(_.contains("is not present")))
+        }
+      },
+      test("dropping a nested source field that migrateField renamed away fails to compile") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class InnerV1(street: String)
+          case class InnerV2(streetName: String)
+          case class V1(address: InnerV1)
+          case class V2(address: InnerV2)
+          given Schema[InnerV1] = Schema.derived
+          given Schema[InnerV2] = Schema.derived
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          val innerMigration = Migration
+            .newBuilder[InnerV1, InnerV2]
+            .renameField(_.street, _.streetName)
+            .build
+
+          Migration.newBuilder[V1, V2]
+            .migrateField(_.address, innerMigration)
+            .dropField(_.address.street, SchemaExpr.literal(""))
+            .build
+          """
+        }.map { result =>
+          assertTrue(result.isLeft, result.left.exists(_.contains("is not present")))
+        }
+      },
+      test("addField under a missing parent fails for an unenumerable source type") {
+        typeCheck {
+          """
+          import zio.blocks.schema.Schema
+          import zio.blocks.schema.SchemaExpr
+          import zio.blocks.schema.migration.Migration
+
+          case class Extra(zip: Int)
+          case class V1()
+          case class V2(extra: Extra)
+          given Schema[Extra] = Schema.derived
+          given Schema[V1] = Schema.derived
+          given Schema[V2] = Schema.derived
+
+          Migration.newBuilder[V1, V2]
+            .addField(_.extra.zip, SchemaExpr.literal(0))
+            .build
+          """
+        }.map { result =>
+          assertTrue(result.isLeft, result.left.exists(_.contains("requires parent field")))
+        }
+      }
     ),
     suite("Changeset type inference")(
       test("addField accumulates AddField in Changeset") {

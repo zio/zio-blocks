@@ -45,12 +45,13 @@ object OpenAPIGen {
   /**
    * Returns a reference to `#/components/schemas/<name>` for the schema of `A`,
    * and a one-entry map from that name to its [[SchemaObject]]. The name is the
-   * simple name of `A`.
+   * simple name of `A`, encoded in the reference as an RFC 6901 JSON Pointer
+   * token.
    */
   def schema[A](implicit s: Schema[A]): (ReferenceOr[SchemaObject], Map[String, SchemaObject]) = {
     val name = s.reflect.typeId.name
     val obj  = s.toOpenAPISchema
-    val ref  = ReferenceOr.Ref(Reference(`$ref` = s"#/components/schemas/$name"))
+    val ref  = ReferenceOr.Ref(Reference(`$ref` = s"#/components/schemas/${encodeJsonPointerSegment(name)}"))
     (ref, Map(name -> obj))
   }
 
