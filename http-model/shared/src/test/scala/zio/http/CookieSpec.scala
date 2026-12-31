@@ -81,6 +81,46 @@ object CookieSpec extends HttpModelBaseSpec {
         test("renders empty chunk as empty string") {
           val rendered = Cookie.renderRequest(Chunk.empty[RequestCookie])
           assertTrue(rendered == "")
+        },
+        test("rejects a ';' in a value or a name, which would add a cookie") {
+          assertTrue(
+            scala.util.Try(Cookie.renderRequest(Chunk(RequestCookie("theme", "dark; session=forged")))).isFailure,
+            scala.util.Try(Cookie.renderRequest(Chunk(RequestCookie("session=forged; theme", "dark")))).isFailure
+          )
+        },
+        test("rejects CR, LF and other control characters") {
+          val bad = List("\r", "\n", "\r\n", "\u0000", "\u001f", "\u007f")
+          assertTrue(
+            bad.forall(c => scala.util.Try(Cookie.renderRequest(Chunk(RequestCookie("a", s"b${c}c")))).isFailure),
+            bad.forall(c => scala.util.Try(Cookie.renderRequest(Chunk(RequestCookie(s"a${c}b", "c")))).isFailure)
+          )
+        },
+        test("rejects an empty name and a name containing '='") {
+          assertTrue(
+            scala.util.Try(Cookie.renderRequest(Chunk(RequestCookie("", "b")))).isFailure,
+            scala.util.Try(Cookie.renderRequest(Chunk(RequestCookie("a=b", "c")))).isFailure
+          )
+        },
+        test("renderRequestEither returns the error instead of throwing") {
+          assertTrue(
+            Cookie.renderRequestEither(Chunk(RequestCookie("a", "b"))) == Right("a=b"),
+            Cookie.renderRequestEither(Chunk.empty[RequestCookie]) == Right(""),
+            Cookie.renderRequestEither(Chunk(RequestCookie("a", "b"), RequestCookie("c", "d;e"))) ==
+              Left("Invalid cookie value"),
+            Cookie.renderRequestEither(Chunk(RequestCookie("a;b", "c"))) == Left("Invalid cookie name: a;b"),
+            Cookie.renderRequestEither(Chunk(RequestCookie("", "c"))) == Left("Cookie name cannot be empty")
+          )
+        },
+        test("echoes back values that servers set: quoted, '=', base64, JSON, spaces and non-ASCII") {
+          val header =
+            "q=\"abc 123\"; b64=YWJjZA+/==; t=a=b=c; e=; json={\"a\":1,\"b\":\"x\\y\"}; u=caf\u00e9; tab=x\ty; ai[0]=1"
+          assertTrue(Cookie.renderRequest(Cookie.parseRequest(header)) == header)
+        },
+        test("echoes back the value of a parsed set-cookie header") {
+          val echoed = Cookie
+            .parseResponse("token=\"YWJj ZA==\"; Path=/")
+            .map(c => Cookie.renderRequest(Chunk(RequestCookie(c.name, c.value))))
+          assertTrue(echoed == Right("token=YWJj ZA=="))
         }
       ),
       suite("toString")(

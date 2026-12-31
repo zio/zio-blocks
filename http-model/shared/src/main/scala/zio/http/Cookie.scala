@@ -23,9 +23,11 @@ import zio.blocks.maybe.Maybe
 
 /**
  * A cookie as a client sends it in the `cookie` request header: a name and a
- * value, without attributes. Neither field is checked; [[Cookie.renderRequest]]
- * writes them as given. `toString` masks `value` as `<redacted>`; use `value`
- * or [[Cookie.renderRequest]] to read or write the real value.
+ * value, without attributes. The constructor checks neither field;
+ * [[Cookie.renderRequest]] rejects a name or value that would change the
+ * structure of the header (see [[Cookie.renderRequestEither]]). `toString`
+ * masks `value` as `<redacted>`; use `value` or [[Cookie.renderRequest]] to
+ * read or write the real value.
  */
 final case class RequestCookie(name: String, value: String) {
 
@@ -321,29 +323,55 @@ object Cookie {
   }
 
   /**
+   * Renders cookies as the value of a `cookie` header, as
+   * [[renderRequestEither]] does, but throws where that returns `Left`.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if a cookie name or value is invalid
+   */
+  def renderRequest(cookies: Chunk[RequestCookie]): String =
+    renderRequestEither(cookies) match {
+      case Right(value) => value
+      case Left(err)    => throw new IllegalArgumentException(err)
+    }
+
+  /**
    * Renders cookies as the value of a `cookie` header: `name=value` pairs
-   * joined with `; `. Names and values are written as given, without any check,
-   * so a `;` or `=` in them changes how the header parses. No cookies give the
-   * empty string.
+   * joined with `; `. No cookies give the empty string.
+   *
+   * It returns `Left` when a name is empty or contains `;`, `=` or a control
+   * character, or when a value contains `;` or a control character; any of
+   * these would change which cookies or headers the receiver reads. A
+   * horizontal tab is allowed, as it is in any header value.
+   *
+   * The check is looser than the one of [[renderResponseEither]], because a
+   * client has to send back what a server set: quotes, `=`, spaces, commas,
+   * backslashes and non-ASCII characters are written as given. So every cookie
+   * that [[parseRequest]] reads from a valid header value can be rendered
+   * again.
    *
    * {{{
    * import zio.blocks.chunk.Chunk
    *
-   * Cookie.renderRequest(Chunk(RequestCookie("session", "abc123"), RequestCookie("theme", "dark")))
-   * // session=abc123; theme=dark
+   * Cookie.renderRequestEither(Chunk(RequestCookie("session", "\"YWJjZA==\""), RequestCookie("theme", "dark")))
+   * // Right(session="YWJjZA=="; theme=dark)
+   * Cookie.renderRequestEither(Chunk(RequestCookie("theme", "dark; session=forged")))
+   * // Left(Invalid cookie value)
    * }}}
    */
-  def renderRequest(cookies: Chunk[RequestCookie]): String = {
-    if (cookies.isEmpty) return ""
+  def renderRequestEither(cookies: Chunk[RequestCookie]): Either[String, String] = {
     val sb = new StringBuilder
     var i  = 0
     while (i < cookies.length) {
-      if (i > 0) sb.append("; ")
       val c = cookies(i)
+      if (c.name.isEmpty) return Left("Cookie name cannot be empty")
+      if (breaksRequestCookie(c.name) || c.name.indexOf('=') >= 0) return Left(s"Invalid cookie name: ${c.name}")
+      if (breaksRequestCookie(c.value)) return Left("Invalid cookie value")
+      if (i > 0) sb.append("; ")
       sb.append(c.name).append('=').append(c.value)
       i += 1
     }
-    sb.toString
+    Right(sb.toString)
   }
 
   /**
@@ -443,6 +471,20 @@ object Cookie {
     }
 
     Right(sb.toString)
+  }
+
+  /**
+   * Whether `s` contains `;`, which ends a cookie pair, or a control character
+   * other than horizontal tab.
+   */
+  private def breaksRequestCookie(s: String): Boolean = {
+    var i = 0
+    while (i < s.length) {
+      val c = s.charAt(i)
+      if (c == ';' || (c < 0x20 && c != '\t') || c == 0x7f) return true
+      i += 1
+    }
+    false
   }
 
   /** Checks a cookie name against the RFC 6265 token rules. */
