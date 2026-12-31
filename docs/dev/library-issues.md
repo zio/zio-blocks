@@ -4890,6 +4890,8 @@ println(ConfigSource.fromFile(appConf.toString).map(_.all("").keys.toList.sorted
 
 ### config: `ProvenanceMap` prints the raw value of a `Secret` field
 
+**Status.** Fixed on `main`, not yet released: `Config.loadWithProvenance` records the `Secret` paths, and `ProvenanceMap#copy` now keeps them (it used to drop them, so a copy printed those values again). The text below describes 0.0.56.
+
 Found 2026-10-21 while writing the how-to guide `docs/guides/load-configuration-files.md` (backlog H-34), on `main` at `7ebf5bca`. The code is the same at tag `v0.0.56`. Verified by running.
 
 **Summary.** A field typed `Secret` prints as `<secret>` in the decoded case class, but the provenance of the same load shows its value in clear: `ProvenanceMap#provenanceOf` returns a `Provenance.Resolved` whose `toString` includes the raw text, and `ProvenanceMap#dump` hides a value only when its key name looks sensitive, whatever the field's type. `docs/reference/config/config-source.md` ("Redaction is name-based only") tells readers to "use `Secret`" for "values that must never be printed regardless of key", which `dump` does not honour.
