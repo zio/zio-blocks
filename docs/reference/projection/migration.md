@@ -40,7 +40,7 @@ object SchemaHash {
 }
 ```
 
-`compute` returns a fingerprint of the shape of `A`: a SHA-256 hash, as 64 hex characters. The store keeps the fingerprint of the rows it holds next to the watermark, the sequence number of the last event applied, in a table called `_projection_meta`. On `start`, the engine compares the stored fingerprint with the current one:
+`compute` returns a fingerprint of the shape of `A`: a SHA-256 hash, as 64 hex characters. The store keeps the fingerprint of the rows it holds next to the watermarks, the sequence number of the last event applied from each source, in a table called `_projection_meta`; see [Metadata for Several Sources](#metadata-for-several-sources). On `start`, the engine compares the stored fingerprint with the current one:
 
 - No fingerprint is stored, as in a new store: it stores the current one.
 - The fingerprints are the same: nothing happens.
@@ -67,12 +67,12 @@ For those, see [Rebuilding on Demand](#rebuilding-on-demand).
 A full rebuild throws the rows away and computes them again from the stored events:
 
 1. The table is dropped and created again, with the columns of the current row type.
-2. The watermark is set back to 0.
-3. Every event of the projection's event store is read, from the first one, and applied through the handlers.
-4. The watermark and the new fingerprint are saved.
+2. The watermark of every source of the projection is set back to 0.
+3. Every event of every source is read, from the first one, and applied through the handlers.
+4. Each source's watermark and the new fingerprint are saved.
 5. The engine then goes on as usual: it catches up on newer events and follows new ones.
 
-`start` waits for the rebuild, so with a long history the application takes longer to start. In return, old rows get real values for new fields, computed from the events. An event whose change cannot be applied to the table is logged and skipped. An event that can no longer be decoded stops the rebuild; see [Changing the Fields of an Event](#changing-the-fields-of-an-event).
+`start` waits for the rebuild, so with a long history the application takes longer to start. In return, old rows get real values for new fields, computed from the events. An event whose change cannot be applied to the table is logged and skipped without moving that source's watermark past it, until a later event succeeds. If saving a source's watermark fails, the rebuild fails and the new fingerprint is not saved, so the next start rebuilds again; until then the partially rebuilt rows stay visible to queries. An event that can no longer be decoded stops the replay of that source; see [Changing the Fields of an Event](#changing-the-fields-of-an-event).
 
 The example below runs two versions of an application on the same files. The first keeps `UserProfile(id, name)`; the second adds `email`, so its `start` rebuilds the table, and the old users get their email from the stored events:
 
@@ -134,8 +134,8 @@ Until then, the engine keeps applying events to the old table, and the events th
 
 Some changes need a rebuild that the engine cannot detect: a handler that now computes something else, or a change the fingerprint does not see. There are two ways to rebuild:
 
-- Delete the projection's store file while the application is stopped: `<folder>/<name>.db`, with its `-wal` and `-shm` files. For a cross-entity projection, delete its `<name>_shard_*.db` files too, and for a global projection the file is `global/<name>.db`. When the application starts, the empty store has no fingerprint and a watermark of 0, so the engine applies every stored event again as it catches up.
-- In code, call `SchemaEvolution.rebuildWithHash` on the store before the engine starts. It empties the store and applies every stored event again, with the current handlers.
+- Delete the projection's store file while the application is stopped: `<folder>/<name>.db`, with its `-wal` and `-shm` files. For a cross-entity projection, delete its `<name>_shard_*.db` files too, and for a global projection the file is `global/<name>.db`. When the application starts, the empty store has no fingerprint and a watermark of 0 for each source, so the engine applies every stored event of every source again as it catches up.
+- In code, call `SchemaEvolution.rebuildWithHash` on the store before the engine starts, or `SchemaEvolution.rebuildAll` when the projection reads several sources. They empty the store and apply every stored event again, with the current handlers.
 
 The example below runs three versions of an application on the same files. The second changes the handler to store the names in upper case, and its old rows keep their names, because nothing triggers a rebuild. The third rebuilds on demand, before the engine starts:
 
@@ -145,7 +145,17 @@ The example below runs three versions of an application on the same files. The s
 
 It prints `V2 user-1: Alice (not rebuilt)`, then `After rebuildWithHash, user-1: ALICE`.
 
-Neither way works for a projection that reads several sources; see [Limitations](#limitations).
+### Metadata for Several Sources
+
+`_projection_meta` keeps one row for the schema hash and the legacy single-source watermark, named `<table>` (the row type's table in snake_case), and one row for each source's watermark, named `<table>:<source>`. A `%` or `:` in either part is percent-encoded as `%25` or `%3A`. For example, the SQLite store of `Stats` reading `srcA` and `srcB` has rows `stats`, `stats:srcA` and `stats:srcB` in `_projection_meta`.
+
+When a database written by an older version has only the `<table>` row, `start` upgrades it before catch-up:
+
+- **Single source:** the legacy `last_seq` is copied to the source's row, so the projection resumes after the last event it had applied and keeps its rows.
+- **Several sources:** the shared `last_seq` cannot be attributed to any one source. Every source starts at 0 and the existing rows are cleared, so the engine replays every source from the beginning once, rebuilding the rows without skipping events and without applying them twice. If the projection is cross-entity, also delete its shard files, as for any rebuild.
+- **No event stores:** an engine created with `make` or `makeWithConfig` has nothing to replay, so `start` skips the upgrade and leaves the legacy metadata and rows intact; a later engine with event stores upgrades them.
+
+A store written by a custom `ProjectionStore[A]` keeps working through the default implementations of `getLastProcessedSeqFor`, `updateLastProcessedSeqFor` and `migrateLegacyWatermark`, which fall back to the old single-watermark methods; override them to track sources independently.
 
 ### Renaming the Row Class or the Projection
 
@@ -297,15 +307,15 @@ It prints `V2 reads seq 1: AccountOpened(alice,EUR,None,List())`, and for the th
 An event that cannot be decoded fails the whole read:
 
 - While catching up, the engine stops reading that source and logs `bind failed`. It does not follow the source's new events either, until the application is restarted with code that can read the event.
-- During a full rebuild, the replay stops at that event and is logged. The rows hold only the events before it, yet the new fingerprint is saved and the watermark stays at 0. When the application next starts with fixed code, the engine catches up from the first event on top of those rows, so the events the rebuild had applied are applied twice. After fixing the code, [rebuild on demand](#rebuilding-on-demand) instead.
+- During a full rebuild, the replay of that source stops at that event and is logged. The rows hold the events before it, the new fingerprint is saved, and the failed source's watermark is saved at the last event the replay applied (or 0 if none); the watermarks of other sources are saved too. When the application next starts with fixed code, the engine catches up that source after the saved watermark, so already-applied events are not applied again and the unreadable event is retried. After fixing the code, [rebuild on demand](#rebuilding-on-demand) is also safe. If saving the watermark fails instead, the rebuild fails and the new fingerprint is not saved, so the next start replays the rebuild from scratch.
 
 ## Limitations
 
 These cases are not handled yet:
 
-- **Several sources.** A projection that reads several event stores keeps one watermark for all of them, although each store numbers its events from 1. An event appended to one source while the application is stopped can fall below the watermark set by another source, and is then never applied. A full rebuild replays only the first source, and the events of the others below the watermark are lost; deleting the store file does not help.
 - **Cross-entity projections.** A full rebuild writes every row to the main file and leaves the shard files as they were. Later events for those rows fail with `no column named ...`, and queries return the stale rows of the main file. To rebuild such a projection, stop the application and delete the main file and its shard files.
-- **Engines without event stores.** An engine created with `make` or `makeWithConfig` has no event stores, so it cannot rebuild: it logs `no EventStore for source ...`, keeps the old fingerprint, and queries fail on the changed table.
+- **Old multi-source databases.** An existing projection that reads several sources and was written with the old shared watermark cannot recover its per-source positions; on upgrade its rows are cleared and every source replays from 0. See [Metadata for Several Sources](#metadata-for-several-sources).
+- **Engines without event stores.** An engine created with `make` or `makeWithConfig` has no event stores, so it cannot rebuild or migrate old metadata: it logs `no EventStore for source ...`, keeps the old fingerprint, legacy metadata and rows, and queries fail on a changed table.
 - **`TestEngine`.** It starts the engine inside `make`, on new in-memory stores, so a test can neither store an old fingerprint first nor register a migration before `start`. Test a migration with two engines in a row on SQLite files, as the examples on this page do.
 
 ## Advanced: Running the Steps Yourself
@@ -320,6 +330,7 @@ You do not need this section to migrate a projection: the engine runs these step
 object SchemaEvolution {
   def needsRebuild[A: Schema](store: ProjectionStore[A]): Task[Boolean]
   def rebuild[A](store: ProjectionStore[A], eventStore: EventStore[_], spec: Projection[A], currentHash: String): Task[Unit]
+  def rebuildAll[A](store: ProjectionStore[A], sources: List[(String, EventStore[_])], spec: Projection[A], currentHash: String): Task[Unit]
   def rebuildWithHash[A: Schema: EntityPath](store: ProjectionStore[A], eventStore: EventStore[_], spec: Projection[A]): Task[Unit]
   def isSimpleAddFieldMigration(migration: Migration[?, ?]): Boolean
   def tryMigrationShortcut[A: Schema: EntityPath](
@@ -338,10 +349,10 @@ object SchemaEvolution {
 ```
 
 - `needsRebuild` is `true` when a fingerprint is stored and differs from the current one. It is `false` for a new store.
-- `rebuild` does the [full rebuild](#full-rebuild) and saves the fingerprint you pass; `rebuildWithHash` computes the fingerprint from `A`.
+- `rebuild` does the [full rebuild](#full-rebuild) from one event store, attributed to the projection's first source, saves the fingerprint you pass, and resets all declared source watermarks to 0; the sources not replayed stay at 0 so the next catch-up replays them. `rebuildAll` rebuilds from every `(sourceName, eventStore)` pair, resetting and saving each source's watermark, and does nothing for an empty list; `rebuildWithHash` computes the fingerprint from `A` and calls `rebuild`.
 - `isSimpleAddFieldMigration` says whether a migration qualifies for the shortcut: it is not empty, and every step adds a top-level field. It is useful in a test.
 - `tryMigrationShortcut` runs the shortcut and returns `true`, or returns `false` when there is no migration, it does not qualify, the store has no saved schema hash, or the migration's source or target schema does not match the stored and current hashes.
-- `checkAndRebuild` compares the fingerprints, then runs the shortcut or a rebuild, like the engine does on `start`. It returns `true` when it changed the store.
+- `checkAndRebuild` compares the fingerprints, then runs the shortcut or a single-store rebuild, like the engine does on `start` for one source. On `start` with several sources the engine calls `rebuildAll`, so it replays every source. It returns `true` when it changed the store.
 
 `SchemaEvolutionConfig` configures these helpers, not the engine:
 
@@ -357,7 +368,7 @@ final case class SchemaEvolutionConfig(
 - `rebuildParallelism` is how many projections `bulkRebuildPending` rebuilds at the same time.
 - `lazyRebuild` is not read.
 
-The other members of `SchemaEvolution`, `tryMigrationShortcutForSpec`, `registerMigration`, `lazyRebuildIfNeeded` and `bulkRebuildPending`, are the engine's own building blocks and are not meant to be called directly. A custom store takes part in a rebuild and in the shortcut through `recreateTable` and `addColumn`; see [ProjectionStore](./projection-store.md).
+The other members of `SchemaEvolution`, `tryMigrationShortcutForSpec`, `registerMigration`, `lazyRebuildIfNeeded` and `bulkRebuildPending`, are the engine's own building blocks and are not meant to be called directly. A custom store takes part in a rebuild, in per-source watermarks and in the shortcut through `recreateTable`, `addColumn`, `updateLastProcessedSeqFor` and the other per-source metadata methods; see [ProjectionStore](./projection-store.md).
 
 ### `TagInfo` and `TagResolver`
 

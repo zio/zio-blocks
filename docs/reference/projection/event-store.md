@@ -125,7 +125,7 @@ final case class EventEnvelope[+E](
 )
 ```
 
-The engine saves `seq` as its watermark after each event it applies, and resumes after it on restart.
+The engine saves `seq` as that source's watermark after each event it applies, and resumes after it on restart.
 
 ## SQLiteEventStore
 
