@@ -22937,6 +22937,12 @@ object FieldType {
 
 **Suggested fix.** In `deriveRecord`'s `decodeValue`, when `field.type != fieldInfo.tType`, either `TProtocolUtil.skip` the field (treat it as unknown) or fail with `error(...)`. Do the same for the variant's case field. Add a spec per choice.
 
+### Thrift: decoding ignores the element, key and value types of lists and maps
+
+**Fixed** on the branch that added this entry.
+
+Found by reading the code, then confirmed with `ThriftContainerTypeSpec`. The record decoder checked field types (see the entry above), but the sequence and map decoders used only the size from the list or map header, so a `list<byte>` read as a `list<i64>` consumed eight bytes per element: `Left` with an unrelated `Cannot read` error, or a silently wrong value when enough bytes followed (with `TCompactProtocol`, a `map<string, byte>` read as `Map[String, Long]` returned `Map("a" -> -1)`). Decoding now fails for a non-empty container whose types differ from the ones the encoder writes. Empty containers are not checked, `set` is accepted for `list`, and `struct` is accepted for a wrapper, which version 0.0.58 and earlier wrote.
+
 ### Thrift `decode` accepts input with trailing bytes and returns the first value
 
 **Fixed in #2134.**

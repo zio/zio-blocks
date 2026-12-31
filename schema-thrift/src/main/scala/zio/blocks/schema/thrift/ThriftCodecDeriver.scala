@@ -42,7 +42,11 @@ import scala.util.control.NonFatal
  * tagged struct whose fields carry the Thrift type of their value; it decodes
  * back with its kind and primitive type intact. A field whose wire type does
  * not match its schema type is skipped, so a missing field uses its default
- * value (or `None` for an `Option`) and a missing required field fails.
+ * value (or `None` for an `Option`) and a missing required field fails. A
+ * non-empty list or map whose element, key or value type on the wire does not
+ * match the schema fails; a `set` is read as a `list`, the `struct` label that
+ * versions up to 0.0.58 wrote for wrappers is accepted, and an empty list or
+ * map may declare any type.
  */
 object ThriftCodecDeriver extends Deriver[ThriftCodec] {
   // Existential type aliases for internal use
@@ -334,6 +338,7 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
       D.instance(element.metadata).map { codec =>
         val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
         val tType      = getThriftType(element)
+        val isWrapper  = element.isWrapper
         new ThriftCodec[Col[Elem]]() {
           private val constructor     = seqBinding.constructor
           private val deconstructor   = seqBinding.deconstructor
@@ -342,7 +347,10 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
           private val elementClassTag = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
           def decodeValue(protocol: TProtocol): Col[Elem] = {
-            val size    = protocol.readListBegin().size
+            val list = protocol.readListBegin()
+            val size = list.size
+            if (size > 0 && !isReadableAs(list.elemType, elementTType, isWrapper))
+              error(typeMismatch("list element", elementTType, list.elemType))
             val builder =
               constructor.newBuilder[Elem](Math.min(size, TBaseHelper.MAX_PREALLOC_SIZE))(using elementClassTag)
             var idx = 0
@@ -387,6 +395,8 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         val valueReflect = value.asInstanceOf[Reflect[Binding, Value]]
         val keyTType     = getThriftType(keyReflect)
         val valueTType   = getThriftType(valueReflect)
+        val keyWrapper   = keyReflect.isWrapper
+        val valueWrapper = valueReflect.isWrapper
         new ThriftCodec[Map[Key, Value]]() {
           private val constructor   = mapBinding.constructor
           private val deconstructor = mapBinding.deconstructor
@@ -394,7 +404,14 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
           private val valueCodec    = codec2.asInstanceOf[ThriftCodec[Value]]
 
           def decodeValue(protocol: TProtocol): Map[Key, Value] = {
-            val size    = protocol.readMapBegin().size
+            val map  = protocol.readMapBegin()
+            val size = map.size
+            if (size > 0) {
+              if (!isReadableAs(map.keyType, keyTType, keyWrapper))
+                error(typeMismatch("map key", keyTType, map.keyType))
+              if (!isReadableAs(map.valueType, valueTType, valueWrapper))
+                error(typeMismatch("map value", valueTType, map.valueType))
+            }
             val builder = constructor.newObjectBuilder[Key, Value](Math.min(size, TBaseHelper.MAX_PREALLOC_SIZE))
             var idx     = 0
             var k: Key  = null.asInstanceOf[Key]
@@ -484,6 +501,19 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
 
   private def skipField(protocol: TProtocol, tType: Byte): Unit =
     if (tType != TType.VOID) TProtocolUtil.skip(protocol, tType)
+
+  /**
+   * Whether a list element, map key or map value labelled `actual` on the wire
+   * has the layout of `expected`. A `set` is laid out like a `list`, and
+   * versions up to 0.0.58 labelled every wrapper `struct`.
+   */
+  private def isReadableAs(actual: Byte, expected: Byte, isWrapper: Boolean): Boolean =
+    actual == expected ||
+      (expected == TType.LIST && actual == TType.SET) ||
+      (isWrapper && actual == TType.STRUCT)
+
+  private def typeMismatch(part: String, expected: Byte, actual: Byte): String =
+    "Expected Thrift " + part + " type " + expected + ", got " + actual
 
   private def getThriftType[F[_, _]](reflect: Reflect[F, ?]): Byte =
     if (reflect.isInstanceOf[Reflect.Deferred[F, ?]])
