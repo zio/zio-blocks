@@ -171,7 +171,7 @@ object IsNominalTypeNegativeSpec extends ZIOSpecDefault {
     test("IsNominalType derives for the singleton type of a value whose type is an applied alias") {
       val ev = IsNominalType[NominalScala3Fixtures.pair.type]
       assertTrue(
-        ev.typeId.toString == "Pair[+T1, +T2]",
+        ev.typeId.toString == "Pair[X]",
         ev.typeId.fullName == "zio.blocks.typeid.NominalScala3Fixtures.Pair"
       )
     },

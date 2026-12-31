@@ -100,13 +100,12 @@ object Form {
   /**
    * Parses an `application/x-www-form-urlencoded` string such as `a=1&b=x+y`.
    *
-   * The input is split at `&`. In each part, the text before the first `=` is
-   * the name and the rest is the value; a part without `=` becomes a name with
-   * an empty value. `+` becomes a space, and percent-encoded sequences are
-   * decoded (see [[PercentEncoder.decode]]). The empty string gives
-   * [[Form.empty]]. Parts are not trimmed. Empty parts between `&` characters
-   * become an empty name with an empty value, but empty parts at the end of the
-   * input are dropped: `a=1&&b=2` has three entries, `a=1&` has one.
+   * The input is split at `&` and empty parts are skipped. In each part, the
+   * text before the first `=` is the name and the rest is the value; a part
+   * without `=` becomes a name with an empty value. `+` becomes a space, and
+   * percent-encoded sequences are decoded (see [[PercentEncoder.decode]]). The
+   * empty string gives [[Form.empty]]. Parts are not trimmed, and empty parts
+   * at the end of the input are dropped: `a=1&&b=2&` has two entries.
    */
   def fromString(s: String): Form = {
     if (s.isEmpty) return empty
@@ -114,14 +113,16 @@ object Form {
     val builder = Chunk.newBuilder[(String, String)]
     var i       = 0
     while (i < parts.length) {
-      val part  = parts(i)
-      val eqIdx = part.indexOf('=')
-      if (eqIdx >= 0) {
-        val key   = decodeComponent(part.substring(0, eqIdx))
-        val value = decodeComponent(part.substring(eqIdx + 1))
-        builder += (key -> value)
-      } else {
-        builder += (decodeComponent(part) -> "")
+      val part = parts(i)
+      if (part.nonEmpty) {
+        val eqIdx = part.indexOf('=')
+        if (eqIdx >= 0) {
+          val key   = decodeComponent(part.substring(0, eqIdx))
+          val value = decodeComponent(part.substring(eqIdx + 1))
+          builder += (key -> value)
+        } else {
+          builder += (decodeComponent(part) -> "")
+        }
       }
       i += 1
     }

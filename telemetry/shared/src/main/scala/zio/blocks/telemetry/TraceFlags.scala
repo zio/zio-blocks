@@ -69,13 +69,12 @@ object TraceFlags {
 
   /**
    * Parses 2 hex digits, in either case, into trace flags, or returns `None`
-   * when `s` is not 2 characters long or not hexadecimal.
-   *
-   * A known bug: a sign is accepted in place of the first digit, so `"-1"`
-   * gives the flags `ff` and `"+1"` gives `01`.
+   * when `s` is not 2 characters long or not hexadecimal. Signs such as `+` and
+   * `-` are not hexadecimal digits and are rejected.
    */
   def fromHex(s: String): Option[TraceFlags] =
-    if (s.length != 2) None
+    if (s == null || s.length != 2) None
+    else if (!TraceId.isHex(s, 0, 2)) None
     else {
       try {
         val value = java.lang.Integer.parseInt(s, 16) & 0xff

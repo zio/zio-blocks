@@ -160,7 +160,7 @@ final case class Response(
    * @throws java.lang.IllegalArgumentException
    *   if the cookie's name or value is invalid, it has `SameSite=None` without
    *   `Secure` (see `Cookie.renderResponseEither`), or its `expires`, `domain`
-   *   or `path` contains CR or LF
+   *   or `path` contains `;` or a control character
    */
   def addCookie(cookie: ResponseCookie): Response = addHeader("set-cookie", Cookie.renderResponse(cookie))
 }

@@ -5,7 +5,9 @@ title: HxUrlUpdate
 
 `HxUrlUpdate` represents the `hx-push-url` and `hx-replace-url` attributes, controlling whether and how the browser's URL bar updates after an HTMX request. You can enable/disable URL updates as booleans or specify a custom URL to push/replace.
 
-Use `HxUrlUpdate.Enabled` or `HxUrlUpdate(true)` to update the URL with the response URL, or pass a custom URL string/Path/URL to update to a different address. Use `HxUrlUpdate.Disabled` or `HxUrlUpdate(false)` to prevent updates. Here are the core patterns:
+Use `HxUrlUpdate.Enabled` or `HxUrlUpdate(true)` to update the URL with the response URL, or pass a custom URL string/Path/URL to update to a different address. Use `HxUrlUpdate.Disabled` or `HxUrlUpdate(false)` to prevent updates.
+
+The same type is used by the `HX-Push-Url` and `HX-Replace-Url` response headers, but htmx 2 reads those headers as a URL or the literal `false` only: `Enabled` (`true`) is attribute-only and is rejected by the header codecs, because htmx would treat it as the relative URL `true`. Here are the core patterns:
 
 ```scala
 import zio.http.htmx._
@@ -217,7 +219,7 @@ form(
 )
 ```
 
-Both attributes accept the same `HxUrlUpdate` type. Use `replace` for searches, filters, and state changes that shouldn't create browser history entries. Use `push` for navigation to new pages.
+Both attributes accept the same `HxUrlUpdate` type, including `Enabled`, `Disabled`, and a custom URL. The `HX-Push-Url` and `HX-Replace-Url` response headers reuse the type but accept only a URL or `Disabled`. Use `replace` for searches, filters, and state changes that shouldn't create browser history entries. Use `push` for navigation to new pages.
 
 ## Integration with Other Attributes
 
@@ -236,4 +238,4 @@ form(
 )
 ```
 
-The `ToHtmxValue[HxUrlUpdate]` instance renders automatically, so `HxUrlUpdate` values work seamlessly with both attribute keys.
+The `ToHtmxValue[HxUrlUpdate]` instance renders automatically, so `HxUrlUpdate` values work seamlessly with both attribute keys. For the response headers, use `HxUrlUpdate.Disabled` or a URL.

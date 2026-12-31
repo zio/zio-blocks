@@ -30,8 +30,10 @@ trait MediaTypeInterpolator {
     /**
      * Returns the media type written in the literal string, such as
      * `mediaType"text/plain; charset=utf-8"`. The string is checked at compile
-     * time: an empty string, a missing `/`, an empty main type or subtype, or
-     * an interpolated value makes the compilation fail.
+     * time with [[MediaType.parse]]: any invalid input, including an empty
+     * string, a missing `/`, an empty main type or subtype, control characters,
+     * invalid tokens, malformed parameters, or an interpolated value, makes the
+     * compilation fail.
      */
     inline def mediaType(inline args: Any*): MediaType =
       ${ MediaTypeInterpolatorMacros.apply('ctx, 'args) }
@@ -61,59 +63,14 @@ private[mediatype] object MediaTypeInterpolatorMacros {
 
     val mediaTypeStr = parts.mkString
 
-    if (mediaTypeStr.isEmpty) {
-      report.errorAndAbort("Invalid media type: cannot be empty")
-    }
-
-    val (typePart, paramsPart) = mediaTypeStr.indexOf(';') match {
-      case -1 => (mediaTypeStr, "")
-      case i  => (mediaTypeStr.substring(0, i).trim, mediaTypeStr.substring(i + 1))
-    }
-
-    val slashIdx = typePart.indexOf('/')
-    if (slashIdx < 0) {
-      report.errorAndAbort("Invalid media type: must contain '/' separator")
-    }
-
-    val mainType = typePart.substring(0, slashIdx).trim
-    val subType  = typePart.substring(slashIdx + 1).trim
-
-    if (mainType.isEmpty) {
-      report.errorAndAbort("Invalid media type: main type cannot be empty")
-    }
-    if (subType.isEmpty) {
-      report.errorAndAbort("Invalid media type: subtype cannot be empty")
-    }
-
-    val parameters =
-      if (paramsPart.isEmpty) Map.empty[String, String]
-      else {
-        paramsPart
-          .split(';')
-          .map(_.trim)
-          .filter(_.nonEmpty)
-          .flatMap { param =>
-            param.split("=", 2) match {
-              case Array(key, value) => Some(key.trim.toLowerCase -> value.trim)
-              case _                 => None
-            }
-          }
-          .toMap
-      }
-
-    if (parameters.isEmpty) {
-      '{
-        MediaType.parse(${ Expr(mediaTypeStr) }).getOrElse(MediaType(${ Expr(mainType) }, ${ Expr(subType) }))
-      }
-    } else {
-      val paramExprs = parameters.toList.map { case (k, v) => '{ ${ Expr(k) } -> ${ Expr(v) } } }
-      val paramsExpr = '{ Map(${ Varargs(paramExprs) }*) }
-      '{
-        MediaType.parse(${ Expr(typePart) }) match {
-          case Right(predefined) => predefined.copy(parameters = $paramsExpr)
-          case Left(_)           => MediaType(${ Expr(mainType) }, ${ Expr(subType) }, parameters = $paramsExpr)
+    MediaType.parse(mediaTypeStr) match {
+      case Left(err) => report.errorAndAbort(err)
+      case Right(_)  =>
+        '{
+          zio.blocks.mediatype.MediaType
+            .parse(${ Expr(mediaTypeStr) })
+            .fold(err => throw new IllegalArgumentException(err), identity)
         }
-      }
     }
   }
 }

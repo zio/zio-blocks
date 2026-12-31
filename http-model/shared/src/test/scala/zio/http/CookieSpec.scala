@@ -82,9 +82,36 @@ object CookieSpec extends HttpModelBaseSpec {
           val rendered = Cookie.renderRequest(Chunk.empty[RequestCookie])
           assertTrue(rendered == "")
         }
+      ),
+      suite("toString")(
+        test("masks the cookie value") {
+          val rendered = RequestCookie("session", "abc123").toString
+          assertTrue(
+            rendered == "RequestCookie(session,<redacted>)",
+            !rendered.contains("abc123")
+          )
+        }
       )
     ),
     suite("ResponseCookie")(
+      suite("toString")(
+        test("masks the cookie value and keeps the attributes") {
+          val cookie = ResponseCookie(
+            name = "session",
+            value = "abc123",
+            path = Maybe.present(Path("/")),
+            isSecure = true,
+            isHttpOnly = true
+          )
+          val rendered = cookie.toString
+          assertTrue(
+            !rendered.contains("abc123"),
+            rendered.contains("session"),
+            rendered.contains("<redacted>"),
+            rendered.contains("true")
+          )
+        }
+      ),
       suite("parseResponse")(
         test("parses minimal cookie (name=value only)") {
           val result = Cookie.parseResponse("session=abc123")
@@ -401,6 +428,37 @@ object CookieSpec extends HttpModelBaseSpec {
         assertTrue(
           scala.util.Try(Cookie.renderResponse(ResponseCookie("a", "b\r"))).isFailure,
           scala.util.Try(Cookie.renderResponse(ResponseCookie("a", "b\n"))).isFailure
+        )
+      },
+      test("rejects attribute injection through domain, expires and path") {
+        val domainInjection = Cookie.renderResponseEither(
+          ResponseCookie("session", "abc123", domain = Maybe.present("shop.example.com; HttpOnly"))
+        )
+        val expiresInjection = Cookie.renderResponseEither(
+          ResponseCookie(
+            "session",
+            "abc123",
+            expires = Maybe.present("Wed, 21 Oct 2026 07:28:00 GMT; Max-Age=999999999")
+          )
+        )
+        val pathInjection = Cookie.renderResponseEither(
+          ResponseCookie("session", "abc123", path = Maybe.present(Path("/notes; SameSite=None")))
+        )
+        val controlInDomain = Cookie.renderResponseEither(
+          ResponseCookie("session", "abc123", domain = Maybe.present("shop.example.com\u0000"))
+        )
+        assertTrue(
+          domainInjection == Left("Invalid cookie domain"),
+          expiresInjection == Left("Invalid cookie expires"),
+          pathInjection == Left("Invalid cookie path"),
+          controlInDomain == Left("Invalid cookie domain")
+        )
+      },
+      test("renders safe spaces in a cookie path") {
+        assertTrue(
+          Cookie.renderResponseEither(
+            ResponseCookie("a", "b", path = Maybe.present(Path("/notes and things")))
+          ) == Right("a=b; Path=/notes and things")
         )
       }
     )

@@ -16,11 +16,11 @@
 
 package zio.blocks.schema.toon
 
-import zio.blocks.schema.codec.BinaryFormat
+import zio.blocks.schema.codec.Format
 
 /**
- * The TOON [[zio.blocks.schema.codec.BinaryFormat]]: MIME type `text/toon`,
- * with codecs derived by the default [[ToonCodecDeriver]]. Pass it to
+ * The TOON [[zio.blocks.schema.codec.Format]]: MIME type `text/toon`, with
+ * codecs derived by the default [[ToonCodecDeriver]]. Pass it to
  * `Schema#derive` to get a [[ToonCodec]] for a type. TOON (Token-Oriented
  * Object Notation) writes the JSON data model as indented `key: value` lines,
  * with each array's length in its header and an optional table form for arrays
@@ -46,4 +46,4 @@ import zio.blocks.schema.codec.BinaryFormat
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/toon/ TOON]]
  */
-object ToonFormat extends BinaryFormat("text/toon", ToonCodecDeriver)
+object ToonFormat extends Format[ToonCodec]("text/toon", ToonCodecDeriver)

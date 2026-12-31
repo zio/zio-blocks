@@ -16,7 +16,7 @@
 
 package zio.blocks.schema.msgpack
 
-import zio.blocks.schema.codec.BinaryFormat
+import zio.blocks.schema.codec.Format
 
 /**
  * The MessagePack format: pass it to `Schema#derive` to get a
@@ -52,4 +52,4 @@ import zio.blocks.schema.codec.BinaryFormat
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/messagepack/ MessagePack]]
  */
-object MessagePackFormat extends BinaryFormat("application/msgpack", MessagePackCodecDeriver)
+object MessagePackFormat extends Format[MessagePackCodec]("application/msgpack", MessagePackCodecDeriver)

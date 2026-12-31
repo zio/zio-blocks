@@ -81,15 +81,13 @@ object TraceId {
 
   /**
    * Parses 32 hex digits, in either case, into `(hi, lo)`, or returns `None`
-   * when `s` is not 32 characters long or not hexadecimal. Thirty-two zeros
-   * give `Some((0, 0))`, so check `isValid`.
-   *
-   * A known bug: a `+` is accepted in place of the first digit of either half,
-   * so `"+bf92f3577b34da6a3ce929d0e0e4736"` parses as
-   * `0bf92f3577b34da6a3ce929d0e0e4736`.
+   * when `s` is not 32 characters long or not hexadecimal. Signs such as `+`
+   * and `-` are not hexadecimal digits and are rejected. Thirty-two zeros give
+   * `Some((0, 0))`, so check `isValid`.
    */
   def fromHex(s: String): Option[(Long, Long)] =
-    if (s.length != 32) None
+    if (s == null || s.length != 32) None
+    else if (!isHex(s, 0, 16) || !isHex(s, 16, 32)) None
     else {
       try {
         val hi = java.lang.Long.parseUnsignedLong(s.substring(0, 16), 16)
@@ -99,4 +97,24 @@ object TraceId {
         case _: NumberFormatException => None
       }
     }
+
+  private[telemetry] def isHex(s: String, from: Int, until: Int): Boolean = {
+    var i = from
+    while (i < until) {
+      val c = s.charAt(i)
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false
+      i += 1
+    }
+    true
+  }
+
+  private[telemetry] def isLowerHex(s: String, from: Int, until: Int): Boolean = {
+    var i = from
+    while (i < until) {
+      val c = s.charAt(i)
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false
+      i += 1
+    }
+    true
+  }
 }

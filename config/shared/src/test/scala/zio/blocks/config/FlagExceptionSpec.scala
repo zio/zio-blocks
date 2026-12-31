@@ -70,6 +70,15 @@ object FlagExceptionSpec extends ZIOSpecDefault {
       test("has no stack trace") {
         val ex = FlagValueParseException("f", "v", "T")
         assertTrue(ex.getStackTrace.length == 0)
+      },
+      test("toString and getMessage redact sensitive flag values") {
+        val ex = FlagValueParseException("API_KEY", "hunter2", "Int")
+        assertTrue(
+          ex.getMessage.contains("<secret>"),
+          !ex.getMessage.contains("hunter2"),
+          !ex.toString.contains("hunter2"),
+          ex.toString.contains("<secret>")
+        )
       }
     ),
     suite("FlagNameException")(
@@ -138,6 +147,14 @@ object FlagExceptionSpec extends ZIOSpecDefault {
       test("has no stack trace") {
         val ex = FlagExpressionParseException("f", "e", "d")
         assertTrue(ex.getStackTrace.length == 0)
+      },
+      test("redacts expression for sensitive flag names") {
+        val ex = FlagExpressionParseException("db.password", "hunter2@bad/150%", "bad")
+        assertTrue(
+          ex.getMessage.contains("<secret>"),
+          !ex.getMessage.contains("hunter2"),
+          !ex.toString.contains("hunter2")
+        )
       }
     ),
     suite("common properties")(

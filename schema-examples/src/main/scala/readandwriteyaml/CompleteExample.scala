@@ -150,12 +150,12 @@ object CompleteExample {
     case _                       => Nil
   }
 
-  def readChecked(text: String): Either[String, Yaml] = {
-    val tree   = YamlReader.read(text)
-    val unread = keysInText(text).diff(keysInTree(tree))
-    if (unread.isEmpty) Right(tree)
-    else Left(s"YAML not fully read, missing keys: ${unread.distinct.mkString(", ")}")
-  }
+  def readChecked(text: String): Either[String, Yaml] =
+    scala.util.Try(YamlReader.read(text)).toEither.left.map(_.getMessage).flatMap { tree =>
+      val unread = keysInText(text).diff(keysInTree(tree))
+      if (unread.isEmpty) Right(tree)
+      else Left(s"YAML not fully read, missing keys: ${unread.distinct.mkString(", ")}")
+    }
 
   def decodeChecked[A](codec: YamlCodec[A], text: String): Either[String, A] =
     readChecked(text).flatMap { tree =>

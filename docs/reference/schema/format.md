@@ -8,18 +8,14 @@ A `Format` is an abstraction that bundles together everything needed to serializ
 
 ## Overview
 
-The `Format` trait defines the structure for any serialization format. Each format specifies the types for decoding input, encoding output, the codec typeclass, MIME type, and the deriver used to generate codecs from schemas:
+The `Format` class defines the structure for any serialization format. Each format bundles a codec type `TC` (whose codecs are `Codec[A]`s), a MIME type, and the deriver used to generate codecs from schemas:
 
 ```scala mdoc:compile-only
 import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.derive.Deriver
 
-sealed trait Format {
-  type DecodeInput
-  type EncodeOutput
-  type TypeClass[A] <: Codec[DecodeInput, EncodeOutput, A]
-  def mimeType: String
-  def deriver: Deriver[TypeClass]
+abstract class Format[TC[A] <: Codec[A]](val mimeType: String, val deriver: Deriver[TC]) {
+  type TypeClass[A] = TC[A]
 }
 ```
 
@@ -46,53 +42,33 @@ val decoded: Either[SchemaError, Person] = codec.decode(bytes)
 
 ## Format Categories
 
-Formats are categorized into `BinaryFormat` and `TextFormat`, which specify the types of input and output for encoding and decoding:
-
-```scala
-import java.nio.{ByteBuffer, CharBuffer}
-import zio.blocks.schema.codec.{BinaryCodec, TextCodec}
-import zio.blocks.schema.derive.Deriver
-
-abstract class BinaryFormat[TC[A] <: BinaryCodec[A]](val mimeType: String, val deriver: Deriver[TC]) extends Format {
-  type DecodeInput  = ByteBuffer
-  type EncodeOutput = ByteBuffer
-}
-
-abstract class TextFormat[TC[A] <: TextCodec[A]](val mimeType: String, val deriver: Deriver[TC]) extends Format {
-  type DecodeInput  = CharBuffer
-  type EncodeOutput = CharBuffer
-}
-```
-
-**BinaryFormat** — Encodes and decodes data as bytes (`ByteBuffer`). Used for binary formats (Avro, Thrift, MessagePack) and also for the text-based formats whose codecs read and write UTF-8 bytes (JSON, YAML, XML, TOON).
-
-**TextFormat** — Encodes and decodes data as characters (`CharBuffer`). Among the built-in formats, only CSV (`CsvFormat`) is a `TextFormat`.
+Every format extends `Format` directly with its codec type: `abstract class Format[TC[A] <: Codec[A]](mimeType: String, deriver: Deriver[TC])`. Its codecs always encode to and decode from `Array[Byte]`, so one `Schema#encode`/`Schema#decode` API serves every format, text ones included — the CSV codec returns UTF-8 bytes for a row.
 
 ### Example: JsonFormat
 
-The `JsonFormat` is a `BinaryFormat` that represents JSON serialization, where both the input for decoding and output for encoding are `ByteBuffer`, the MIME type is `application/json`, and the deriver for generating codecs from schemas is `JsonCodecDeriver`:
+The `JsonFormat` represents JSON serialization: its codec type is `JsonCodec`, its MIME type is `application/json`, and the deriver for generating codecs from schemas is `JsonCodecDeriver`:
 
 ```scala mdoc:compile-only
 import zio.blocks.schema.json._
 
-object MyJsonFormat extends zio.blocks.schema.codec.BinaryFormat("application/json", JsonCodecDeriver)
+object MyJsonFormat extends zio.blocks.schema.codec.Format[JsonCodec]("application/json", JsonCodecDeriver)
 ```
 
 ## Defining a Custom Format
 
-To add a new serialization format, define a codec base class that extends `BinaryCodec` (or `TextCodec`), a `Deriver` that builds those codecs from a schema, and a `BinaryFormat` (or `TextFormat`) singleton that ties them to a MIME type:
+To add a new serialization format, define a codec base class that extends `Codec`, a `Deriver` that builds those codecs from a schema, and a `Format` singleton that ties them to a MIME type:
 
 ```scala mdoc:compile-only
-import zio.blocks.schema.codec.{BinaryCodec, BinaryFormat}
+import zio.blocks.schema.codec.{Codec, Format}
 import zio.blocks.schema.derive.Deriver
 
 // The codec type of the format: every codec the deriver builds extends it
-abstract class MyCodec[A] extends BinaryCodec[A]
+abstract class MyCodec[A] extends Codec[A]
 
 // One method per kind of schema node: primitive, record, variant, sequence, map, wrapper and dynamic value
 lazy val myDeriver: Deriver[MyCodec] = ???
 
-object MyFormat extends BinaryFormat[MyCodec]("application/x-myformat", myDeriver)
+object MyFormat extends Format[MyCodec]("application/x-myformat", myDeriver)
 ```
 
 `MyFormat` then works wherever a built-in format does, as in `Schema[A].derive(MyFormat)` and `Schema#decode(MyFormat)`. The guide [How to Write a Codec for a New Wire Format](../../guides/write-a-codec-for-a-new-wire-format.md) implements every `Deriver` method for a small binary format, with decode errors that carry a path, and [Type-class Derivation](./type-class-derivation.md) explains each method's parameters.

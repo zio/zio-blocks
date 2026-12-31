@@ -100,6 +100,58 @@ object ContentTypeSpec extends HttpModelBaseSpec {
       test("parameters with spaces around equals") {
         val result = ContentType.parse("text/plain; charset = utf-8")
         assertTrue(result == Right(ContentType(MediaTypes.text.`plain`, charset = Maybe.present(Charset.UTF8))))
+      },
+      test("parses a quoted charset with escaped characters") {
+        assertTrue(
+          ContentType.parse("text/plain; CHARSET=\"utf-8\"") == Right(
+            ContentType(MediaTypes.text.`plain`, charset = Maybe.present(Charset.UTF8))
+          ),
+          ContentType.parse("text/plain; charset=\"iso-8859-1\"") == Right(
+            ContentType(MediaTypes.text.`plain`, charset = Maybe.present(Charset.ISO_8859_1))
+          )
+        )
+      },
+      test("parses a quoted boundary and unescapes quoted pairs") {
+        val result = ContentType.parse("""multipart/form-data; boundary="abc 123"""")
+        assertTrue(
+          result == Right(
+            ContentType(MediaTypes.multipart.`form-data`, boundary = Maybe.present(Boundary("abc 123")))
+          )
+        )
+      },
+      test("keeps a semicolon inside a quoted parameter value") {
+        val result = ContentType.parse("""text/plain; note="a;b"; charset=utf-8""")
+        assertTrue(
+          result == Right(ContentType(MediaTypes.text.`plain`, charset = Maybe.present(Charset.UTF8)))
+        )
+      },
+      test("rejects a malformed quoted parameter value") {
+        assertTrue(
+          ContentType.parse("text/plain; charset=\"utf-8").isLeft,
+          ContentType.parse("text/plain; boundary=\"abc\" trailing").isLeft
+        )
+      },
+      test("quotes a boundary that is not a token when rendering and round-trips it") {
+        val ct = ContentType(MediaTypes.multipart.`form-data`, boundary = Maybe.present(Boundary("abc 123")))
+        assertTrue(
+          ct.render == """multipart/form-data; boundary="abc 123"""",
+          ContentType.parse(ct.render) == Right(ct)
+        )
+      },
+      test("ignores empty parameter values and parameter names") {
+        assertTrue(
+          ContentType.parse("text/plain; charset=") == Right(ContentType(MediaTypes.text.`plain`)),
+          ContentType.parse("text/plain; =ignored; charset=utf-8") == Right(
+            ContentType(MediaTypes.text.`plain`, charset = Maybe.present(Charset.UTF8))
+          )
+        )
+      },
+      test("quotes an empty boundary when rendering and round-trips it") {
+        val ct = ContentType(MediaTypes.multipart.`form-data`, boundary = Maybe.present(Boundary("")))
+        assertTrue(
+          ct.render == """multipart/form-data; boundary=""""",
+          ContentType.parse(ct.render) == Right(ct)
+        )
       }
     ),
     suite("convenience constructors")(

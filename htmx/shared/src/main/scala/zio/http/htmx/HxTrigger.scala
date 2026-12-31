@@ -124,8 +124,22 @@ final case class HxTrigger private (
   /**
    * Adds or replaces the `from:` modifier with a rendered [[HxTarget]], such as
    * `from:closest form`.
+   *
+   * htmx resolves the extended selector from the triggering element, so
+   * `closest`, `find`, `next`, `previous` and CSS targets work there.
+   * [[HxTarget.This]] is not one of htmx's extended selector keywords for
+   * `from:` and is rejected.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `target` is [[HxTarget.This]]
    */
-  def from(target: HxTarget): HxTrigger = fromRaw(target.render)
+  def from(target: HxTarget): HxTrigger = target match {
+    case HxTarget.This =>
+      throw new IllegalArgumentException(
+        "HTMX trigger from does not accept HxTarget.This; omit from or use a CSS or relative selector"
+      )
+    case _ => fromRaw(target.render)
+  }
 
   /** Adds or replaces the `target:` modifier with a typed CSS selector. */
   def target(selector: CssSelector): HxTrigger =
@@ -203,8 +217,13 @@ final case class HxTrigger private (
     sb.toString
   }
 
-  private def withModifier(modifier: HxTrigger.Modifier): HxTrigger =
+  private def withModifier(modifier: HxTrigger.Modifier): HxTrigger = {
+    if (event == "every" || event.startsWith("every "))
+      throw new IllegalArgumentException(
+        "HTMX polling triggers support only a JavaScript filter; modifier is not read by htmx: " + modifier.render
+      )
     copy(modifiers = HxTrigger.normalize(modifiers, modifier))
+  }
 }
 
 /**
@@ -247,13 +266,13 @@ object HxTrigger {
     /** `first`: queues the first such event. */
     case object First extends QueueStrategy { def render: String = "first" }
 
-    /** `last`: queues the last such event. */
+    /** `last`: queues the last such event (the default). */
     case object Last extends QueueStrategy { def render: String = "last" }
 
     /** `all`: queues every such event. */
     case object All extends QueueStrategy { def render: String = "all" }
 
-    /** `none`: queues no events. */
+    /** `none`: drops events that arrive while a request is in flight. */
     case object None extends QueueStrategy { def render: String = "none" }
   }
 
@@ -390,6 +409,10 @@ object HxTrigger {
   /**
    * Creates an `every <interval>` polling trigger, such as `every 2s`. The
    * interval renders as in [[HxSwap#swap]].
+   *
+   * htmx reads only an optional [[HxTrigger#filter]] on a polling trigger;
+   * other modifiers are not part of its `every` grammar and throw an
+   * `IllegalArgumentException` when added.
    *
    * @throws java.lang.IllegalArgumentException
    *   if `duration` is negative

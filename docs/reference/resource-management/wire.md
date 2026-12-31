@@ -89,7 +89,7 @@ Write a `Resource.from` as a `def`, not a `val`. A known bug in 0.0.56: a `Resou
 :::
 
 **Benefits:**
-- **Compile-time graph validation** — missing dependencies and duplicate providers are reported at compile time; a dependency cycle is not (see the note below)
+- **Compile-time graph validation** — missing dependencies, duplicate providers, and dependency cycles are reported at compile time
 - **Automatic finalization** — `AutoCloseable` resources are finalized in LIFO order
 - **Sharing control** — choose which services are singletons (shared) vs fresh per allocation (unique)
 - **Type-safe construction** — no stringly-typed dependency resolution
@@ -539,7 +539,7 @@ A known bug in 0.0.56: on Scala 3, an explicit unique wire is also built once an
 
 The macro reports missing dependencies and duplicate providers at compile time. For what each error looks like and how to fix it, see [How to Fix Common Scope and Wire Compile Errors](../../guides/fix-scope-and-wire-compile-errors.md).
 
-A known bug in 0.0.56: a dependency cycle does not produce a cycle error. The `Resource.from` macro crashes instead (#1767), so do not rely on cycle detection yet.
+A dependency cycle produces an E10 `Dependency cycle detected` compile error with the cycle path.
 
 The `AppConfig` leaf above is hardcoded, which is rarely what a real graph wants. `Config.wire[A]` produces a `Wire.Shared[ConfigSource, A]` that decodes `A` from an injected `ConfigSource`, so configuration becomes a node in the graph rather than something resolved before it — see [Config](../config/index.md). For a complete walkthrough, see [How to Feed Configuration into a Wire Dependency Graph](../../guides/feed-config-into-a-wire-graph.md).
 
@@ -548,7 +548,7 @@ The `AppConfig` leaf above is hardcoded, which is rarely what a real graph wants
 | Feature | Wire | Manual Passing | Service Locator |
 |---------|------|----------------|-----------------|
 | **Type safety** | ✓ (compile-time validation) | ✓ (implicit) | ✗ (string keys) |
-| **Cycle detection** | ✗ (a cycle crashes the macro in 0.0.56) | ✗ | ✗ (runtime) |
+| **Cycle detection** | ✓ (compile-time E10 error) | ✗ | ✗ (runtime) |
 | **Sharing semantics** | ✓ (configurable) | Manual | ✓ (singleton pattern) |
 | **Finalization** | ✓ (LIFO, automatic) | Manual | Manual |
 | **Performance** | ~0 overhead (macro-generated) | ~0 overhead | ~1 allocation overhead |

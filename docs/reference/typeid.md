@@ -215,6 +215,18 @@ ageId.aliasedTo
 
 For normal use, you don't need `TypeId.opaque` directly. When you define an opaque type in your code, the `TypeId.of` macro automatically derives the correct TypeId with its representation. The `opaque` smart constructor is for **advanced use cases**: unit testing with synthetic opaque type metadata, code generators that create opaque types dynamically, or frameworks that need to construct type metadata for dynamically-discovered opaque types. Unless you're building one of these, `TypeId.of` is the right tool.
 
+A ZIO Prelude newtype over a primitive or `String` gets the same treatment: it erases to the type it wraps, so `TypeId.of` gives it an opaque TypeId named after its companion, with the wrapped type as its representation. A record field of that type is then laid out like the wrapped type, whether its schema is derived or written with `Schema#transform`:
+
+```scala mdoc
+import zio.prelude.Newtype
+
+object Score extends Newtype[Int]
+
+TypeId.of[Score.Type].name
+TypeId.of[Score.Type].isOpaque
+TypeId.of[Score.Type].representation
+```
+
 For testing or code generation, construct an opaque TypeId:
 
 ```scala
@@ -396,7 +408,7 @@ cacheId.typeParams.map(p => (p.name, p.variance.symbol))
 
 #### `TypeParam` — Type Parameter Details
 
-Each element in `TypeId#typeParams` is a `TypeParam` value. A type parameter defines a single formal parameter in a generic type's declaration — its name, position, variance (covariance, contravariance, invariance), bounds, and kind. When you derive a `TypeId` for a generic type like `Box[+A]`, the macro records each declared parameter's name, position, and variance as a `TypeParam` so you can inspect them at runtime. The macro does not record bounds or kinds: every derived parameter has `TypeBounds.Unbounded` bounds and `Kind.Type` (a known bug in 0.0.56). To record a kind, build the parameter by hand, for example with `TypeParam.higherKinded`.
+Each element in `TypeId#typeParams` is a `TypeParam` value. A type parameter defines a single formal parameter in a generic type's declaration — its name, position, variance (covariance, contravariance, invariance), bounds, and kind. When you derive a `TypeId` for a generic type like `Box[+A]`, the macro records each declared parameter's name, position, variance, bounds and kind as a `TypeParam` so you can inspect them at runtime. `F` in `Functor[F[_]]` has kind `Kind.Star1`, and `A` in `Bounded[A <: AnyVal]` has `AnyVal` as its upper bound. You can also build a parameter by hand, for example with `TypeParam.higherKinded`.
 
 `TypeParam` has these fields:
 
@@ -432,7 +444,7 @@ paramF.kind
 paramF.isTypeConstructor
 ```
 
-Although `F` is declared as `F[_]`, the last two lines show `Type` and `false`: derivation does not record kinds. A parameter built by hand with `TypeParam.higherKinded` does carry one:
+`F` is declared as `F[_]`, so derivation records kind `Kind.Star1` (`Arrow(List(Type),Type)`) and `isTypeConstructor` is `true`. A parameter built by hand with `TypeParam.higherKinded` carries the same kind:
 
 ```scala mdoc
 val handBuiltF = TypeParam.higherKinded("F", 0)
@@ -776,7 +788,7 @@ colorId.isEnum
 |-------------|--------------------------------------------------------|
 | `isTuple`   | Normalized type is `scala.TupleN`                      |
 | `isProduct` | Normalized type is `scala.Product` or `scala.ProductN` |
-| `isSum`     | Normalized type is named `Either` or `Option`          |
+| `isSum`     | Normalized type is `Option` or `Either`                |
 | `isEither`  | Normalized type is `scala.util.Either`                 |
 | `isOption`  | Normalized type is `scala.Option`                      |
 
@@ -811,9 +823,9 @@ TypeId.of[Either[String, Int]].isEither
 TypeId.of[Either[String, Int]].isSum
 ```
 
-[//]: # (:::note)
-[//]: # (**Practical guidance:** Always use `isEither` for `scala.util.Either` and `isOption` for `scala.Option`. The `isSum` predicate is rarely needed — it checks for hypothetical types named `"Option"` or `"Either"` placed directly in the `scala` package itself &#40;not in `scala.util` subpackage&#41;, which almost never occurs in real code.)
-[//]: # (:::)
+:::note
+`isSum` is true for both `scala.Option` and `scala.util.Either` (and for a synthetic type named `Either` in package `scala`), so `TypeId.of[Either[String, Int]].isSum` and `TypeId.of[Option[String]].isSum` both return `true`. Use `isEither` or `isOption` when you need to distinguish them.
+:::
 
 ### Subtype Relationships
 
@@ -1314,7 +1326,7 @@ On Scala.js, `clazz` always returns `None`. Use `classTag` instead when you need
 
 #### `construct` — Reflective Construction
 
-Creates a value of this type on the JVM from a `Chunk[AnyRef]` of arguments. `List`, `Vector`, `Set`, `Seq`, `IndexedSeq`, `Map`, `Option`, `Some`, `None`, `Either`, `Tuple2`, `Tuple3`, and several `java.time` types are built directly; any other type is built by reflection with the first public constructor whose parameter count and types fit the arguments. Returns `Left` with an error message on Scala.js or when construction fails (no constructor fits, the constructor throws, or the type is abstract). Primitive values must be explicitly boxed since the argument type is `AnyRef`:
+Creates a value of this type on the JVM from a `Chunk[AnyRef]` of arguments. `List`, `Vector`, `Set`, `Seq`, `IndexedSeq`, `Map`, `Option`, `Some`, `None`, `Either`, `Tuple2`, `Tuple3`, `Array`, and several `java.time` types are built directly; any other type is built by reflection with the first public constructor whose parameter count and types fit the arguments. Returns `Left` with an error message on Scala.js or when construction fails (no constructor fits, the constructor throws, or the type is abstract). Primitive values must be explicitly boxed since the argument type is `AnyRef`:
 
 ```scala
 sealed trait TypeId[A <: AnyKind] {
@@ -1352,7 +1364,7 @@ TypeId.of[Vector[Int]].construct(Chunk(1: Integer, 2: Integer, 3: Integer))
 TypeId.of[Set[String]].construct(Chunk("x", "y", "z"))
 ```
 
-`Array`, `ArraySeq`, and `Chunk` are not among the types `construct` knows, so it falls back to reflection, which cannot build them. `Chunk` and `ArraySeq` give `Left`. `Array` gives `Left` too, except for a single boxed `Int`, where it returns a meaningless `scala.Array` object instead of an array (a known bug in 0.0.56):
+`Array` is built from its type argument when that argument is a simple `TypeRepr.Ref` with a known class: boxed arguments are stored in an array of the element type, while mismatched argument types, applied element types (such as `Array[List[Int]]`), and nested raw arrays give `Left`. `ArraySeq` and `Chunk` are not among the types `construct` knows, so they fall back to reflection and give `Left`:
 
 ```scala mdoc
 TypeId.of[Chunk[Int]].construct(Chunk(1: Integer, 2: Integer))
@@ -1391,7 +1403,7 @@ These concepts are essential for building type-indexed registries that recognize
 
 #### `TypeId.normalize` — Resolve Aliases
 
-Resolves chains of type aliases to the underlying type. For example, `type MyList = List[Int]` normalizes to `List[Int]`. An id that is not an alias comes back unchanged, and an opaque type is not unwrapped. An alias of a union or intersection type stays as it is, and on Scala 3 an alias of a tuple type and an applied alias with type parameters also come back unchanged (a known bug in 0.0.56):
+Resolves chains of type aliases to the underlying type. For example, `type MyList = List[Int]` normalizes to `List[Int]`. An id that is not an alias comes back unchanged, and an opaque type is not unwrapped. An alias of a union or intersection type stays as it is; an alias of a tuple type normalizes to the `TupleN` type, and an applied alias with type parameters substitutes its arguments:
 
 ```scala
 object TypeId {
@@ -1462,7 +1474,7 @@ object TypeId {
 
 #### `TypeId.unapplied` — Strip Type Arguments
 
-Returns the type constructor by stripping all type arguments; an id that is not applied comes back unchanged. For example, `TypeId.unapplied(TypeId.of[List[Int]])` equals `TypeId.list`. On Scala 2 it also equals `TypeId.of[List[_]]`, but on Scala 3 it does not equal `TypeId.of[List]`, which derives the `scala.package.List` alias instead (a known bug in 0.0.56), so compare with `TypeId.list`:
+Returns the type constructor by stripping all type arguments; an id that is not applied comes back unchanged. For example, `TypeId.unapplied(TypeId.of[List[Int]])` equals `TypeId.list`, and so do `TypeId.of[List]` and `TypeId.of[List[_]]`:
 
 ```scala
 object TypeId {
@@ -1533,7 +1545,7 @@ The `defKind` property (documented in [Core Operations](#type-classification)) r
 
 ## Type Parameters and Generics
 
-When you derive a TypeId for a generic type, the macro captures its type parameters (name, position, and variance) and any applied type arguments. It does not record the parameters' bounds or kinds (a known bug in 0.0.56).
+When you derive a TypeId for a generic type, the macro captures its type parameters (name, position, variance, bounds and kind) and any applied type arguments. An alias reports its own type parameters; on Scala 3 those parameters are reported as invariant.
 
 A **raw type constructor** is a generic type without any type arguments filled in. For example, `List` by itself (without `[Int]` or `[String]`) is a raw type constructor. Scala 3 supports deriving TypeIds directly for raw type constructors, but Scala 2 has restrictions due to its type system:
 
@@ -1586,7 +1598,7 @@ cacheId.typeParams
 cacheId.arity
 ```
 
-Each derived `TypeParam` records the parameter's name, position, and variance, and always reports `Kind.Type`:
+Each derived `TypeParam` records the parameter's name, position, variance and kind:
 
 ```scala mdoc
 val containerParam = containerId.typeParams.head
@@ -1650,7 +1662,7 @@ Variance.Covariant.flip
 
 **Kind** describes the "type of a type"—it captures whether something is a concrete type or a type constructor, and how many type parameters it requires. A **proper type** like `Int` or `Box[String]` has kind `*` (zero parameters). A **unary type constructor** like `List` has kind `* -> *` (takes one type parameter). A **binary type constructor** like `Map` has kind `* -> * -> *` (takes two). **Higher-kinded types** like `Runnable[F[_]]` have kinds like `(* -> *) -> *` (takes a type constructor as a parameter). Kind information is essential for generic programming, enforcing API contracts, and enabling advanced patterns like monad transformers.
 
-`TypeId` reports how many type parameters a type declares through `arity`, but derivation does not compute the `Kind` of those parameters: every derived `TypeParam` has kind `Kind.Type`, even when the parameter is itself a type constructor (a known bug in 0.0.56). The `kind` values below therefore all print `Type`. The table at the end of this section lists the predefined `Kind` values, which you can give to a `TypeParam` you build by hand:
+`TypeId` reports how many type parameters a type declares through `arity`, and each derived `TypeParam` records its kind: `Container` and `Cache` parameters have kind `Kind.Type`, while a higher-kinded parameter such as `F[_]` in `Runnable` has kind `Kind.Star1`. The table at the end of this section lists the predefined `Kind` values:
 
 ```scala mdoc:silent:reset
 import zio.blocks.typeid._
@@ -1690,7 +1702,7 @@ cacheId.arity
 cacheId.typeParams.map(p => (p.name, p.kind))
 ```
 
-A higher-kinded type (`(* -> *) -> *`) — one whose type parameter is itself a type constructor. `Runnable` declares `F[_]`, yet the derived parameter reports kind `Type` with arity 0:
+A higher-kinded type (`(* -> *) -> *`) — one whose type parameter is itself a type constructor. `Runnable` declares `F[_]`, and the derived parameter reports kind `Kind.Star1` (`Arrow(List(Type),Type)`) with arity 1:
 
 ```scala mdoc
 val runnableId = TypeId.of[Runnable]
@@ -1698,7 +1710,7 @@ runnableId.typeParams.head.kind
 runnableId.typeParams.head.kind.arity
 ```
 
-To record the kind, build the parameter by hand with `TypeParam.higherKinded`:
+A parameter built by hand with `TypeParam.higherKinded` has the same kind:
 
 ```scala mdoc
 val handBuiltParam = TypeParam.higherKinded("F", 0)

@@ -32,13 +32,17 @@ import zio.http.QueryParams
  * written without a value, as in `?gift` or `?gift=`, is present with the empty
  * string, which decodes as a `String` but not as a number or a `Boolean`.
  *
- * Only these types decode: `String`, `Boolean`, `Char`, `Byte`, `Short`, `Int`,
- * `Long`, `Float`, `Double`, `BigInt`, `BigDecimal` and `java.util.UUID`. Any
- * other `Schema[T]` compiles but gives `Malformed` for every value, a known
- * bug: an `Option`, a collection or a wrapper type gives "Unsupported schema
- * type for string decoding", and a `java.time` type gives "Unsupported
- * primitive type for string decoding". No method checks the `Validation` a
- * schema carries. To read a whole case class of parameters at once, derive a
+ * Every primitive type decodes: `String`, `Boolean`, `Char`, `Byte`, `Short`,
+ * `Int`, `Long`, `Float`, `Double`, `BigInt`, `BigDecimal`, `java.util.UUID`,
+ * `java.util.Currency`, `Unit`, and the `java.time` types (`Duration`,
+ * `Instant`, `LocalDate`, `LocalDateTime`, `LocalTime`, `OffsetDateTime`,
+ * `OffsetTime`, `Period`, `MonthDay`, `Year`, `YearMonth`, `ZoneId`,
+ * `ZoneOffset`, `ZonedDateTime`, `DayOfWeek`, `Month`), using each type's
+ * canonical string form. A primitive schema's `Validation` is checked after
+ * parsing, so a range or pattern constraint fails with `Malformed`. Any other
+ * `Schema[T]` compiles but gives `Malformed` for every value: an `Option`, a
+ * collection or a wrapper type gives "Unsupported schema type for string
+ * decoding". To read a whole case class of parameters at once, derive a
  * [[QueryCodec]] instead.
  *
  * {{{
@@ -54,6 +58,10 @@ import zio.http.QueryParams
  * params.query[Int]("limit")          // Left(Malformed(limit,abc,Cannot parse 'abc' as Int))
  * params.queryOrElse[Int]("size", 20) // 20
  * }}}
+ *
+ * Use `query` or `queryAll` when a malformed value must be reported to the
+ * client; `queryOrElse` throws `IllegalArgumentException` for a malformed value
+ * and falls back to its default only when the key is absent.
  *
  * @see
  *   [[https://zioblocks.com/reference/http-model/schema/ Schema-Based Typed Access]]
@@ -101,12 +109,20 @@ final class QueryParamsSchemaOps(private val qp: QueryParams) extends AnyVal {
 
   /**
    * Decodes the first value of `key` as a `T`, or returns `default` when the
-   * key is absent or the value does not decode. A malformed value is dropped
-   * without a trace, a known bug: `queryOrElse[Int]("limit", 20)` returns `20`
-   * for `?limit=abc`. To reject a bad value, call `query` and fall back only on
-   * [[QueryParamError.Missing]]. `default` is evaluated only when it is
-   * returned.
+   * key is absent. A value that does not decode, including one rejected by the
+   * schema's `Validation`, throws an `IllegalArgumentException` carrying the
+   * [[QueryParamError.Malformed#message]], so `?limit=abc` is not silently
+   * replaced by `default`: `queryOrElse[Int]("limit", 20)` throws for it. Use
+   * `query` to handle a malformed value as a value. `default` is evaluated only
+   * when it is returned.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if the key is present and its value does not decode
    */
   def queryOrElse[T](key: String, default: => T)(implicit schema: Schema[T]): T =
-    query[T](key).getOrElse(default)
+    query[T](key) match {
+      case Right(value)                     => value
+      case Left(_: QueryParamError.Missing) => default
+      case Left(error)                      => throw new IllegalArgumentException(error.message)
+    }
 }

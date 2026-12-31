@@ -4,24 +4,16 @@ title: "Structural Types"
 ---
 
 <!--
-BLOCKING ISSUE: Scala 3.7.4 Compiler Crash
+KNOWN COMPILER ISSUE: Structural Type Crash
 ============================================
 
 This file uses structural type syntax ({ def field: Type }) which triggers a compiler
-crash in Scala 3.7.4 during the erasure phase. Therefore, code blocks here are marked
-as plain `scala` instead of `mdoc:compile-only` to allow the documentation build to pass.
-
-WORKAROUND: Code examples are NOT compiled/type-checked until Scala 3.8.x is adopted.
-
-TODO (When Scala 3.8.x is adopted):
-1. Change all `\`\`\`scala` blocks back to `\`\`\`scala mdoc:compile-only`
-2. Run `sbt docs/mdoc` to verify compilation succeeds
-3. Delete this comment
+crash during the erasure phase on older Scala 3 compilers. Therefore, code blocks here
+are kept as plain `scala` instead of `mdoc:compile-only` to keep the documentation build
+passing.
 
 Reference:
-- Scala 3.7.4 compiler issue: https://github.com/scala/scala3/issues/24598 (or similar)
-- Scala 3.8.x migration: PR #1169 "Preparing to migration on Scala 3.8.x"
-- This PR: Addresses structural-types.md CI failures
+- Scala compiler issue: https://github.com/scala/scala3/issues/24598
 -->
 
 Structural types enable **duck typing** with ZIO Blocks schemas. Instead of requiring a nominal type name (like `class Person`), a structural schema validates based on the **shape** of an object — the fields it provides, regardless of how it was defined.

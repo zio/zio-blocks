@@ -335,23 +335,25 @@ This format makes it easy to inspect complex nested schemas during debugging. Se
 
 ## Encoding and Decoding
 
-The `Schema[A]` provides methods to encode and decode values of type `A` to/from various formats using the `Format` abstraction:
+The `Schema[A]` provides methods to encode and decode values of type `A` to/from various formats using the `Format` abstraction. Both exchange byte arrays:
 
 ```scala
 case class Schema[A](reflect: Reflect.Bound[A]) {
-  def encode[F <: codec.Format](format: F)(output: format.EncodeOutput)(value: A): Unit = ???
-  def decode[F <: codec.Format](format: F)(decodeInput: format.DecodeInput): Either[SchemaError, A] = ???
+  def encode[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(value: A): Array[Byte] = ???
+  def decode[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(input: Array[Byte]): Either[SchemaError, A] = ???
+  def decodeRange[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] = ???
+  def decodeFrom[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(source: zio.blocks.bytes.ByteSource): Either[SchemaError, A] = ???
 }
 ```
 
 The `Format` is the base abstraction for serialization formats in ZIO Blocks, such as Avro, JSON, Protobuf, etc. Each format associates with a specific codec type class which defines the interface for encoding and decoding values and a deriver for deriving codecs for specific types.
 
-ZIO Blocks has built-in support for several popular formats, currently `AvroFormat` and `JsonFormat`. You can also implement your own custom formats by extending the `Format` trait.
+ZIO Blocks ships built-in formats for JSON, Avro, MessagePack, Thrift, TOON, CSV, XML and YAML; see [Built-in Formats and Codecs](./built-in-codecs/index.md) for the full list. You can also implement your own custom formats by extending the `Format` class.
 
 The following example demonstrates encoding and decoding a `Person` case class to/from JSON using the built-in `JsonFormat`:
 
 ```scala mdoc:compile-only
-import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
 
 import zio.blocks.schema._
 import zio.blocks.schema.json.JsonFormat
@@ -362,23 +364,18 @@ object Person {
   implicit val schema: Schema[Person] = Schema.derived
 }
 
-object EncodeDecodeExample extends App {
+object EncodeDecodeExample {
   val person = Person("John", 42)
 
-  // Encode to JSON
-  val encodedBuffer = {
-    val buffer = ByteBuffer.allocate(1024)
-    Schema[Person].encode(JsonFormat)(buffer)(person)
-    buffer.flip()
-    buffer
-  }
+  // Encode to JSON bytes
+  val bytes: Array[Byte] = Schema[Person].encode(JsonFormat)(person)
 
   // Extract JSON string
-  val jsonString = new String(encodedBuffer.duplicate().array())
+  val jsonString = new String(bytes, StandardCharsets.UTF_8)
   println(s"Encoded JSON: $jsonString")
 
   // Decode back to Person
-  val decodedPerson = Schema[Person].decode(JsonFormat)(encodedBuffer.duplicate())
+  val decodedPerson = Schema[Person].decode(JsonFormat)(bytes)
   println(s"Decoded Person: $decodedPerson")
 }
 ```

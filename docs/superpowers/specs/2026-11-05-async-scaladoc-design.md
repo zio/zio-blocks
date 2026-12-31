@@ -21,7 +21,7 @@ Every public member of `async` has a true, short, useful comment. The tier-1 typ
 
 - `async/shared/src/main/scala/` holds `Async.scala`, `AsyncSelector`, `AsyncEncoding`, `Cancelable`, `Completer`, `Failure`, `Pollable`, `package.scala` and `internal/` (`CancellationCleanup`, `CompletedRunning`, `Parker`).
 - `scala-2/` and `scala-3/` hold `AsyncCompanionVersionSpecific` and `AsyncSyntaxVersionSpecific`; Scala 2 also has `internal/AsyncMacros` (the `async`/`await` def macro).
-- `scala-3-dca/` (`AsyncCpsMonad`, `AsyncDcaTransform`) and `scala-3-dca-direct/` (`AsyncDirect`) are added on Scala 3 by `build.sbt`. The JVM uses both. Scala.js 3.8+ uses `scala-3-dca` plus `js/src/main/scala-3.8/` (`AsyncDirect`, `AsyncJsRuntime`).
+- `scala-3-dca/` (`AsyncCpsMonad`, `AsyncDcaTransform`) and `scala-3-dca-direct/` (`AsyncDirect`) are added on Scala 3 by `build.sbt`. The JVM uses both. Scala.js uses `scala-3-dca` plus `js/src/main/scala/` (`AsyncDirect`, `AsyncJsRuntime`).
 - `jvm/` and `js/` hold `AsyncInterop`, `AsyncCompanionPlatformSpecific`, `internal/AsyncRunner` and `internal/PlatformAsync`, plus `scala-2/` and `scala-3/` `AsyncSyntaxPlatformSpecific`. The JVM also has `scala-3/internal/AsyncRuntimeAwait`.
 - The package is `zio.blocks.async`, so the wrapper import needs no override. The checker compiles the JVM project's own source list, so the dca directories come along. JS-only files are never compiled by the checker, so an example there is marked `// no-check: Scala.js only` or left out.
 - Reference page: `docs/reference/async.md` (`https://zioblocks.com/reference/async/`, anchors allowed).

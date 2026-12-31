@@ -21,12 +21,11 @@ package zio.blocks.typeid
  * [[TypeId#typeParams]] lists them.
  *
  * For `Either[+A, +B]`, `A` is `TypeParam("A", 0, Variance.Covariant)` and `B`
- * is `TypeParam("B", 1, Variance.Covariant)`. The macros record only the name,
- * index and variance: a derived parameter has [[TypeBounds.Unbounded]] bounds
- * and kind [[Kind.Type]], so `F` in `Functor[F[_]]` comes out as
- * `TypeParam("F", 0)` instead of a parameter of kind [[Kind.Star1]] (a known
- * bug). Build a parameter by hand, with [[TypeParam.higherKinded]] for example,
- * to record a kind.
+ * is `TypeParam("B", 1, Variance.Covariant)`. A derived parameter records its
+ * declared bounds and kind, so `F` in `Functor[F[_]]` has kind [[Kind.Star1]]
+ * and `A` in `Bounded[A <: AnyVal]` has `AnyVal` as its upper bound. Build a
+ * parameter by hand, with [[TypeParam.higherKinded]] for example, when you need
+ * a parameter not produced by a macro.
  *
  * @param name
  *   the name of the type parameter

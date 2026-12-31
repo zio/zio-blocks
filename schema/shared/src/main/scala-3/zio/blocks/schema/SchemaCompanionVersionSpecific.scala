@@ -150,12 +150,9 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
 
   private def buildTypeIdForZioPreludeNewtype[T: Type](tpe: TypeRepr)(using Quotes): Expr[zio.blocks.typeid.TypeId[T]] =
     tpe match {
-      case TypeRef(compTpe, "Type") =>
-        val companionSym = compTpe.typeSymbol
-        val newtypeName  = companionSym.name.stripSuffix("$")
-        val ownerExpr    = buildOwner(companionSym.owner)
-        '{ zio.blocks.typeid.TypeId.nominal[T](${ Expr(newtypeName) }, $ownerExpr) }
-      case _ =>
+      // The same TypeId as TypeId.of, so a derived newtype schema and one written with Schema#transform agree.
+      case TypeRef(_, "Type") => '{ zio.blocks.typeid.TypeId.of[T] }
+      case _                  =>
         fail(s"Cannot build TypeId for zio-prelude newtype: ${tpe.show}. Expected TypeRef(compTpe, \"Type\").")
     }
 
@@ -230,6 +227,58 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
   private def allUnionTypes(tpe: TypeRepr): List[TypeRepr] = CommonMacroOps.allUnionTypes(tpe)
 
   private def isNonAbstractScalaClass(tpe: TypeRepr): Boolean = CommonMacroOps.isNonAbstractScalaClass(tpe)
+
+  private def isOpaqueOrNewtype(tpe: TypeRepr): Boolean =
+    isOpaque(tpe) || isZioPreludeNewtype(tpe) || isNeotypeNewtype(tpe)
+
+  private def isConcreteType(tpe: TypeRepr): Boolean = tpe.dealias match {
+    case TypeBounds(_, _)         => false
+    case AppliedType(tycon, args) =>
+      isConcreteType(tycon) && args.forall(arg => isConcreteType(arg))
+    case tr: TypeRef =>
+      val sym = tr.typeSymbol
+      sym != Symbol.noSymbol &&
+      !sym.isTypeParam &&
+      !sym.flags.is(Flags.Deferred) &&
+      !sym.flags.is(Flags.Opaque)
+    case _ => false
+  }
+
+  private def isExactImmutableList(tpe: TypeRepr): Boolean = tpe match {
+    case AppliedType(tycon, _ :: Nil) =>
+      tycon.dealias.typeSymbol.fullName == "scala.collection.immutable.List"
+    case _ => false
+  }
+
+  private def isCaseClassRef(tpe: TypeRepr): Boolean =
+    !isOption(tpe) && !(tpe <:< TypeRepr.of[AnyVal]) && tpe.classSymbol.exists { sym =>
+      val flags = sym.flags
+      flags.is(Flags.Case) &&
+      !flags.is(Flags.Abstract) &&
+      !flags.is(Flags.Trait) &&
+      !flags.is(Flags.JavaDefined) &&
+      !flags.is(Flags.Module) &&
+      !flags.is(Flags.Enum) &&
+      !sym.fullName.startsWith("scala.")
+    }
+
+  private def directFieldTag(fTpe: TypeRepr): Option[Int] = {
+    val t = fTpe.dealias
+    if (!isConcreteType(t) || isOpaqueOrNewtype(t)) None
+    else if (t =:= intTpe) Some(1)
+    else if (t =:= longTpe) Some(2)
+    else if (t =:= floatTpe) Some(3)
+    else if (t =:= doubleTpe) Some(4)
+    else if (t =:= booleanTpe) Some(5)
+    else if (t =:= byteTpe) Some(6)
+    else if (t =:= charTpe) Some(7)
+    else if (t =:= shortTpe) Some(8)
+    else if (t =:= stringTpe) Some(9)
+    else if (t =:= unitTpe) None
+    else if (isExactImmutableList(t)) Some(10)
+    else if (isCaseClassRef(t)) Some(0)
+    else None
+  }
 
   // === Structural Type Support (JVM only) ===
 
@@ -451,6 +500,8 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
     val modifiers: List[Term]
   )
 
+  private final case class DirectField(name: String, tag: Int, getter: Symbol)
+
   private abstract class TypeInfo[T: Type] {
     def tpeTypeArgs: List[TypeRepr]
 
@@ -589,6 +640,55 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
         }),
         Expr(usedRegisters)
       )
+    }
+
+    def directFields: Option[List[DirectField]] = {
+      val flags = tpeClassSymbol.flags
+      if (
+        !flags.is(Flags.Case) ||
+        flags.is(Flags.Abstract) ||
+        flags.is(Flags.Trait) ||
+        flags.is(Flags.JavaDefined) ||
+        flags.is(Flags.Module) ||
+        flags.is(Flags.Enum) ||
+        tpeClassSymbol.fullName.startsWith("scala.")
+      ) None
+      else
+        fieldInfos match {
+          case List(infos) if infos.nonEmpty && infos.lengthCompare(32) <= 0 =>
+            if (
+              isOpaqueOrNewtype(tpe) ||
+              isOption(tpe) ||
+              (tpe <:< TypeRepr.of[AnyVal]) ||
+              !isConcreteType(tpe)
+            ) None
+            else {
+              val len    = infos.length
+              val result = new mutable.ListBuffer[DirectField]
+              var idx    = 0
+              var ok     = true
+              while (ok && idx < len) {
+                val fi         = infos(idx)
+                val fieldFlags = fi.getter.flags
+                if (
+                  fi.defaultValue.nonEmpty ||
+                  fi.modifiers.nonEmpty ||
+                  fieldFlags.is(Flags.Private) ||
+                  fieldFlags.is(Flags.Protected) ||
+                  fieldFlags.is(Flags.PrivateLocal) ||
+                  fieldFlags.is(Flags.Mutable)
+                ) ok = false
+                else
+                  directFieldTag(fi.tpe) match {
+                    case Some(tag) => result.addOne(DirectField(fi.name, tag, fi.getter))
+                    case None      => ok = false
+                  }
+                idx += 1
+              }
+              if (ok) Some(result.toList) else None
+            }
+          case _ => None
+        }
     }
 
     def fields[S: Type](nameOverrides: Array[String])(using Quotes): Expr[Seq[SchemaTerm[Binding, S, ?]]] = {
@@ -794,17 +894,15 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
                   element = elementReflect,
                   typeId = seqTypeId,
                   seqBinding = new Binding.Seq(
-                    constructor = new SeqConstructor[Array] {
-                      type Builder[A] = SeqConstructor.ArrayBuilder[A]
-
-                      def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
+                    constructor = new SeqConstructor.PrimitiveArraySeqConstructor[Array] {
+                      override def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
                         new SeqConstructor.ArrayBuilder(
                           new Array[et](Math.max(sizeHint, 1)).asInstanceOf[Array[A]],
                           0,
                           ct
                         )
 
-                      def add[A](builder: Builder[A], a: A): Unit = {
+                      override def add[A](builder: Builder[A], a: A): Unit = {
                         var buf = builder.buffer
                         val idx = builder.size
                         if (buf.length == idx) {
@@ -855,17 +953,15 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
                   element = elementReflect,
                   typeId = seqTypeId,
                   seqBinding = new Binding.Seq(
-                    constructor = new SeqConstructor[IArray] {
-                      type Builder[A] = SeqConstructor.ArrayBuilder[A]
-
-                      def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
+                    constructor = new SeqConstructor.PrimitiveArraySeqConstructor[IArray] {
+                      override def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
                         new SeqConstructor.ArrayBuilder(
                           new Array[et](Math.max(sizeHint, 1)).asInstanceOf[Array[A]],
                           0,
                           ct
                         )
 
-                      def add[A](builder: Builder[A], a: A): Unit = {
+                      override def add[A](builder: Builder[A], a: A): Unit = {
                         var buf = builder.buffer
                         val idx = builder.size
                         if (buf.length == idx) {
@@ -917,17 +1013,15 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
                   element = elementReflect,
                   typeId = seqTypeId,
                   seqBinding = new Binding.Seq(
-                    constructor = new SeqConstructor[ArraySeq] {
-                      type Builder[A] = SeqConstructor.ArrayBuilder[A]
-
-                      def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
+                    constructor = new SeqConstructor.PrimitiveArraySeqConstructor[ArraySeq] {
+                      override def newBuilder[A](sizeHint: Int)(implicit ct: ClassTag[A]): Builder[A] =
                         new SeqConstructor.ArrayBuilder(
                           new Array[et](Math.max(sizeHint, 1)).asInstanceOf[Array[A]],
                           0,
                           ct
                         )
 
-                      def add[A](builder: Builder[A], a: A): Unit = {
+                      override def add[A](builder: Builder[A], a: A): Unit = {
                         var buf = builder.buffer
                         val idx = builder.size
                         if (buf.length == idx) {
@@ -991,6 +1085,13 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
           case '[et] =>
             val schema = findImplicitOrDeriveSchema[et](eTpe)
             '{ Schema.vector($schema) }
+        }
+      } else if (tpe <:< TypeRepr.of[zio.blocks.chunk.Chunk[?]]) {
+        val eTpe = typeArgs(tpe).head
+        eTpe.asType match {
+          case '[et] =>
+            val schema = findImplicitOrDeriveSchema[et](eTpe)
+            '{ Schema.chunk($schema) }
         }
       } else if (tpe <:< TypeRepr.of[IndexedSeq[?]]) {
         val eTpe = typeArgs(tpe).head
@@ -1177,8 +1278,21 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
     }
 
   private def deriveSchemaForNonAbstractScalaClass[T: Type](tpe: TypeRepr)(using Quotes): Expr[Schema[T]] = {
-    val classInfo = new ClassInfo(tpe)
-    val fields    = classInfo.fields(Array.empty[String])
+    val classInfo     = new ClassInfo[T](tpe)
+    val fields        = classInfo.fields(Array.empty[String])
+    val deconstructor = classInfo.directFields match {
+      case Some(directFields) => genDirectDeconstructor[T](classInfo, directFields)
+      case None               =>
+        '{
+          new Deconstructor[T] {
+            def usedRegisters: RegisterOffset = ${ classInfo.usedRegisters }
+
+            def deconstruct(out: Registers, offset: RegisterOffset, in: T): Unit = ${
+              classInfo.deconstructor('out, 'offset, 'in).asExpr
+            }
+          }
+        }
+    }
     '{
       new Schema(
         reflect = new Reflect.Record[Binding, T](
@@ -1192,19 +1306,79 @@ private class SchemaCompanionVersionSpecificImpl(using Quotes) {
                 classInfo.constructor('in, 'offset)
               }
             },
-            deconstructor = new Deconstructor {
-              def usedRegisters: RegisterOffset = ${ classInfo.usedRegisters }
-
-              def deconstruct(out: Registers, offset: RegisterOffset, in: T): Unit = ${
-                classInfo.deconstructor('out, 'offset, 'in).asExpr
-              }
-            }
+            deconstructor = $deconstructor
           ),
           doc = ${ doc(tpe) },
           modifiers = ${ modifiers(tpe) }
         )
       )
     }
+  }
+
+  private def genDirectDeconstructor[T: Type](
+    classInfo: ClassInfo[T],
+    directFields: List[DirectField]
+  )(using Quotes): Expr[Deconstructor[T]] = {
+    val deconstructorExpr: Expr[Deconstructor[T]] = '{
+      (new Deconstructor[T] with zio.blocks.schema.binding.internal.DirectFields[T] {
+        def usedRegisters: RegisterOffset = ${ classInfo.usedRegisters }
+
+        def deconstruct(out: Registers, offset: RegisterOffset, in: T): Unit = ${
+          classInfo.deconstructor('out, 'offset, 'in).asExpr
+        }
+
+        def matches(count: Int, check: (Int, String, Int) => Boolean): Boolean = ${
+          var result: Expr[Boolean] = '{ count == ${ Expr(directFields.length) } }
+          directFields.zipWithIndex.foreach { case (field, idx) =>
+            val idxExpr   = Expr(idx)
+            val nameExpr  = Expr(field.name)
+            val tagExpr   = Expr(field.tag)
+            val fieldExpr = '{ check($idxExpr, $nameExpr, $tagExpr) }
+            result = '{ $result && $fieldExpr }
+          }
+          result
+        }
+
+        def writeFields[Out](
+          in: T,
+          out: Out,
+          sink: zio.blocks.schema.binding.internal.DirectFields.Sink[Out]
+        ): Unit = ${
+          val inExpr     = 'in
+          val statements = directFields.zipWithIndex.map { case (field, idx) =>
+            val fieldExpr = Select(inExpr.asTerm, field.getter).asExpr
+            val nameExpr  = Expr(field.name)
+            field.tag match {
+              case 1 =>
+                '{ sink.writeInt(out, $nameExpr, ${ fieldExpr.asInstanceOf[Expr[Int]] }) }
+              case 2 =>
+                '{ sink.writeLong(out, $nameExpr, ${ fieldExpr.asInstanceOf[Expr[Long]] }) }
+              case 3 =>
+                '{ sink.writeFloat(out, $nameExpr, ${ fieldExpr.asInstanceOf[Expr[Float]] }) }
+              case 4 =>
+                '{ sink.writeDouble(out, $nameExpr, ${ fieldExpr.asInstanceOf[Expr[Double]] }) }
+              case 5 =>
+                '{ sink.writeBoolean(out, $nameExpr, ${ fieldExpr.asInstanceOf[Expr[Boolean]] }) }
+              case 6 =>
+                '{ sink.writeByte(out, $nameExpr, ${ fieldExpr.asInstanceOf[Expr[Byte]] }) }
+              case 7 =>
+                '{ sink.writeChar(out, $nameExpr, ${ fieldExpr.asInstanceOf[Expr[Char]] }) }
+              case 8 =>
+                '{ sink.writeShort(out, $nameExpr, ${ fieldExpr.asInstanceOf[Expr[Short]] }) }
+              case 9 =>
+                '{ sink.writeString(out, $nameExpr, ${ fieldExpr.asInstanceOf[Expr[String]] }) }
+              case _ =>
+                val idxExpr = Expr(idx)
+                '{ sink.writeObject(out, $idxExpr, $nameExpr, ${ fieldExpr.asInstanceOf[Expr[AnyRef]] }) }
+            }
+          }
+          if (statements.isEmpty) '{ () }
+          else if (statements.size == 1) statements.head
+          else Expr.block(statements.init, statements.last)
+        }
+      }): Deconstructor[T]
+    }
+    deconstructorExpr
   }
 
   private def deriveSchemaForStructuralType[T: Type](tpe: TypeRepr)(using Quotes): Expr[Schema[T]] = {

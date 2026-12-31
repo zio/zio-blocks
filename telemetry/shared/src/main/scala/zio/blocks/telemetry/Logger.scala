@@ -48,27 +48,40 @@ final class Logger private[telemetry] (
   private[telemetry] val baseProcessors: Array[LogRecordProcessor] =
     processors.filterNot(_.isInstanceOf[FormattedLogRecordProcessor])
 
-  private val processorMinLevel: Int =
-    if (processors.length == 0) Int.MaxValue
-    else {
-      var min = Int.MaxValue
-      var i   = 0
-      while (i < processors.length) {
-        val level = processors(i).minimumLevel
-        if (level < min) min = level
-        i += 1
-      }
-      min
+  private val processorMinLevels: Array[Int] = {
+    val levels = new Array[Int](processors.length)
+    var i      = 0
+    while (i < processors.length) {
+      levels(i) = processors(i).minimumLevel
+      i += 1
     }
+    levels
+  }
+
+  private val processorMinLevel: Int = {
+    var min = Int.MaxValue
+    var i   = 0
+    while (i < processorMinLevels.length) {
+      val level = processorMinLevels(i)
+      if (level < min) min = level
+      i += 1
+    }
+    min
+  }
 
   // Emitter strategy — chosen once at construction.
-  // When the only processor is ConsoleLogRecordProcessor, use the fast
-  // FormattedLogEmitter that formats directly from builder arrays (no LogRecord).
+  // When the only processor is ConsoleLogRecordProcessor and it accepts every
+  // severity, use the fast FormattedLogEmitter that formats directly from
+  // builder arrays (no LogRecord).
   private[telemetry] val emitter: LogEmitter =
-    if (processors.length == 1 && processors(0).isInstanceOf[ConsoleLogRecordProcessor])
+    if (
+      processors.length == 1 &&
+      processors(0).isInstanceOf[ConsoleLogRecordProcessor] &&
+      processorMinLevel <= Severity.Trace.number
+    )
       new FormattedLogEmitter(TextLogFormatter, StdoutWriter)
     else
-      new StandardLogEmitter(processors, processorMinLevel)
+      new StandardLogEmitter(processors, processorMinLevel, processorMinLevels)
 
   /**
    * Raw emit — called by macro-generated code. Passes raw values to the
@@ -103,25 +116,29 @@ final class Logger private[telemetry] (
   )
 
   /**
-   * Sends `logRecord`, unchanged, to every processor, unless its severity is
-   * below the lowest `minimumLevel` of the processors.
+   * Sends `logRecord`, unchanged, to every processor whose `minimumLevel` is at
+   * or below its severity.
    *
    * An exception from a processor is caught and printed to standard error; the
    * other processors still receive the record.
    */
-  def emit(logRecord: LogRecord): Unit =
-    if (logRecord.severity.number >= processorMinLevel) {
+  def emit(logRecord: LogRecord): Unit = {
+    val severityNumber = logRecord.severity.number
+    if (severityNumber >= processorMinLevel) {
       var i = 0
       while (i < processors.length) {
-        try {
-          processors(i).onEmit(logRecord)
-        } catch {
-          case NonFatal(e) =>
-            System.err.println(s"[zio-blocks-telemetry] logging error: ${e.getMessage}")
+        if (severityNumber >= processorMinLevels(i)) {
+          try {
+            processors(i).onEmit(logRecord)
+          } catch {
+            case NonFatal(e) =>
+              System.err.println(s"[zio-blocks-telemetry] logging error: ${e.getMessage}")
+          }
         }
         i += 1
       }
     }
+  }
 
   /**
    * Logs `body` at `Severity.Trace`, with `attrs` as the record's attributes.

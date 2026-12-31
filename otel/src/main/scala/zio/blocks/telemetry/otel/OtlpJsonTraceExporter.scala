@@ -36,9 +36,14 @@ private[otel] final class OtlpJsonTraceExporter(
 
   private val batchProcessor: BatchProcessor[SpanData] = new BatchProcessor[SpanData](
     exportFn = { batch =>
-      val body     = OtlpJsonEncoder.encodeTraces(batch, resource, scope)
-      val response = httpSender.send(url, headers, body)
-      ExportResult.fromHttpResponse(response)
+      OtlpJsonExporter.send(
+        batch,
+        config,
+        url,
+        headers,
+        encode = spans => OtlpJsonEncoder.encodeTraces(spans, resource, scope),
+        httpSender = httpSender
+      )
     },
     executor = platformExecutor.executor,
     maxQueueSize = config.maxQueueSize,

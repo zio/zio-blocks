@@ -79,9 +79,8 @@ object Algorithm {
 
   /**
    * RSASSA-PKCS1-v1_5 with SHA-256 (RFC 7518 §3.3). Signs with an RSA private
-   * key and verifies with its public key. `JvmJwtCryptoBackend` rejects keys
-   * under 2048 bits with `InvalidKey`; `JsJwtCryptoBackend` does not check the
-   * key size.
+   * key and verifies with its public key. The JVM and Node.js backends reject
+   * keys under 2048 bits with `InvalidKey`.
    */
   case object RS256 extends Algorithm {
 
@@ -140,8 +139,8 @@ object Algorithm {
 
   /**
    * ECDSA on the P-256 curve with SHA-256 (RFC 7518 §3.4); the signature is the
-   * 64-byte `r || s`. `JvmJwtCryptoBackend` rejects a P-384 or P-521 key with
-   * `InvalidKey`; `JsJwtCryptoBackend` does not check the curve.
+   * 64-byte `r || s`. The JVM and Node.js backends reject a P-384 or P-521 key
+   * with `InvalidKey`.
    */
   case object ES256 extends Algorithm {
 
@@ -151,8 +150,8 @@ object Algorithm {
 
   /**
    * ECDSA on the P-384 curve with SHA-384; the signature is the 96-byte
-   * `r || s`. `JvmJwtCryptoBackend` rejects a P-256 or P-521 key with
-   * `InvalidKey`; `JsJwtCryptoBackend` does not check the curve.
+   * `r || s`. The JVM and Node.js backends reject a P-256 or P-521 key with
+   * `InvalidKey`.
    */
   case object ES384 extends Algorithm {
 
@@ -162,8 +161,8 @@ object Algorithm {
 
   /**
    * ECDSA on the P-521 curve with SHA-512; the signature is the 132-byte
-   * `r || s`. `JvmJwtCryptoBackend` rejects a P-256 or P-384 key with
-   * `InvalidKey`; `JsJwtCryptoBackend` does not check the curve.
+   * `r || s`. The JVM and Node.js backends reject a P-256 or P-384 key with
+   * `InvalidKey`.
    */
   case object ES512 extends Algorithm {
 

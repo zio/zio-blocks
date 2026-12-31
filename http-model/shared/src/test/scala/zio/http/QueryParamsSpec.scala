@@ -155,6 +155,32 @@ object QueryParamsSpec extends HttpModelBaseSpec {
         assertTrue(
           qp.getFirst("key name").contains("value&special")
         )
+      },
+      test("decodes plus as space and keeps percent-encoded plus") {
+        val qp = QueryParams.fromEncoded("a=a+b+c+d&math=1%2B1&%61+%4d%4D=")
+        assertTrue(
+          qp.getFirst("a").contains("a b c d"),
+          qp.getFirst("math").contains("1+1"),
+          qp.getFirst("a MM").contains("")
+        )
+      },
+      test("skips empty parts and keeps malformed percent sequences") {
+        val qp  = QueryParams.fromEncoded("&&&a=b&&&&c=d&")
+        val bad = QueryParams.fromEncoded("b=%2sf%2a&c=%%2a&d=%C2x")
+        assertTrue(
+          qp.toList == List(("a", "b"), ("c", "d")),
+          bad.getFirst("b").contains("%2sf*"),
+          bad.getFirst("c").contains("%*"),
+          bad.getFirst("d").contains("\uFFFDx"),
+          QueryParams.fromEncoded("a==a").getFirst("a").contains("=a")
+        )
+      },
+      test("round-trips literal plus and space") {
+        val original = QueryParams("q" -> "a+b c&d=e")
+        assertTrue(
+          original.encode == "q=a%2Bb%20c%26d=e",
+          QueryParams.fromEncoded(original.encode) == original
+        )
       }
     ),
     suite("round-trip")(

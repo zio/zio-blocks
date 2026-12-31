@@ -35,9 +35,11 @@ private[mux] object PlatformMux {
      * mux.
      */
     private val capacityExceededError: MuxError = MuxError.CapacityExceeded(capacity)
+    private val nullIdError: MuxError           = MuxError.ProtocolError("null stream id")
 
     def open(id: Id): MuxStream[Id, In, Out] | MuxError = {
       if (closed) return MuxError.MuxClosed
+      if (id == null) return nullIdError
       if (streams.contains(id)) return MuxError.ProtocolError(s"Stream $id already exists")
       if (streams.size >= capacity) return capacityExceededError
       val stream = new JsMuxStream[Id, In, Out](id, this, streamQueueCapacity)
@@ -46,12 +48,14 @@ private[mux] object PlatformMux {
     }
 
     def get(id: Id): Maybe[MuxStream[Id, In, Out]] =
-      Maybe.fromOption(streams.get(id))
+      if (id == null) Maybe.absent
+      else Maybe.fromOption(streams.get(id))
 
-    def cancel(id: Id, reason: MuxError): Unit = {
-      val stream = streams.remove(id)
-      stream.foreach(_.cancelWith(reason))
-    }
+    def cancel(id: Id, reason: MuxError): Unit =
+      if (id != null) {
+        val stream = streams.remove(id)
+        stream.foreach(_.cancelWith(reason))
+      }
 
     def closeAll(reason: MuxError): Unit = {
       closed = true
@@ -134,7 +138,7 @@ private[mux] object PlatformMux {
           state = StreamState.HalfClosedLocal
         case StreamState.HalfClosedRemote =>
           state = StreamState.Closed
-          cancelError = Maybe.present(streamClosedError)
+          setTerminalErrorIfAbsent(streamClosedError)
           mux.removeStream(streamId)
         case StreamState.HalfClosedLocal | StreamState.Closed =>
           ()
@@ -146,7 +150,7 @@ private[mux] object PlatformMux {
           state = StreamState.HalfClosedRemote
         case StreamState.HalfClosedLocal =>
           state = StreamState.Closed
-          cancelError = Maybe.present(streamClosedError)
+          setTerminalErrorIfAbsent(streamClosedError)
           mux.removeStream(streamId)
         case StreamState.HalfClosedRemote | StreamState.Closed =>
           ()
@@ -159,13 +163,16 @@ private[mux] object PlatformMux {
 
     def close(): Unit = {
       state = StreamState.Closed
-      cancelError = Maybe.present(streamClosedError)
+      setTerminalErrorIfAbsent(streamClosedError)
       mux.removeStream(streamId)
     }
 
     private[mux] def cancelWith(reason: MuxError): Unit = {
       state = StreamState.Closed
-      cancelError = Maybe.present(reason)
+      setTerminalErrorIfAbsent(reason)
     }
+
+    private def setTerminalErrorIfAbsent(reason: MuxError): Unit =
+      if (cancelError.isEmpty) cancelError = Maybe.present(reason)
   }
 }

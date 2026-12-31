@@ -39,11 +39,13 @@ private[mux] object PlatformMux {
      * synchronization.
      */
     private val capacityExceededError: MuxError = MuxError.CapacityExceeded(capacity)
+    private val nullIdError: MuxError           = MuxError.ProtocolError("null stream id")
 
     def open(id: Id): MuxStream[Id, In, Out] | MuxError = {
       lock.lock()
       try {
         if (closed) return MuxError.MuxClosed
+        if (id == null) return nullIdError
         if (streams.containsKey(id)) return MuxError.ProtocolError(s"Stream $id already exists")
         if (streams.size() >= capacity) return capacityExceededError
         val stream = new JvmMuxStream[Id, In, Out](id, this, streamQueueCapacity)
@@ -53,9 +55,11 @@ private[mux] object PlatformMux {
     }
 
     def get(id: Id): Maybe[MuxStream[Id, In, Out]] =
-      Maybe(streams.get(id))
+      if (id == null) Maybe.absent
+      else Maybe(streams.get(id))
 
     def cancel(id: Id, reason: MuxError): Unit = {
+      if (id == null) return
       lock.lock()
       val stream =
         try streams.remove(id)

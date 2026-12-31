@@ -42,7 +42,7 @@ import kyo.{Async => _, *}
  * same logical work; the only difference is whether the chain came from the
  * macro rewrite or from explicit `flatMap` calls.
  *
- * ==Finding (gc-profiled, JVM Scala 3.8.3 + DCA)==
+ * ==Finding (gc-profiled, JVM Scala 3 + DCA)==
  *
  * The DCA direct-style rewrite is '''fully zero-allocation and JIT-elidable for
  * straight-line code'''. The diagnostic rows below prove it:

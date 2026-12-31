@@ -22,8 +22,13 @@ object OtlpJsonEncoder {
 sealed trait ExportResult
 
 object ExportResult {
-  case object Success                                           extends ExportResult
-  final case class Failure(retryable: Boolean, message: String) extends ExportResult
+  case object Success                                              extends ExportResult
+  final case class PartialSuccess(rejected: Long, message: String) extends ExportResult
+  final case class Failure(
+    retryable: Boolean,
+    message: String,
+    retryAfter: Option[Duration] = None
+  )                                                                extends ExportResult
 
   def fromHttpResponse(response: HttpResponse): ExportResult
 }
@@ -52,6 +57,9 @@ The output follows the protobuf JSON mapping rather than a naive rendering, whic
 | Enums                     | Integers                                        |
 | Field names               | camelCase                                       |
 | Control characters        | `\uXXXX` escapes, and every UTF-16 surrogate      |
+| Non-finite `Double`       | Quoted `"NaN"`, `"Infinity"`, `"-Infinity"`       |
+| Sum metadata              | `aggregationTemporality` (`1` delta, `2` cumulative) and `isMonotonic` from `SumData` |
+| Histogram temporality     | `aggregationTemporality` `2` (cumulative)         |
 
 The quoted-integer rule is the one that surprises people: OTLP timestamps are `uint64`, so they appear as `"1755990000000000000"` rather than a bare number. A collector expects that; a hand-written comparison usually does not.
 
@@ -97,7 +105,7 @@ final case class NamedMetric(
 )
 ```
 
-`MetricReader#collectAllMetrics` returns `Seq[MetricData]`, and `MetricData` — `SumData`, `HistogramData`, or `GaugeData` — carries only data points. The name, description, and unit are not on it:
+`MetricReader#collectAllMetrics` returns `Seq[MetricData]`, and `MetricData` — `SumData`, `HistogramData`, or `GaugeData` — carries only data points (plus a sum's `isMonotonic` and `AggregationTemporality`). The name, description, and unit are not on it. A `SumData` from a `Counter` or `ObservableCounter` is monotonic; one from an `UpDownCounter` or `ObservableUpDownCounter` is not, and the encoder writes the matching `isMonotonic` and `aggregationTemporality` fields:
 
 ```scala mdoc:compile-only
 import zio.blocks.telemetry._
@@ -151,10 +159,32 @@ result(401)
 
 The `message` is a short diagnostic rather than the response body, so log the body separately when you need to know *why* a `400` was rejected.
 
+A `2xx` response may report partial success in its OTLP JSON body: the collector accepted the request but rejected some items, naming the count in `rejectedSpans`, `rejectedLogRecords` or `rejectedDataPoints` and optionally explaining why in `errorMessage`. `fromHttpResponse` reads that bounded response object and returns a `PartialSuccess`, which is not retryable:
+
+```scala mdoc
+import java.nio.charset.StandardCharsets
+
+val partial = ExportResult.fromHttpResponse(
+  HttpResponse(
+    200,
+    """{"partialSuccess":{"rejectedSpans":"2","errorMessage":"unrecognized field"}}"""
+      .getBytes(StandardCharsets.UTF_8),
+    Map.empty
+  )
+)
+```
+
+A malformed or oversized response body is ignored and treated as `Success`; `partialSuccess` with zero rejected items and no message is also `Success`.
+
 A rejected export arrives as a non-`2xx` `HttpResponse`, not as an exception. A connection that never completes is different: `HttpSender.jdk` lets `IOException` out, so a custom loop must catch throwables and treat them as retryable itself — `ExportResult.fromHttpResponse` never sees them.
 
 :::tip[Honour `Retry-After`]
-`HttpResponse#firstHeader` looks a header up case-insensitively, which is what a `429` or `503` needs. `ExportResult` does not read it, so a retry loop that ignores `Retry-After` will keep hammering a collector that just asked it to wait.
+`HttpResponse#retryAfter` parses a `Retry-After` header as either a count of seconds or an RFC 1123 HTTP-date, and returns `Duration.ZERO` when the date is already past. `fromHttpResponse` puts that delay on a retryable `Failure` (`Failure#retryAfter`), so a retry loop can wait at least that long instead of hammering a collector that just asked it to wait:
+
+```scala mdoc
+val throttled = HttpResponse(429, Array.emptyByteArray, Map("Retry-After" -> Seq("30")))
+ExportResult.fromHttpResponse(throttled)
+```
 :::
 
 ## Putting It Together
@@ -190,21 +220,25 @@ def flushTraces(spans: Seq[SpanData]): ExportResult =
 
 Three details in there are easy to get wrong. The signal path is appended to the endpoint — `/v1/traces`, `/v1/logs`, or `/v1/metrics` — because `ExporterConfig#endpoint` is a base URL. `Content-Type: application/json` must be set, since the payload is the JSON mapping rather than protobuf. And the `IOException` catch is not optional: without it, a collector that is simply unreachable takes down whatever thread the flush runs on.
 
+To compress like the internal exporters do, set `ExporterConfig#compression` to `Compression.Gzip`, send `config.compression.compress(body)`, and add `config.compression.contentEncoding.map("Content-Encoding" -> _)` to the headers. To cap request size, split a batch whose encoded body exceeds `config.maxPayloadSizeBytes` before sending; the budget applies to the uncompressed JSON body.
+
 Call `HttpSender#shutdown` when the process is stopping. The JDK sender holds nothing that needs releasing, but a custom sender may, and a flush that never runs at shutdown loses whatever was still queued.
 
 ## What You Are Reimplementing
 
-The internal `BatchProcessor` does four things a hand-rolled flush does not, and they are worth deciding about explicitly rather than discovering later:
+The internal exporter stack does several things a hand-rolled flush does not, and they are worth deciding about explicitly rather than discovering later:
 
 - **Bounded queueing.** It caps the queue at `ExporterConfig#maxQueueSize` and evicts the oldest record when full, so recording never blocks and memory never grows without bound. A naive accumulator has neither property.
 - **Chunking.** It splits a drained queue into `ExporterConfig#maxBatchSize` pieces, so one flush after a traffic spike becomes several right-sized requests instead of one oversized one.
+- **Payload limits and compression.** A batch whose uncompressed JSON exceeds `ExporterConfig#maxPayloadSizeBytes` (default 4 MiB) is split in half and sent as several requests; a single item over the limit fails non-retryably without being sent. `ExporterConfig#compression` can gzip each body and sets `Content-Encoding: gzip`. Retries remain at-least-once: a retry after a split batch partially fails may resend a part that already succeeded, which can double-count delta sums.
 - **Interval flushing.** It flushes every `ExporterConfig#flushIntervalMillis` regardless of how full the batch is, which is what bounds how stale exported data can be.
-- **Retry on retryable failures.** It retries a batch whose `ExportResult` was `Failure(retryable = true)` (or whose export threw) up to five more times, waiting 1, 2, 4, 8 and 16 seconds on the flushing thread, and drops it after that or at once when the failure is not retryable.
+- **Retry on retryable failures.** It retries a batch whose `ExportResult` was `Failure(retryable = true)` (or whose export threw) up to five more times, waiting 1, 2, 4, 8 and 16 seconds on the flushing thread, and drops it after that or at once when the failure is not retryable. When the response carried `Retry-After`, that delay replaces the exponential backoff, capped at 30 seconds.
+- **Partial success handling.** A `PartialSuccess` response is not retried; it is logged to standard error with the rejected count and message, since resending the same rejected items would not help.
 
-`ExporterConfig` carries all three sizing fields even though nothing public reads them, so use them as the source of truth for your own loop rather than inventing separate numbers. See [the module overview](./index.md) for what each field means.
+`ExporterConfig` carries the sizing, payload and compression fields even though a hand-rolled loop must read them itself, so use them as the source of truth for your own loop rather than inventing separate numbers. See [the module overview](./index.md) for what each field means.
 
 ## Integration Points
 
-This page uses only public API: `OtlpJsonEncoder`, `NamedMetric`, `ExportResult`, `HttpResponse`, `HttpSender`, and `ExporterConfig` from this module, and `SpanData`, `LogRecord`, `MetricData`, `Resource`, and `InstrumentationScope` from the core telemetry module.
+This page uses only public API: `OtlpJsonEncoder`, `NamedMetric`, `ExportResult`, `HttpResponse`, `HttpSender`, `ExporterConfig`, `Compression`, and `AggregationTemporality` from this module, and `SpanData`, `LogRecord`, `MetricData`, `Resource`, and `InstrumentationScope` from the core telemetry module.
 
 The signals themselves come from the core module's recording APIs — [`trace`](../tracing/index.md) for spans, [`log`](../logging/index.md) for records, and [`metric`](../metrics/index.md) for measurements. For trace context across service boundaries rather than export, see [the module overview](./index.md).

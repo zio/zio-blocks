@@ -7,7 +7,8 @@ import zio.blocks.telemetry._
  *
  * Counts restocked copies per title with a counter and reads the totals back.
  *
- * Run with: sbt "runMain instrumentaprogramwithlogstracesandmetrics.Concept5CounterExample"
+ * Run with: sbt "runMain
+ * instrumentaprogramwithlogstracesandmetrics.Concept5CounterExample"
  */
 object Concept5CounterExample {
   object RestockJob {
@@ -41,7 +42,7 @@ object Concept5CounterExample {
     val titleKey = AttributeKey.string("title")
 
     RestockJob.booksRestocked.collect() match {
-      case MetricData.SumData(points) =>
+      case MetricData.SumData(points, _, _) =>
         points.sortBy(_.attributes.get(titleKey)).foreach { p =>
           println(s"${p.attributes.get(titleKey).getOrElse("?")}: ${p.value}")
         }

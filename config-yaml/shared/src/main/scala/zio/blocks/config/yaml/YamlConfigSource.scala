@@ -16,6 +16,7 @@
 
 package zio.blocks.config.yaml
 
+import scala.util.control.NonFatal
 import zio.blocks.config.{ConfigError, ConfigSource}
 import zio.blocks.schema.yaml.{Yaml, YamlReader}
 
@@ -47,33 +48,55 @@ import zio.blocks.schema.yaml.{Yaml, YamlReader}
  */
 object YamlConfigSource {
 
+  private[yaml] val MaxNestingDepth: Int = 128
+
   /**
    * Parses `yaml` and returns its values as a source. A value that is `null`,
    * `~` or missing (`key:` with nothing after it) is left out, as is a mapping
-   * key that is not a scalar; a quoted empty string is kept.
+   * key that is not a scalar; a quoted empty string is kept. A document nested
+   * deeper than `maxNestingDepth` levels (128 by default, matching the
+   * `schema-yaml` reader's depth limit) is rejected with a
+   * [[zio.blocks.config.ConfigError.ParseError]].
    *
-   * The parser is lenient: it stops at the first line it cannot read and keeps
-   * what it read so far, without an error, and a document whose top level is a
-   * single scalar gives a source with no keys; both are known bugs. A
-   * [[zio.blocks.config.ConfigError.ParseError]] with an empty path, and no
-   * cause, is returned only when the parser throws.
+   * A document whose top level is a single scalar gives a source with no keys,
+   * a known bug. A [[zio.blocks.config.ConfigError.ParseError]] with an empty
+   * path, and no cause, is returned when the parser throws (for example on an
+   * unterminated quote or flow collection, an unsupported anchor or tag, or
+   * unparseable trailing content) or nesting exceeds the limit.
    *
    * @param yaml
    *   the YAML content as a string
    * @param sourceId
    *   a unique identifier for this source (default: "yaml:string")
    * @return
-   *   a `ParseError` if the YAML reader throws, or the source
+   *   a `ParseError` if the YAML reader throws or nesting is too deep, or the
+   *   source
    */
   def fromString(yaml: String, sourceId: String = "yaml:string"): Either[ConfigError, ConfigSource] =
-    try {
-      val parsed  = YamlReader.read(yaml)
-      val flatMap = flatten(parsed)
-      Right(ConfigSource.MapSource(flatMap, sourceId))
-    } catch {
-      case _: Throwable =>
-        Left(ConfigError.ParseError("", sourceId, "valid YAML"))
-    }
+    fromString(yaml, sourceId, MaxNestingDepth)
+
+  /**
+   * Like `fromString`, with `maxNestingDepth` as the maximum number of nested
+   * mappings and sequences. A value of 0 or less is a
+   * [[ConfigError.ParseError]].
+   */
+  def fromString(yaml: String, sourceId: String, maxNestingDepth: Int): Either[ConfigError, ConfigSource] =
+    if (maxNestingDepth <= 0)
+      Left(ConfigError.ParseError("", sourceId, s"positive maxNestingDepth (got $maxNestingDepth)"))
+    else
+      try {
+        val parsed = YamlReader.read(yaml)
+        flatten(parsed, maxNestingDepth) match {
+          case Right(flatMap) => Right(ConfigSource.MapSource(flatMap, sourceId))
+          case Left(_)        =>
+            Left(ConfigError.ParseError("", sourceId, s"valid YAML within nesting depth $maxNestingDepth"))
+        }
+      } catch {
+        case _: StackOverflowError =>
+          Left(ConfigError.ParseError("", sourceId, s"valid YAML within nesting depth $maxNestingDepth"))
+        case NonFatal(_) =>
+          Left(ConfigError.ParseError("", sourceId, "valid YAML"))
+      }
 
   /**
    * Flattens a YAML AST into a Map[String, String] with dot-separated keys.
@@ -84,36 +107,48 @@ object YamlConfigSource {
    *     dropped
    *   - Null values are skipped
    */
-  private def flatten(yaml: Yaml): Map[String, String] = {
-    val builder = scala.collection.mutable.Map[String, String]()
-    flattenRec(yaml, "", builder)
-    builder.toMap
+  private def flatten(yaml: Yaml, maxNestingDepth: Int): Either[Unit, Map[String, String]] = {
+    val builder = scala.collection.mutable.Map.empty[String, String]
+
+    def loop(value: Yaml, prefix: String, depth: Int): Boolean =
+      if (depth > maxNestingDepth) false
+      else
+        value match {
+          case Yaml.Mapping(entries) =>
+            var idx = 0
+            var ok  = true
+            val len = entries.length
+            while (idx < len && ok) {
+              val (keyYaml, valueYaml) = entries(idx)
+              keyYaml match {
+                case Yaml.Scalar(key, _) =>
+                  val newPrefix = if (prefix.isEmpty) key else s"$prefix.$key"
+                  ok = loop(valueYaml, newPrefix, depth + 1)
+                case _ => // Skip non-scalar keys
+              }
+              idx += 1
+            }
+            ok
+
+          case Yaml.Sequence(elements) =>
+            var idx = 0
+            var ok  = true
+            val len = elements.length
+            while (idx < len && ok) {
+              val newPrefix = if (prefix.isEmpty) idx.toString else s"$prefix.$idx"
+              ok = loop(elements(idx), newPrefix, depth + 1)
+              idx += 1
+            }
+            ok
+
+          case Yaml.Scalar(value, _) =>
+            if (prefix.nonEmpty) builder(prefix) = value
+            true
+
+          case Yaml.NullValue =>
+            true
+        }
+
+    if (loop(yaml, "", 0)) Right(builder.toMap) else Left(())
   }
-
-  private def flattenRec(yaml: Yaml, prefix: String, builder: scala.collection.mutable.Map[String, String]): Unit =
-    yaml match {
-      case Yaml.Mapping(entries) =>
-        entries.foreach { case (keyYaml, valueYaml) =>
-          keyYaml match {
-            case Yaml.Scalar(key, _) =>
-              val newPrefix = if (prefix.isEmpty) key else s"$prefix.$key"
-              flattenRec(valueYaml, newPrefix, builder)
-            case _ => // Skip non-scalar keys
-          }
-        }
-
-      case Yaml.Sequence(elements) =>
-        elements.zipWithIndex.foreach { case (elem, idx) =>
-          val newPrefix = if (prefix.isEmpty) idx.toString else s"$prefix.$idx"
-          flattenRec(elem, newPrefix, builder)
-        }
-
-      case Yaml.Scalar(value, _) =>
-        if (prefix.nonEmpty) {
-          builder(prefix) = value
-        }
-
-      case Yaml.NullValue =>
-      // Skip null values
-    }
 }

@@ -254,6 +254,20 @@ object RequestSpec extends HttpModelBaseSpec {
       test("returns empty cookies when Cookie header is absent") {
         assertTrue(Request.get(URL.fromPath(Path.root)).cookies == Chunk.empty)
       },
+      test("parses cookies from every Cookie header in order") {
+        val request = Request
+          .get(URL.fromPath(Path.root))
+          .addHeader("cookie", "theme=dark")
+          .addHeader("Cookie", "session=abc123")
+          .addHeader("cookie", "lang=en")
+        assertTrue(
+          request.cookies == Chunk(
+            RequestCookie("theme", "dark"),
+            RequestCookie("session", "abc123"),
+            RequestCookie("lang", "en")
+          )
+        )
+      },
       test("addCookie appends to existing Cookie header") {
         val request = Request
           .get(URL.fromPath(Path.root))
@@ -262,6 +276,38 @@ object RequestSpec extends HttpModelBaseSpec {
         assertTrue(
           request.headers.rawGet("cookie") == Maybe.present("session=abc123; theme=dark"),
           request.cookies == Chunk(RequestCookie("session", "abc123"), RequestCookie("theme", "dark"))
+        )
+      },
+      test("addCookie preserves cookies from every Cookie header") {
+        val request = Request
+          .get(URL.fromPath(Path.root))
+          .addHeader("cookie", "theme=dark")
+          .addHeader("cookie", "session=abc123")
+          .addCookie(RequestCookie("lang", "en"))
+        assertTrue(
+          request.headers.rawGetAll("cookie").length == 1,
+          request.headers.rawGet("cookie") == Maybe.present("theme=dark; session=abc123; lang=en"),
+          request.cookies == Chunk(
+            RequestCookie("theme", "dark"),
+            RequestCookie("session", "abc123"),
+            RequestCookie("lang", "en")
+          )
+        )
+      }
+    ),
+    suite("toString")(
+      test("redacts sensitive header values") {
+        val request = Request
+          .get(URL.fromPath(Path("/secret")))
+          .addHeader("Authorization", "Bearer live-token-123")
+          .addHeader("cookie", "session=abc123")
+        val rendered = request.toString
+        assertTrue(
+          !rendered.contains("live-token-123"),
+          !rendered.contains("abc123"),
+          rendered.contains("authorization: <redacted>"),
+          rendered.contains("cookie: <redacted>"),
+          rendered.contains("/secret")
         )
       }
     ),

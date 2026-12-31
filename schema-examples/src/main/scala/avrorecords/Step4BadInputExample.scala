@@ -16,8 +16,8 @@ import java.time.Instant
 /**
  * How to Encode and Decode Records with Avro — Handle Bad Input
  *
- * Decodes truncated bytes, bytes with extra data at the end, and a list whose
- * length prefix is above `AvroCodec.maxCollectionSize`.
+ * Decodes truncated bytes, rejects bytes with trailing data after the value,
+ * and rejects a list whose length prefix is above `AvroCodec.maxCollectionSize`.
  */
 object Step4BadInputExample {
   def main(args: Array[String]): Unit = {

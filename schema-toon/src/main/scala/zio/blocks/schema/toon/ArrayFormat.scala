@@ -21,9 +21,8 @@ package zio.blocks.schema.toon
  * inline (`tags[3]: a,b,c`), as a table (`items[2]{sku,qty}:` followed by one
  * row per record) or as a list of `- ` items. Set it with
  * [[ToonCodecDeriver.withArrayFormat]]; the default is [[ArrayFormat.Auto]].
- * Every format writes the length in the header. A record field decodes from any
- * of the three forms whatever the setting, but a top-level sequence decodes
- * only from the form its own setting writes, a known bug. A sequence of
+ * Every format writes the length in the header. A record field and a top-level
+ * sequence decode from any applicable form whatever the setting. A sequence of
  * sequences, such as `List[List[Int]]`, cannot be decoded with the default
  * strict `ReaderConfig`, another known bug; with strict mode off it decodes
  * only when every inner list is long enough (a short one, such as `[1]: 3`,
@@ -46,21 +45,19 @@ object ArrayFormat {
    * for records and other elements. The default.
    *
    * An array of records with only primitive fields that is nested inside a list
-   * item is written in tabular form. Use [[Tabular]] to write record arrays as
-   * tables everywhere.
+   * item is written in tabular form. Use [[Tabular]] to write such record
+   * arrays as tables everywhere.
    */
   case object Auto extends ArrayFormat
 
   /**
    * Writes a sequence of records as a table: a header with the length and the
    * field names, such as `items[2]{sku,qty}:`, then one indented row of values
-   * per record. A sequence of other elements is written as a list.
-   *
-   * Three known bugs: a record with a field that is not primitive, such as
-   * `tags: List[String]`, is still written as a row, which the codec then fails
-   * to decode; a top-level table cannot be decoded, even when the same codec
-   * wrote it; and the header uses the case name mapper, not
-   * [[ToonCodecDeriver.withFieldNameMapper]], for the field names.
+   * per record. A sequence of other elements, or of records with a field that
+   * is not tabular-eligible, such as `tags: List[String]` or a nested record,
+   * is written as a list. A field is tabular-eligible when it is a primitive or
+   * a string-valued enumeration, or a wrapper or `Option` of a tabular-eligible
+   * field.
    */
   case object Tabular extends ArrayFormat
 

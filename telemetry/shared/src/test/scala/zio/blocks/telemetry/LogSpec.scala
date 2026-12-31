@@ -29,6 +29,14 @@ object LogSpec extends ZIOSpecDefault {
     def forceFlush(): Unit                 = ()
   }
 
+  private final class CustomLogException(message: String) extends RuntimeException(message)
+
+  private final class RecordingProcessor(override val minimumLevel: Int) extends LogRecordProcessor {
+    val received: ArrayBuffer[Severity]    = ArrayBuffer.empty
+    def onEmit(logRecord: LogRecord): Unit = { received += logRecord.severity; () }
+    def shutdown(): Unit                   = ()
+    def forceFlush(): Unit                 = ()
+  }
   private def withLogger(
     minSeverity: Severity = Severity.Trace,
     resource: Resource = Resource.empty
@@ -195,6 +203,53 @@ object LogSpec extends ZIOSpecDefault {
           processor.emitted.head.throwable.contains(ex)
         )
       },
+      test("inline concrete throwable subtypes are classified as throwable") {
+        val processor = withLogger() { _ =>
+          log.error("illegal", new IllegalStateException("bad state"))
+          log.error("runtime", new RuntimeException("bad runtime"))
+        }
+        val illegalRecord = processor.emitted(0)
+        val runtimeRecord = processor.emitted(1)
+        val illegalAttrs  = illegalRecord.attributes
+        val runtimeAttrs  = runtimeRecord.attributes
+        assertTrue(
+          processor.emitted.size == 2,
+          illegalRecord.body.value == "illegal",
+          illegalAttrs.get(AttributeKey.string("exception.type")).contains("java.lang.IllegalStateException"),
+          illegalAttrs.get(AttributeKey.string("exception.message")).contains("bad state"),
+          illegalRecord.throwable.exists(t =>
+            t.isInstanceOf[IllegalStateException] &&
+              t.getMessage == "bad state" &&
+              t.getStackTrace.nonEmpty
+          ),
+          runtimeRecord.body.value == "runtime",
+          runtimeAttrs.get(AttributeKey.string("exception.type")).contains("java.lang.RuntimeException"),
+          runtimeAttrs.get(AttributeKey.string("exception.message")).contains("bad runtime"),
+          runtimeRecord.throwable.exists(t =>
+            t.isInstanceOf[RuntimeException] &&
+              t.getMessage == "bad runtime" &&
+              t.getStackTrace.nonEmpty
+          )
+        )
+      },
+      test("inline custom throwable subtype is classified as throwable") {
+        val processor = withLogger() { _ =>
+          log.error("failed", new CustomLogException("custom failure"))
+        }
+        val record = processor.emitted.head
+        val attrs  = record.attributes
+        assertTrue(
+          processor.emitted.size == 1,
+          record.body.value == "failed",
+          attrs.get(AttributeKey.string("exception.type")).contains(classOf[CustomLogException].getName),
+          attrs.get(AttributeKey.string("exception.message")).contains("custom failure"),
+          record.throwable.exists(t =>
+            t.isInstanceOf[CustomLogException] &&
+              t.getMessage == "custom failure" &&
+              t.getStackTrace.nonEmpty
+          )
+        )
+      },
       test("severity enrichment overrides level") {
         val sev: Severity = Severity.Error
         val processor     = withLogger() { _ =>
@@ -316,6 +371,30 @@ object LogSpec extends ZIOSpecDefault {
         assertTrue(
           aLevel == Severity.Info.number,
           bLevel == Severity.Info.number
+        )
+      }
+    ) @@ TestAspect.sequential,
+    suite("per-processor minimumLevel")(
+      test("each processor receives only records at or above its own minimumLevel") {
+        val verbose   = new RecordingProcessor(Severity.Trace.number)
+        val errorOnly = new RecordingProcessor(Severity.Error.number)
+        val logger    = LoggerProvider.builder
+          .addLogRecordProcessor(verbose)
+          .addLogRecordProcessor(errorOnly)
+          .build()
+          .get("test")
+        log.install(logger, Severity.Trace)
+        try {
+          log.debug("debug line")
+          log.warn("warn line")
+          log.error("error line")
+        } finally {
+          log.clearAllOverrides()
+          log.removeAll()
+        }
+        assertTrue(
+          verbose.received.toList == List(Severity.Debug, Severity.Warn, Severity.Error),
+          errorOnly.received.toList == List(Severity.Error)
         )
       }
     ) @@ TestAspect.sequential,

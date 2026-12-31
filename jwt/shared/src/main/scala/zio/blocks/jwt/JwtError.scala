@@ -58,12 +58,11 @@ object JwtError {
 
   /**
    * The token is malformed: not three non-empty dot-separated segments, a
-   * segment that is not valid Base64URL, a header or payload that is not a JSON
-   * object, or invalid JSON. `reason` names the problem, such as "JWT must have
-   * exactly three dot-separated segments" or "invalid base64url character". The
-   * platform backends also return it for some backend failures they cannot
-   * classify; on Scala.js that includes a malformed private key passed to
-   * `sign`, where `InvalidKey` is expected (a known bug).
+   * segment that is not valid Base64URL, a header or payload that is not valid
+   * UTF-8 or a JSON object, duplicate JSON object field names, or invalid JSON.
+   * `reason` names the problem, such as "JWT must have exactly three
+   * dot-separated segments" or "invalid base64url character". The platform
+   * backends also return it for some backend failures they cannot classify.
    */
   case class InvalidToken(reason: String) extends JwtError {
 
@@ -72,7 +71,7 @@ object JwtError {
   }
 
   /**
-   * `Jwt.decode` found the token expired: `now - clockSkewSeconds > exp`.
+   * `Jwt.decode` found the token expired: `now - clockSkewSeconds >= exp`.
    * `expiredAt` is the token's `exp` and `now` the time the check used, both in
    * seconds since the Unix epoch.
    */
@@ -104,8 +103,7 @@ object JwtError {
    * themselves (an ECDSA signature of the wrong length, or on the JVM an RSA or
    * EdDSA signature of the wrong length), `alg` holds the backend's reason
    * instead, a known bug, as in "JWT signature verification failed for
-   * algorithm invalid P1363 ECDSA signature length". On Scala.js, signing an
-   * `ES*` token with an RSA key or a key on a larger curve also returns it.
+   * algorithm invalid P1363 ECDSA signature length".
    */
   case class InvalidSignature(alg: String) extends JwtError {
 
@@ -121,9 +119,7 @@ object JwtError {
    * `Algorithm.fromString` does not know (`alg` is the raw value, such as
    * `"none"`), or the backend does not support it (the built-in default for
    * every algorithm but `HS*`, `JsJwtCryptoBackend` for `PS*` and `EdDSA`, or
-   * for `RS*` and `ES*` when Node's `crypto` module is missing). On Scala.js it
-   * also comes back for an Ed25519 key with `RS*` or `ES*`, with Node's message
-   * ("Error: Unsupported crypto operation") in `alg`, a known bug.
+   * for `RS*` and `ES*` when Node's `crypto` module is missing).
    */
   case class UnsupportedAlgorithm(alg: String) extends JwtError {
 
@@ -148,8 +144,10 @@ object JwtError {
    * (`reason` "must be a string", "must be a number", "must be a string or
    * array of strings" or "array must contain only strings"), a NumericDate that
    * is negative ("must be non-negative") or too large ("NumericDate out of
-   * range: " and the raw number), or an `iss` or `aud` that does not match
-   * [[JwtDecodeOptions]] ("expected notes-api but found billing-api").
+   * range: " and the raw number), an `iss` or `aud` that does not match
+   * [[JwtDecodeOptions]] ("expected notes-api but found billing-api"), a
+   * registered claim name in `JwtClaims.extra` passed to `Jwt.sign`, or a
+   * `crit` header ("unsupported critical header: ...").
    */
   case class InvalidClaim(claim: String, reason: String) extends JwtError {
 
@@ -175,11 +173,13 @@ object JwtError {
 
   /**
    * The key cannot be used for the algorithm: an `HS*` secret shorter than 32,
-   * 48 or 64 bytes; with `JvmJwtCryptoBackend`, a key that is not in the
-   * expected DER form or not of the algorithm's type, an RSA key under 2048
-   * bits, a P-256, P-384 or P-521 key used with the wrong `ES*` algorithm, or
-   * an Ed448 key for `EdDSA`; with `JsJwtCryptoBackend`, a public key Node.js
-   * cannot read. `reason` comes from the backend, as in "HMAC key too short: 5
+   * 48 or 64 bytes, or one that looks like a PEM, OpenSSH or DER asymmetric
+   * key; with `JvmJwtCryptoBackend`, a key that is not in the expected DER form
+   * or not of the algorithm's type, an RSA key under 2048 bits, a P-256, P-384
+   * or P-521 key used with the wrong `ES*` algorithm, or an Ed448 key for
+   * `EdDSA`; with `JsJwtCryptoBackend`, a key of the wrong type, an RSA key
+   * under 2048 bits, an EC key on the wrong curve, or a key Node.js cannot
+   * decode. `reason` comes from the backend, as in "HMAC key too short: 5
    * bytes, minimum 32 bytes required for HS256" (the JVM backend writes
    * `HmacSHA256` for the algorithm).
    */
@@ -232,7 +232,7 @@ object JwtError {
 
   /**
    * The header or payload JSON nests deeper than `JwtLimits.maxDepth`; returned
-   * on decode and parse, not by `Jwt.sign` (a known bug).
+   * by decode, parse and `Jwt.sign`.
    */
   case class TooDeep(depth: Int, maxDepth: Int) extends JwtError {
 
@@ -245,8 +245,8 @@ object JwtError {
 
   /**
    * A JSON object in the header or payload has more fields than
-   * `JwtLimits.maxFields`; `count` is the limit plus one. Returned on decode
-   * and parse, not by `Jwt.sign` (a known bug).
+   * `JwtLimits.maxFields`; `count` is the limit plus one. Returned by decode,
+   * parse and `Jwt.sign`.
    */
   case class TooManyFields(count: Int, max: Int) extends JwtError {
 
@@ -259,8 +259,8 @@ object JwtError {
 
   /**
    * A JSON array in the header or payload has more elements than
-   * `JwtLimits.maxArrayElements`; `count` is the limit plus one. Returned on
-   * decode and parse, not by `Jwt.sign` (a known bug).
+   * `JwtLimits.maxArrayElements`; `count` is the limit plus one. Returned by
+   * decode, parse and `Jwt.sign`.
    */
   case class TooManyElements(count: Int, max: Int) extends JwtError {
 

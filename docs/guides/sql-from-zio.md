@@ -293,11 +293,7 @@ Alice's sale committed and took two copies. Mallory's `UPDATE` ran, but the decl
 
 Inside `TransactorZIO#transactZIO`, wrap every statement in `ZIO.attemptBlocking`. `TransactorZIO#transactZIO` runs only the connection setup, the commit and the rollback on the blocking pool, and the body's effect runs on whatever thread the fiber is on. `ZIO.attemptBlocking` moves the statement to the blocking pool and turns its exception into a typed failure that triggers the rollback.
 
-:::danger[Two ways `TransactorZIO#transactZIO` 0.0.56 commits instead of rolling back]
-A statement written directly in the body, such as `transactZIO { sql"...".update; ZIO.unit }`, runs while the body's effect is being built, before `TransactorZIO#transactZIO` watches it for failures. If such a statement throws, `TransactorZIO#transactZIO` does not roll back, and the statements before it in the same body are committed. Wrapping each statement in `ZIO.attemptBlocking`, as above, avoids this.
-
-Interrupting a running `TransactorZIO#transactZIO` from outside, for example with `ZIO#timeout`, `ZIO#race` or by interrupting its fiber, also commits the statements that already ran. Don't put `ZIO#timeout` around a `TransactorZIO#transactZIO`; put a time limit on the slow effect inside the body with `ZIO#timeoutFail`, which fails the body and so rolls the transaction back, as shown in [Limit How Long an Effect Waits](#limit-how-long-an-effect-waits).
-:::
+The body is evaluated lazily, and the transaction is rolled back before auto-commit is restored if the body fails, dies, throws while its effect is being built, or is interrupted from outside, for example by `ZIO#timeout`, `ZIO#race` or a fiber interrupt. A timeout on the slow effect inside the body with `ZIO#timeoutFail` still works too, as shown in [Limit How Long an Effect Waits](#limit-how-long-an-effect-waits).
 
 `TransactorZIO#transactZIO` keeps the driver's default isolation level. When a transaction needs a specific one, pass it with the two-argument overload, `transactor.transactZIO(TransactionIsolation.Serializable, readOnly = false) { ... }`. [SQL Transactions: Isolation, Read-Only and Savepoints](./sql-transactions.md) explains the levels.
 

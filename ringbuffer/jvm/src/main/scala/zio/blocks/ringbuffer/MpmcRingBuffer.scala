@@ -175,35 +175,37 @@ final class MpmcRingBuffer[A <: AnyRef](val capacity: Int) extends MpmcPad2 {
   }
 
   /**
-   * Returns the number of elements in the buffer. While other threads offer or
-   * take (JVM only), the result is an estimate: the two indices are read one
-   * after the other, so it can be out of date or larger than `capacity`.
+   * Returns the number of elements in the buffer, between `0` and `capacity`.
+   * While other threads offer or take (JVM only), the result is an estimate: it
+   * can be out of date by the time it returns, but it never leaves that range.
    */
   def size: Int = {
-    val cIdx = CONSUMER_INDEX.getAcquire(this).asInstanceOf[Long]
-    val pIdx = PRODUCER_INDEX.getAcquire(this).asInstanceOf[Long]
-    (pIdx - cIdx).toInt
+    var cAfter = CONSUMER_INDEX.getAcquire(this).asInstanceOf[Long]
+    var diff   = 0L
+    var stable = false
+    while (!stable) {
+      val cBefore = cAfter
+      val pIdx    = PRODUCER_INDEX.getAcquire(this).asInstanceOf[Long]
+      cAfter = CONSUMER_INDEX.getAcquire(this).asInstanceOf[Long]
+      if (cBefore == cAfter) {
+        diff = pIdx - cAfter
+        stable = true
+      }
+    }
+    if (diff <= 0L) 0 else if (diff >= capacity.toLong) capacity else diff.toInt
   }
 
   /**
    * Returns `true` when the buffer holds no elements. While other threads offer
    * or take (JVM only), the answer can be out of date by the time it returns.
    */
-  def isEmpty: Boolean = {
-    val cIdx = CONSUMER_INDEX.getAcquire(this).asInstanceOf[Long]
-    val pIdx = PRODUCER_INDEX.getAcquire(this).asInstanceOf[Long]
-    pIdx == cIdx
-  }
+  def isEmpty: Boolean = size == 0
 
   /**
    * Returns `true` when every slot holds an element. While other threads offer
    * or take (JVM only), the answer can be out of date by the time it returns.
    */
-  def isFull: Boolean = {
-    val cIdx = CONSUMER_INDEX.getAcquire(this).asInstanceOf[Long]
-    val pIdx = PRODUCER_INDEX.getAcquire(this).asInstanceOf[Long]
-    (pIdx - cIdx).toInt == capacity
-  }
+  def isFull: Boolean = size == capacity
 }
 
 /**

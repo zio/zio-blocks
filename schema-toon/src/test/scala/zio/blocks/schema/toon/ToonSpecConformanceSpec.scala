@@ -951,6 +951,40 @@ object ToonSpecConformanceSpec extends SchemaBaseSpec {
           deriveCodec[ItemsNullable](_.withArrayFormat(ArrayFormat.Tabular))
         )
       },
+      test("tabular array falls back to list format when a field is a collection") {
+        roundTrip(
+          Shelf(
+            List(
+              Book("Zionomicon", "John A. De Goes", 2024, List("zio", "effects")),
+              Book("Programming in Scala", "Martin Odersky", 2008, List("scala", "fundamentals"))
+            )
+          ),
+          """books[2]:
+            |  - title: Zionomicon
+            |    firstAuthor: John A. De Goes
+            |    year: 2024
+            |    tags[2]:
+            |      - zio
+            |      - effects
+            |  - title: Programming in Scala
+            |    firstAuthor: Martin Odersky
+            |    year: 2008
+            |    tags[2]:
+            |      - scala
+            |      - fundamentals""".stripMargin,
+          deriveCodec[Shelf](_.withArrayFormat(ArrayFormat.Tabular))
+        )
+      },
+      test("tabular array falls back to list format when a field is a nested record") {
+        roundTrip(
+          ItemsWithNestedWrapper(List(ItemWithNested(1, NestedX(1)))),
+          """items[1]:
+            |  - id: 1
+            |    nested:
+            |      x: 1""".stripMargin,
+          deriveCodec[ItemsWithNestedWrapper](_.withArrayFormat(ArrayFormat.Tabular))
+        )
+      },
       test("nested object roundtrips") {
         roundTrip(
           UserWrapper(User(123, "Ada Lovelace", Contact("ada@example.com", "+1-555-0100"))),
@@ -2635,6 +2669,16 @@ object ToonSpecConformanceSpec extends SchemaBaseSpec {
   case class PersonListWrapper(people: List[Person])
   object PersonListWrapper {
     implicit val schema: Schema[PersonListWrapper] = Schema.derived
+  }
+
+  case class Book(title: String, firstAuthor: String, year: Int, tags: List[String])
+  object Book {
+    implicit val schema: Schema[Book] = Schema.derived
+  }
+
+  case class Shelf(books: List[Book])
+  object Shelf {
+    implicit val schema: Schema[Shelf] = Schema.derived
   }
 
   case class UserListWrapper(users: List[User])

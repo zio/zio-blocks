@@ -31,12 +31,17 @@ package zio.blocks.schema.csv
  *     is.
  *
  * Cells are not trimmed, and rows may have different numbers of cells. A
- * malformed row gives a [[CsvError.ParseError]] in a `Left`, not an exception.
+ * malformed row or one longer than the fixed 10,000,000-character row limit
+ * (counting quotes and delimiters but not the line terminator) gives a
+ * [[CsvError.ParseError]] in a `Left`, not an exception. A UTF-8 byte order
+ * mark at the very start of `input` is skipped.
  *
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/csv/ CSV Codec Module]]
  */
 object CsvReader {
+
+  private[csv] final val MaxRecordSize: Int = 10000000
 
   /** The states of the row parser. */
   private final val FieldStart      = 0
@@ -69,22 +74,41 @@ object CsvReader {
    *   The row's cells and the index right after its line break, or a
    *   [[CsvError.ParseError]] when the row is malformed.
    */
-  def readRow(input: String, offset: Int, config: CsvConfig): Either[CsvError, (IndexedSeq[String], Int)] = {
-    val len       = input.length
+  def readRow(input: String, offset: Int, config: CsvConfig): Either[CsvError, (IndexedSeq[String], Int)] =
+    readRowWithLimit(input, offset, config, MaxRecordSize)
+
+  private[csv] def readRowWithLimit(
+    input: String,
+    offset: Int,
+    config: CsvConfig,
+    maxRecordSize: Int
+  ): Either[CsvError, (IndexedSeq[String], Int)] = {
+    val len = input.length
+    // A UTF-8 BOM at the start of the input is not part of the first cell.
     val delimiter = config.delimiter
     val quoteChar = config.quoteChar
 
     if (offset >= len) return Right((Vector.empty, offset))
 
+    val startPos = if (offset == 0 && input.charAt(0) == '\uFEFF') 1 else offset
+    if (startPos >= len) return Right((Vector.empty, startPos))
+
     val fields = Vector.newBuilder[String]
     val sb     = new java.lang.StringBuilder
     var state  = FieldStart
-    var pos    = offset
+    var pos    = startPos
     var row    = 1
     var col    = 1
     var done   = false
 
     while (pos <= len && !done) {
+      if (pos < len && maxRecordSize > 0 && pos - startPos >= maxRecordSize) {
+        val next     = input.charAt(pos)
+        val isRowEnd = (state == FieldStart || state == InUnquotedField || state == AfterQuote) &&
+          (next == '\r' || next == '\n')
+        if (!isRowEnd)
+          return Left(CsvError.ParseError(s"Record length exceeds maximum $maxRecordSize", row, col))
+      }
       if (pos == len) {
         state match {
           case FieldStart =>

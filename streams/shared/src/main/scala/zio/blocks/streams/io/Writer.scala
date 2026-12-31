@@ -85,8 +85,8 @@ abstract class Writer[-Elem] {
    * Closes this writer cleanly: later writes return `false`, and [[isClosed]]
    * returns `true`. Closing twice has no further effect. The writers from
    * `Writer.fromOutputStream` and `Writer.fromWriter` flush and close the
-   * stream they wrap, except after a failed write (a known bug: they then leave
-   * it open).
+   * stream they wrap, including after a failed write (the flush failure is
+   * ignored and the stream is still closed).
    */
   def close(): Unit
 
@@ -349,9 +349,9 @@ object Writer {
    * closes `os`.
    *
    * An `IOException` from `os` is not thrown: the write returns `false` (or
-   * `writeBytes` returns `0`) and the writer closes itself. A known bug: after
-   * that, `close()` neither flushes nor closes `os`. An `IOException` from
-   * `close()` is ignored.
+   * `writeBytes` returns `0`) and the writer closes itself. Calling `close()`
+   * afterwards still flushes and closes `os`; an `IOException` from that flush
+   * or close is ignored.
    *
    * {{{
    * import zio.blocks.streams.io.Writer
@@ -371,9 +371,9 @@ object Writer {
    * and closes `w`.
    *
    * An `IOException` from `w` is not thrown: the write returns `false` (or
-   * `writeAll` returns the whole chunk) and the writer closes itself. A known
-   * bug: after that, `close()` neither flushes nor closes `w`. An `IOException`
-   * from `close()` is ignored.
+   * `writeAll` returns the whole chunk) and the writer closes itself. Calling
+   * `close()` afterwards still flushes and closes `w`; an `IOException` from
+   * that flush or close is ignored.
    */
   def fromWriter(w: JWriter): Writer[Char] =
     new CharWriter(w)
@@ -398,7 +398,8 @@ object Writer {
   /** Writer adapter that writes chars to a `java.io.Writer`. */
   private[streams] final class CharWriter(w: JWriter) extends Writer[Char] {
 
-    private var closed = false
+    private var closed   = false
+    private var finished = false
 
     def isClosed: Boolean = closed
 
@@ -420,10 +421,15 @@ object Writer {
     }
 
     def close(): Unit =
-      if (!closed) {
+      if (!finished) {
+        finished = true
         closed = true
-        try { w.flush(); w.close() }
+        try w.flush()
         catch { case _: IOException => () }
+        finally {
+          try w.close()
+          catch { case _: IOException => () }
+        }
       }
   }
 
@@ -495,7 +501,8 @@ object Writer {
   /** Writer adapter that writes bytes to a `java.io.OutputStream`. */
   private[streams] final class OutputStreamWriter(os: OutputStream) extends Writer[Byte] {
 
-    private var closed = false
+    private var closed   = false
+    private var finished = false
 
     def isClosed: Boolean = closed
 
@@ -515,10 +522,15 @@ object Writer {
     }
 
     def close(): Unit =
-      if (!closed) {
+      if (!finished) {
+        finished = true
         closed = true
-        try { os.flush(); os.close() }
+        try os.flush()
         catch { case _: IOException => () }
+        finally {
+          try os.close()
+          catch { case _: IOException => () }
+        }
       }
   }
 

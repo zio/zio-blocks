@@ -62,8 +62,7 @@ trait LogEnrichment[A] {
 
 /**
  * The built-in instances; the macro handles their types directly, so they run
- * only when an instance is called by hand, or on Scala 3 for an argument of
- * static type `Throwable`.
+ * only when an instance is called by hand.
  */
 object LogEnrichment {
 
@@ -75,7 +74,8 @@ object LogEnrichment {
 
   /**
    * Adds the `exception.type` and `exception.message` attributes and keeps the
-   * exception for its stack trace.
+   * exception for its stack trace. The macro handles every `Throwable` subtype
+   * directly, so this instance runs only when called by hand.
    */
   implicit val throwableEnrichment: LogEnrichment[Throwable] = new LogEnrichment[Throwable] {
     def enrich(record: LogRecord, value: Throwable): LogRecord = {

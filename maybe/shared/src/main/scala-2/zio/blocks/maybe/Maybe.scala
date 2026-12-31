@@ -507,13 +507,9 @@ object MaybeValue {
 object Maybe {
 
   /**
-   * Wraps `a`, treating `null` as absent: `Maybe(null: String)` is absent.
-   *
-   * On Scala 3, an absent `Maybe` passed as `a` is absent too, and a value that
-   * is a `Present` wrapper (a present `Maybe` that holds `null` or an absent
-   * `Maybe`, or a `Present` you built) is stored without a new wrapper, so
-   * `get` removes one level too many (a known bug). On Scala 2 both are
-   * present. Use `Maybe.present` for such values.
+   * Wraps `a`, treating `null` as absent: `Maybe(null: String)` is absent. Any
+   * other value, including an absent `Maybe` or a `Present` wrapper, is
+   * present, and `get` returns `a` unchanged.
    *
    * {{{
    * Maybe("admin").isPresent       // true

@@ -282,7 +282,7 @@ The code above:
 - `Config.loadWithProvenance[BookstoreConfig](layered)` returns `Either[::[ConfigError], ProvenanceMap[BookstoreConfig]]`. On success, `provenance.value` holds the loaded configuration.
 - `provenance.dump()` builds the table as a `String`, sorted by key.
 
-Notice two things in the table. First, each key names the layer that supplied it: `env`, `bookstore.yaml` or `defaults`. Second, the value of `db.password` is shown as `<secret>`. `ProvenanceMap#dump` hides the value of every key whose name looks sensitive — names containing words such as `password`, `secret` or `token`. Redaction goes by the key name, not by the field's type, so give every secret setting a name that says what it is.
+Notice two things in the table. First, each key names the layer that supplied it: `env`, `bookstore.yaml` or `defaults`. Second, the value of `db.password` is shown as `<secret>`. `ProvenanceMap#dump` hides values for keys whose names look sensitive — names containing words such as `password`, `secret` or `token` — and for fields that `Config.loadWithProvenance` decoded into `Secret`, so a secret under a neutral key is hidden too.
 
 The table lists keys that a source supplied. The database port came from the case-class default, not from a source, so it has no row.
 

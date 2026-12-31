@@ -67,17 +67,36 @@ private[async] object AsyncInterop {
   /** Implements `Async.fromCompletionStage`. */
   def fromCompletionStage[A](stage: CompletionStage[A]): Async[A] = {
     val cf = stage.toCompletableFuture
-    if (cf.isDone)
-      try Async.succeed(cf.get())
-      catch { case t: Throwable => Async.fail(unwrapCompletionException(t)) }
-    else
-      Async.promiseInternal[A] { c =>
+    if (cf.isDone) {
+      // Read the stored exception through `whenComplete` instead of `cf.get()`:
+      // `get()` adds its own ExecutionException layer, so a producer that failed
+      // with an ExecutionException would look different from the same failure
+      // arriving after the conversion.
+      var captured          = false
+      var outcome: Async[A] = null
+      try
+        cf.whenComplete(new BiConsumer[A, Throwable] {
+          def accept(value: A, error: Throwable): Unit =
+            if (!captured) {
+              captured = true
+              outcome =
+                if (error eq null) Async.succeed(value)
+                else Async.fail(unwrapCompletionException(error))
+            }
+        })
+      catch { case t: Throwable => return Async.fail(unwrapCompletionException(t)) }
+      if (captured) outcome
+      else
+        try Async.succeed(cf.get())
+        catch { case t: Throwable => Async.fail(unwrapCompletionException(unwrapCompletionException(t))) }
+    } else
+      Async.cancellablePromise[A] { c =>
         cf.whenComplete(new BiConsumer[A, Throwable] {
           def accept(value: A, error: Throwable): Unit =
             if (error eq null) c.succeed(value)
             else c.fail(unwrapCompletionException(error))
         })
-        ()
+        () => { val _ = cf.cancel(false) }
       }
   }
 
@@ -167,10 +186,8 @@ private[async] object AsyncInterop {
   /**
    * Unwraps one level of [[java.util.concurrent.CompletionException]] or
    * [[java.util.concurrent.ExecutionException]] that has a cause, so the
-   * `Async` fails with what the producer threw. A stage that fails with its own
-   * `ExecutionException` is unwrapped as well when it completes after the
-   * conversion, but not when it has already failed (`cf.get()` wraps it again),
-   * a known bug.
+   * `Async` fails with what the producer threw, whether the stage was already
+   * done when converted or failed afterwards.
    */
   private def unwrapCompletionException(t: Throwable): Throwable = {
     val raw = t match {

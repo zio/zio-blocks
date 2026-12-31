@@ -254,7 +254,7 @@ Tests that wait an hour for a token to expire are not tests anyone runs. Because
 report(Jwt.decode(token, secret, Algorithm.HS256, catalogOptions.copy(nowSeconds = Some(now + 7200))))
 ```
 
-Clocks on different machines drift, so `clockSkewSeconds` gives a grace period. A token counts as expired only when `now - clockSkewSeconds > exp`. With a 60-second skew, the token is still accepted 30 seconds after `exp` and rejected 61 seconds after:
+Clocks on different machines drift, so `clockSkewSeconds` gives a grace period. A token counts as expired when `now - clockSkewSeconds >= exp` (RFC 7519 requires `now` to be before `exp`, so equality is already expired). With a 60-second skew, the token is still accepted 30 seconds after `exp` and rejected 61 seconds after:
 
 ```scala mdoc:silent
 val expiresAt   = now + 3600
@@ -391,14 +391,17 @@ report(Jwt.decode(rsaToken, strangerKeys.getPublic.getEncoded, Algorithm.RS256, 
 
 The second check uses a public key from a different key pair, so the signature does not verify.
 
-The public key is public, which opens the door to **algorithm confusion**: an attacker signs a forged token with HS256, using the public key's bytes as the HMAC secret, and hopes the verifier trusts the token's `alg` header. Because the verifier passes the algorithm it expects, the forged token is rejected before any key is used:
+The public key is public, which opens the door to **algorithm confusion**: an attacker signs a forged token with HS256, using the public key's bytes as the HMAC secret, and hopes the verifier trusts the token's `alg` header. The module blocks this in two places: `Jwt.sign` and `Jwt.decode` reject a PEM, OpenSSH or DER asymmetric key passed as an `HS*` secret with `InvalidKey`, and the verifier passes the algorithm it expects, so a forged token is rejected before any key is used:
 
 ```scala mdoc:silent
+val confusedSign: Either[JwtError, String] =
+  Jwt.sign(claims.copy(sub = Some("reader-0007")), publicKeyDer, Algorithm.HS256)
 val confusedToken: String =
-  Jwt.sign(claims.copy(sub = Some("reader-0007")), publicKeyDer, Algorithm.HS256).fold(e => throw e, t => t)
+  Jwt.sign(claims.copy(sub = Some("reader-0007")), secret, Algorithm.HS256).fold(e => throw e, t => t)
 ```
 
 ```scala mdoc
+println(confusedSign.fold(e => s"rejected: ${e.getClass.getSimpleName}", _ => "accepted"))
 report(Jwt.decode(confusedToken, publicKeyDer, Algorithm.RS256, catalogOptions))
 ```
 
@@ -414,7 +417,7 @@ val edToken: String = Jwt.sign(claims, edKeys.getPrivate.getEncoded, Algorithm.E
 report(Jwt.decode(edToken, edKeys.getPublic.getEncoded, Algorithm.EdDSA, catalogOptions))
 ```
 
-On the JVM, the backend rejects RSA keys shorter than 2048 bits and EC keys on the wrong curve for the algorithm with `InvalidKey`. On Scala.js (Node.js), the backend supports HMAC, RSA and ECDSA but not PS256/384/512 or EdDSA, and it does not check RSA key size or EC curves.
+On the JVM and Scala.js (Node.js), the backends reject RSA keys shorter than 2048 bits, keys whose type does not match the algorithm, and EC keys on the wrong curve with `InvalidKey`. On Scala.js (Node.js), the backend supports HMAC, RSA and ECDSA but not PS256/384/512 or EdDSA.
 
 ### Loading Keys From PEM Files
 

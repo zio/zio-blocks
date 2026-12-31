@@ -25,8 +25,11 @@ import zio.blocks.telemetry._
  *
  * `traceparent` holds the version, the trace id, the parent span id and the
  * trace flags: `00-<32 hex digits>-<16 hex digits>-<2 hex digits>`.
- * `tracestate` holds vendor data, which this propagator copies to and from
- * `SpanContext#traceState` without reading it.
+ * `tracestate` holds vendor data: this propagator validates and normalizes it
+ * (at most 32 members and 512 characters, W3C key and value grammar, duplicate
+ * keys collapsed to the first) and copies it to and from
+ * `SpanContext#traceState`. An invalid `tracestate` is dropped without
+ * affecting `traceparent`.
  *
  * {{{
  * val get = (headers: Map[String, String], name: String) => headers.get(name)
@@ -51,29 +54,31 @@ import zio.blocks.telemetry._
  */
 object W3CTraceContextPropagator extends Propagator {
 
-  private val TraceparentHeader = "traceparent"
-  private val TracestateHeader  = "tracestate"
-  private val Version           = "00"
-  private val TraceparentLength = 55 // 2 + 1 + 32 + 1 + 16 + 1 + 2
+  private val TraceparentHeader        = "traceparent"
+  private val TracestateHeader         = "tracestate"
+  private val Version                  = "00"
+  private val TraceparentLength        = 55 // 2 + 1 + 32 + 1 + 16 + 1 + 2
+  private val MaxTraceparentLength     = 512
+  private val MaxTracestateLength      = 512
+  private val MaxTracestateMembers     = 32
+  private val MaxTracestateKeyLength   = 256
+  private val MaxTracestateValueLength = 256
 
   /** Returns `traceparent` and `tracestate`. */
   override val fields: Seq[String] = Seq(TraceparentHeader, TracestateHeader)
 
   /**
    * Returns the context in the `traceparent` header of `carrier`, with the
-   * `tracestate` header (trimmed, or empty when absent) as its trace state and
-   * `isRemote` set to `true`. Surrounding whitespace is ignored. Returns `None`
-   * when `traceparent` is absent, shorter than 55 characters, has its dashes
-   * elsewhere, has a version other than `00`, has an all-zero or non-hex trace
-   * or span id, or has non-hex flags.
+   * normalized `tracestate` header (or empty when absent or invalid) as its
+   * trace state and `isRemote` set to `true`. Leading and trailing HTTP OWS
+   * (spaces and tabs) is ignored. Returns `None` when `traceparent` is absent,
+   * longer than 512 characters, has upper-case or non-hex digits, has dashes
+   * elsewhere, has version `ff`, has extra data for version `00`, has an
+   * all-zero trace or span id, or is otherwise malformed.
    *
-   * The parser departs from the W3C specification both ways, a known bug. It
-   * rejects every version other than `00`, where the specification says to read
-   * the first four fields of a higher version. It accepts some headers the
-   * specification rejects: upper-case hex digits, extra characters after the
-   * flags, a `+` at the start of the span id, of either half of the trace id or
-   * of the flags, and a `-` at the start of the flags (`-1` gives the flags
-   * `ff`).
+   * Higher versions `01` through `fe` are accepted, reading the first four
+   * fields and allowing additional data after the flags when it starts with
+   * `-`. The returned context always uses version `00` on `inject`.
    *
    * {{{
    * def spanIdOf(traceparent: String): Option[String] =
@@ -83,30 +88,17 @@ object W3CTraceContextPropagator extends Propagator {
    *
    * spanIdOf("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00") // Some(00f067aa0ba902b7)
    * spanIdOf("00-00000000000000000000000000000000-00f067aa0ba902b7-01") // None
-   * spanIdOf("01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01") // None, a known bug
-   * spanIdOf("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra") // Some(00f067aa0ba902b7), a known bug
+   * spanIdOf("01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01") // Some(00f067aa0ba902b7)
+   * spanIdOf("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra") // None
    * }}}
    */
   override def extract[C](carrier: C, getter: (C, String) => Option[String]): Option[SpanContext] =
-    for {
-      raw        <- getter(carrier, TraceparentHeader)
-      traceparent = raw.trim
-      _          <- if (traceparent.length >= TraceparentLength) Some(()) else None
-      _          <- if (traceparent.charAt(2) == '-' && traceparent.charAt(35) == '-' && traceparent.charAt(52) == '-') Some(())
-           else None
-      version         = traceparent.substring(0, 2)
-      _              <- if (version == Version) Some(()) else None
-      traceIdHex      = traceparent.substring(3, 35).toLowerCase
-      (tidHi, tidLo) <- TraceId.fromHex(traceIdHex)
-      _              <- if (TraceId.isValid(tidHi, tidLo)) Some(()) else None
-      spanIdHex       = traceparent.substring(36, 52).toLowerCase
-      spanId         <- SpanId.fromHex(spanIdHex)
-      _              <- if (spanId.isValid) Some(()) else None
-      flagsHex        = traceparent.substring(53, 55).toLowerCase
-      flags          <- TraceFlags.fromHex(flagsHex)
-    } yield {
-      val traceState = getter(carrier, TracestateHeader).map(_.trim).getOrElse("")
-      SpanContext.create(tidHi, tidLo, spanId, flags, traceState, isRemote = true)
+    getter(carrier, TraceparentHeader).flatMap { raw =>
+      parseTraceparent(raw).map { context =>
+        val traceState =
+          getter(carrier, TracestateHeader).flatMap(normalizeTracestate).getOrElse("")
+        context.copy(traceState = traceState)
+      }
     }
 
   /**
@@ -141,7 +133,110 @@ object W3CTraceContextPropagator extends Propagator {
       val traceparent =
         s"$Version-${spanContext.traceIdHex}-${spanContext.spanId.toHex}-${spanContext.traceFlags.toHex}"
       val withParent = setter(carrier, TraceparentHeader, traceparent)
-      if (spanContext.traceState.nonEmpty) setter(withParent, TracestateHeader, spanContext.traceState)
-      else withParent
+      normalizeTracestate(spanContext.traceState) match {
+        case Some(traceState) if traceState.nonEmpty => setter(withParent, TracestateHeader, traceState)
+        case _                                       => withParent
+      }
     }
+
+  private def trimOws(s: String): String = {
+    var start = 0
+    var end   = s.length
+    while (start < end && (s.charAt(start) == ' ' || s.charAt(start) == '\t')) start += 1
+    while (end > start && (s.charAt(end - 1) == ' ' || s.charAt(end - 1) == '\t')) end -= 1
+    if (start == 0 && end == s.length) s else s.substring(start, end)
+  }
+
+  private def parseTraceparent(raw: String): Option[SpanContext] = {
+    val traceparent = trimOws(raw)
+    if (traceparent.length < TraceparentLength || traceparent.length > MaxTraceparentLength) None
+    else if (!TraceId.isLowerHex(traceparent, 0, 2)) None
+    else {
+      val version = traceparent.substring(0, 2)
+      if (version == "ff") None
+      else if (traceparent.charAt(2) != '-' || traceparent.charAt(35) != '-' || traceparent.charAt(52) != '-') None
+      else if (version == Version && traceparent.length != TraceparentLength) None
+      else if (
+        version != Version && traceparent.length > TraceparentLength && traceparent.charAt(TraceparentLength) != '-'
+      ) None
+      else if (
+        !TraceId.isLowerHex(traceparent, 3, 35) ||
+        !TraceId.isLowerHex(traceparent, 36, 52) ||
+        !TraceId.isLowerHex(traceparent, 53, 55)
+      ) None
+      else {
+        for {
+          (tidHi, tidLo) <- TraceId.fromHex(traceparent.substring(3, 35))
+          _              <- if (TraceId.isValid(tidHi, tidLo)) Some(()) else None
+          spanId         <- SpanId.fromHex(traceparent.substring(36, 52))
+          _              <- if (spanId.isValid) Some(()) else None
+          flags          <- TraceFlags.fromHex(traceparent.substring(53, 55))
+        } yield SpanContext.create(tidHi, tidLo, spanId, flags, traceState = "", isRemote = true)
+      }
+    }
+  }
+
+  private def isValidTracestateKey(key: String): Boolean = {
+    val n = key.length
+    if (n == 0 || n > MaxTracestateKeyLength || key.charAt(0) == '@') false
+    else {
+      var i = 0
+      while (i < n) {
+        val c  = key.charAt(i)
+        val ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+          c == '_' || c == '-' || c == '*' || c == '/' || c == '@'
+        if (!ok) return false
+        i += 1
+      }
+      true
+    }
+  }
+
+  private def isValidTracestateValue(value: String): Boolean = {
+    val n = value.length
+    if (n == 0 || n > MaxTracestateValueLength) false
+    else {
+      var i = 0
+      while (i < n) {
+        val c  = value.charAt(i)
+        val ok = c >= 0x20 && c <= 0x7e && c != ',' && c != '='
+        if (!ok) return false
+        if (i == n - 1 && c < 0x21) return false
+        i += 1
+      }
+      true
+    }
+  }
+
+  private def normalizeTracestate(raw: String): Option[String] = {
+    val tracestate = trimOws(raw)
+    if (tracestate.length > MaxTracestateLength) None
+    else if (tracestate.isEmpty) Some("")
+    else {
+      val members = tracestate.split(",", -1)
+      val seen    = new java.util.HashSet[String]()
+      val out     = new StringBuilder
+      var count   = 0
+      var i       = 0
+      while (i < members.length) {
+        val member = trimOws(members(i))
+        if (member.nonEmpty) {
+          val eq = member.indexOf('=')
+          if (eq <= 0) return None
+          val key   = member.substring(0, eq)
+          val value = member.substring(eq + 1)
+          if (!isValidTracestateKey(key) || !isValidTracestateValue(value)) return None
+          count += 1
+          if (count > MaxTracestateMembers) return None
+          if (!seen.contains(key)) {
+            seen.add(key)
+            if (out.nonEmpty) out.append(',')
+            out.append(key).append('=').append(value)
+          }
+        }
+        i += 1
+      }
+      Some(out.toString)
+    }
+  }
 }

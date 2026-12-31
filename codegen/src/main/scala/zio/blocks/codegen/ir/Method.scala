@@ -36,8 +36,10 @@ package zio.blocks.codegen.ir
  *   Whether this method overrides a parent method (defaults to false)
  * @param isImplicit
  *   Whether this method is implicit (defaults to false). `EmitterConfig.scala2`
- *   writes `implicit def`. With `scala3Syntax` the emitter writes `given def`,
- *   which Scala 3 rejects (a known bug).
+ *   writes `implicit def`. With `scala3Syntax` the emitter writes a named
+ *   `given` when every parameter list is a using or implicit list; a method
+ *   with an ordinary parameter list stays `implicit def` because a Scala 3
+ *   given cannot take ordinary parameters.
  * @param doc
  *   Optional documentation for the method (defaults to None)
  */

@@ -87,11 +87,11 @@ object DatastarEvent {
 
     def renderSSE: String = {
       val sb = new java.lang.StringBuilder(256)
-      selector.foreach(s => sb.append("selector ").append(s.render).append('\n'))
+      selector.foreach(s => sb.append("selector ").append(requireSingleLine(s.render, "selector")).append('\n'))
       if (mode != ElementPatchMode.Outer) sb.append("mode ").append(mode.render).append('\n')
       if (useViewTransition) sb.append("useViewTransition true\n")
-      namespace.foreach(ns => sb.append("namespace ").append(ns).append('\n'))
-      sb.append("elements ").append(elements.renderMinified)
+      namespace.foreach(ns => sb.append("namespace ").append(requireSingleLine(ns, "namespace")).append('\n'))
+      sb.append(prefixedLines("elements", elements.renderMinified))
       val data        = sb.toString
       val sse         = ServerSentEvent(data, EventType.PatchElements.render)
       val withEventId = eventId.fold(sse)(sse.id)
@@ -112,7 +112,7 @@ object DatastarEvent {
     def renderSSE: String = {
       val sb = new java.lang.StringBuilder(128)
       if (onlyIfMissing) sb.append("onlyIfMissing true\n")
-      sb.append("signals ").append(signalsJson)
+      sb.append(prefixedLines("signals", signalsJson))
       val data        = sb.toString
       val sse         = ServerSentEvent(data, EventType.PatchSignals.render)
       val withEventId = eventId.fold(sse)(sse.id)
@@ -143,8 +143,9 @@ object DatastarEvent {
      * Without a selector, Datastar matches each patched element to the page
      * element with the same `id`; that works only in the `Outer` and `Replace`
      * modes, and Datastar rejects a patch in any other mode that has no
-     * selector. The selector is written as `s.render` returns it, so it must
-     * not contain a line break; use selectors from your own code.
+     * selector. The selector is written as `s.render` returns it; `renderSSE`
+     * throws `java.lang.IllegalArgumentException` if it contains CR or LF. Use
+     * selectors from your own code.
      */
     def selector(s: CssSelector): PatchElementsBuilder =
       new PatchElementsBuilder(elements, Maybe.present(s), mode, useViewTransition, namespace, eventId, retryMillis)
@@ -166,8 +167,8 @@ object DatastarEvent {
     /**
      * Adds a `namespace` line, `svg` or `mathml` (Datastar's default is `html`,
      * and it rejects other values), for elements that belong to that XML
-     * namespace. The value is written as given, so it must not contain a line
-     * break; use values from your own code.
+     * namespace. The value is written as given; `renderSSE` throws
+     * `java.lang.IllegalArgumentException` if it contains CR or LF.
      */
     def namespace(ns: String): PatchElementsBuilder =
       new PatchElementsBuilder(elements, selector, mode, useViewTransition, Maybe.present(ns), eventId, retryMillis)
@@ -190,14 +191,12 @@ object DatastarEvent {
      * Renders the event: the `event:`, `id:` and `retry:` lines, then one
      * `data:` line each for the selector, mode, view transition and namespace
      * that are set, then `data: elements <html>` with the minified HTML, then a
-     * blank line.
-     *
-     * When the HTML contains a line break, the text after it goes on bare
-     * `data:` lines without the `elements` key, and Datastar drops those lines;
-     * this is a known bug.
+     * blank line. When the HTML spans several lines, each line is sent on its
+     * own `data: elements` line, which the browser client joins back together.
      *
      * @throws java.lang.IllegalArgumentException
-     *   if the event id contains CR or LF, or the retry delay is negative
+     *   if the event id, selector or namespace contains CR or LF, or the retry
+     *   delay is negative
      */
     def renderSSE: String =
       PatchElements(elements, selector, mode, useViewTransition, namespace, eventId, retryMillis).renderSSE
@@ -267,9 +266,9 @@ object DatastarEvent {
    * With no selector, Datastar morphs each top-level patched element into the
    * page element with the same `id`.
    *
-   * The HTML is rendered minified on one `data: elements` line. A line break
-   * inside it (from a text node such as `pre("a\nb")`) splits it, and Datastar
-   * drops the text after the break; this is a known bug.
+   * The HTML is rendered minified and each line of it is sent on its own
+   * `data: elements` line, so line breaks in a text node such as `pre("a\nb")`
+   * are preserved by the browser client.
    *
    * {{{
    * import zio.blocks.html._
@@ -324,9 +323,9 @@ object DatastarEvent {
   /**
    * Starts a `datastar-patch-signals` event whose `signals` value is `json`,
    * written as given and not validated, so validate any value that comes from
-   * users. When `json` contains a line break, the lines after the first go out
-   * as bare `data:` lines that Datastar drops; this is a known bug, so pass
-   * single-line JSON.
+   * users. When `json` contains a line break, each line is sent on its own
+   * `data: signals` line, which the browser client joins back together before
+   * parsing the JSON.
    */
   def patchSignalsRaw(json: String): PatchSignalsBuilder =
     new PatchSignalsBuilder(json, false, Maybe.absent, Maybe.absent)
@@ -344,8 +343,8 @@ object DatastarEvent {
     def viewTransition: RemoveElementsBuilder = new RemoveElementsBuilder(inner.viewTransition)
 
     /**
-     * Adds a `namespace` line. The value is written as given, so it must not
-     * contain a line break.
+     * Adds a `namespace` line. The value is written as given; `renderSSE`
+     * throws `java.lang.IllegalArgumentException` if it contains CR or LF.
      */
     def namespace(ns: String): RemoveElementsBuilder = new RemoveElementsBuilder(inner.namespace(ns))
 
@@ -367,7 +366,8 @@ object DatastarEvent {
      * line.
      *
      * @throws java.lang.IllegalArgumentException
-     *   if the event id contains CR or LF, or the retry delay is negative
+     *   if the event id, selector or namespace contains CR or LF, or the retry
+     *   delay is negative
      */
     def renderSSE: String = inner.renderSSE
 
@@ -380,8 +380,9 @@ object DatastarEvent {
 
   /**
    * Starts an event that removes the elements matching `selector`. The selector
-   * is written as `selector.render` returns it, so it must not contain a line
-   * break; use selectors from your own code.
+   * is written as `selector.render` returns it; `renderSSE` throws
+   * `java.lang.IllegalArgumentException` if it contains CR or LF. Use selectors
+   * from your own code.
    *
    * {{{
    * import zio.blocks.html._
@@ -435,4 +436,37 @@ object DatastarEvent {
 
   private def appendJsonString(sb: java.lang.StringBuilder, s: String): Unit =
     DatastarStringEscape.appendQuotedString(sb, s)
+
+  /**
+   * Prefixes every line of `value` with `key + " "`, normalizing CRLF and CR to
+   * LF, so SSE line splitting keeps the key on every data line.
+   */
+  private def prefixedLines(key: String, value: String): String = {
+    val sb    = new java.lang.StringBuilder(value.length + key.length + 16)
+    var start = 0
+    var i     = 0
+    val len   = value.length
+    while (i <= len) {
+      val lineBreak = i == len || value.charAt(i) == '\n' || value.charAt(i) == '\r'
+      if (lineBreak) {
+        sb.append(key)
+        if (i > start) {
+          sb.append(' ')
+          sb.append(value, start, i)
+        } else sb.append(' ')
+        if (i == len) return sb.toString
+        if (value.charAt(i) == '\r' && i + 1 < len && value.charAt(i + 1) == '\n') i += 1
+        sb.append('\n')
+        start = i + 1
+      }
+      i += 1
+    }
+    sb.toString
+  }
+
+  /** Rejects CR or LF in a value written as a single Datastar data line. */
+  private def requireSingleLine(value: String, label: String): String =
+    if (value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0)
+      throw new IllegalArgumentException(s"$label must not contain CR or LF")
+    else value
 }

@@ -72,9 +72,10 @@ class DbCodecDeriver(
   private val SqlNullType = 0
 
   private def unexpectedNull(typeName: String): Nothing =
-    throw new IllegalStateException(
-      s"Encountered SQL NULL while decoding non-optional $typeName. Use Option[$typeName] or Maybe[$typeName] for nullable columns."
-    )
+    throw new SqlNullDecodeException(typeName)
+
+  private def checkedNotNull[A](reader: DbResultReader, value: A, typeName: String): A =
+    if (value == null || reader.wasNull) unexpectedNull(typeName) else value
 
   private def toBoundReflect[F0[_, _], A0](
     reflect: Reflect[F0, A0]
@@ -451,9 +452,13 @@ class DbCodecDeriver(
         override def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): A =
           if (reader.isNull(columnLabels.head)) optionalEmpty(typeId).asInstanceOf[A]
           else {
-            val innerValue  = innerCodec.readValue(reader, columnLabels)
-            val result: Any = optionalValue(typeId, innerValue, reader.wasNull)
-            result.asInstanceOf[A]
+            try {
+              val innerValue  = innerCodec.readValue(reader, columnLabels)
+              val result: Any = optionalValue(typeId, innerValue, reader.wasNull)
+              result.asInstanceOf[A]
+            } catch {
+              case _: SqlNullDecodeException if reader.wasNull => optionalEmpty(typeId).asInstanceOf[A]
+            }
           }
 
         // Note: wasNull reflects the last column read by the inner codec.
@@ -463,9 +468,13 @@ class DbCodecDeriver(
         override def readValue(reader: DbResultReader, startIndex: Int): A =
           if (reader.isNull(startIndex)) optionalEmpty(typeId).asInstanceOf[A]
           else {
-            val innerValue  = innerCodec.readValue(reader, startIndex)
-            val result: Any = optionalValue(typeId, innerValue, reader.wasNull)
-            result.asInstanceOf[A]
+            try {
+              val innerValue  = innerCodec.readValue(reader, startIndex)
+              val result: Any = optionalValue(typeId, innerValue, reader.wasNull)
+              result.asInstanceOf[A]
+            } catch {
+              case _: SqlNullDecodeException if reader.wasNull => optionalEmpty(typeId).asInstanceOf[A]
+            }
           }
 
         def writeValue(writer: DbParamWriter, startIndex: Int, value: A): Unit =
@@ -505,7 +514,7 @@ class DbCodecDeriver(
           IndexedSeq(Some(DbValue.DbString("")))
 
         override def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): A = {
-          val name = reader.getString(columnLabels.head)
+          val name = checkedNotNull(reader, reader.getString(columnLabels.head), typeId.name)
           constructorByName.get(name) match {
             case Some(ctor) => ctor.construct(null, 0).asInstanceOf[A]
             case None       =>
@@ -516,7 +525,7 @@ class DbCodecDeriver(
         }
 
         override def readValue(reader: DbResultReader, startIndex: Int): A = {
-          val name = reader.getString(startIndex)
+          val name = checkedNotNull(reader, reader.getString(startIndex), typeId.name)
           constructorByName.get(name) match {
             case Some(ctor) => ctor.construct(null, 0).asInstanceOf[A]
             case None       =>
@@ -733,9 +742,9 @@ class DbCodecDeriver(
   private val charCodec: DbCodec[Char] = new DbCodec[Char] {
     val columns: IndexedSeq[String]                                               = IndexedSeq("value")
     def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): Char =
-      decodeChar(reader.getString(columnLabels.head))
+      decodeChar(checkedNotNull(reader, reader.getString(columnLabels.head), "Char"))
     override def readValue(reader: DbResultReader, startIndex: Int): Char =
-      decodeChar(reader.getString(startIndex))
+      decodeChar(checkedNotNull(reader, reader.getString(startIndex), "Char"))
     def writeValue(writer: DbParamWriter, startIndex: Int, value: Char): Unit =
       writer.setString(startIndex, value.toString)
     def toDbValues(value: Char): IndexedSeq[DbValue] =
@@ -758,9 +767,9 @@ class DbCodecDeriver(
     new DbCodec[java.time.Duration] {
       val columns: IndexedSeq[String]                                                             = IndexedSeq("value")
       def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): java.time.Duration =
-        reader.getDuration(columnLabels.head)
+        checkedNotNull(reader, reader.getDuration(columnLabels.head), "Duration")
       override def readValue(reader: DbResultReader, startIndex: Int): java.time.Duration =
-        reader.getDuration(startIndex)
+        checkedNotNull(reader, reader.getDuration(startIndex), "Duration")
       def writeValue(writer: DbParamWriter, startIndex: Int, value: java.time.Duration): Unit =
         writer.setDuration(startIndex, value)
       def toDbValues(value: java.time.Duration): IndexedSeq[DbValue] =
@@ -771,9 +780,9 @@ class DbCodecDeriver(
     new DbCodec[java.time.LocalDate] {
       val columns: IndexedSeq[String]                                                              = IndexedSeq("value")
       def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): java.time.LocalDate =
-        reader.getLocalDate(columnLabels.head)
+        checkedNotNull(reader, reader.getLocalDate(columnLabels.head), "LocalDate")
       override def readValue(reader: DbResultReader, startIndex: Int): java.time.LocalDate =
-        reader.getLocalDate(startIndex)
+        checkedNotNull(reader, reader.getLocalDate(startIndex), "LocalDate")
       def writeValue(writer: DbParamWriter, startIndex: Int, value: java.time.LocalDate): Unit =
         writer.setLocalDate(startIndex, value)
       def toDbValues(value: java.time.LocalDate): IndexedSeq[DbValue] =
@@ -784,9 +793,9 @@ class DbCodecDeriver(
     new DbCodec[java.time.LocalDateTime] {
       val columns: IndexedSeq[String]                                                                  = IndexedSeq("value")
       def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): java.time.LocalDateTime =
-        reader.getLocalDateTime(columnLabels.head)
+        checkedNotNull(reader, reader.getLocalDateTime(columnLabels.head), "LocalDateTime")
       override def readValue(reader: DbResultReader, startIndex: Int): java.time.LocalDateTime =
-        reader.getLocalDateTime(startIndex)
+        checkedNotNull(reader, reader.getLocalDateTime(startIndex), "LocalDateTime")
       def writeValue(writer: DbParamWriter, startIndex: Int, value: java.time.LocalDateTime): Unit =
         writer.setLocalDateTime(startIndex, value)
       def toDbValues(value: java.time.LocalDateTime): IndexedSeq[DbValue] =
@@ -797,9 +806,9 @@ class DbCodecDeriver(
     new DbCodec[java.time.LocalTime] {
       val columns: IndexedSeq[String]                                                              = IndexedSeq("value")
       def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): java.time.LocalTime =
-        reader.getLocalTime(columnLabels.head)
+        checkedNotNull(reader, reader.getLocalTime(columnLabels.head), "LocalTime")
       override def readValue(reader: DbResultReader, startIndex: Int): java.time.LocalTime =
-        reader.getLocalTime(startIndex)
+        checkedNotNull(reader, reader.getLocalTime(startIndex), "LocalTime")
       def writeValue(writer: DbParamWriter, startIndex: Int, value: java.time.LocalTime): Unit =
         writer.setLocalTime(startIndex, value)
       def toDbValues(value: java.time.LocalTime): IndexedSeq[DbValue] =
@@ -810,9 +819,9 @@ class DbCodecDeriver(
     new DbCodec[java.util.UUID] {
       val columns: IndexedSeq[String]                                                         = IndexedSeq("value")
       def readValue(reader: DbResultReader, columnLabels: IndexedSeq[String]): java.util.UUID =
-        reader.getUUID(columnLabels.head)
+        checkedNotNull(reader, reader.getUUID(columnLabels.head), "UUID")
       override def readValue(reader: DbResultReader, startIndex: Int): java.util.UUID =
-        reader.getUUID(startIndex)
+        checkedNotNull(reader, reader.getUUID(startIndex), "UUID")
       def writeValue(writer: DbParamWriter, startIndex: Int, value: java.util.UUID): Unit =
         writer.setUUID(startIndex, value)
       def toDbValues(value: java.util.UUID): IndexedSeq[DbValue] =

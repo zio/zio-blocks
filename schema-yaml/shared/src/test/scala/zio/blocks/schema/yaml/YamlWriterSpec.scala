@@ -376,10 +376,10 @@ object YamlWriterSpec extends SchemaBaseSpec {
         val result = YamlWriter.write(yaml)
         assertTrue(result == "+")
       },
-      test("single - is not numeric") {
+      test("single - is quoted as a sequence indicator") {
         val yaml   = Yaml.Scalar("-")
         val result = YamlWriter.write(yaml)
-        assertTrue(result == "-")
+        assertTrue(result == "\"-\"")
       },
       test("single . is not numeric") {
         val yaml   = Yaml.Scalar(".")
@@ -390,6 +390,23 @@ object YamlWriterSpec extends SchemaBaseSpec {
         val yaml   = Yaml.Scalar(".abc")
         val result = YamlWriter.write(yaml)
         assertTrue(result == ".abc")
+      }
+    ),
+    suite("document and sequence markers")(
+      test("markers and marker-prefixed values are quoted and round-trip") {
+        val values  = List("-", "---", "...", "--- x", "... x", "---\tx", "...\tx")
+        val results = values.map { v =>
+          val yaml    = Yaml.Scalar(v)
+          val written = YamlWriter.write(yaml)
+          written.startsWith("\"") && YamlReader.read(written) == yaml
+        }
+        assertTrue(results.forall(identity))
+      },
+      test("sequence item holding a marker round-trips") {
+        val yaml    = Yaml.Sequence(Chunk(Yaml.Scalar("-"), Yaml.Scalar("a")))
+        val written = YamlWriter.write(yaml)
+        assertTrue(written == "- \"-\"\n- a") &&
+        assertTrue(YamlReader.read(written) == yaml)
       }
     ),
     suite("custom indent step")(

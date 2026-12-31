@@ -31,8 +31,24 @@ import zio.blocks.schema.DynamicOptic
  *   through it
  * @param message
  *   what went wrong, such as `illegal number: NaN`
+ * @param offset
+ *   internal zero-based byte offset where reading failed, or `-1` when unknown
+ * @param line
+ *   internal one-based line of `offset` for a `String`, `CharSequence`, byte
+ *   array, `Chunk[Byte]` or array-backed `ByteBuffer`, or `-1` otherwise
+ * @param column
+ *   internal one-based column of `offset` for a `String`, `CharSequence`, byte
+ *   array, `Chunk[Byte]` or array-backed `ByteBuffer`, or `-1` otherwise
+ *
+ * The position fields are package-private; `Json.parse` appends the position to
+ * its `SchemaError` message.
  */
-class JsonCodecError(var spans: List[DynamicOptic.Node], message: String)
-    extends Throwable(message, null, false, false) {
+class JsonCodecError(
+  var spans: List[DynamicOptic.Node],
+  message: String,
+  private[schema] val offset: Long = -1L,
+  private[schema] val line: Int = -1,
+  private[schema] val column: Int = -1
+) extends Throwable(message, null, false, false) {
   override def getMessage: String = message
 }

@@ -79,13 +79,44 @@ package object openapi {
     /**
      * Returns a reference to `#/components/schemas/<name>` and the
      * `(name, SchemaObject)` pair to put in `Components.schemas` under that
-     * name. The name is not escaped, so it should hold only characters that are
-     * valid in a JSON pointer without escaping.
+     * name. The name in the reference is encoded as an RFC 6901 JSON Pointer
+     * token in URI fragment form (`~` becomes `~0`, `/` becomes `~1`, and
+     * characters outside the URI fragment set are percent-encoded UTF-8); the
+     * definition keeps the original `name` as its map key.
      */
     def toRefSchema(name: String): (ReferenceOr[SchemaObject], (String, SchemaObject)) = {
-      val ref        = ReferenceOr.Ref(Reference(`$ref` = s"#/components/schemas/$name"))
+      val ref        = ReferenceOr.Ref(Reference(`$ref` = s"#/components/schemas/${encodeJsonPointerSegment(name)}"))
       val definition = (name, toOpenAPISchema)
       (ref, definition)
     }
   }
+
+  private[openapi] def encodeJsonPointerSegment(name: String): String = {
+    val token = name.replace("~", "~0").replace("/", "~1")
+    val bytes = token.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+    val sb    = new StringBuilder(bytes.length)
+    var i     = 0
+    while (i < bytes.length) {
+      val b = bytes(i) & 0xff
+      if (isFragmentChar(b)) sb.append(b.toChar)
+      else {
+        sb.append('%')
+        sb.append(hex(b >>> 4))
+        sb.append(hex(b & 0x0f))
+      }
+      i += 1
+    }
+    sb.result()
+  }
+
+  private def isFragmentChar(b: Int): Boolean =
+    (b >= 'A' && b <= 'Z') ||
+      (b >= 'a' && b <= 'z') ||
+      (b >= '0' && b <= '9') ||
+      b == '-' || b == '.' || b == '_' || b == '~' ||
+      b == '!' || b == '$' || b == '&' || b == '\'' || b == '(' || b == ')' ||
+      b == '*' || b == '+' || b == ',' || b == ';' || b == '=' ||
+      b == ':' || b == '@' || b == '/' || b == '?'
+
+  private def hex(n: Int): Char = if (n < 10) ('0' + n).toChar else ('A' + n - 10).toChar
 }

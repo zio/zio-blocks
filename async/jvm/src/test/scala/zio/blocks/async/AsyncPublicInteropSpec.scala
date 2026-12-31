@@ -45,6 +45,12 @@ object AsyncPublicInteropSpec extends ZIOSpecDefault {
       val cf: CompletableFuture[Int] = CompletableFuture.completedFuture(41)
       assertTrue(Async.fromCompletionStage(cf).map(_ + 1).block == 42)
     },
+    test("Async.fromCompletionStage forwards cancellation to a pending CompletableFuture") {
+      val cf: CompletableFuture[Int] = new CompletableFuture[Int]()
+      val running                    = Async.fromCompletionStage(cf).start
+      running.cancel()
+      assertTrue(cf.isCancelled)
+    },
     test("fa.toFuture completes with the value") {
       val fut = Async.succeed(123).map(_ + 1).toFuture
       ZIO.fromFuture(_ => fut).map(v => assertTrue(v == 124))

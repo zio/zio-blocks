@@ -117,9 +117,9 @@ final case class GaugeDataPoint(
  * queueDepth.record(7.0, "queue" -> "orders")
  *
  * val latest = queueDepth.collect() match {
- *   case MetricData.GaugeData(points) => points.map(_.value)
- *   case MetricData.SumData(_)        => Nil
- *   case MetricData.HistogramData(_)  => Nil
+ *   case MetricData.GaugeData(points)              => points.map(_.value)
+ *   case MetricData.SumData(_, _, _)               => Nil
+ *   case MetricData.HistogramData(_)               => Nil
  * }
  * latest.headOption // Some(7.0)
  * }}}
@@ -134,9 +134,26 @@ object MetricData {
 
   /**
    * The data of a [[Counter]], [[UpDownCounter]], [[ObservableCounter]] or
-   * [[ObservableUpDownCounter]].
+   * [[ObservableUpDownCounter]], together with the metadata OTLP needs to
+   * interpret it.
+   *
+   * @param points
+   *   one point per attribute set
+   * @param isMonotonic
+   *   `true` for a [[Counter]] or [[ObservableCounter]], whose totals only grow
+   *   (negative additions are ignored, and observable values are not checked),
+   *   and `false` for an [[UpDownCounter]] or [[ObservableUpDownCounter]],
+   *   whose totals can go down and be negative
+   * @param temporality
+   *   [[AggregationTemporality.Cumulative]] for the instruments in this module,
+   *   which report totals since creation; pass [[AggregationTemporality.Delta]]
+   *   when you build a `SumData` from changes within a window
    */
-  final case class SumData(points: List[SumDataPoint]) extends MetricData
+  final case class SumData(
+    points: List[SumDataPoint],
+    isMonotonic: Boolean = true,
+    temporality: AggregationTemporality = AggregationTemporality.Cumulative
+  ) extends MetricData
 
   /** The data of a [[Histogram]]. */
   final case class HistogramData(points: List[HistogramDataPoint]) extends MetricData

@@ -33,8 +33,8 @@ object Step7BoundCounterExample {
     acmeOnXnas.add(1L)
 
     val collected = ticksCounter.collect() match {
-      case MetricData.SumData(points) => points.map(_.value)
-      case _                          => Nil
+      case MetricData.SumData(points, _, _) => points.map(_.value)
+      case _                                => Nil
     }
     println(s"collected: $collected")
 

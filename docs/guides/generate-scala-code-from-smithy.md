@@ -446,7 +446,7 @@ Compare the two outputs. The Scala 2 version drops the trailing commas, and `Pri
 
 The generated types compile, but our services also need to encode them to JSON and back. In ZIO Blocks that takes a `Schema` for each type, and the compiler can derive one. In Scala 3, a case class asks for it with `derives Schema`. In Scala 2, it gets a companion object holding `implicit val schema: Schema[Order] = Schema.derived`.
 
-Both forms are codegen data too. A `CaseClass` has a `derives` list, which the emitter renders in Scala 3 only, and an optional `CompanionObject` whose members the emitter renders in either dialect. We add the schema after the mapping, as a separate step over the finished `ScalaFile`:
+Both forms are codegen data too. `CaseClass`, `SealedTrait` and `Enum` have a `derives` list, which the emitter renders in Scala 3 only, and an optional `CompanionObject` whose members the emitter renders in either dialect. We add the schema to the case classes after the mapping, as a separate step over the finished `ScalaFile`:
 
 ```scala mdoc:silent
 def withSchemas(file: ScalaFile, scala3: Boolean): ScalaFile = {
@@ -486,8 +486,8 @@ println(ScalaEmitter.emitTypeDefinition(withSchemas(ordersFile, scala3 = false).
 
 The Scala 3 class ends with `derives Schema`, and the Scala 2 class has a companion object with the `implicit val`. The full Scala 2 file also starts with `import zio.blocks.schema._`, while the Scala 3 file uses `import zio.blocks.schema.*`.
 
-:::caution
-In this release, only `CaseClass` is a safe place for the schema. The emitter renders `derives` on case classes only, so it ignores the `derives` list of a `SealedTrait` or an `Enum`. Two known bugs in 0.0.56 rule out the companion route for the other types and for Scala 3: the emitter drops the companion object of an `Enum`, and under `EmitterConfig.default` it renders an implicit companion value as `given val`, which Scala 3 rejects. Putting the schema on case classes only, as above, avoids all of them.
+:::note
+This tutorial adds schemas to case classes only. The emitter also supports `derives` on `SealedTrait` and `Enum`, writes an `Enum` companion object, and renders an implicit companion value as `given schema: Schema[Order] = Schema.derived` under `EmitterConfig.default` (and as `implicit val` under `EmitterConfig.scala2`). You can extend `withSchemas` to the other types in the same way if you need standalone schemas for them.
 :::
 
 <details>

@@ -26,8 +26,8 @@ import zio.test.Assertion._
  * This holds on every platform and Scala version, by different mechanisms:
  *   - Scala 2: `.await` is a plain `@compileTimeOnly` marker method.
  *   - Scala 3: `.await` is an `inline` macro that aborts unless rewritten by
- *     the enclosing `Async.async` (dotty-cps-async on the JVM / older Scala 3
- *     JS, native `js.await` on Scala 3.8+ JS).
+ *     the enclosing `Async.async` (dotty-cps-async on the JVM, native
+ *     `js.await` on Scala.js with DCA fallback).
  *
  * Scala 3 only: `.await` there is a typer-phase `inline` macro, so ZIO Test's
  * `typeCheck` (which runs the typer) observes the failure. On Scala 2 `.await`

@@ -245,13 +245,9 @@ object XmlReaderSpec extends ZIOSpecDefault {
         val input  = "<ns:root xmlns:ns=\"http://example.com\"/>"
         val result = Try(XmlReader.read(input)).toEither
         assertTrue(
-          result.isRight && result.toOption.exists {
-            case Xml.Element(name, attrs, _) =>
-              name.localName == "root" && attrs.exists { case (attrName, attrValue) =>
-                attrName.localName == "ns" && attrValue == "http://example.com"
-              }
-            case _ => false
-          }
+          result == Right(
+            Xml.Element(XmlName("root", Some("ns"), Some("http://example.com")), Chunk.empty, Chunk.empty)
+          )
         )
       }
     )

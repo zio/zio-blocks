@@ -21,13 +21,15 @@ package zio.blocks.smithy
  * `SmithyModel.parse` calls it.
  *
  * Parses a Smithy IDL text string into a `SmithyModel` AST. The parser handles
- * version declarations (any version string), namespaces, metadata, use
- * statements, shape definitions (simple, aggregate, enum, service), trait
- * applications, documentation comments, and apply statements. It rejects
- * several Smithy 2.0 constructs, such as mixins, member default values, target
- * elision, inline operation input and output, text blocks and `set` shapes, and
- * it resolves every trait name without a namespace to `smithy.api` (known
- * bugs).
+ * version declarations (any version string), metadata, namespaces, use and
+ * apply statements, shape definitions (simple, aggregate, enum, service), trait
+ * applications, documentation comments, mixins (recorded on `Shape#mixins`),
+ * member default values (desugared to `@default`), resource and mixin target
+ * elision, inline operation input and output, text blocks and
+ * `$operationInputSuffix` / `$operationOutputSuffix` control statements. A bare
+ * trait name resolves through `use` statements, then the model namespace, then
+ * `smithy.api`. Unknown string escapes are rejected. `set` shapes and Smithy
+ * 2.1 inline collection declarations are rejected.
  */
 private[smithy] object SmithyParser {
 
@@ -79,12 +81,27 @@ private[smithy] object SmithyParser {
     "resource"
   )
 
+  /**
+   * Maximum nesting depth for node values (arrays, objects and trait values).
+   * Deeper input returns a typed parse error instead of overflowing the stack.
+   */
+  private val MaxNodeNestingDepth: Int = 100
+
+  private val BareTraitNamespace = "\u0000bare"
+  private val ElidedNamespace    = "\u0000elided"
+
   private class SmithyParserState(input: String) {
     import scala.collection.mutable.ListBuffer
 
-    private var pos: Int                               = 0
-    private var line: Int                              = 1
-    private var column: Int                            = 1
+    private var pos: Int                      = 0
+    private var line: Int                     = 1
+    private var column: Int                   = 1
+    private var operationInputSuffix: String  = "Input"
+    private var operationOutputSuffix: String = "Output"
+    private val useByName                     = scala.collection.mutable.Map.empty[String, ShapeId]
+    private val forResources                  = scala.collection.mutable.Map.empty[String, ShapeId]
+    private val elisionLocations              = scala.collection.mutable.Map.empty[(String, String), (Int, Int)]
+
     def parseModel(): Either[SmithyError, SmithyModel] =
       try {
         skipWsAndComments()
@@ -95,6 +112,20 @@ private[smithy] object SmithyParser {
         }
 
         skipWsAndComments()
+
+        // Parse optional control statements that affect inline input/output naming.
+        while (lookingAt("$operationInputSuffix") || lookingAt("$operationOutputSuffix")) {
+          val isInput = lookingAt("$operationInputSuffix")
+          expectString(if (isInput) "$operationInputSuffix" else "$operationOutputSuffix")
+          skipWsInline()
+          expectChar(':')
+          skipWsInline()
+          readQuotedString() match {
+            case Right(v)  => if (isInput) operationInputSuffix = v else operationOutputSuffix = v
+            case Left(err) => return Left(err)
+          }
+          skipWsAndComments()
+        }
 
         var metadata      = Map.empty[String, NodeValue]
         var namespace     = ""
@@ -129,7 +160,9 @@ private[smithy] object SmithyParser {
             }
           } else {
             parseUseStatement() match {
-              case Right(id) => useStatements += id
+              case Right(id) =>
+                useStatements += id
+                useByName += (id.name -> id)
               case Left(err) => return Left(err)
             }
           }
@@ -149,19 +182,172 @@ private[smithy] object SmithyParser {
               }
             } else {
               parseShapeStatement() match {
-                case Right(sd) => shapes += sd
-                case Left(err) => return Left(err)
+                case Right(defs) => shapes ++= defs
+                case Left(err)   => return Left(err)
               }
             }
             skipWsAndComments()
           }
         }
 
-        Right(SmithyModel(version, namespace, useStatements.toList, metadata, shapes.toList, applyStatements.toList))
+        resolveModel(shapes.toList, applyStatements.toList, namespace) match {
+          case Right((resolvedShapes, resolvedApplies)) =>
+            Right(
+              SmithyModel(version, namespace, useStatements.toList, metadata, resolvedShapes, resolvedApplies)
+            )
+          case Left(err) => Left(err)
+        }
       } catch {
         case e: SmithyParseException =>
           Left(SmithyError.ParseError(e.getMessage, e.line, e.column, None))
       }
+
+    private def resolveModel(
+      shapes: List[ShapeDefinition],
+      applyStatements: List[ApplyStatement],
+      namespace: String
+    ): Either[SmithyError, (List[ShapeDefinition], List[ApplyStatement])] = {
+      val localNames = shapes.map(_.name).toSet
+
+      def resolveTrait(t: TraitApplication): TraitApplication =
+        if (t.id.namespace == BareTraitNamespace) {
+          val ns = if (localNames.contains(t.id.name)) namespace else "smithy.api"
+          t.copy(id = ShapeId(ns, t.id.name))
+        } else t
+
+      def resolveTraits(ts: List[TraitApplication]): List[TraitApplication] = ts.map(resolveTrait)
+
+      def shapeTraits(shape: Shape): Shape = shape match {
+        case s: BlobShape       => s.copy(traits = resolveTraits(s.traits))
+        case s: BooleanShape    => s.copy(traits = resolveTraits(s.traits))
+        case s: StringShape     => s.copy(traits = resolveTraits(s.traits))
+        case s: ByteShape       => s.copy(traits = resolveTraits(s.traits))
+        case s: ShortShape      => s.copy(traits = resolveTraits(s.traits))
+        case s: IntegerShape    => s.copy(traits = resolveTraits(s.traits))
+        case s: LongShape       => s.copy(traits = resolveTraits(s.traits))
+        case s: FloatShape      => s.copy(traits = resolveTraits(s.traits))
+        case s: DoubleShape     => s.copy(traits = resolveTraits(s.traits))
+        case s: BigIntegerShape => s.copy(traits = resolveTraits(s.traits))
+        case s: BigDecimalShape => s.copy(traits = resolveTraits(s.traits))
+        case s: TimestampShape  => s.copy(traits = resolveTraits(s.traits))
+        case s: DocumentShape   => s.copy(traits = resolveTraits(s.traits))
+        case s: EnumShape       =>
+          s.copy(
+            traits = resolveTraits(s.traits),
+            members = s.members.map(m => m.copy(traits = resolveTraits(m.traits)))
+          )
+        case s: IntEnumShape =>
+          s.copy(
+            traits = resolveTraits(s.traits),
+            members = s.members.map(m => m.copy(traits = resolveTraits(m.traits)))
+          )
+        case s: ListShape      => s.copy(traits = resolveTraits(s.traits))
+        case s: MapShape       => s.copy(traits = resolveTraits(s.traits))
+        case s: StructureShape => s.copy(traits = resolveTraits(s.traits))
+        case s: UnionShape     => s.copy(traits = resolveTraits(s.traits))
+        case s: ServiceShape   => s.copy(traits = resolveTraits(s.traits))
+        case s: OperationShape => s.copy(traits = resolveTraits(s.traits))
+        case s: ResourceShape  => s.copy(traits = resolveTraits(s.traits))
+      }
+
+      def membersOf(shape: Shape): List[MemberDefinition] = shape match {
+        case s: StructureShape => s.members
+        case s: UnionShape     => s.members
+        case s: ListShape      => List(s.member)
+        case s: MapShape       => List(s.key, s.value)
+        case _                 => Nil
+      }
+
+      def withMembers(shape: Shape, members: List[MemberDefinition]): Shape = shape match {
+        case s: StructureShape => s.copy(members = members)
+        case s: UnionShape     => s.copy(members = members)
+        case s: ListShape      => members.headOption.fold(s)(m => s.copy(member = m))
+        case s: MapShape       =>
+          (members.headOption, members.lift(1)) match {
+            case (Some(k), Some(v)) => s.copy(key = k, value = v)
+            case _                  => s
+          }
+        case other => other
+      }
+
+      val shapeByName: Map[String, ShapeDefinition] = shapes.map(sd => sd.name -> sd).toMap
+
+      def targetOf(
+        sd: ShapeDefinition,
+        memberName: String,
+        visited: Set[(String, String)]
+      ): Option[ShapeId] = {
+        val key = (sd.name, memberName)
+        if (visited.contains(key)) None
+        else {
+          val fromResource = forResources.get(sd.name).flatMap { resourceId =>
+            shapeByName.get(resourceId.name).flatMap { resourceDef =>
+              resourceDef.shape match {
+                case r: ResourceShape => r.identifiers.get(memberName)
+                case _                => None
+              }
+            }
+          }
+          fromResource.orElse {
+            sd.shape.mixins.iterator.flatMap { mixinId =>
+              shapeByName.get(mixinId.name).iterator.flatMap { mixinDef =>
+                membersOf(mixinDef.shape).find(_.name == memberName).flatMap { mixinMember =>
+                  if (mixinMember.target.namespace == ElidedNamespace)
+                    targetOf(mixinDef, mixinMember.target.name, visited + key)
+                  else Some(mixinMember.target)
+                }
+              }
+            }.toList.headOption
+          }
+        }
+      }
+
+      def resolveShape(sd: ShapeDefinition): Either[SmithyError, ShapeDefinition] = {
+        var failure: Option[SmithyError] = None
+        val resolvedMembers              = membersOf(sd.shape).map { member =>
+          val target =
+            if (member.target.namespace == ElidedNamespace) {
+              targetOf(sd, member.target.name, Set.empty) match {
+                case Some(resolved) => resolved
+                case None           =>
+                  val (errLine, errColumn) = elisionLocations.getOrElse((sd.name, member.name), (1, 1))
+                  if (failure.isEmpty)
+                    failure = Some(
+                      SmithyError.ParseError(
+                        s"Unresolved elided member '${member.name}' in shape '${sd.name}'",
+                        errLine,
+                        errColumn,
+                        None
+                      )
+                    )
+                  member.target
+              }
+            } else member.target
+          member.copy(target = target, traits = resolveTraits(member.traits))
+        }
+        failure match {
+          case Some(err) => Left(err)
+          case None      => Right(sd.copy(shape = shapeTraits(withMembers(sd.shape, resolvedMembers))))
+        }
+      }
+
+      val resolvedShapes               = ListBuffer.empty[ShapeDefinition]
+      var failure: Option[SmithyError] = None
+      var idx                          = 0
+      while (idx < shapes.length && failure.isEmpty) {
+        resolveShape(shapes(idx)) match {
+          case Right(resolved) => resolvedShapes += resolved
+          case Left(err)       => failure = Some(err)
+        }
+        idx += 1
+      }
+      failure match {
+        case Some(err) => Left(err)
+        case None      =>
+          val resolvedApplies = applyStatements.map(a => a.copy(traits = resolveTraits(a.traits)))
+          Right((resolvedShapes.toList, resolvedApplies))
+      }
+    }
 
     // -----------------------------------------------------------------------
     // Control section parsers
@@ -205,8 +391,17 @@ private[smithy] object SmithyParser {
     private def parseMetadataEntry(): Either[SmithyError, (String, NodeValue)] = {
       expectString("metadata")
       skipWsInline()
-      val key = readIdentifier()
-      if (key.isEmpty) return Left(error("Expected metadata key"))
+      val key =
+        if (!atEnd && peekChar() == '"') {
+          readQuotedString() match {
+            case Right(k)  => k
+            case Left(err) => return Left(err)
+          }
+        } else {
+          val k = readIdentifier()
+          if (k.isEmpty) return Left(error("Expected metadata key"))
+          k
+        }
       skipWsInline()
       expectChar('=')
       skipWsInline()
@@ -220,7 +415,7 @@ private[smithy] object SmithyParser {
     // Shape parsing
     // -----------------------------------------------------------------------
 
-    private def parseShapeStatement(): Either[SmithyError, ShapeDefinition] = {
+    private def parseShapeStatement(): Either[SmithyError, List[ShapeDefinition]] = {
       // Collect trait applications (including doc comments)
       val traits = collectTraits() match {
         case Right(ts) => ts
@@ -232,18 +427,24 @@ private[smithy] object SmithyParser {
       // Now expect a shape keyword
       val keyword = readIdentifier()
       if (keyword.isEmpty) return Left(error("Expected shape keyword"))
+      if (keyword == "set")
+        return Left(error("set shapes are not supported; use list with uniqueItems"))
 
       skipWsInline()
       val shapeName = readIdentifier()
       if (shapeName.isEmpty) return Left(error("Expected shape name after '" + keyword + "'"))
 
       if (simpleShapeKeywords.contains(keyword)) {
-        val shape = createSimpleShape(keyword, shapeName, traits)
-        Right(ShapeDefinition(shapeName, shape))
+        parseOptionalMixins() match {
+          case Right(mixins) =>
+            val shape = createSimpleShape(keyword, shapeName, traits, mixins)
+            Right(List(ShapeDefinition(shapeName, shape)))
+          case Left(err) => Left(err)
+        }
       } else if (aggregateShapeKeywords.contains(keyword)) {
-        parseAggregateShape(keyword, shapeName, traits)
+        parseAggregateShape(keyword, shapeName, traits).map(List(_))
       } else if (enumShapeKeywords.contains(keyword)) {
-        parseEnumShape(keyword, shapeName, traits)
+        parseEnumShape(keyword, shapeName, traits).map(List(_))
       } else if (serviceShapeKeywords.contains(keyword)) {
         parseServiceShape(keyword, shapeName, traits)
       } else {
@@ -251,6 +452,54 @@ private[smithy] object SmithyParser {
           error("Unexpected keyword: " + keyword)
         )
       }
+    }
+
+    private def parseOptionalMixins(): Either[SmithyError, List[ShapeId]] = {
+      skipWsAndComments()
+      if (!lookingAt("with")) Right(Nil)
+      else {
+        expectString("with")
+        skipWsAndComments()
+        if (atEnd || peekChar() != '[') return Left(error("Expected '[' after 'with'"))
+        advance() // [
+        skipWsAndComments()
+        val mixins = ListBuffer.empty[ShapeId]
+        while (!atEnd && peekChar() != ']') {
+          val target = readShapeTarget()
+          if (target.isEmpty) return Left(error("Expected shape ID in mixin list"))
+          mixins += parseTargetShapeId(target)
+          skipWsAndComments()
+          if (!atEnd && peekChar() == ',') {
+            advance()
+            skipWsAndComments()
+          }
+        }
+        if (atEnd) return Left(error("Unterminated mixin list"))
+        advance() // ]
+        if (mixins.isEmpty) Left(error("Mixin list cannot be empty"))
+        else Right(mixins.toList)
+      }
+    }
+
+    private def parseOptionalForResource(): Either[SmithyError, Option[ShapeId]] = {
+      skipWsAndComments()
+      if (!lookingAt("for")) Right(None)
+      else {
+        expectString("for")
+        skipWsInline()
+        val target = readShapeTarget()
+        if (target.isEmpty) Left(error("Expected shape ID after 'for'"))
+        else Right(Some(parseTargetShapeId(target)))
+      }
+    }
+
+    private def parseOptionalValueAssignment(): Either[SmithyError, Option[NodeValue]] = {
+      skipWsInline()
+      if (!atEnd && peekChar() == '=') {
+        advance()
+        skipWsAndComments()
+        parseNodeValue().map(Some(_))
+      } else Right(None)
     }
 
     // -----------------------------------------------------------------------
@@ -280,42 +529,52 @@ private[smithy] object SmithyParser {
       name: String,
       traits: List[TraitApplication]
     ): Either[SmithyError, ShapeDefinition] = {
+      val forResource = parseOptionalForResource() match {
+        case Right(v)  => v
+        case Left(err) => return Left(err)
+      }
+      val mixins = parseOptionalMixins() match {
+        case Right(v)  => v
+        case Left(err) => return Left(err)
+      }
+      forResource.foreach(resource => forResources += (name -> resource))
+
       skipWsAndComments()
       expectChar('{')
       skipWsAndComments()
 
       keyword match {
         case "structure" =>
-          parseMemberDefinitions() match {
+          parseMemberDefinitions(name) match {
             case Right(members) =>
               expectChar('}')
-              Right(ShapeDefinition(name, StructureShape(name, traits, members)))
+              Right(ShapeDefinition(name, StructureShape(name, traits, members, mixins)))
             case Left(err) => Left(err)
           }
         case "union" =>
-          parseMemberDefinitions() match {
+          parseMemberDefinitions(name) match {
             case Right(members) =>
               expectChar('}')
-              Right(ShapeDefinition(name, UnionShape(name, traits, members)))
+              Right(ShapeDefinition(name, UnionShape(name, traits, members, mixins)))
             case Left(err) => Left(err)
           }
         case "list" =>
-          parseMemberDefinitions() match {
+          parseMemberDefinitions(name) match {
             case Right(members) =>
               expectChar('}')
               members.find(_.name == "member") match {
-                case Some(member) => Right(ShapeDefinition(name, ListShape(name, traits, member)))
+                case Some(member) => Right(ShapeDefinition(name, ListShape(name, traits, member, mixins)))
                 case None         => Left(error("List shape '" + name + "' must have a 'member' definition"))
               }
             case Left(err) => Left(err)
           }
         case "map" =>
-          parseMemberDefinitions() match {
+          parseMemberDefinitions(name) match {
             case Right(members) =>
               expectChar('}')
               (members.find(_.name == "key"), members.find(_.name == "value")) match {
                 case (Some(key), Some(value)) =>
-                  Right(ShapeDefinition(name, MapShape(name, traits, key, value)))
+                  Right(ShapeDefinition(name, MapShape(name, traits, key, value, mixins)))
                 case (None, _) =>
                   Left(error("Map shape '" + name + "' must have a 'key' definition"))
                 case (_, None) =>
@@ -327,7 +586,7 @@ private[smithy] object SmithyParser {
       }
     }
 
-    private def parseMemberDefinitions(): Either[SmithyError, List[MemberDefinition]] = {
+    private def parseMemberDefinitions(shapeName: String): Either[SmithyError, List[MemberDefinition]] = {
       val members = ListBuffer.empty[MemberDefinition]
       while (!atEnd && peekChar() != '}') {
         skipWsAndComments()
@@ -341,15 +600,32 @@ private[smithy] object SmithyParser {
           }
           skipWsAndComments()
           if (!atEnd && peekChar() != '}') {
-            val memberName = readIdentifier()
-            if (memberName.isEmpty) return Left(error("Expected member name"))
-            skipWsInline()
-            expectChar(':')
-            skipWsInline()
-            val targetStr = readShapeTarget()
-            if (targetStr.isEmpty) return Left(error("Expected target shape for member '" + memberName + "'"))
-            val target = parseTargetShapeId(targetStr)
-            members += MemberDefinition(memberName, target, memberTraits)
+            val (memberName, target) = if (peekChar() == '$') {
+              val elisionLine = line
+              val elisionCol  = column
+              advance()
+              val elidedName = readIdentifier()
+              if (elidedName.isEmpty) return Left(error("Expected member name after '$'"))
+              elisionLocations += ((shapeName, elidedName) -> (elisionLine, elisionCol))
+              (elidedName, ShapeId(ElidedNamespace, elidedName))
+            } else {
+              val name = readIdentifier()
+              if (name.isEmpty) return Left(error("Expected member name"))
+              skipWsInline()
+              expectChar(':')
+              skipWsAndComments()
+              val targetStr = readShapeTarget()
+              if (targetStr.isEmpty) return Left(error("Expected target shape for member '" + name + "'"))
+              (name, parseTargetShapeId(targetStr))
+            }
+            val defaultValue = parseOptionalValueAssignment() match {
+              case Right(v)  => v
+              case Left(err) => return Left(err)
+            }
+            val traitsWithDefault = defaultValue.fold(memberTraits) { v =>
+              memberTraits :+ TraitApplication(ShapeId("smithy.api", "default"), Some(v))
+            }
+            members += MemberDefinition(memberName, target, traitsWithDefault)
             skipWsInline()
             // Skip optional comma
             if (!atEnd && peekChar() == ',') advance()
@@ -394,6 +670,10 @@ private[smithy] object SmithyParser {
       name: String,
       traits: List[TraitApplication]
     ): Either[SmithyError, ShapeDefinition] = {
+      val mixins = parseOptionalMixins() match {
+        case Right(v)  => v
+        case Left(err) => return Left(err)
+      }
       skipWsAndComments()
       expectChar('{')
       skipWsAndComments()
@@ -403,14 +683,14 @@ private[smithy] object SmithyParser {
           parseEnumMembers() match {
             case Right(members) =>
               expectChar('}')
-              Right(ShapeDefinition(name, EnumShape(name, traits, members)))
+              Right(ShapeDefinition(name, EnumShape(name, traits, members, mixins)))
             case Left(err) => Left(err)
           }
         case "intEnum" =>
           parseIntEnumMembers() match {
             case Right(members) =>
               expectChar('}')
-              Right(ShapeDefinition(name, IntEnumShape(name, traits, members)))
+              Right(ShapeDefinition(name, IntEnumShape(name, traits, members, mixins)))
             case Left(err) => Left(err)
           }
         case _ => Left(error("Unknown enum keyword: " + keyword))
@@ -496,22 +776,27 @@ private[smithy] object SmithyParser {
       keyword: String,
       name: String,
       traits: List[TraitApplication]
-    ): Either[SmithyError, ShapeDefinition] = {
+    ): Either[SmithyError, List[ShapeDefinition]] = {
+      val mixins = parseOptionalMixins() match {
+        case Right(v)  => v
+        case Left(err) => return Left(err)
+      }
       skipWsAndComments()
       expectChar('{')
       skipWsAndComments()
 
       keyword match {
-        case "service"   => parseServiceBody(name, traits)
-        case "operation" => parseOperationBody(name, traits)
-        case "resource"  => parseResourceBody(name, traits)
+        case "service"   => parseServiceBody(name, traits, mixins).map(List(_))
+        case "operation" => parseOperationBody(name, traits, mixins)
+        case "resource"  => parseResourceBody(name, traits, mixins).map(List(_))
         case _           => Left(error("Unknown service keyword: " + keyword))
       }
     }
 
     private def parseServiceBody(
       name: String,
-      traits: List[TraitApplication]
+      traits: List[TraitApplication],
+      mixins: List[ShapeId]
     ): Either[SmithyError, ShapeDefinition] = {
       var version: Option[String]   = None
       var operations: List[ShapeId] = Nil
@@ -555,16 +840,18 @@ private[smithy] object SmithyParser {
         skipWsAndComments()
       }
       expectChar('}')
-      Right(ShapeDefinition(name, ServiceShape(name, traits, version, operations, resources, errors)))
+      Right(ShapeDefinition(name, ServiceShape(name, traits, version, operations, resources, errors, mixins)))
     }
 
     private def parseOperationBody(
       name: String,
-      traits: List[TraitApplication]
-    ): Either[SmithyError, ShapeDefinition] = {
+      traits: List[TraitApplication],
+      mixins: List[ShapeId]
+    ): Either[SmithyError, List[ShapeDefinition]] = {
       var input: Option[ShapeId]  = None
       var output: Option[ShapeId] = None
       var errors: List[ShapeId]   = Nil
+      val generated               = ListBuffer.empty[ShapeDefinition]
 
       while (!atEnd && peekChar() != '}') {
         skipWsAndComments()
@@ -576,13 +863,35 @@ private[smithy] object SmithyParser {
           skipWsInline()
           key match {
             case "input" =>
-              val target = readShapeTarget()
-              if (target.isEmpty) return Left(error("Expected target for 'input'"))
-              input = Some(parseTargetShapeId(target))
+              if (!atEnd && peekChar() == '=') {
+                advance()
+                skipWsAndComments()
+                parseInlineAggregateShape(name + operationInputSuffix, "input") match {
+                  case Right(sd) =>
+                    generated += sd
+                    input = Some(ShapeId("", sd.name))
+                  case Left(err) => return Left(err)
+                }
+              } else {
+                val target = readShapeTarget()
+                if (target.isEmpty) return Left(error("Expected target for 'input'"))
+                input = Some(parseTargetShapeId(target))
+              }
             case "output" =>
-              val target = readShapeTarget()
-              if (target.isEmpty) return Left(error("Expected target for 'output'"))
-              output = Some(parseTargetShapeId(target))
+              if (!atEnd && peekChar() == '=') {
+                advance()
+                skipWsAndComments()
+                parseInlineAggregateShape(name + operationOutputSuffix, "output") match {
+                  case Right(sd) =>
+                    generated += sd
+                    output = Some(ShapeId("", sd.name))
+                  case Left(err) => return Left(err)
+                }
+              } else {
+                val target = readShapeTarget()
+                if (target.isEmpty) return Left(error("Expected target for 'output'"))
+                output = Some(parseTargetShapeId(target))
+              }
             case "errors" =>
               parseShapeIdList() match {
                 case Right(ids) => errors = ids
@@ -596,12 +905,44 @@ private[smithy] object SmithyParser {
         skipWsAndComments()
       }
       expectChar('}')
-      Right(ShapeDefinition(name, OperationShape(name, traits, input, output, errors)))
+      Right(
+        List(ShapeDefinition(name, OperationShape(name, traits, input, output, errors, mixins))) ++ generated.toList
+      )
+    }
+
+    private def parseInlineAggregateShape(
+      name: String,
+      traitName: String
+    ): Either[SmithyError, ShapeDefinition] = {
+      val extraTraits = collectTraits() match {
+        case Right(ts) => ts
+        case Left(err) => return Left(err)
+      }
+      val forResource = parseOptionalForResource() match {
+        case Right(v)  => v
+        case Left(err) => return Left(err)
+      }
+      val mixins = parseOptionalMixins() match {
+        case Right(v)  => v
+        case Left(err) => return Left(err)
+      }
+      forResource.foreach(resource => forResources += (name -> resource))
+      skipWsAndComments()
+      expectChar('{')
+      skipWsAndComments()
+      parseMemberDefinitions(name) match {
+        case Right(members) =>
+          expectChar('}')
+          val traits = TraitApplication(ShapeId("smithy.api", traitName), None) :: extraTraits
+          Right(ShapeDefinition(name, StructureShape(name, traits, members, mixins)))
+        case Left(err) => Left(err)
+      }
     }
 
     private def parseResourceBody(
       name: String,
-      traits: List[TraitApplication]
+      traits: List[TraitApplication],
+      mixins: List[ShapeId]
     ): Either[SmithyError, ShapeDefinition] = {
       var identifiers: Map[String, ShapeId]   = Map.empty
       var create: Option[ShapeId]             = None
@@ -684,7 +1025,8 @@ private[smithy] object SmithyParser {
             list,
             operations,
             collectionOperations,
-            resources
+            resources,
+            mixins
           )
         )
       )
@@ -855,8 +1197,10 @@ private[smithy] object SmithyParser {
       if (hashIdx >= 0) {
         ShapeId(s.substring(0, hashIdx), s.substring(hashIdx + 1))
       } else {
-        // Simple name — assume smithy.api namespace
-        ShapeId("smithy.api", s)
+        // A use-imported name resolves immediately; other bare names are
+        // resolved after the whole model is parsed (local namespace, then
+        // smithy.api).
+        useByName.getOrElse(s, ShapeId(BareTraitNamespace, s))
       }
     }
 
@@ -864,14 +1208,17 @@ private[smithy] object SmithyParser {
     // Node value parsing
     // -----------------------------------------------------------------------
 
-    private def parseNodeValue(): Either[SmithyError, NodeValue] = {
+    private def parseNodeValue(depth: Int = 0): Either[SmithyError, NodeValue] = {
       skipWsAndComments()
       if (atEnd) return Left(error("Unexpected end of input, expected a value"))
+      if (depth > MaxNodeNestingDepth) {
+        return Left(error(s"Maximum nesting depth exceeded (max is $MaxNodeNestingDepth)"))
+      }
 
       peekChar() match {
         case '"'                         => readQuotedString().map(NodeValue.String(_))
-        case '['                         => parseArrayValue()
-        case '{'                         => parseObjectValue()
+        case '['                         => parseArrayValue(depth + 1)
+        case '{'                         => parseObjectValue(depth + 1)
         case c if c == '-' || isDigit(c) => readNumber().map(NodeValue.Number(_))
         case c if isIdentStart(c)        =>
           val ident = readIdentifier()
@@ -885,7 +1232,7 @@ private[smithy] object SmithyParser {
       }
     }
 
-    private def parseArrayValue(): Either[SmithyError, NodeValue] = {
+    private def parseArrayValue(depth: Int): Either[SmithyError, NodeValue] = {
       expectChar('[')
       skipWsAndComments()
       if (!atEnd && peekChar() == ']') {
@@ -908,7 +1255,7 @@ private[smithy] object SmithyParser {
         if (!atEnd && peekChar() == ']') {
           // trailing comma case
         } else {
-          parseNodeValue() match {
+          parseNodeValue(depth) match {
             case Right(v)  => values += v
             case Left(err) => return Left(err)
           }
@@ -920,7 +1267,7 @@ private[smithy] object SmithyParser {
       Right(NodeValue.Array(values.toList))
     }
 
-    private def parseObjectValue(): Either[SmithyError, NodeValue] = {
+    private def parseObjectValue(depth: Int): Either[SmithyError, NodeValue] = {
       expectChar('{')
       skipWsAndComments()
       if (!atEnd && peekChar() == '}') {
@@ -928,7 +1275,7 @@ private[smithy] object SmithyParser {
         return Right(NodeValue.Object(Nil))
       }
 
-      parseObjectFields() match {
+      parseObjectFields(depth) match {
         case Right(fields) =>
           skipWsAndComments()
           expectChar('}')
@@ -937,7 +1284,7 @@ private[smithy] object SmithyParser {
       }
     }
 
-    private def parseObjectFields(): Either[SmithyError, List[(String, NodeValue)]] = {
+    private def parseObjectFields(depth: Int = 0): Either[SmithyError, List[(String, NodeValue)]] = {
       val fields = ListBuffer.empty[(String, NodeValue)]
       var first  = true
       while (!atEnd && peekChar() != '}' && peekChar() != ')') {
@@ -965,7 +1312,7 @@ private[smithy] object SmithyParser {
           skipWsInline()
           expectChar(':')
           skipWsInline()
-          parseNodeValue() match {
+          parseNodeValue(depth) match {
             case Right(v)  => fields += (key -> v)
             case Left(err) => return Left(err)
           }
@@ -979,22 +1326,27 @@ private[smithy] object SmithyParser {
     // Simple shape factory
     // -----------------------------------------------------------------------
 
-    private def createSimpleShape(keyword: String, name: String, traits: List[TraitApplication]): Shape =
+    private def createSimpleShape(
+      keyword: String,
+      name: String,
+      traits: List[TraitApplication],
+      mixins: List[ShapeId]
+    ): Shape =
       keyword match {
-        case "blob"       => BlobShape(name, traits)
-        case "boolean"    => BooleanShape(name, traits)
-        case "string"     => StringShape(name, traits)
-        case "byte"       => ByteShape(name, traits)
-        case "short"      => ShortShape(name, traits)
-        case "integer"    => IntegerShape(name, traits)
-        case "long"       => LongShape(name, traits)
-        case "float"      => FloatShape(name, traits)
-        case "double"     => DoubleShape(name, traits)
-        case "bigInteger" => BigIntegerShape(name, traits)
-        case "bigDecimal" => BigDecimalShape(name, traits)
-        case "timestamp"  => TimestampShape(name, traits)
-        case "document"   => DocumentShape(name, traits)
-        case _            => StringShape(name, traits) // fallback, should not happen
+        case "blob"       => BlobShape(name, traits, mixins)
+        case "boolean"    => BooleanShape(name, traits, mixins)
+        case "string"     => StringShape(name, traits, mixins)
+        case "byte"       => ByteShape(name, traits, mixins)
+        case "short"      => ShortShape(name, traits, mixins)
+        case "integer"    => IntegerShape(name, traits, mixins)
+        case "long"       => LongShape(name, traits, mixins)
+        case "float"      => FloatShape(name, traits, mixins)
+        case "double"     => DoubleShape(name, traits, mixins)
+        case "bigInteger" => BigIntegerShape(name, traits, mixins)
+        case "bigDecimal" => BigDecimalShape(name, traits, mixins)
+        case "timestamp"  => TimestampShape(name, traits, mixins)
+        case "document"   => DocumentShape(name, traits, mixins)
+        case _            => StringShape(name, traits, mixins) // fallback, should not happen
       }
 
     // -----------------------------------------------------------------------
@@ -1139,33 +1491,135 @@ private[smithy] object SmithyParser {
       sb.toString
     }
 
-    private def readQuotedString(): Either[SmithyError, String] = {
+    private def startsWithTripleQuote: Boolean =
+      pos + 2 < input.length &&
+        input.charAt(pos) == '"' && input.charAt(pos + 1) == '"' && input.charAt(pos + 2) == '"'
+
+    private def readQuotedString(): Either[SmithyError, String] =
+      if (startsWithTripleQuote) readTextBlock()
+      else readSimpleQuotedString()
+
+    private def readSimpleQuotedString(): Either[SmithyError, String] = {
       if (atEnd || peekChar() != '"') return Left(error("Expected '\"'"))
       advance() // opening "
-      val sb = new StringBuilder
-      while (!atEnd && peekChar() != '"') {
+      val raw    = new StringBuilder
+      var closed = false
+      while (!atEnd && !closed) {
         val c = peekChar()
         if (c == '\\') {
-          advance() // backslash
+          raw.append(advance())
           if (atEnd) return Left(error("Unterminated string escape"))
-          val escaped = advance()
-          escaped match {
-            case 'n'   => sb.append('\n')
-            case 't'   => sb.append('\t')
-            case 'r'   => sb.append('\r')
-            case '\\'  => sb.append('\\')
-            case '"'   => sb.append('"')
-            case '/'   => sb.append('/')
-            case 'b'   => sb.append('\b')
-            case 'f'   => sb.append('\f')
-            case other => sb.append('\\'); sb.append(other)
-          }
+          raw.append(advance())
+        } else if (c == '"') {
+          advance()
+          closed = true
         } else {
-          sb.append(advance())
+          raw.append(advance())
         }
       }
-      if (atEnd) return Left(error("Unterminated string"))
-      advance() // closing "
+      val normalized = raw.toString.replace("\r\n", "\n").replace('\r', '\n')
+      if (!closed) {
+        interpretEscapes(normalized) match {
+          case Left(err) => Left(err)
+          case Right(_)  => Left(error("Unterminated string"))
+        }
+      } else interpretEscapes(normalized)
+    }
+
+    private def readTextBlock(): Either[SmithyError, String] = {
+      advance() // first "
+      advance() // second "
+      advance() // third "
+      if (atEnd) return Left(error("Unterminated text block"))
+      if (peekChar() == '\r') {
+        advance()
+        if (!atEnd && peekChar() == '\n') advance()
+      } else if (peekChar() == '\n') {
+        advance()
+      } else {
+        return Left(error("Text block opening delimiter must be followed by a newline"))
+      }
+      val raw    = new StringBuilder
+      var closed = false
+      while (!atEnd && !closed) {
+        if (peekChar() == '\\') {
+          raw.append(advance())
+          if (atEnd) return Left(error("Unterminated string escape"))
+          raw.append(advance())
+        } else if (startsWithTripleQuote) {
+          advance()
+          advance()
+          advance()
+          closed = true
+        } else {
+          raw.append(advance())
+        }
+      }
+      if (!closed) return Left(error("Unterminated text block"))
+      val normalized = raw.toString.replace("\r\n", "\n").replace('\r', '\n')
+      val dedented   = stripIncidentalWhitespace(normalized)
+      interpretEscapes(dedented)
+    }
+
+    private def stripIncidentalWhitespace(content: String): String = {
+      val lines      = content.split("\n", -1).toList
+      val lastIndex  = lines.length - 1
+      val considered = lines.zipWithIndex.filter { case (line, idx) =>
+        idx == lastIndex || line.trim.nonEmpty
+      }
+      val minIndent =
+        if (considered.isEmpty) 0
+        else considered.map { case (line, _) => line.takeWhile(_ == ' ').length }.min
+      lines.map { line =>
+        val withoutPrefix = if (minIndent > 0) line.drop(minIndent) else line
+        var end           = withoutPrefix.length
+        while (end > 0 && withoutPrefix.charAt(end - 1) == ' ') end -= 1
+        withoutPrefix.substring(0, end)
+      }
+        .mkString("\n")
+    }
+
+    private def interpretEscapes(text: String): Either[SmithyError, String] = {
+      val sb = new StringBuilder
+      var i  = 0
+      while (i < text.length) {
+        val c = text.charAt(i)
+        if (c == '\\') {
+          i += 1
+          if (i >= text.length) return Left(error("Unterminated string escape"))
+          val escaped = text.charAt(i)
+          i += 1
+          escaped match {
+            case 'n'  => sb.append('\n')
+            case 't'  => sb.append('\t')
+            case 'r'  => sb.append('\r')
+            case '\\' => sb.append('\\')
+            case '"'  => sb.append('"')
+            case '/'  => sb.append('/')
+            case 'b'  => sb.append('\b')
+            case 'f'  => sb.append('\f')
+            case '\n' => ()
+            case '\r' =>
+              if (i < text.length && text.charAt(i) == '\n') i += 1
+            case 'u' =>
+              if (i + 4 > text.length) return Left(error("Unterminated unicode escape in string"))
+              var value = 0
+              var j     = 0
+              while (j < 4) {
+                val digit = hexValue(text.charAt(i + j))
+                if (digit < 0) return Left(error("Invalid unicode escape in string"))
+                value = value * 16 + digit
+                j += 1
+              }
+              i += 4
+              sb.append(value.toChar)
+            case other => return Left(error("Unknown string escape: \\" + other))
+          }
+        } else {
+          sb.append(c)
+          i += 1
+        }
+      }
       Right(sb.toString)
     }
 
@@ -1197,6 +1651,12 @@ private[smithy] object SmithyParser {
     private def isIdentStart(c: Char): Boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
     private def isIdentPart(c: Char): Boolean  = isIdentStart(c) || isDigit(c)
     private def isDigit(c: Char): Boolean      = c >= '0' && c <= '9'
+
+    private def hexValue(c: Char): Int =
+      if (c >= '0' && c <= '9') c - '0'
+      else if (c >= 'a' && c <= 'f') c - 'a' + 10
+      else if (c >= 'A' && c <= 'F') c - 'A' + 10
+      else -1
 
     // -----------------------------------------------------------------------
     // Error helpers

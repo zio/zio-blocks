@@ -22,15 +22,27 @@ import zio.blocks.streams.io.Reader
 
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.nio.channels.ReadableByteChannel
+import java.nio.channels.{ReadableByteChannel, SelectableChannel}
 
 /**
  * Reads bytes from a [[java.nio.channels.ReadableByteChannel]] through an
  * internal [[java.nio.ByteBuffer]]. Single-threaded; not safe for concurrent
  * use.
+ *
+ * The channel must be in blocking mode: if it is a [[SelectableChannel]] that
+ * is not blocking, construction fails with `IllegalArgumentException` rather
+ * than mistaking a zero-byte non-blocking read for end-of-stream.
  */
 private[streams] final class ChannelReader(ch: ReadableByteChannel, bufSize: Int, closeChannel: Boolean = true)
     extends Reader.SyncReader[Byte] {
+
+  if (ch.isInstanceOf[SelectableChannel]) {
+    val selectable = ch.asInstanceOf[SelectableChannel]
+    require(
+      selectable.isBlocking,
+      "NioReaders.fromChannel requires a channel in blocking mode; configure the channel blocking or use AsyncNioReaders with an AsynchronousByteChannel"
+    )
+  }
 
   private var st: Int                  = 0 // 0 = Open, 1 = Finished, 2 = Errored
   private val buf                      = ByteBuffer.allocate(bufSize)

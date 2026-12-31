@@ -742,6 +742,80 @@ object AsyncCoverageSpec extends ZIOSpecDefault {
           wakeCount.get() == 3
         )
       }
+    },
+    test("primitive step folds observe ready, untrusted failure, trusted failure and pending values") {
+      val boom                          = new RuntimeException("step")
+      val pendingInt: Pollable[Int]     = new Pollable[Int] { def poll(onComplete: Runnable): Async[Int] = this }
+      val pendingLong: Pollable[Long]   = new Pollable[Long] { def poll(onComplete: Runnable): Async[Long] = this }
+      val pendingFloat: Pollable[Float] =
+        new Pollable[Float] { def poll(onComplete: Runnable): Async[Float] = this }
+      val pendingDouble: Pollable[Double] =
+        new Pollable[Double] { def poll(onComplete: Runnable): Async[Double] = this }
+      val pendingString: Pollable[String] =
+        new Pollable[String] { def poll(onComplete: Runnable): Async[String] = this }
+
+      def observe[A](async: Async[A]): String =
+        Async.foldStep(async)(new Async.StepFold[A, String] {
+          def success(value: A): String                         = "success:" + value
+          def failure(cause: Throwable): String                 = "failure:" + cause.getMessage
+          override def trustedFailure(cause: Throwable): String = "trusted:" + cause.getMessage
+          def pending(pollable: Pollable[A]): String            = "pending"
+        })
+
+      def observeDouble(async: Async[Double]): String =
+        Async.foldDoubleStep(async)(new Async.DoubleStepFold[String] {
+          def successDouble(value: Double): String                    = "success:" + value
+          def failureDouble(cause: Throwable): String                 = "failure:" + cause.getMessage
+          override def trustedFailureDouble(cause: Throwable): String = "trusted:" + cause.getMessage
+          def pendingDouble(pollable: Pollable[Double]): String       = "pending"
+        })
+
+      def observeFloat(async: Async[Float]): String =
+        Async.foldFloatStep(async)(new Async.FloatStepFold[String] {
+          def successFloat(value: Float): String                     = "success:" + value
+          def failureFloat(cause: Throwable): String                 = "failure:" + cause.getMessage
+          override def trustedFailureFloat(cause: Throwable): String = "trusted:" + cause.getMessage
+          def pendingFloat(pollable: Pollable[Float]): String        = "pending"
+        })
+
+      def observeInt(async: Async[Int]): String =
+        Async.foldIntStep(async)(new Async.IntStepFold[String] {
+          def successInt(value: Int): String                       = "success:" + value
+          def failureInt(cause: Throwable): String                 = "failure:" + cause.getMessage
+          override def trustedFailureInt(cause: Throwable): String = "trusted:" + cause.getMessage
+          def pendingInt(pollable: Pollable[Int]): String          = "pending"
+        })
+
+      def observeLong(async: Async[Long]): String =
+        Async.foldLongStep(async)(new Async.LongStepFold[String] {
+          def successLong(value: Long): String                      = "success:" + value
+          def failureLong(cause: Throwable): String                 = "failure:" + cause.getMessage
+          override def trustedFailureLong(cause: Throwable): String = "trusted:" + cause.getMessage
+          def pendingLong(pollable: Pollable[Long]): String         = "pending"
+        })
+
+      assertTrue(
+        observe(Async.succeed("ok")) == "success:ok",
+        observe(Async.fail(boom)) == "failure:step",
+        observe(Async.failTrusted(boom)) == "trusted:step",
+        observe(pendingString.asInstanceOf[Async[String]]) == "pending",
+        observeDouble(Async.succeed(1.5)) == "success:1.5",
+        observeDouble(Async.fail(boom)) == "failure:step",
+        observeDouble(Async.failTrusted(boom)) == "trusted:step",
+        observeDouble(pendingDouble.asInstanceOf[Async[Double]]) == "pending",
+        observeFloat(Async.succeed(2.5f)) == "success:2.5",
+        observeFloat(Async.fail(boom)) == "failure:step",
+        observeFloat(Async.failTrusted(boom)) == "trusted:step",
+        observeFloat(pendingFloat.asInstanceOf[Async[Float]]) == "pending",
+        observeInt(Async.succeed(3)) == "success:3",
+        observeInt(Async.fail(boom)) == "failure:step",
+        observeInt(Async.failTrusted(boom)) == "trusted:step",
+        observeInt(pendingInt.asInstanceOf[Async[Int]]) == "pending",
+        observeLong(Async.succeed(4L)) == "success:4",
+        observeLong(Async.fail(boom)) == "failure:step",
+        observeLong(Async.failTrusted(boom)) == "trusted:step",
+        observeLong(pendingLong.asInstanceOf[Async[Long]]) == "pending"
+      )
     }
   )
 }

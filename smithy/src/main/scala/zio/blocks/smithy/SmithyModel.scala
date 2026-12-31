@@ -24,9 +24,10 @@ package zio.blocks.smithy
  * model by hand from [[ShapeDefinition]]s, and write it back with
  * `prettyPrint`.
  *
- * The parser reads a subset of the Smithy IDL: it rejects several Smithy 2.0
- * constructs, such as mixins, member default values, inline operation input and
- * output, and text blocks (a known bug).
+ * The parser reads Smithy 2.0 IDL, including mixins (recorded on
+ * `Shape#mixins`), member default values, target elision, inline operation
+ * input and output and text blocks. Mixin members are not copied into the using
+ * shape, and `set` shapes are rejected in favour of `list` with `uniqueItems`.
  *
  * {{{
  * val idl =
@@ -134,10 +135,12 @@ object SmithyModel {
    * The first statement must be `\$version` (only whitespace and comments may
    * come before it), and a `namespace` statement is required. Shape references
    * written without a namespace (`city: String`) get a [[ShapeId]] with an
-   * empty namespace. Trait names written without a namespace always get
-   * `smithy.api`, even when a `use` statement imports them from another
-   * namespace (a known bug). Several Smithy 2.0 constructs fail to parse (a
-   * known bug, see [[SmithyModel]]).
+   * empty namespace. Trait names written without a namespace resolve through
+   * `use` statements first, then shapes in the model's namespace, then
+   * `smithy.api`. Inline operation input and output become `<Operation>Input`
+   * and `<Operation>Output` structures (or the names set by the suffix control
+   * statements), and member defaults become a `@default` trait. `set` shapes
+   * and unknown string escapes are rejected.
    *
    * @param input
    *   the complete Smithy IDL text to parse

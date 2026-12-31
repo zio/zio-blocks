@@ -44,6 +44,22 @@ object HeaderCodecSpec extends ZIOSpecDefault {
     implicit val schema: Schema[MaybeHeaders] = Schema.derived[MaybeHeaders]
   }
 
+  final case class OptionalMultiHeaders(tags: Option[List[String]], ids: Maybe[Chunk[Int]])
+  object OptionalMultiHeaders {
+    implicit val schema: Schema[OptionalMultiHeaders] = Schema.derived[OptionalMultiHeaders]
+  }
+
+  final case class DefaultedHeaders(limit: Int = 20, tags: List[String] = List("all"))
+  object DefaultedHeaders {
+    implicit val schema: Schema[DefaultedHeaders] = Schema.derived[DefaultedHeaders]
+  }
+
+  final case class CompanionDefaultedHeaders(limit: Int = 20)
+  object CompanionDefaultedHeaders {
+    implicit val schema: Schema[CompanionDefaultedHeaders] = Schema.derived[CompanionDefaultedHeaders]
+    val codec: HeaderCodec[CompanionDefaultedHeaders]      = Schema[CompanionDefaultedHeaders].derive(DefaultHeaderFormat)
+  }
+
   final case class UserId(value: String) extends AnyVal
   object UserId {
     implicit val schema: Schema[UserId] = Schema[String].transform(UserId(_), _.value)
@@ -165,6 +181,27 @@ object HeaderCodecSpec extends ZIOSpecDefault {
         optionCodec.encodeToHeaders(Some(3)).rawGet("value").contains("3"),
         optionCodec.decode(Headers.empty) == Right(None),
         optionCodec.decode(Headers("value" -> "3")) == Right(Some(3))
+      )
+    },
+    test("nested encodeToHeaders does not corrupt the outer builder") {
+      val pageCodec   = Schema[Int].derive(DefaultHeaderFormat)
+      val searchCodec = new HeaderCodec[Int] {
+        def encode(value: Int, output: HeadersBuilder): Unit = {
+          output.add("status", "open")
+          val page = pageCodec.encodeToHeaders(value)
+          output.add("page", page.rawGet("value").toOption.get)
+        }
+        def decode(input: Headers): Either[SchemaError, Int] = Left(SchemaError("unused"))
+      }
+      val failingCodec = new HeaderCodec[Int] {
+        def encode(value: Int, output: HeadersBuilder): Unit = throw new RuntimeException("boom")
+        def decode(input: Headers): Either[SchemaError, Int] = Left(SchemaError("unused"))
+      }
+      val failure = Try(failingCodec.encodeToHeaders(1))
+      assertTrue(
+        searchCodec.encodeToHeaders(2) == Headers("status" -> "open", "page" -> "2"),
+        failure.isFailure,
+        searchCodec.encodeToHeaders(3) == Headers("status" -> "open", "page" -> "3")
       )
     },
     test("respects BindingInstance override for primitive codec") {
@@ -302,6 +339,40 @@ object HeaderCodecSpec extends ZIOSpecDefault {
 
       assertTrue(
         codec.decode(Headers("value" -> "too-long")).swap.exists(_.message.contains("Expected single character"))
+      )
+    },
+    test("decodes every value of an Option or Maybe of a sequence") {
+      val codec   = Schema[OptionalMultiHeaders].derive(DefaultHeaderFormat)
+      val value   = OptionalMultiHeaders(Some(List("gift", "rush")), Maybe.present(Chunk(1, 2, 3)))
+      val encoded = codec.encodeToHeaders(value)
+      assertTrue(
+        encoded.rawGetAll("tags") == Chunk("gift", "rush"),
+        encoded.rawGetAll("ids") == Chunk("1", "2", "3"),
+        codec.decode(encoded) == Right(value),
+        codec.decode(Headers("tags" -> "one")) == Right(OptionalMultiHeaders(Some(List("one")), Maybe.absent))
+      )
+    },
+    test("applies field defaults when a header is absent") {
+      val codec = Schema[DefaultedHeaders].derive(DefaultHeaderFormat)
+      assertTrue(
+        codec.decode(Headers.empty) == Right(DefaultedHeaders()),
+        codec.decode(Headers("limit" -> "5")) == Right(DefaultedHeaders(limit = 5)),
+        codec.decode(Headers("limit" -> "5", "tags" -> "a", "tags" -> "b")) == Right(
+          DefaultedHeaders(5, List("a", "b"))
+        ),
+        codec.decode(Headers("limit" -> "abc")).isLeft
+      )
+    },
+    test("derives a defaulted codec during companion initialization") {
+      assertTrue(CompanionDefaultedHeaders.codec.decode(Headers.empty) == Right(CompanionDefaultedHeaders()))
+    },
+    test("rejects a derived header value containing CR or LF") {
+      final case class Injected(xValue: String)
+      implicit val injectedSchema: Schema[Injected] = Schema.derived[Injected]
+      val codec                                     = Schema[Injected].derive(DefaultHeaderFormat)
+      assertTrue(
+        Try(codec.encodeToHeaders(Injected("ok\r\nX-Evil: 1"))).isFailure,
+        Try(codec.encodeToHeaders(Injected("ok\u0000hidden"))).isFailure
       )
     },
     test("rejects fields whose names collide after header-key derivation") {

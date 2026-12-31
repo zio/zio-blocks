@@ -88,6 +88,8 @@ object ConfigDecoderDeriver extends ConfigDecoderDeriver("type")
  */
 class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Deriver[ConfigDecoder] {
 
+  private[config] var secretPathCollector: String => Unit = _ => ()
+
   /**
    * Returns a deriver whose sealed-trait decoders read the case name at
    * `<path>.<key>` instead of `<path>.<discriminatorKey>`.
@@ -401,6 +403,7 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
   )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[ConfigDecoder[A]] = {
     if (binding.isInstanceOf[Binding[?, ?]]) {
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, Wrapped]]
+      val recordsSecret  = typeId == TypeId.of[Secret]
       D.instance(wrapped.metadata).map { decoder =>
         new ConfigDecoder[A] {
           private val wrap         = wrapperBinding.wrap
@@ -409,8 +412,11 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
           def decode(source: ConfigSource, prefix: String): Either[::[ConfigError], A] =
             innerDecoder.decode(source, prefix) match {
               case Right(v) =>
-                try new Right(wrap(v))
-                catch {
+                try {
+                  val wrapped = wrap(v)
+                  if (recordsSecret) secretPathCollector(prefix)
+                  new Right(wrapped)
+                } catch {
                   case err if NonFatal(err) =>
                     new Left(
                       new ::(
@@ -521,9 +527,9 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
         case _: PrimitiveType.Period         => java.time.Period.parse(raw)
         case _: PrimitiveType.Year           => java.time.Year.parse(raw)
         case _: PrimitiveType.YearMonth      => java.time.YearMonth.parse(raw)
-        case _: PrimitiveType.Month          => java.time.Month.valueOf(raw.toUpperCase)
+        case _: PrimitiveType.Month          => java.time.Month.valueOf(raw.toUpperCase(java.util.Locale.ROOT))
         case _: PrimitiveType.MonthDay       => java.time.MonthDay.parse(raw)
-        case _: PrimitiveType.DayOfWeek      => java.time.DayOfWeek.valueOf(raw.toUpperCase)
+        case _: PrimitiveType.DayOfWeek      => java.time.DayOfWeek.valueOf(raw.toUpperCase(java.util.Locale.ROOT))
         case _: PrimitiveType.Currency       => java.util.Currency.getInstance(raw)
       }
       new Right(value.asInstanceOf[A])
@@ -536,7 +542,7 @@ class ConfigDecoderDeriver(val discriminatorKey: String = "type") extends Derive
   private def parseBooleanValue(raw: String): Boolean = {
     // Accepts the same words as Flag.Reader.booleanReader, ignoring case:
     // true/false, 1/0, yes/no and on/off.
-    val lower = raw.toLowerCase
+    val lower = raw.toLowerCase(java.util.Locale.ROOT)
     if (lower == "true" || lower == "1" || lower == "yes" || lower == "on") true
     else if (lower == "false" || lower == "0" || lower == "no" || lower == "off") false
     else throw new IllegalArgumentException(s"Cannot parse '$raw' as Boolean")

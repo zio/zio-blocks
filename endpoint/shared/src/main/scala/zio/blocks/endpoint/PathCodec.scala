@@ -125,10 +125,11 @@ sealed trait PathCodec[A] { self =>
 
   /**
    * Expands `orElse` branches into one literal-only path per branch, without
-   * duplicates. A path without `orElse` gives itself. The empty path gives an
-   * empty list, and an empty branch, as in `orElse(PathCodec.empty)`, gives no
-   * path: a known bug. Throws `IllegalStateException` when a branch is not a
-   * single literal, such as `PathCodec("api/v1")` or a literal passed through
+   * duplicates. A path without `orElse` gives itself, and the empty path gives
+   * a single empty path, so a root route can be stored in a [[RouteTree]]. An
+   * empty branch, as in `orElse(PathCodec.empty)`, gives that empty path.
+   * Throws `IllegalStateException` when a branch is not a single literal or the
+   * empty path, such as `PathCodec("api/v1")` or a literal passed through
    * `transform` (see `orElse`).
    */
   final def alternatives: List[PathCodec[A]] =
@@ -173,11 +174,12 @@ sealed trait PathCodec[A] { self =>
       }
 
   /**
-   * Writes `value` into the path, with a leading slash. Captured strings are
-   * copied into the path as they are, without checks, so validate values that
-   * come from users. It returns `Left` when a `transformOrFail` encoder fails
-   * or the path contains an `unused` part. For an `orElse` path it writes the
-   * first branch.
+   * Writes `value` into the path, with a leading slash. A captured string stays
+   * one segment, even when it contains `/` or `..`; [[zio.http.Path#encode]]
+   * percent-encodes it, while [[zio.http.Path#render]] shows it raw. Validate
+   * values that are rendered without encoding. It returns `Left` when a
+   * `transformOrFail` encoder fails or the path contains an `unused` part. For
+   * an `orElse` path it writes the first branch.
    *
    * {{{
    * val notePath = PathCodec("notes") / PathCodec.int("id")
@@ -192,9 +194,9 @@ sealed trait PathCodec[A] { self =>
    * Tests whether `path` matches, like `decode(path).isRight` but without
    * building the decoded value for literal and capturing segments; a
    * `transform` or `transformOrFail` still runs its decoder. They agree when
-   * every `orElse` branch is one literal segment. With an empty branch
-   * (`orElse(PathCodec.empty)`) or a branch of several segments, `matches` can
-   * return `false` where `decode` succeeds: a known bug.
+   * every `orElse` branch is one literal segment or the empty path. With a
+   * branch of several segments, `matches` can return `false` where `decode`
+   * succeeds: a known bug.
    */
   final def matches(path: Path): Boolean =
     PathCodecRuntime.matchesCodec(self, path.segments)

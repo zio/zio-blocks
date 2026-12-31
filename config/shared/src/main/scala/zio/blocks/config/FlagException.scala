@@ -75,6 +75,8 @@ object FlagException {
       if (isSensitive) base
       else cause.fold(base)(t => s"$base: ${t.getMessage}")
     }
+
+    override def toString: String = getMessage
   }
 
   /**
@@ -130,7 +132,12 @@ object FlagException {
     expression: String,
     details: String
   ) extends FlagException {
-    override def getMessage: String =
-      s"Invalid rollout expression '$expression' for flag '$flagName': $details"
+    override def getMessage: String = {
+      val isSensitive = Sensitive.isSensitive(flagName)
+      val display     = if (isSensitive) "<secret>" else expression
+      s"Invalid rollout expression '$display' for flag '$flagName': $details"
+    }
+
+    override def toString: String = getMessage
   }
 }
