@@ -595,6 +595,13 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
 
   private val InitialContainerCapacity = 16
 
+  /**
+   * The next size of a full array of `size` elements that will hold `declared`
+   * of them. Arrays grow as elements are read, so that nested containers cannot
+   * each allocate for the length that their header claims.
+   */
+  private def grownCapacity(size: Int, declared: Int): Int = Math.min(size.toLong << 1, declared.toLong).toInt
+
   private def getDefaultValue[F[_, _], A](fieldReflect: Reflect[F, A]): Option[?] =
     fieldReflect.asInstanceOf[Reflect[Binding, A]].getDefaultValue
 
@@ -621,13 +628,15 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
               if (len > in.remaining / 2) error(s"Record length $len exceeds remaining bytes ${in.remaining}")
               in.enterNested()
               try {
-                val fields = new Array[(String, DynamicValue)](len)
+                var fields = new Array[(String, DynamicValue)](Math.min(len, InitialContainerCapacity))
                 var i      = 0
                 while (i < len) {
                   val fieldLen = in.readArrayHeader()
                   if (fieldLen != 2) error(s"Expected DynamicValue field array of 2, got: $fieldLen")
-                  val name = in.readString()
-                  fields(i) = (name, decodeDynamic(in))
+                  val name  = in.readString()
+                  val value = decodeDynamic(in)
+                  if (i == fields.length) fields = java.util.Arrays.copyOf(fields, grownCapacity(i, len))
+                  fields(i) = (name, value)
                   i += 1
                 }
                 new DynamicValue.Record(Chunk.fromArray(fields))
@@ -643,10 +652,12 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
               if (len > in.remaining) error(s"Sequence length $len exceeds remaining bytes ${in.remaining}")
               in.enterNested()
               try {
-                val elements = new Array[DynamicValue](len)
+                var elements = new Array[DynamicValue](Math.min(len, InitialContainerCapacity))
                 var i        = 0
                 while (i < len) {
-                  elements(i) = decodeDynamic(in)
+                  val element = decodeDynamic(in)
+                  if (i == elements.length) elements = java.util.Arrays.copyOf(elements, grownCapacity(i, len))
+                  elements(i) = element
                   i += 1
                 }
                 new DynamicValue.Sequence(Chunk.fromArray(elements))
@@ -656,12 +667,14 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
               if (len > in.remaining / 2) error(s"Map length $len exceeds remaining bytes ${in.remaining}")
               in.enterNested()
               try {
-                val entries = new Array[(DynamicValue, DynamicValue)](len)
+                var entries = new Array[(DynamicValue, DynamicValue)](Math.min(len, InitialContainerCapacity))
                 var i       = 0
                 while (i < len) {
                   val entryLen = in.readArrayHeader()
                   if (entryLen != 2) error(s"Expected DynamicValue entry array of 2, got: $entryLen")
-                  entries(i) = (decodeDynamic(in), decodeDynamic(in))
+                  val entry = (decodeDynamic(in), decodeDynamic(in))
+                  if (i == entries.length) entries = java.util.Arrays.copyOf(entries, grownCapacity(i, len))
+                  entries(i) = entry
                   i += 1
                 }
                 new DynamicValue.Map(Chunk.fromArray(entries))
