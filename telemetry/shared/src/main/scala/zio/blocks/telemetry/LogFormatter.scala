@@ -63,6 +63,19 @@ trait LogFormatter {
  * `2026-11-06T18:43:36.815Z WARN  [Checkout.reserve:42] stock low {sku="sku-42", left=3}`.
  * A record with an exception adds its stack trace on the following lines.
  *
+ * Logged data cannot start a new line or send terminal escapes. In the severity
+ * text, the location, the message and the attribute keys and values, control
+ * characters (CR, LF and tab included) and the Unicode line and paragraph
+ * separators are written as `\n`, `\r`, `\t`, `\b`, `\f` or a backslash, `u`
+ * and four hex digits, so a multi-line message stays on one line. A stack trace
+ * stays on several lines: tabs and line breaks are kept, other control
+ * characters are escaped, and a line that is neither indented nor starts with
+ * `Caused by: ` (such as a later line of a multi-line exception message) is
+ * indented with a tab. The header line is indented too when it does not start
+ * with the exception's class name. Backslashes and quotes are not escaped, so
+ * the text is for reading, not for decoding; use [[JsonLogFormatter]] when a
+ * program reads the logs.
+ *
  * The location is the part of `code.namespace` after the last dot, then
  * `code.function` and `code.lineno`. A known bug: for a class in a package it
  * prints the full name and two numbers instead, as in
@@ -114,7 +127,7 @@ object TextLogFormatter extends LogFormatter {
     sb.append("Z ")
 
     // Severity — pad to 5
-    sb.append(severityText)
+    TextEscaping.append(sb, severityText)
     var pad = 5 - severityText.length
     while (pad > 0) { sb.append(' '); pad -= 1 }
 
@@ -131,8 +144,8 @@ object TextLogFormatter extends LogFormatter {
     var i         = 0
     while (i < len && i < 4) {
       keys(i) match {
-        case "code.namespace" => if (strings(i) != null) namespace = strings(i)
-        case "code.function"  => if (strings(i) != null) method = strings(i)
+        case "code.namespace" => if (strings(i) != null) namespace = TextEscaping.escaped(strings(i))
+        case "code.function"  => if (strings(i) != null) method = TextEscaping.escaped(strings(i))
         case "code.lineno"    => lineNo = longs(i)
         case _                => ()
       }
@@ -149,7 +162,7 @@ object TextLogFormatter extends LogFormatter {
     sb.append("] ")
 
     // Body
-    sb.append(body)
+    TextEscaping.append(sb, body)
 
     // User attributes (after source location, index 4+)
     val types        = builder.builderTypes
@@ -159,9 +172,9 @@ object TextLogFormatter extends LogFormatter {
     while (i < len) {
       if (!hasUserAttrs) { sb.append(" {"); hasUserAttrs = true }
       else sb.append(", ")
-      sb.append(keys(i)); sb.append('=')
+      TextEscaping.append(sb, keys(i)); sb.append('=')
       (types(i): @scala.annotation.switch) match {
-        case 0 /* STRING */      => sb.append('"'); sb.append(strings(i)); sb.append('"')
+        case 0 /* STRING */      => sb.append('"'); TextEscaping.append(sb, strings(i)); sb.append('"')
         case 1 /* LONG */        => sb.append(longs(i))
         case 2 /* DOUBLE */      => sb.append(java.lang.Double.longBitsToDouble(longs(i)))
         case 3 /* BOOLEAN */     => sb.append(if (longs(i) != 0L) "true" else "false")
@@ -178,9 +191,7 @@ object TextLogFormatter extends LogFormatter {
     // Throwable
     throwable.foreach { t =>
       sb.append('\n')
-      val sw = new java.io.StringWriter()
-      t.printStackTrace(new java.io.PrintWriter(sw))
-      sb.append(sw.toString)
+      TextEscaping.appendStackTrace(sb, t)
     }
   }
 
@@ -195,7 +206,7 @@ object TextLogFormatter extends LogFormatter {
     sb.append("Z ")
 
     // Severity — pad to 5
-    sb.append(record.severityText)
+    TextEscaping.append(sb, record.severityText)
     var pad = 5 - record.severityText.length
     while (pad > 0) { sb.append(' '); pad -= 1 }
 
@@ -207,8 +218,8 @@ object TextLogFormatter extends LogFormatter {
     record.attributes.accept(new AttributeVisitor {
       override def visitString(key: String, value: String): Unit =
         key match {
-          case "code.namespace" => namespace = value
-          case "code.function"  => method = value
+          case "code.namespace" => namespace = TextEscaping.escaped(value)
+          case "code.function"  => method = TextEscaping.escaped(value)
           case _                => ()
         }
 
@@ -233,7 +244,7 @@ object TextLogFormatter extends LogFormatter {
     sb.append("] ")
 
     // Body
-    sb.append(record.body.value)
+    TextEscaping.append(sb, record.body.value)
 
     // User attributes (skip code.* attributes)
     var hasUserAttrs = false
@@ -242,35 +253,42 @@ object TextLogFormatter extends LogFormatter {
         if (!key.startsWith("code.")) {
           if (!hasUserAttrs) { sb.append(" {"); hasUserAttrs = true }
           else sb.append(", ")
-          sb.append(key).append("=\"").append(value).append('"')
+          TextEscaping.append(sb, key)
+          sb.append("=\"")
+          TextEscaping.append(sb, value)
+          sb.append('"')
         }
 
       override def visitLong(key: String, value: Long): Unit =
         if (!key.startsWith("code.")) {
           if (!hasUserAttrs) { sb.append(" {"); hasUserAttrs = true }
           else sb.append(", ")
-          sb.append(key).append('=').append(value)
+          TextEscaping.append(sb, key)
+          sb.append('=').append(value)
         }
 
       override def visitDouble(key: String, value: Double): Unit =
         if (!key.startsWith("code.")) {
           if (!hasUserAttrs) { sb.append(" {"); hasUserAttrs = true }
           else sb.append(", ")
-          sb.append(key).append('=').append(value)
+          TextEscaping.append(sb, key)
+          sb.append('=').append(value)
         }
 
       override def visitBoolean(key: String, value: Boolean): Unit =
         if (!key.startsWith("code.")) {
           if (!hasUserAttrs) { sb.append(" {"); hasUserAttrs = true }
           else sb.append(", ")
-          sb.append(key).append('=').append(value)
+          TextEscaping.append(sb, key)
+          sb.append('=').append(value)
         }
 
       override def visitStringSeq(key: String, value: Seq[String]): Unit =
         if (!key.startsWith("code.")) {
           if (!hasUserAttrs) { sb.append(" {"); hasUserAttrs = true }
           else sb.append(", ")
-          sb.append(key).append('=')
+          TextEscaping.append(sb, key)
+          sb.append('=')
           appendStringSeq(sb, value)
         }
 
@@ -278,7 +296,8 @@ object TextLogFormatter extends LogFormatter {
         if (!key.startsWith("code.")) {
           if (!hasUserAttrs) { sb.append(" {"); hasUserAttrs = true }
           else sb.append(", ")
-          sb.append(key).append('=')
+          TextEscaping.append(sb, key)
+          sb.append('=')
           appendScalarSeq(sb, value)
         }
 
@@ -286,7 +305,8 @@ object TextLogFormatter extends LogFormatter {
         if (!key.startsWith("code.")) {
           if (!hasUserAttrs) { sb.append(" {"); hasUserAttrs = true }
           else sb.append(", ")
-          sb.append(key).append('=')
+          TextEscaping.append(sb, key)
+          sb.append('=')
           appendScalarSeq(sb, value)
         }
 
@@ -294,7 +314,8 @@ object TextLogFormatter extends LogFormatter {
         if (!key.startsWith("code.")) {
           if (!hasUserAttrs) { sb.append(" {"); hasUserAttrs = true }
           else sb.append(", ")
-          sb.append(key).append('=')
+          TextEscaping.append(sb, key)
+          sb.append('=')
           appendScalarSeq(sb, value)
         }
     })
@@ -303,9 +324,7 @@ object TextLogFormatter extends LogFormatter {
     // Throwable
     record.throwable.foreach { t =>
       sb.append('\n')
-      val sw = new java.io.StringWriter()
-      t.printStackTrace(new java.io.PrintWriter(sw))
-      sb.append(sw.toString)
+      TextEscaping.appendStackTrace(sb, t)
     }
   }
 
@@ -359,7 +378,9 @@ object TextLogFormatter extends LogFormatter {
     var first = true
     value.foreach { v =>
       if (first) first = false else sb.append(", ")
-      sb.append('"').append(v.toString).append('"')
+      sb.append('"')
+      TextEscaping.append(sb, v.toString)
+      sb.append('"')
     }
     sb.append(']')
   }
