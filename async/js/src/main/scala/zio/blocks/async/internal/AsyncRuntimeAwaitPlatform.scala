@@ -14,16 +14,19 @@
  * limitations under the License.
  */
 
-package zio.blocks.schema.codec
+package zio.blocks.async.internal
 
-import java.nio.ByteBuffer
+import zio.blocks.async.*
+
+import scala.quoted.*
 
 /**
- * A [[Codec]] that decodes from and encodes into a `ByteBuffer`. The codecs of
- * every [[BinaryFormat]] extend it: JSON, Avro, MessagePack, Thrift, TOON, XML
- * and YAML, where the text-based ones read and write UTF-8 bytes.
- *
- * @tparam A
- *   The type of values being encoded or decoded.
+ * Scala.js has no blocking runtime-await fallback, so the transformed
+ * `cps.async` block gets only the `CpsMonad` instance.
  */
-abstract class BinaryCodec[A] extends Codec[ByteBuffer, ByteBuffer, A]
+private[async] object AsyncRuntimeAwaitPlatform {
+
+  /** Scala.js has no blocking runtime-await fallback. */
+  def runtimeAwait(using Quotes): Option[Expr[cps.CpsRuntimeAwait[Async]]] =
+    None
+}

@@ -64,6 +64,10 @@ object RendererSpec extends MarkdownBaseSpec {
         val doc = Doc(Chunk(CodeBlock(Some("scala"), "val x = 1\nval y = 2")))
         assertTrue(Renderer.render(doc) == "```scala\nval x = 1\nval y = 2\n```\n")
       },
+      test("renders code block containing triple backticks with a longer fence") {
+        val doc = Doc(Chunk(CodeBlock(None, "```\nnested\n```")))
+        assertTrue(Renderer.render(doc) == "````\n```\nnested\n```\n````\n")
+      },
       test("renders thematic break") {
         val doc = Doc(Chunk(ThematicBreak))
         assertTrue(Renderer.render(doc) == "---\n")
@@ -196,7 +200,7 @@ object RendererSpec extends MarkdownBaseSpec {
             )
           )
         )
-        assertTrue(Renderer.render(doc) == "| x | y |\n|:--:|---|\n| 1 | 2 |\n")
+        assertTrue(Renderer.render(doc) == "| x | y |\n|:---:|---|\n| 1 | 2 |\n")
       },
       test("renders table multiple rows") {
         val doc = Doc(
@@ -236,6 +240,16 @@ object RendererSpec extends MarkdownBaseSpec {
       test("renders code") {
         val doc = Doc(Chunk(Paragraph(Chunk(Code("x + y")))))
         assertTrue(Renderer.render(doc) == "`x + y`\n\n")
+      },
+      test("renders code containing backticks with a longer fence") {
+        val doc = Doc(Chunk(Paragraph(Chunk(Code("a`b")))))
+        assertTrue(Renderer.render(doc) == "``a`b``\n\n")
+      },
+      test("pads a code span that starts or ends with a backtick") {
+        assertTrue(Renderer.renderInline(Code("`a`")) == "`` `a` ``")
+      },
+      test("pads a code span with surrounding spaces around an internal backtick") {
+        assertTrue(Renderer.renderInline(Code(" x`y ")) == "``  x`y  ``")
       },
       test("renders link without title") {
         val doc = Doc(Chunk(Paragraph(Chunk(Link(Chunk(Text("text")), "url", None)))))

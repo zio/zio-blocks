@@ -71,8 +71,7 @@ object ShapeId {
    *   - "namespace#name" → ShapeId
    *   - "namespace#name\$memberName" → Member
    *
-   * A trailing `#` after the name is ignored, so `"a#b#"` parses as `a#b` (a
-   * known bug).
+   * A trailing `#` after the name is rejected as an extra separator.
    *
    * @param s
    *   the string to parse
@@ -85,7 +84,7 @@ object ShapeId {
     } else if (!s.contains("#")) {
       Left(s"ShapeId must contain '#' separator, got: $s")
     } else {
-      val parts = s.split('#')
+      val parts = s.split("#", -1)
       if (parts.length != 2) {
         Left(s"ShapeId must have exactly one '#' separator, got: $s")
       } else {

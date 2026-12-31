@@ -39,8 +39,8 @@ object MigrationPreviewSpec extends ZIOSpecDefault {
       val table     = Table[Int]("users", DbCodec.intCodec, idColumns)
       val frags     = Dialect.ddl(table)
       assertTrue(frags.size == 2) &&
-      assertTrue(frags.head.sql(SqlDialect.PostgreSQL).contains("CREATE TABLE IF NOT EXISTS users")) &&
-      assertTrue(frags(1).sql(SqlDialect.PostgreSQL) == "DROP TABLE IF EXISTS users")
+      assertTrue(frags.head.sql(SqlDialect.PostgreSQL).contains("CREATE TABLE IF NOT EXISTS \"users\"")) &&
+      assertTrue(frags(1).sql(SqlDialect.PostgreSQL) == "DROP TABLE IF EXISTS \"users\"")
     },
     test("Dialect.ddl SQLite renders INTEGER for Int") {
       given Dialect = Dialect.SQLite
@@ -62,8 +62,8 @@ object MigrationPreviewSpec extends ZIOSpecDefault {
         captureTriggers = false
       )
       val sql = m.previewSql()
-      assertTrue(sql.exists(_.contains("CREATE TABLE IF NOT EXISTS q"))) &&
-      assertTrue(sql.exists(_.contains("SELECT id FROM q ORDER BY id LIMIT 10"))) &&
+      assertTrue(sql.exists(_.contains("CREATE TABLE IF NOT EXISTS \"q\""))) &&
+      assertTrue(sql.exists(_.contains("SELECT \"id\" FROM \"q\" ORDER BY \"id\" LIMIT 10"))) &&
       assertTrue(!sql.exists(_.contains("FOR UPDATE SKIP LOCKED"))) &&
       assertTrue(!sql.exists(_.contains("CREATE TRIGGER"))) &&
       assertTrue(sql.size == 2)
@@ -82,12 +82,12 @@ object MigrationPreviewSpec extends ZIOSpecDefault {
         captureTriggers = true
       )
       val sql = m.previewSql()
-      assertTrue(sql.exists(_.contains("CREATE TABLE IF NOT EXISTS my_q"))) &&
+      assertTrue(sql.exists(_.contains("CREATE TABLE IF NOT EXISTS \"my_q\""))) &&
       assertTrue(sql.exists(_.contains("-- SQLite does not support CREATE TABLE ... LIKE"))) &&
       assertTrue(sql.count(_.contains("CREATE TRIGGER")) == 3) &&
-      assertTrue(sql.exists(_.contains("SELECT id FROM my_q ORDER BY id LIMIT 5"))) &&
-      assertTrue(sql.exists(_.contains("ALTER TABLE users_v2 RENAME TO users_v2_old_tmp"))) &&
-      assertTrue(sql.exists(_.contains("ALTER TABLE users_v2_tmp RENAME TO users_v2")))
+      assertTrue(sql.exists(_.contains("SELECT \"id\" FROM \"my_q\" ORDER BY \"id\" LIMIT 5"))) &&
+      assertTrue(sql.exists(_.contains("ALTER TABLE \"users_v2\" RENAME TO \"users_v2_old_tmp\""))) &&
+      assertTrue(sql.exists(_.contains("ALTER TABLE \"users_v2_tmp\" RENAME TO \"users_v2\"")))
     },
     test("SmallMigrator.previewSql Postgres InPlace with triggers") {
       given Dialect      = Dialect.Postgres
@@ -103,10 +103,10 @@ object MigrationPreviewSpec extends ZIOSpecDefault {
         captureTriggers = true
       )
       val sql = m.previewSql()
-      assertTrue(sql.exists(_.contains("CREATE TABLE IF NOT EXISTS q"))) &&
-      assertTrue(sql.exists(_.contains("CREATE OR REPLACE FUNCTION q_notify"))) &&
-      assertTrue(sql.exists(_.contains("CREATE OR REPLACE TRIGGER trg_q_mod"))) &&
-      assertTrue(sql.exists(_.contains("SELECT id FROM q ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED")))
+      assertTrue(sql.exists(_.contains("CREATE TABLE IF NOT EXISTS \"q\""))) &&
+      assertTrue(sql.exists(_.contains("CREATE OR REPLACE FUNCTION \"q_notify\""))) &&
+      assertTrue(sql.exists(_.contains("CREATE OR REPLACE TRIGGER \"trg_q_mod\""))) &&
+      assertTrue(sql.exists(_.contains("SELECT \"id\" FROM \"q\" ORDER BY \"id\" LIMIT 20 FOR UPDATE SKIP LOCKED")))
     },
     test("SmallMigrator.previewSql Postgres ShadowTable") {
       given Dialect      = Dialect.Postgres
@@ -122,8 +122,10 @@ object MigrationPreviewSpec extends ZIOSpecDefault {
         captureTriggers = false
       )
       val sql = m.previewSql()
-      assertTrue(sql.exists(_.contains("CREATE TABLE IF NOT EXISTS users_v2_v2 (LIKE users_v2 INCLUDING ALL)"))) &&
-      assertTrue(sql.exists(_.contains("ALTER TABLE users_v2 RENAME TO users_v2_old_v2")))
+      assertTrue(
+        sql.exists(_.contains("CREATE TABLE IF NOT EXISTS \"users_v2_v2\" (LIKE \"users_v2\" INCLUDING ALL)"))
+      ) &&
+      assertTrue(sql.exists(_.contains("ALTER TABLE \"users_v2\" RENAME TO \"users_v2_old_v2\"")))
     },
     test("LargeMigrator.previewSql without connection for both dialects") {
       given DbCodec[Int] = DbCodec.intCodec
@@ -184,12 +186,82 @@ object MigrationPreviewSpec extends ZIOSpecDefault {
       val table     = Table[Int]("users_v2", DbCodec.intCodec, idColumns)
       val prepare   = TargetStrategyApplier.preparePreview(table, TargetStrategy.ShadowTable("tmp"))
       val finalize  = TargetStrategyApplier.finalizePreview("users_v2", TargetStrategy.ShadowTable("tmp"))
-      assertTrue(prepare.contains("CREATE TABLE IF NOT EXISTS users_v2_tmp (LIKE users_v2 INCLUDING ALL)")) &&
+      assertTrue(prepare.contains("CREATE TABLE IF NOT EXISTS \"users_v2_tmp\" (LIKE \"users_v2\" INCLUDING ALL)")) &&
       assertTrue(
         finalize == List(
-          "ALTER TABLE users_v2 RENAME TO users_v2_old_tmp",
-          "ALTER TABLE users_v2_tmp RENAME TO users_v2"
+          "ALTER TABLE \"users_v2\" RENAME TO \"users_v2_old_tmp\"",
+          "ALTER TABLE \"users_v2_tmp\" RENAME TO \"users_v2\""
         )
+      )
+    },
+    test("dequeueSQLTemplate rejects non-positive batch sizes") {
+      given Dialect                      = Dialect.SQLite
+      def fails(batchSize: Int): Boolean =
+        scala.util.Try(QueueTable.dequeueSQLTemplate("q", batchSize)).isFailure
+      assertTrue(fails(0), fails(-1), fails(Int.MinValue))
+    },
+    test("migrator previewSql rejects non-positive batch sizes") {
+      given Transactor   = throwingTransactor
+      given DbCodec[Int] = DbCodec.intCodec
+      val small          = {
+        given Dialect = Dialect.SQLite
+        SmallMigrator[Int, Int, Int, Int](v1Repo, v2Repo, unusedMigration, "q", 0, TargetStrategy.InPlace)
+      }
+      val large = {
+        given Dialect = Dialect.Postgres
+        LargeMigrator[Int, Int, Int, Int](v1Repo, v2Repo, unusedMigration, "q", -1, TargetStrategy.InPlace)
+      }
+      assertTrue(
+        scala.util.Try(small.previewSql()).isFailure,
+        scala.util.Try(large.previewSql()).isFailure
+      )
+    },
+    test("previewSql quotes reserved-word queue and table identifiers") {
+      given Dialect      = Dialect.Postgres
+      given Transactor   = throwingTransactor
+      given DbCodec[Int] = DbCodec.intCodec
+      val reservedTable  = Table[Int]("select", DbCodec.intCodec, idColumns)
+      val reservedRepo   = Repo(reservedTable, "id", DbCodec.intCodec, identity)
+      val m              = SmallMigrator[Int, Int, Int, Int](
+        repoV1 = reservedRepo,
+        repoV2 = v2Repo,
+        migration = unusedMigration,
+        queueTable = "order",
+        batchSize = 10,
+        target = TargetStrategy.InPlace,
+        captureTriggers = true
+      )
+      val sql = m.previewSql()
+      assertTrue(
+        sql.exists(_.contains("CREATE TABLE IF NOT EXISTS \"order\"")),
+        sql.exists(_.contains("ON \"select\"")),
+        sql.exists(_.contains("INSERT INTO \"order\" (\"id\", op) VALUES (NEW.\"id\", 'I')")),
+        sql.exists(_.contains("SELECT \"id\" FROM \"order\" ORDER BY \"id\" LIMIT 10 FOR UPDATE SKIP LOCKED"))
+      )
+    },
+    test("every SQL-generating helper rejects injection payloads in identifiers") {
+      given Dialect                      = Dialect.Postgres
+      given DbCodec[Int]                 = DbCodec.intCodec
+      val table                          = Table[Int]("users", DbCodec.intCodec, idColumns)
+      val badTable                       = "users; DROP TABLE users; --"
+      val badColumn                      = "id); DROP TABLE users; --"
+      val badSuffix                      = "v2; DROP TABLE users; --"
+      def rejects(body: => Any): Boolean = scala.util.Try(body).isFailure
+      assertTrue(
+        rejects(QueueTable.queueTableDDL(badTable)),
+        rejects(QueueTable.queueTableDDL("1orders")),
+        rejects(QueueTable.queueTableDDL("orders\n")),
+        rejects(QueueTable.triggerDDLs("q", badTable, "id")),
+        rejects(QueueTable.triggerDDLs("q", "users", badColumn)),
+        rejects(QueueTable.dequeueSQLTemplate(badTable, 10)),
+        rejects(QueueTable.ddl(badTable)),
+        rejects(ShadowTable.createPreview(table, badSuffix)),
+        rejects(ShadowTable.swapPreview(badTable, "v2")),
+        rejects(ShadowTable.swapPreview("users", badSuffix)),
+        rejects(TargetStrategyApplier.resolveTableName(table, TargetStrategy.ShadowTable(badSuffix))),
+        rejects(TargetStrategyApplier.preparePreview(table, TargetStrategy.ShadowTable(badSuffix))),
+        rejects(TargetStrategyApplier.finalizePreview(badTable, TargetStrategy.ShadowTable("v2"))),
+        rejects(TargetStrategyApplier.finalizePreview("users", TargetStrategy.ShadowTable(badSuffix)))
       )
     }
   )

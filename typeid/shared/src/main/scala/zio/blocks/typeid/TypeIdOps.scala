@@ -58,6 +58,30 @@ private[typeid] object TypeIdOps {
       case Some(TypeRepr.Applied(TypeRepr.Ref(aliased), appliedArgs)) =>
         val resolvedArgs = resolveTypeArgs(id.typeParams, accumulatedArgs, appliedArgs)
         normalizeWithArgs(aliased, resolvedArgs)
+      case Some(TypeRepr.TypeLambda(_, body)) =>
+        val subst = id.typeParams.zip(accumulatedArgs).map { case (p, a) => p.index -> a }.toMap
+        substituteTypeRepr(body, subst) match {
+          case TypeRepr.Ref(aliased) =>
+            normalizeWithArgs(aliased, Nil)
+          case TypeRepr.Applied(TypeRepr.Ref(aliased), appliedArgs) =>
+            normalizeWithArgs(aliased, appliedArgs)
+          case TypeRepr.Tuple(elems) =>
+            normalizeWithArgs(tupleId(elems), Nil)
+          case other =>
+            createImpl(
+              id.name,
+              id.owner,
+              id.typeParams,
+              accumulatedArgs,
+              id.defKind,
+              id.selfType,
+              Some(other),
+              id.representation,
+              id.annotations
+            )
+        }
+      case Some(TypeRepr.Tuple(elems)) =>
+        normalizeWithArgs(tupleId(elems), accumulatedArgs)
       case _ =>
         if (accumulatedArgs == id.typeArgs) id
         else
@@ -73,6 +97,21 @@ private[typeid] object TypeIdOps {
             id.annotations
           )
     }
+
+  private def tupleId(elems: List[TupleElement]): TypeId[_] = {
+    val params = elems.indices.map(i => TypeParam("T" + (i + 1), i, Variance.Covariant)).toList
+    createImpl(
+      "Tuple" + elems.length,
+      Owner.fromPackagePath("scala"),
+      params,
+      elems.map(_.tpe),
+      TypeDefKind.Unknown,
+      None,
+      None,
+      None,
+      Nil
+    )
+  }
 
   private[typeid] def resolveTypeArgs(
     aliasParams: List[TypeParam],
@@ -95,6 +134,16 @@ private[typeid] object TypeIdOps {
       subst.getOrElse(param.index, repr)
     case TypeRepr.Applied(tycon, args) =>
       TypeRepr.Applied(substituteTypeRepr(tycon, subst), args.map(substituteTypeRepr(_, subst)))
+    case TypeRepr.Tuple(elems) =>
+      TypeRepr.Tuple(elems.map(e => e.copy(tpe = substituteTypeRepr(e.tpe, subst))))
+    case TypeRepr.Union(types) =>
+      TypeRepr.Union(types.map(substituteTypeRepr(_, subst)))
+    case TypeRepr.Intersection(types) =>
+      TypeRepr.Intersection(types.map(substituteTypeRepr(_, subst)))
+    case TypeRepr.Function(params, result) =>
+      TypeRepr.Function(params.map(substituteTypeRepr(_, subst)), substituteTypeRepr(result, subst))
+    case TypeRepr.ContextFunction(params, result) =>
+      TypeRepr.ContextFunction(params.map(substituteTypeRepr(_, subst)), substituteTypeRepr(result, subst))
     case TypeRepr.Ref(id) if id.isAlias =>
       val normId = normalize(id)
       if (normId eq id) repr else TypeRepr.Ref(normId)
@@ -148,6 +197,11 @@ private[typeid] object TypeIdOps {
           }
         case Some(TypeRepr.Ref(underlying)) =>
           normalizeTypeRepr(TypeRepr.Ref(normalizeWithArgs(underlying, id.typeArgs)))
+        case Some(TypeRepr.TypeLambda(_, body)) =>
+          val subst = id.typeParams.zip(id.typeArgs).map { case (p, a) => p.index -> a }.toMap
+          normalizeTypeRepr(substituteTypeRepr(body, subst))
+        case Some(TypeRepr.Tuple(elems)) =>
+          TypeRepr.Tuple(elems.map(e => e.copy(tpe = normalizeTypeRepr(e.tpe))))
         case _ => repr
       }
     case TypeRepr.Ref(id) if id.isApplied =>

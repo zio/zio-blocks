@@ -196,6 +196,8 @@ object ConfigError {
           case None    => base
         }
     }
+
+    override def toString: String = message
   }
 
   /**
@@ -293,5 +295,7 @@ object ConfigError {
           case None    => base
         }
     }
+
+    override def toString: String = message
   }
 }

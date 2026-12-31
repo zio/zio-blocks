@@ -128,7 +128,7 @@ Retrieves and removes an element from the front of the buffer. Returns immediate
 
 ### Checking State — `size`, `isEmpty`, `isFull`
 
-Ring buffers provide three query methods to check their state. Note that under concurrent access, these results are **approximate** — by the time the method returns, other threads may modify the buffer.
+Ring buffers provide three query methods to check their state. Note that under concurrent access, these results are **approximate** — by the time the method returns, other threads may modify the buffer — but `size` is always clamped to `0..capacity`.
 
 All four implementations provide the same method signatures: `size`, `isEmpty`, and `isFull`. See the [`SpscRingBuffer` Operations](./spsc.mdx#operations) section for detailed descriptions and examples of these methods.
 

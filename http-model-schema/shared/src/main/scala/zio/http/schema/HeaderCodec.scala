@@ -16,7 +16,6 @@
 
 package zio.http.schema
 
-import zio.blocks.schema.codec.Codec
 import zio.http.{Headers, HeadersBuilder}
 
 /**
@@ -31,8 +30,8 @@ import zio.http.{Headers, HeadersBuilder}
  * in lower case, so the encoded header reads `request-id`, and decoding ignores
  * letter case. Field shapes and failures follow the rules of [[QueryCodec]]:
  * primitives, `Option`, sequences (one repeated header per element) and
- * wrappers of these; field default values are ignored, a known bug. Error
- * messages use the name before lower-casing, as in
+ * wrappers of these; an absent field with a declared default takes that
+ * default. Error messages use the name before lower-casing, as in
  * `Missing field 'API-VERSION'`. A schema that is not a record uses the single
  * header `Value` (stored as `value`).
  *
@@ -58,27 +57,41 @@ import zio.http.{Headers, HeadersBuilder}
  * @see
  *   [[https://zioblocks.com/reference/http-model/schema-codecs/ HeaderCodec and QueryCodec]]
  */
-abstract class HeaderCodec[A] extends Codec[Headers, HeadersBuilder, A] {
+abstract class HeaderCodec[A] extends ParamCodec[Headers, HeadersBuilder, A] {
 
   /**
-   * Encodes `value` into a new [[zio.http.Headers]]. It fills a builder that
-   * every `HeaderCodec` on the current thread shares, so a call made from
-   * inside another codec's `encode` on the same thread clears the output that
-   * codec was writing and leaves its own entries there. Inside `encode`, write
-   * to the `output` builder instead.
+   * Encodes `value` into a new [[zio.http.Headers]]. It reuses a per-thread
+   * builder when no other call is active on the thread; a nested call made from
+   * inside another codec's `encode` gets its own builder, so it cannot clear
+   * the outer output.
    */
   final def encodeToHeaders(value: A): Headers = {
-    val builder = HeaderCodec.threadLocalBuilder.get()
-    builder.reset()
-    encode(value, builder)
-    builder.build()
+    val state = HeaderCodec.threadLocalState.get()
+    if (state.inUse) {
+      val builder = HeadersBuilder.make()
+      encode(value, builder)
+      builder.build()
+    } else {
+      state.inUse = true
+      try {
+        val builder = state.builder
+        builder.reset()
+        encode(value, builder)
+        builder.build()
+      } finally state.inUse = false
+    }
   }
 }
 
 /** Holds the per-thread builder that `encodeToHeaders` reuses. */
 object HeaderCodec {
-  private val threadLocalBuilder: ThreadLocal[HeadersBuilder] =
-    new ThreadLocal[HeadersBuilder] {
-      override def initialValue(): HeadersBuilder = HeadersBuilder.make()
+  private final class BuilderState {
+    val builder: HeadersBuilder = HeadersBuilder.make()
+    var inUse: Boolean          = false
+  }
+
+  private val threadLocalState: ThreadLocal[BuilderState] =
+    new ThreadLocal[BuilderState] {
+      override def initialValue(): BuilderState = new BuilderState
     }
 }

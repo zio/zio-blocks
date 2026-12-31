@@ -42,7 +42,6 @@ object TargetSpec extends HttpModelBaseSpec {
     "http://example.com:/path",
     "http://example.com:/",
     "http://example.com:0/",
-    "http://example.com:+80/",
     "http://example.com:00080/",
     "http://example.com:65535/",
     "http://",
@@ -74,6 +73,8 @@ object TargetSpec extends HttpModelBaseSpec {
     "/login?next=https://shop.example.com/cart",
     "http://shop.example.com?back=/cart",
     "http://shop.example.com?to=a@b.com",
+    "1http://foo.com",
+    "ht tp://foo.com",
     "https://example.com/a%2Fb/c%20d/e+f",
     "https://example.com/%2Fapi%2Forders",
     "https://example.com/caf%C3%A9/%E2%82%AC",
@@ -104,14 +105,17 @@ object TargetSpec extends HttpModelBaseSpec {
     "http://example.com:99999/path",
     "http://example.com:65536/path",
     "http://example.com:-1/path",
+    "http://example.com:+80/",
     "http://example.com: 80/path",
     "http://example.com:99999999999999999999/path",
+    "http://example.com:80:90/",
     "http://:8080/path",
     "http://[::1]:abc/path",
     "http://[::1]:99999/path",
     "http://[::1]:65536/path",
     "http://[::1]:-1/path",
-    "http://[::1]:99999999999999999999/path"
+    "http://[::1]:99999999999999999999/path",
+    "http://[::1]junk/"
   )
 
   private def compareWithUrlParse(raw: String): TestResult =
@@ -153,6 +157,23 @@ object TargetSpec extends HttpModelBaseSpec {
       ),
       suite("parse rejects exactly what URL.parse rejects")(
         invalidTargets.map(raw => test(s"rejects '$raw'")(compareInvalid(raw)))*
+      ),
+      suite("delimiter confusion")(
+        test("query delimiters do not change the scheme, host or path") {
+          val relative = Target.parse("/login?next=https://shop.example.com/cart").toOption.get
+          val slash    = Target.parse("http://shop.example.com?back=/cart").toOption.get
+          val at       = Target.parse("http://shop.example.com?to=a@b.com").toOption.get
+          assertTrue(
+            relative.url.scheme.isAbsent,
+            relative.url.host.isAbsent,
+            relative.segmentCount == 1,
+            relative.segment(0) == "login",
+            relative.queryParams.getFirst("next").contains("https://shop.example.com/cart"),
+            slash.path == Path.root,
+            slash.queryParams.getFirst("back").contains("/cart"),
+            at.queryParams.getFirst("to").contains("a@b.com")
+          )
+        }
       ),
       suite("segment accessors")(
         test("decode percent escapes and plus like Path.fromEncoded") {
@@ -243,7 +264,8 @@ object TargetSpec extends HttpModelBaseSpec {
           assertTrue(
             target.raw == "",
             scala.util.Try(target.url).isFailure,
-            scala.util.Try(target.path).isFailure
+            scala.util.Try(target.path).isFailure,
+            scala.util.Try(target.segmentCount).isFailure
           )
         }
       ),

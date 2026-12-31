@@ -210,7 +210,7 @@ The DDL Generation category provides `createTable` and `dropTable`, which produc
 
 #### `createTable` — Generate a CREATE TABLE statement
 
-`Table#createTable` accepts a `SqlDialect` and returns a `Frag` whose SQL text is a `CREATE TABLE IF NOT EXISTS` statement. Each column definition uses the dialect's `typeName` method to convert the column's `DbValue` representative to the appropriate SQL type string (for example, `DbValue.DbString` becomes `TEXT` in PostgreSQL and `TEXT` in SQLite; `DbValue.DbInt` becomes `INTEGER` in both). Non-nullable columns carry a `NOT NULL` constraint; nullable columns do not. The statement declares no `PRIMARY KEY` or `UNIQUE` constraint, not even on the column that a `Repo` uses as its ID, so in 0.0.56 `Repo#insertOrUpdate` fails on a table made by `createTable`, a known bug; create the table yourself for it (see [Repo](./repo.md)).
+`Table#createTable` accepts a `SqlDialect` and returns a `Frag` whose SQL text is a `CREATE TABLE IF NOT EXISTS` statement, with the table and column names double-quoted. Each column definition uses the dialect's `typeName` method to convert the column's `DbValue` representative to the appropriate SQL type string (for example, `DbValue.DbString` becomes `TEXT` in PostgreSQL and `TEXT` in SQLite; `DbValue.DbInt` becomes `INTEGER` in both). Non-nullable columns carry a `NOT NULL` constraint; nullable columns do not. The statement declares no `PRIMARY KEY` or `UNIQUE` constraint, not even on the column that a `Repo` uses as its ID, so in 0.0.56 `Repo#insertOrUpdate` fails on a table made by `createTable`, a known bug; create the table yourself for it (see [Repo](./repo.md)).
 
 ```scala
 final case class Table[A](...) {
@@ -240,7 +240,7 @@ val createSq = table.createTable(SqlDialect.SQLite).sql(SqlDialect.SQLite)
 
 #### `dropTable` — Generate a DROP TABLE statement
 
-`Table#dropTable` returns a `Frag` whose SQL text is `DROP TABLE IF EXISTS <name>`, with no parameters and no dialect argument. Because `DROP TABLE` syntax is uniform across the supported dialects, a single `Frag` is correct for any `SqlDialect`. Render the fragment with `Frag#sql` to obtain the final SQL string.
+`Table#dropTable` returns a `Frag` whose SQL text is `DROP TABLE IF EXISTS "<name>"`, with no parameters and no dialect argument and the table name double-quoted. Because `DROP TABLE` syntax is uniform across the supported dialects, a single `Frag` is correct for any `SqlDialect`. Render the fragment with `Frag#sql` to obtain the final SQL string.
 
 ```scala
 final case class Table[A](...) {

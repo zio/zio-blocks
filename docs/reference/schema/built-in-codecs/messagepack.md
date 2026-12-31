@@ -352,7 +352,7 @@ All 30 primitives of ZIO Blocks Schema are supported:
 
 ### Record Type Support
 
-Case classes (records) are fully supported. Each field becomes a named key in the MessagePack map encoding:
+Case classes (records) are fully supported. Each field becomes a named key in the MessagePack map encoding. On decode, a missing field uses its schema default value, a missing `Option` field decodes as `None`, and any other missing field fails with `Missing field: <name>`:
 
 ```scala
 import zio.blocks.schema._
@@ -369,7 +369,7 @@ val codec = Address.schema.derive(MessagePackFormat)
 
 ### Variant Type Support
 
-A sealed trait is encoded as two consecutive MessagePack values: the index of the case (an integer, in declaration order) followed by the case's own encoding. The case name is not written. Only `Either` is a map (`{"left": ...}` or `{"right": ...}`), and `Option` is an array of zero or one element. Writing the index and the case as two separate values is a known bug in 0.0.56; the layout is not a single value per variant:
+A sealed trait is encoded as one two-element MessagePack array: the index of the case (an integer, in declaration order) followed by the case's own encoding. The case name is not written. Only `Either` is a map (`{"left": ...}` or `{"right": ...}`), and `Option` is an array of zero or one element. Each variant is one MessagePack value, so a record or sequence that contains a variant keeps its counts and boundaries aligned for other MessagePack readers.
 
 ```scala
 import zio.blocks.schema._
@@ -390,7 +390,7 @@ val codec = Status.schema.derive(MessagePackFormat)
 
 ## MessagePackFormat
 
-Integration point with the ZIO Blocks Schema format system. Provides `BinaryFormat[MessagePackCodec]` to enable `Schema[A].derive(MessagePackFormat)` for any supported type.
+Integration point with the ZIO Blocks Schema format system. Provides `Format[MessagePackCodec]` to enable `Schema[A].derive(MessagePackFormat)` for any supported type.
 
 ### Using MessagePackFormat
 
@@ -409,7 +409,7 @@ object Sensor {
 val codec = Sensor.schema.derive(MessagePackFormat)
 ```
 
-`MessagePackFormat` is a singleton object extending `BinaryFormat[MessagePackCodec]` with the MIME type `"application/msgpack"` and the `MessagePackCodecDeriver` as its derivation strategy.
+`MessagePackFormat` is a singleton object extending `Format[MessagePackCodec]` with the MIME type `"application/msgpack"` and the `MessagePackCodecDeriver` as its derivation strategy.
 
 ---
 
@@ -419,7 +419,7 @@ Low-level binary parser implementing MessagePack format with type-specific optim
 
 ### Overview
 
-`MessagePackReader` provides stateful reading of MessagePack-encoded data with automatic format detection and efficient handling of the MessagePack types that Scala values map to (fixint, fixarray, fixmap, string, binary, float, etc.). It does not accept extension types: the typed readers fail with `Expected ... value, got: 212`, `MessagePackReader#skipValue` with `Unknown MessagePack type: ...`, and the `DynamicValue` codec with `Unsupported MessagePack type for DynamicValue: 212`.
+`MessagePackReader` provides stateful reading of MessagePack-encoded data with automatic format detection and efficient handling of the MessagePack types that Scala values map to (fixint, fixarray, fixmap, string, binary, float, etc.). It does not accept extension types: the typed readers fail with `Expected ... value, got: 212`, `MessagePackReader#skipValue` with `Unknown MessagePack type: ...`, and the `DynamicValue` codec expects its `[typeTag, value]` array and fails with `Expected array header, got: 212` for an extension type.
 
 ### Reading Primitives
 
@@ -503,6 +503,10 @@ result match {
     println(s"Error: ${error.getMessage}")
 }
 ```
+
+### Malformed Input and Resource Limits
+
+The decoder checks string and binary lengths against the bytes that remain, rejects negative `array32`/`map32` counts, and rejects duplicate record keys instead of decoding them into zero values. Whole-message decoding rejects bytes after the value with `Trailing bytes after the MessagePack value`. A record may omit a field that has a default value, and a missing `Option` field decodes as `None`; other missing fields, extra fields and unknown fields fail with a `Left`. Strings are validated strictly as UTF-8: truncated sequences, overlong encodings, surrogates and code points above U+10FFFF fail with `Invalid UTF-8 in string` rather than being replaced with U+FFFD. `DynamicValue` is encoded as a lossless `[typeTag, value]` pair so every primitive type, record, variant, sequence and map round-trips with its kind intact. Derived codecs, `DynamicValue` and `skipValue` bound container decoding to 512 nested containers, matching msgpack-java's default; heavier nesting, malformed UTF-8 in a `Char` (except the three-byte form of a lone surrogate, which `Char` round-trips), and out-of-range `uint8` values for `Byte` fail with a `Left`. Hand-written codecs are responsible for their own nesting bounds. Collection builders pre-allocate at most 16 elements, as msgpack-java does, and grow as values are actually read.
 
 ### Zero-Overhead Error Handling
 

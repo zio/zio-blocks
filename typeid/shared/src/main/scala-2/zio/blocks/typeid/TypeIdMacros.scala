@@ -32,9 +32,7 @@ object TypeIdMacros {
    * type constructor when one is predefined or found implicitly. On Scala 3 it
    * also derives opaque types, enums and their cases, and union types; an
    * intersection type gets an id on both versions (named `"Intersection"` on
-   * Scala 3 and `"<refinement>"` on Scala 2). On Scala 2, an applied type
-   * written with an alias from the `scala` package or `Predef`, such as
-   * `List[Int]`, gives the alias instead (a known bug).
+   * Scala 3 and `"<refinement>"` on Scala 2).
    */
   def derived[A]: TypeId[A] = macro derivedImpl[A]
 
@@ -104,24 +102,31 @@ object TypeIdMacros {
    * [[TypeIdLowPriority#derived]].
    */
   def derivedImpl[A: c.WeakTypeTag](c: blackbox.Context): c.Expr[TypeId[A]] =
-    deriveTypeId[A](c)
+    ofImpl[A](c)
 
   private def deriveTypeId[A: c.WeakTypeTag](c: blackbox.Context): c.Expr[TypeId[A]] = {
     import c.universe._
 
     val tpe = weakTypeOf[A]
 
+    zioPreludeNewtypeTypeId(c)(tpe, tpe) match {
+      case Some(typeId) => return c.Expr[TypeId[A]](typeId)
+      case None         =>
+    }
+
     tpe match {
       case TypeRef(_, sym, args) =>
-        if (sym.isType && sym.asType.isAliasType) {
+        if (args.nonEmpty) {
+          if (sym.isType && sym.asType.isAliasType && isUserDefinedAlias(c)(sym))
+            deriveAppliedTypeAlias[A](c)(sym, args)
+          else deriveAppliedTypeNew[A](c)(sym, args)
+        } else if (sym.isType && sym.asType.isAliasType) {
           if (isUserDefinedAlias(c)(sym)) {
             deriveNew[A](c)
           } else {
             val dealiased = tpe.dealias
             getPredefinedTypeId[A](c)(dealiased).getOrElse(deriveNew[A](c))
           }
-        } else if (args.nonEmpty) {
-          deriveAppliedTypeNew[A](c)(sym, args)
         } else {
           deriveNew[A](c)
         }
@@ -135,26 +140,8 @@ object TypeIdMacros {
   )(dealiased: c.Type): Option[c.Expr[TypeId[A]]] = {
     import c.universe._
     val fullName = dealiased.typeSymbol.fullName
-    fullName match {
-      case "java.lang.String" =>
-        Some(
-          c.Expr[TypeId[A]](
-            q"_root_.zio.blocks.typeid.TypeId.string.asInstanceOf[_root_.zio.blocks.typeid.TypeId[$dealiased]]"
-          )
-        )
-      case "scala.math.BigInt" | "scala.BigInt" =>
-        Some(
-          c.Expr[TypeId[A]](
-            q"_root_.zio.blocks.typeid.TypeId.bigInt.asInstanceOf[_root_.zio.blocks.typeid.TypeId[$dealiased]]"
-          )
-        )
-      case "scala.math.BigDecimal" | "scala.BigDecimal" =>
-        Some(
-          c.Expr[TypeId[A]](
-            q"_root_.zio.blocks.typeid.TypeId.bigDecimal.asInstanceOf[_root_.zio.blocks.typeid.TypeId[$dealiased]]"
-          )
-        )
-      case _ => None
+    predefinedTypeIdTree(c)(fullName).map { tree =>
+      c.Expr[TypeId[A]](q"$tree.asInstanceOf[_root_.zio.blocks.typeid.TypeId[$dealiased]]")
     }
   }
 
@@ -433,7 +420,10 @@ object TypeIdMacros {
         q"_root_.zio.blocks.typeid.TypeRepr.Applied($tyconRepr, _root_.scala.List(..$argsRepr))"
       case TypeRef(_, sym, _) =>
         // Simple type reference
-        buildTypeReprFromSymbol(c)(sym)
+        zioPreludeNewtypeTypeId(c)(tpe, typeOf[Nothing]) match {
+          case Some(typeId) => q"_root_.zio.blocks.typeid.TypeRepr.Ref($typeId)"
+          case None         => buildTypeReprFromSymbol(c)(sym)
+        }
       case _ =>
         // Fallback for other types
         q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.nominal[_root_.scala.Nothing](${tpe.typeSymbol.name.toString}, _root_.zio.blocks.typeid.Owner.Root, _root_.zio.blocks.typeid.TypeDefKind.Unknown))"
@@ -443,28 +433,10 @@ object TypeIdMacros {
   private def buildTypeReprFromSymbol(c: blackbox.Context)(sym: c.Symbol): c.Tree = {
     import c.universe._
 
-    val name       = sym.name.decodedName.toString
-    val typeIdExpr = name match {
-      case "Int"     => q"_root_.zio.blocks.typeid.TypeId.int"
-      case "String"  => q"_root_.zio.blocks.typeid.TypeId.string"
-      case "Long"    => q"_root_.zio.blocks.typeid.TypeId.long"
-      case "Boolean" => q"_root_.zio.blocks.typeid.TypeId.boolean"
-      case "Double"  => q"_root_.zio.blocks.typeid.TypeId.double"
-      case "Float"   => q"_root_.zio.blocks.typeid.TypeId.float"
-      case "Byte"    => q"_root_.zio.blocks.typeid.TypeId.byte"
-      case "Short"   => q"_root_.zio.blocks.typeid.TypeId.short"
-      case "Char"    => q"_root_.zio.blocks.typeid.TypeId.char"
-      case "Unit"    => q"_root_.zio.blocks.typeid.TypeId.unit"
-      case "List"    => q"_root_.zio.blocks.typeid.TypeId.list"
-      case "Option"  => q"_root_.zio.blocks.typeid.TypeId.option"
-      case "Map"     => q"_root_.zio.blocks.typeid.TypeId.map"
-      case "Either"  => q"_root_.zio.blocks.typeid.TypeId.either"
-      case "Set"     => q"_root_.zio.blocks.typeid.TypeId.set"
-      case "Vector"  => q"_root_.zio.blocks.typeid.TypeId.vector"
-      case "Any"     => return q"_root_.zio.blocks.typeid.TypeRepr.AnyType"
-      case "Nothing" => return q"_root_.zio.blocks.typeid.TypeRepr.NothingType"
-      case "Null"    => return q"_root_.zio.blocks.typeid.TypeRepr.NullType"
-      case _         =>
+    predefinedTypeReprTree(c)(sym) match {
+      case Some(repr) => repr
+      case None       =>
+        val name                        = sym.name.decodedName.toString
         def createFreshTypeId(): c.Tree = {
           val ownerExpr = buildOwner(c)(sym.owner)
           if (sym.isType && sym.asType.isAliasType) {
@@ -482,16 +454,17 @@ object TypeIdMacros {
         val typeIdType     = appliedType(typeOf[TypeId[_]].typeConstructor, symType)
         val implicitSearch = c.inferImplicitValue(typeIdType, silent = true)
 
-        if (implicitSearch != EmptyTree) {
-          val isDerived = implicitSearch.symbol.fullName.contains("TypeIdMacros") ||
-            implicitSearch.symbol.fullName.contains("derived")
-          if (isDerived) createFreshTypeId()
-          else implicitSearch
-        } else {
-          createFreshTypeId()
-        }
+        val typeIdExpr =
+          if (implicitSearch != EmptyTree) {
+            val isDerived = implicitSearch.symbol.fullName.contains("TypeIdMacros") ||
+              implicitSearch.symbol.fullName.contains("derived")
+            if (isDerived) createFreshTypeId()
+            else implicitSearch
+          } else {
+            createFreshTypeId()
+          }
+        q"_root_.zio.blocks.typeid.TypeRepr.Ref($typeIdExpr)"
     }
-    q"_root_.zio.blocks.typeid.TypeRepr.Ref($typeIdExpr)"
   }
 
   private val zioPreludeNewtypeBases = Set(
@@ -501,6 +474,45 @@ object TypeIdMacros {
     "zio.prelude.Subtype",
     "zio.prelude.NewtypeVersionSpecific"
   )
+
+  // A zio-prelude newtype (`Companion.Type`) over a primitive (or String) is erased to it, so its TypeId is opaque,
+  // named after the companion, with the wrapped type as its representation: what a register layout needs to keep it
+  // unboxed, as the schema macro does. A newtype over anything else gets a plain abstract-type TypeId, also named after
+  // its companion (as on Scala 3): the macro boxes it.
+  private val zioPreludeNewtypePrimitives = Set(
+    "scala.Int",
+    "scala.Long",
+    "scala.Double",
+    "scala.Float",
+    "scala.Boolean",
+    "scala.Byte",
+    "scala.Short",
+    "scala.Char",
+    "scala.Unit",
+    "java.lang.String"
+  )
+
+  private def zioPreludeNewtypeTypeId(c: blackbox.Context)(tpe: c.Type, typeArg: c.Type): Option[c.Tree] = {
+    import c.universe._
+
+    tpe match {
+      case TypeRef(pre @ SingleType(_, termSym), sym, Nil)
+          if termSym.isModule && sym.name.decodedName.toString == "Type" =>
+        pre.baseClasses
+          .find(base => zioPreludeNewtypeBases.contains(base.fullName))
+          .flatMap(base => pre.baseType(base).typeArgs.headOption)
+          .map { wrapped =>
+            val name      = termSym.name.decodedName.toString.stripSuffix("$")
+            val ownerExpr = buildOwner(c)(termSym.owner)
+            if (zioPreludeNewtypePrimitives.contains(wrapped.dealias.typeSymbol.fullName)) {
+              val reprExpr = buildTypeReprFromType(c)(wrapped.dealias)
+              q"_root_.zio.blocks.typeid.TypeId.opaque[$typeArg]($name, $ownerExpr, representation = $reprExpr)"
+            } else
+              q"_root_.zio.blocks.typeid.TypeId.nominal[$typeArg]($name, $ownerExpr, _root_.zio.blocks.typeid.TypeDefKind.AbstractType)"
+          }
+      case _ => None
+    }
+  }
 
   private def isZioPreludeNewtypeBase(c: blackbox.Context)(sym: c.Symbol): Boolean =
     sym != c.universe.NoSymbol && zioPreludeNewtypeBases.contains(sym.fullName)
@@ -597,10 +609,119 @@ object TypeIdMacros {
       } else {
         q"_root_.zio.blocks.typeid.Variance.Invariant"
       }
-      q"_root_.zio.blocks.typeid.TypeParam($paramName, $idx, $varianceExpr)"
+      val boundsTree = buildTypeParamBounds(c)(p)
+      val kindTree   = buildTypeParamKind(c)(p)
+      q"_root_.zio.blocks.typeid.TypeParam($paramName, $idx, $varianceExpr, $boundsTree, $kindTree)"
     }
 
     q"_root_.scala.List(..$params)"
+  }
+
+  private def buildBoundTypeRepr(c: blackbox.Context)(tpe: c.Type): c.Tree = {
+    import c.universe._
+
+    tpe match {
+      case TypeRef(_, sym, Nil) =>
+        buildTypeReprMinimal(c)(sym)
+      case TypeRef(_, sym, args) =>
+        val tycon    = buildTypeReprMinimal(c)(sym)
+        val argReprs = args.map(buildBoundTypeRepr(c)(_))
+        q"_root_.zio.blocks.typeid.TypeRepr.Applied($tycon, _root_.scala.List(..$argReprs))"
+      case _ =>
+        buildTypeReprMinimal(c)(tpe.typeSymbol)
+    }
+  }
+
+  private def buildTypeParamBounds(c: blackbox.Context)(p: c.Symbol): c.Tree = {
+    import c.universe._
+
+    def fromType(t: c.Type): c.Tree = t match {
+      case TypeBounds(lo, hi) =>
+        val lowerTree =
+          if (lo =:= typeOf[Nothing]) q"_root_.scala.None"
+          else {
+            val repr = buildBoundTypeRepr(c)(lo)
+            q"_root_.scala.Some($repr)"
+          }
+        val upperTree =
+          if (hi =:= typeOf[Any] || hi.typeSymbol.fullName == "scala.AnyKind") q"_root_.scala.None"
+          else {
+            val repr = buildBoundTypeRepr(c)(hi)
+            q"_root_.scala.Some($repr)"
+          }
+        q"_root_.zio.blocks.typeid.TypeBounds($lowerTree, $upperTree)"
+      case PolyType(_, result) => fromType(result)
+      case _                   => q"_root_.zio.blocks.typeid.TypeBounds.Unbounded"
+    }
+
+    fromType(p.typeSignature)
+  }
+
+  private def buildTypeParamKind(c: blackbox.Context)(p: c.Symbol): c.Tree = {
+    import c.universe._
+
+    val params: List[c.Symbol] = p.typeSignature match {
+      case PolyType(tparams, _) => tparams
+      case _                    => p.asType.typeParams
+    }
+    if (params.isEmpty) q"_root_.zio.blocks.typeid.Kind.Type"
+    else {
+      val paramKinds = params.map(buildTypeParamKind(c)(_))
+      q"_root_.zio.blocks.typeid.Kind.Arrow(_root_.scala.List(..$paramKinds), _root_.zio.blocks.typeid.Kind.Type)"
+    }
+  }
+
+  private def predefinedTypeIdTree(c: blackbox.Context)(fullName: String): Option[c.Tree] = {
+    import c.universe._
+    fullName match {
+      case "scala.Int"                                                 => Some(q"_root_.zio.blocks.typeid.TypeId.int")
+      case "scala.Long"                                                => Some(q"_root_.zio.blocks.typeid.TypeId.long")
+      case "scala.Double"                                              => Some(q"_root_.zio.blocks.typeid.TypeId.double")
+      case "scala.Float"                                               => Some(q"_root_.zio.blocks.typeid.TypeId.float")
+      case "scala.Boolean"                                             => Some(q"_root_.zio.blocks.typeid.TypeId.boolean")
+      case "scala.Byte"                                                => Some(q"_root_.zio.blocks.typeid.TypeId.byte")
+      case "scala.Short"                                               => Some(q"_root_.zio.blocks.typeid.TypeId.short")
+      case "scala.Char"                                                => Some(q"_root_.zio.blocks.typeid.TypeId.char")
+      case "scala.Unit"                                                => Some(q"_root_.zio.blocks.typeid.TypeId.unit")
+      case "java.lang.String" | "scala.Predef.String" | "scala.String" =>
+        Some(q"_root_.zio.blocks.typeid.TypeId.string")
+      case "scala.math.BigInt" | "scala.BigInt"                            => Some(q"_root_.zio.blocks.typeid.TypeId.bigInt")
+      case "scala.math.BigDecimal" | "scala.BigDecimal"                    => Some(q"_root_.zio.blocks.typeid.TypeId.bigDecimal")
+      case "scala.Option" | "scala.package.Option" | "scala.Predef.Option" =>
+        Some(q"_root_.zio.blocks.typeid.TypeId.option")
+      case "scala.Some" | "scala.package.Some" | "scala.Predef.Some" =>
+        Some(q"_root_.zio.blocks.typeid.TypeId.some")
+      case "scala.collection.immutable.List" | "scala.package.List" | "scala.Predef.List" | "scala.List" =>
+        Some(q"_root_.zio.blocks.typeid.TypeId.list")
+      case "scala.collection.immutable.Vector" | "scala.package.Vector" | "scala.Predef.Vector" | "scala.Vector" =>
+        Some(q"_root_.zio.blocks.typeid.TypeId.vector")
+      case "scala.collection.immutable.Set" | "scala.package.Set" | "scala.Predef.Set" | "scala.Set" =>
+        Some(q"_root_.zio.blocks.typeid.TypeId.set")
+      case "scala.collection.immutable.Seq" | "scala.collection.Seq" | "scala.package.Seq" | "scala.Predef.Seq" |
+          "scala.Seq" =>
+        Some(q"_root_.zio.blocks.typeid.TypeId.seq")
+      case "scala.collection.immutable.IndexedSeq" | "scala.collection.IndexedSeq" | "scala.package.IndexedSeq" |
+          "scala.Predef.IndexedSeq" | "scala.IndexedSeq" =>
+        Some(q"_root_.zio.blocks.typeid.TypeId.indexedSeq")
+      case "scala.collection.immutable.Map" | "scala.package.Map" | "scala.Predef.Map" | "scala.Map" =>
+        Some(q"_root_.zio.blocks.typeid.TypeId.map")
+      case "scala.util.Either" | "scala.package.Either" | "scala.Predef.Either" | "scala.Either" =>
+        Some(q"_root_.zio.blocks.typeid.TypeId.either")
+      case "scala.Array" | "scala.Predef.Array"  => Some(q"_root_.zio.blocks.typeid.TypeId.array")
+      case "scala.collection.immutable.ArraySeq" => Some(q"_root_.zio.blocks.typeid.TypeId.arraySeq")
+      case "zio.blocks.chunk.Chunk"              => Some(q"_root_.zio.blocks.typeid.TypeId.chunk")
+      case _                                     => None
+    }
+  }
+
+  private def predefinedTypeReprTree(c: blackbox.Context)(sym: c.Symbol): Option[c.Tree] = {
+    import c.universe._
+    sym.fullName match {
+      case "scala.Any"     => Some(q"_root_.zio.blocks.typeid.TypeRepr.AnyType")
+      case "scala.Nothing" => Some(q"_root_.zio.blocks.typeid.TypeRepr.NothingType")
+      case "scala.Null"    => Some(q"_root_.zio.blocks.typeid.TypeRepr.NullType")
+      case fullName        => predefinedTypeIdTree(c)(fullName).map(id => q"_root_.zio.blocks.typeid.TypeRepr.Ref($id)")
+    }
   }
 
   // ============================================================================
@@ -779,28 +900,10 @@ object TypeIdMacros {
   private def buildTypeReprMinimal(c: blackbox.Context)(sym: c.Symbol): c.Tree = {
     import c.universe._
 
-    val name = sym.name.decodedName.toString
-    name match {
-      case "Int"     => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.int)"
-      case "String"  => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.string)"
-      case "Long"    => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.long)"
-      case "Boolean" => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.boolean)"
-      case "Double"  => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.double)"
-      case "Float"   => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.float)"
-      case "Byte"    => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.byte)"
-      case "Short"   => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.short)"
-      case "Char"    => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.char)"
-      case "Unit"    => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.unit)"
-      case "List"    => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.list)"
-      case "Option"  => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.option)"
-      case "Map"     => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.map)"
-      case "Either"  => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.either)"
-      case "Set"     => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.set)"
-      case "Vector"  => q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.vector)"
-      case "Any"     => q"_root_.zio.blocks.typeid.TypeRepr.AnyType"
-      case "Nothing" => q"_root_.zio.blocks.typeid.TypeRepr.NothingType"
-      case "Null"    => q"_root_.zio.blocks.typeid.TypeRepr.NullType"
-      case _         =>
+    predefinedTypeReprTree(c)(sym) match {
+      case Some(repr) => repr
+      case None       =>
+        val name      = sym.name.decodedName.toString
         val ownerExpr = buildOwner(c)(sym.owner)
         q"_root_.zio.blocks.typeid.TypeRepr.Ref(_root_.zio.blocks.typeid.TypeId.nominal[_root_.scala.Nothing]($name, $ownerExpr, _root_.zio.blocks.typeid.TypeDefKind.Unknown))"
     }

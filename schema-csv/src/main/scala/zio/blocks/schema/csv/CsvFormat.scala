@@ -16,7 +16,7 @@
 
 package zio.blocks.schema.csv
 
-import zio.blocks.schema.codec.TextFormat
+import zio.blocks.schema.codec.Format
 
 /**
  * The CSV format. Pass it to `Schema#derive` to get a [[CsvCodec]] that writes
@@ -31,7 +31,6 @@ import zio.blocks.schema.codec.TextFormat
  * line break inside.
  *
  * {{{
- * import java.nio.CharBuffer
  * import zio.blocks.schema._
  *
  * case class Reading(sensor: String, celsius: Double, ok: Boolean)
@@ -41,15 +40,13 @@ import zio.blocks.schema.codec.TextFormat
  *
  * val codec   = Reading.schema.derive(CsvFormat)
  * val columns = codec.headerNames // Vector(sensor, celsius, ok)
- * val buffer  = CharBuffer.allocate(64)
- * codec.encode(Reading("hall, north", 21.5, true), buffer)
- * buffer.flip()
- * val line = buffer.toString // "\"hall, north\",21.5,true\r\n"
- * val back = codec.decode(CharBuffer.wrap(line))
+ * val line    = new String(codec.encode(Reading("hall, north", 21.5, true)), "UTF-8")
+ * // "\"hall, north\",21.5,true\r\n"
+ * val back = codec.decode(line.getBytes("UTF-8"))
  * // Right(Reading(hall, north,21.5,true))
  * }}}
  *
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/csv/ CSV Codec Module]]
  */
-object CsvFormat extends TextFormat[CsvCodec]("text/csv", CsvCodecDeriver)
+object CsvFormat extends Format[CsvCodec]("text/csv", CsvCodecDeriver)

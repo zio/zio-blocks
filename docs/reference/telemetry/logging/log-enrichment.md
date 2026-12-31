@@ -25,7 +25,7 @@ trait LogEnrichment[A] {
 | Type                                                                                               | Effect on the record                                                                                         |
 |----------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------|
 | `String`                                                                                           | Replaces the message body.                                                                                   |
-| `Throwable`                                                                                        | Adds `exception.type` and `exception.message` attributes and stores the throwable for stack-trace rendering. |
+| `Throwable` (and any subtype)                                                                      | Adds `exception.type` and `exception.message` attributes and stores the throwable for stack-trace rendering. |
 | `Attributes`                                                                                       | Merges the whole set into the record's attributes.                                                           |
 | `Severity`                                                                                         | Overrides the recorded severity — but not the one used for filtering (see below).                            |
 | `(String, String)` / `(String, Long)` / `(String, Int)` / `(String, Double)` / `(String, Boolean)` | Adds one typed key-value attribute (`Int` is widened to `Long`).                                             |
@@ -35,14 +35,12 @@ These common types are also recognized directly by the `log.*` macro, so passing
 ```scala mdoc:compile-only
 import zio.blocks.telemetry._
 
-val ex: Throwable = new RuntimeException("connection refused")
-
 log.error(
   "payment failed",
-  ex,                        // Throwable — attaches type, message, stack trace
-  "orderId"   -> "ord-123",  // (String, String)
-  "amount"    -> 99L,        // (String, Long)
-  "retryable" -> false       // (String, Boolean)
+  new RuntimeException("connection refused"), // Throwable subtype — attaches type, message, stack trace
+  "orderId"   -> "ord-123",                   // (String, String)
+  "amount"    -> 99L,                         // (String, Long)
+  "retryable" -> false                        // (String, Boolean)
 )
 ```
 

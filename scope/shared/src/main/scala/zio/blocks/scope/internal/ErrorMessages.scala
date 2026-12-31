@@ -562,8 +562,7 @@ object ErrorMessages {
   /**
    * E10: Dependency cycle detected.
    *
-   * Renders an ASCII cycle diagram showing the circular dependency. The macros
-   * never reach it: a cycle crashes `Resource.from` instead (a known bug).
+   * Renders an ASCII cycle diagram showing the circular dependency.
    */
   def renderDependencyCycle(cyclePath: List[String], color: Boolean): String = {
     import Colors._

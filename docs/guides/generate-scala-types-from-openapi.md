@@ -265,8 +265,8 @@ A document that misses a required field, such as `info`, is rejected with the fi
 println(Json.parse("""{"openapi": "3.1.0"}""").flatMap(json => OpenAPICodec.openAPICodec.decode(json)))
 ```
 
-:::warning
-Decode the `Json` tree, not the text. In 0.0.56, a known bug makes `OpenAPICodec.openAPICodec.decode` on a `String` return a `Left` ("an implementation is missing") and `OpenAPICodec.openAPICodec.encodeToString` throw, because the codec implements only the `Json` tree methods.
+:::note
+You can also decode the document text directly with `OpenAPICodec.openAPICodec.decode(text): Either[SchemaError, OpenAPI]`; the `JsonCodec` text and byte methods work alongside the `Json` tree methods.
 :::
 
 ## Read the Component Schemas
@@ -604,8 +604,8 @@ On Scala 2, the same step gives `Book` a companion object:
 println(ScalaEmitter.emitTypeDefinition(withSchemas(bookstoreFile, scala3 = false).types.head, EmitterConfig.scala2))
 ```
 
-:::warning
-Use `EmitterConfig.scala2` for the companion `implicit val`. With `EmitterConfig.default`, the codegen module in 0.0.56 writes it as `given val schema`, which Scala 3 rejects. The generator also can't put `derives` on a sealed trait or an enum yet, because the emitter drops it; that's why `withSchemas` changes the case classes only.
+:::note
+This `withSchemas` step adds schemas to case classes only. Under `EmitterConfig.default`, a companion `isImplicit = true` value is written as `given schema: Schema[Book] = Schema.derived`, which Scala 3 accepts; under `EmitterConfig.scala2` it is `implicit val`. The emitter also writes `derives` on `SealedTrait` and `Enum`, so you can extend `withSchemas` to those types if you need standalone schemas for them.
 :::
 
 We'll decode the spec's examples with these schemas once sbt compiles the generated file, in [Run the Generator on Every Build](#run-the-generator-on-every-build).
@@ -741,7 +741,7 @@ println(ScalaEmitter.emit(scalaFileFor(parseYamlSpec(bookstoreYaml), "com.exampl
 ```
 
 :::warning
-Indent the `- ` items of a list under their key, as above. In 0.0.56, a known bug in `YamlReader` reads a list written at the same indentation as its key (`required:` followed by `- name` on the next line, a style many YAML tools write) as `null`, without an error. The generator then sees, for example, no required properties and makes every field optional.
+Indent the `- ` items of a list under their key, as above. Recent `YamlReader` versions also read a list at the same indentation as its key (`required:` followed by `- name` on the next line), and reject malformed YAML with an error instead of returning a partial tree.
 :::
 
 <details>

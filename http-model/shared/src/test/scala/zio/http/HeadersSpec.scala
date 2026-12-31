@@ -535,11 +535,37 @@ object HeadersSpec extends HttpModelBaseSpec {
           Headers.validateValue("") == Right(())
         )
       },
+      test("accepts horizontal tab, leading whitespace and non-ASCII text") {
+        assertTrue(
+          Headers.validateValue("a\tb") == Right(()),
+          Headers.validateValue("  padded  ") == Right(()),
+          Headers.validateValue("café") == Right(())
+        )
+      },
       test("rejects a value containing CR or LF") {
         assertTrue(
           Headers.validateValue("ok\r\nSet-Cookie: admin=true") == Left("Header value cannot contain CR or LF"),
           Headers.validateValue("a\rb") == Left("Header value cannot contain CR or LF"),
           Headers.validateValue("a\nb") == Left("Header value cannot contain CR or LF")
+        )
+      },
+      test("rejects NUL, other C0 controls and DEL") {
+        assertTrue(
+          Headers.validateValue("a\u0000b") == Left("Header value cannot contain control characters"),
+          Headers.validateValue("a\u0001b") == Left("Header value cannot contain control characters"),
+          Headers.validateValue("a\u001fb") == Left("Header value cannot contain control characters"),
+          Headers.validateValue("a\u007fb") == Left("Header value cannot contain control characters")
+        )
+      },
+      test("mutators reject control characters in values") {
+        assertTrue(
+          scala.util.Try(Headers("x-test" -> "a\u0000b")).isFailure,
+          scala.util.Try(Headers.empty.add("x-test", "a\u0001b")).isFailure,
+          scala.util.Try(Headers.empty.set("x-test", "a\u007fb")).isFailure,
+          scala.util.Try {
+            val builder = HeadersBuilder.make()
+            builder.add("x-test", "a\u0000b")
+          }.isFailure
         )
       }
     ),
@@ -551,6 +577,36 @@ object HeadersSpec extends HttpModelBaseSpec {
           s.contains("Headers"),
           s.contains("content-type"),
           s.contains("text/html")
+        )
+      },
+      test("masks typed cookie header values") {
+        val cookie  = Header.CookieHeader("session=abc123").toString
+        val setCook = Header.SetCookieHeader("session=abc123; HttpOnly").toString
+        assertTrue(
+          !cookie.contains("abc123"),
+          !setCook.contains("abc123"),
+          cookie.contains("<redacted>"),
+          setCook.contains("<redacted>")
+        )
+      },
+      test("masks sensitive header values") {
+        val h = Headers(
+          "authorization"       -> "Basic YWRhOnMzY3JldA==",
+          "proxy-authorization" -> "Bearer proxy-token",
+          "cookie"              -> "session=secret-value",
+          "set-cookie"          -> "session=secret-value; HttpOnly",
+          "x-visible"           -> "kept"
+        )
+        val s = h.toString
+        assertTrue(
+          !s.contains("YWRhOnMzY3JldA=="),
+          !s.contains("proxy-token"),
+          !s.contains("session=secret-value"),
+          s.contains("authorization: <redacted>"),
+          s.contains("proxy-authorization: <redacted>"),
+          s.contains("cookie: <redacted>"),
+          s.contains("set-cookie: <redacted>"),
+          s.contains("x-visible: kept")
         )
       }
     ),
@@ -609,6 +665,17 @@ object HeadersSpec extends HttpModelBaseSpec {
           scala.util.Try(Headers.empty.add("x-test", "ok\rInjected: yes")).isFailure,
           scala.util.Try(Headers.empty.set("x-test", "ok\nInjected: yes")).isFailure,
           scala.util.Try(Headers.empty.set("x-test", "ok\rInjected: yes")).isFailure
+        )
+      }
+    ),
+    suite("HeadersBuilder trusted names")(
+      test("addTrustedName appends valid entries and still rejects control characters") {
+        val builder = HeadersBuilder.make()
+        builder.addTrustedName("x-trusted", "value")
+        val h = builder.build()
+        assertTrue(
+          h.rawGet("x-trusted") == Maybe.present("value"),
+          scala.util.Try(builder.addTrustedName("x-trusted", "a\u0000b")).isFailure
         )
       }
     ),

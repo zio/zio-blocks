@@ -31,16 +31,19 @@ import _root_.zio.blocks.html.Dom
  * @param name
  *   the attribute name, such as `hx-swap`
  */
-final class HtmxAttrKey[-A] private[htmx] (val name: String, encode: A => Dom.AttributeValue) {
+final class HtmxAttrKey[-A] private[htmx] (val name: String, encode: A => Dom.Attribute) {
 
   /**
    * Creates this attribute with the given value, as a
-   * [[zio.blocks.html.Dom.Attribute Dom.Attribute]]. The value is turned into a
-   * string by the [[ToHtmxValue]] instance the key was built with, and the HTML
-   * renderer escapes it like any other attribute value.
+   * [[zio.blocks.html.Dom.Attribute Dom.Attribute]]. The value is rendered by
+   * the [[ToHtmxValue]] instance the key was built with and escaped like any
+   * other attribute value, except for keys whose value represents an absent
+   * attribute (such as [[HxSwapOob.False]]), which return an empty multi-value
+   * attribute so the renderer leaves it out and a later absent assignment still
+   * replaces an earlier value.
    */
   def :=(value: A): Dom.Attribute =
-    Dom.Attribute.KeyValue(name, encode(value))
+    encode(value)
 }
 
 /** Holds the package-private factory for [[HtmxAttrKey]]. */
@@ -48,5 +51,24 @@ object HtmxAttrKey {
 
   /** Creates a key whose values render with the given [[ToHtmxValue]]. */
   private[htmx] def stringValue[A](name: String)(implicit toHtmxValue: ToHtmxValue[A]): HtmxAttrKey[A] =
-    new HtmxAttrKey[A](name, value => Dom.AttributeValue.StringValue(toHtmxValue.toHtmxValue(value)))
+    new HtmxAttrKey[A](
+      name,
+      value => Dom.Attribute.KeyValue(name, Dom.AttributeValue.StringValue(toHtmxValue.toHtmxValue(value)))
+    )
+
+  /** Creates a key that leaves the attribute out when `isPresent` is false. */
+  private[htmx] def optionalValue[A](name: String)(isPresent: A => Boolean)(implicit
+    toHtmxValue: ToHtmxValue[A]
+  ): HtmxAttrKey[A] =
+    new HtmxAttrKey[A](
+      name,
+      value =>
+        if (isPresent(value))
+          Dom.Attribute.KeyValue(name, Dom.AttributeValue.StringValue(toHtmxValue.toHtmxValue(value)))
+        else
+          Dom.Attribute.KeyValue(
+            name,
+            Dom.AttributeValue.MultiValue(_root_.zio.blocks.chunk.Chunk.empty, Dom.AttributeSeparator.Space)
+          )
+    )
 }

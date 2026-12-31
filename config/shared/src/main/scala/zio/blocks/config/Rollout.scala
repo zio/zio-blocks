@@ -238,13 +238,13 @@ object Rollout {
               val digits = pctPart.dropRight(1)
               if (!digits.nonEmpty || !digits.forall(_.isDigit))
                 Left(ConfigError.InvalidValue("rollout", raw, "selector path using /NN% percentage syntax", "rollout"))
-              else {
-                val pct = digits.toInt
-                if (pct > 100)
-                  Left(ConfigError.InvalidValue("rollout", raw, "percentage <= 100", "rollout"))
-                else
-                  Right(Selector(parseSegments(pathPart), Maybe.present(pct)))
-              }
+              else
+                scala.util.Try(digits.toInt).toOption match {
+                  case Some(pct) if pct <= 100 =>
+                    Right(Selector(parseSegments(pathPart), Maybe.present(pct)))
+                  case _ =>
+                    Left(ConfigError.InvalidValue("rollout", raw, "percentage <= 100", "rollout"))
+                }
             }
           }
         case _ =>

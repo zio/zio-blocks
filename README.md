@@ -21,7 +21,7 @@ The philosophy is simple: **use what you need, nothing more**. Each block is ind
 
 - **Zero Lock-In**: No dependency on ZIO, Cats Effect, or any other effect system. Use a block with whatever stack you already have.
 - **Modular**: Each block is a separate artifact. Depend on exactly what you need.
-- **Cross-Platform**: Most blocks build for JVM and Scala.js on Scala 3.9 (LTS) and 3.10 (Scala Next). Five foundation modules — `chunk`, `typeid`, `maybe`, `markdown` and `schema` — also build for Scala 2.13, on the JVM only. The catalog below records the versions per block.
+- **Cross-Platform**: Most blocks build for JVM and Scala.js on Scala 3.9 (LTS) and 3.10 (Scala Next). Six foundation modules — `bytes`, `chunk`, `typeid`, `maybe`, `markdown` and `schema` — also build for Scala 2.13, on the JVM only. The catalog below records the versions per block.
 - **High Performance**: Implementations that avoid boxing, minimize allocations, and use platform-specific features where they pay off.
 - **Type Safety**: Scala's type system carries the correctness guarantees, without runtime overhead.
 
@@ -33,7 +33,7 @@ type to adopt:
 
 ```scala
 // ZIO Blocks schema module
-libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.58"
 ```
 
 That line is for Scala 2.13 and Scala 3.9. On Scala 3.10 and newer, use `zio-blocks-next-schema` and add `scalacOptions += "-experimental"`. See [How to Add ZIO Blocks to Your Build](docs/./getting-started/installation.md) for Scala.js, scala-cli, and cross-building.
@@ -63,7 +63,7 @@ Every block is listed in the catalog below. Each row links to its own reference 
 ## All Blocks
 
 Every block is published under the `dev.zio` organization. Most build for **Scala 3.9 and 3.10**
-on **JVM and Scala.js**. The five foundation modules — `chunk`, `typeid`, `maybe`, `markdown` and
+on **JVM and Scala.js**. The six foundation modules — `bytes`, `chunk`, `typeid`, `maybe`, `markdown` and
 `schema` — additionally build for **Scala 2.13, on the JVM only**; every other module is Scala 3
 only. Each row records its own versions.
 
@@ -160,6 +160,7 @@ All of these ship in `zio-blocks-scope`.
 
 | Block | Artifact | Platform | Scala | Description |
 |-------|----------|----------|-------|-------------|
+| [Bytes](docs/./reference/bytes.md) | `zio-blocks-bytes` | JVM · JS | 2.13 (JVM) · 3.x | Effect-free region-oriented byte sources and sinks with explicit ownership |
 | [Chunk](docs/./reference/chunk.md) | `zio-blocks-chunk` | JVM · JS | 2.13 (JVM) · 3.x | High-performance immutable indexed sequences with zero-boxing builders |
 | [Maybe](docs/./reference/maybe.md) | `zio-blocks-maybe` | JVM · JS | 2.13 (JVM) · 3.x | Optional values that store a present reference as is, without a wrapper object (Scala 3) |
 | [Combinators](docs/./reference/combinators.md) | `zio-blocks-combinators` | JVM · JS | 3.x | Compile-time composition and decomposition of tuples, eithers, and unions |
@@ -219,7 +220,7 @@ val thriftCodec  = Schema[Person].derive(ThriftFormat)      // Thrift
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "0.0.58"
 ```
 
 See the [Schemas & Serialization](#schemas--serialization) rows above for the optional format modules.
@@ -318,7 +319,7 @@ Scope.global.scoped { scope =>
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-scope" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-scope" % "0.0.58"
 ```
 
 ### Example
@@ -393,7 +394,7 @@ val computed: Int =
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-async" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-async" % "0.0.58"
 ```
 
 ### Example
@@ -459,10 +460,10 @@ val frag = sql"SELECT * FROM user WHERE email = ${"alice@example.com"}"
 ### Installation
 
 ```scala
-libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "0.0.58"
 
 // Optional ZIO integration
-libraryDependencies += "dev.zio" %% "zio-blocks-sql-zio" % "0.0.57"
+libraryDependencies += "dev.zio" %% "zio-blocks-sql-zio" % "0.0.58"
 ```
 
 ### Example

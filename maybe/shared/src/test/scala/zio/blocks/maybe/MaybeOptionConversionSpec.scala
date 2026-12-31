@@ -14,16 +14,24 @@
  * limitations under the License.
  */
 
-package zio.blocks.schema.codec
+package zio.blocks.maybe
 
-import java.nio.CharBuffer
+import scala.language.implicitConversions
 
-/**
- * A [[Codec]] that decodes from and encodes into a `CharBuffer`. The codecs of
- * every [[TextFormat]] extend it; among the built-in formats that is CSV's
- * `CsvCodec`. JSON codecs are [[BinaryCodec]]s that work on UTF-8 bytes.
- *
- * @tparam A
- *   The type of values being encoded or decoded.
- */
-abstract class TextCodec[A] extends Codec[CharBuffer, CharBuffer, A]
+import zio.test._
+
+object MaybeOptionConversionSpec extends ZIOSpecDefault {
+  import Maybe._
+
+  def spec = suite("Maybe Option conversion")(
+    test("converts Option to Maybe through the imported conversion") {
+      val timeout: Maybe[Int] = Some(30)
+      val missing: Maybe[Int] = None
+      assertTrue(
+        timeout.isPresent,
+        timeout.contains(30),
+        missing.isAbsent
+      )
+    }
+  )
+}

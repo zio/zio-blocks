@@ -64,9 +64,32 @@ private[typeid] object TypeIdPlatformMethods {
    * on Scala.js.
    */
   def construct(id: TypeId[_], args: Chunk[AnyRef]): Either[String, Any] =
-    knownTypeConstructors.get(id.fullName) match {
-      case Some(ctor) => ctor(args)
-      case None       => reflectiveConstruct(id, args)
+    if (id.fullName == "scala.Array") constructArray(id, args)
+    else
+      knownTypeConstructors.get(id.fullName) match {
+        case Some(ctor) => ctor(args)
+        case None       => reflectiveConstruct(id, args)
+      }
+
+  private def constructArray(id: TypeId[_], args: Chunk[AnyRef]): Either[String, Any] =
+    id.typeArgs match {
+      case List(TypeRepr.Ref(elemId)) if elemId.fullName != "scala.Array" =>
+        elemId.clazz match {
+          case Some(elemClass) =>
+            try {
+              val array = java.lang.reflect.Array.newInstance(elemClass, args.length)
+              var i     = 0
+              while (i < args.length) {
+                java.lang.reflect.Array.set(array, i, args(i))
+                i += 1
+              }
+              Right(array)
+            } catch {
+              case NonFatal(e) => Left(s"Failed to construct Array: ${e.getMessage}")
+            }
+          case None => Left("Cannot construct Array: unknown element type")
+        }
+      case _ => Left("Cannot construct Array without a concrete element type")
     }
 
   private type Constructor = Chunk[AnyRef] => Either[String, Any]

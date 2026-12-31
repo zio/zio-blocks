@@ -49,7 +49,15 @@ import zio.blocks.maybe.Maybe
  */
 final case class ProvenanceMap[A](value: A, private val source: ConfigSource) {
 
-  private def shouldRedact(path: String): Boolean = Sensitive.isSensitive(path)
+  @volatile private var secretPaths: Set[String] = Set.empty
+
+  private[config] def withSecretPaths(paths: Set[String]): ProvenanceMap[A] = {
+    secretPaths = paths
+    this
+  }
+
+  private def shouldRedact(path: String): Boolean =
+    Sensitive.isSensitive(path) || secretPaths.contains(path)
 
   private def displayValue(key: String, rawValue: String): String =
     if (shouldRedact(key)) "<secret>" else rawValue
@@ -60,7 +68,15 @@ final case class ProvenanceMap[A](value: A, private val source: ConfigSource) {
    * field that took its default value.
    */
   def provenanceOf(path: String): Maybe[Provenance] =
-    source.get(path).map(_.provenance)
+    source.get(path).map { sourceValue =>
+      if (shouldRedact(path))
+        sourceValue.provenance match {
+          case resolved: Provenance.Resolved if resolved.rawValue.isPresent =>
+            Provenance.Resolved(resolved.sourceId, resolved.key, Maybe.present("<secret>"))
+          case other => other
+        }
+      else sourceValue.provenance
+    }
 
   /**
    * Renders a table of every key that the source returns for `prefix` (see
@@ -69,9 +85,8 @@ final case class ProvenanceMap[A](value: A, private val source: ConfigSource) {
    *
    * The table lists the source's keys, not only the keys the value was decoded
    * from, so an unprefixed [[EnvSource]] prints the whole environment, a known
-   * bug. Values are hidden as `<secret>` by key name only (a key containing
-   * `password`, `token` or a similar marker), so a [[Secret]] field under
-   * another name is printed in clear, a known bug.
+   * bug. Values are hidden as `<secret>` when the key looks sensitive or when
+   * `Config.loadWithProvenance` decoded that path into a [[Secret]].
    */
   def dump(prefix: String = ""): String = {
     val entries = source.all(prefix)

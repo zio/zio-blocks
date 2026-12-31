@@ -16,6 +16,7 @@
 
 package zio.http.htmx
 
+import _root_.zio.blocks.html.CssSelector
 import _root_.zio.blocks.schema.Schema
 import _root_.zio.blocks.schema.json.Json
 import _root_.zio.http.{Path, URL}
@@ -25,12 +26,18 @@ import _root_.zio.http.{Path, URL}
  * `HX-Replace-Url` response headers: whether htmx updates the browser's address
  * bar after a request, and with which URL.
  *
- * `HxUrlUpdate(true)` uses the request URL, `HxUrlUpdate(false)` turns the
- * update off, and a `String`, [[zio.http.Path Path]] or [[zio.http.URL URL]]
- * sets the URL to show. A `Path` or `URL` is percent-encoded; a `String` is
- * trimmed and otherwise written as given, except that in an attribute the HTML
- * renderer prefixes a `javascript:`, `vbscript:` or `data:text/html` URL with
- * `unsafe:` (a best-effort check, not a sanitizer).
+ * For the attributes, `HxUrlUpdate(true)` ([[HxUrlUpdate.Enabled]]) uses the
+ * request URL, `HxUrlUpdate(false)` ([[HxUrlUpdate.Disabled]]) turns the update
+ * off, and a `String`, [[zio.http.Path Path]] or [[zio.http.URL URL]] sets the
+ * URL to show. A `Path` or `URL` is percent-encoded; a `String` is trimmed and
+ * otherwise written as given, except that in an attribute the HTML renderer
+ * prefixes a `javascript:`, `vbscript:` or `data:text/html` URL with `unsafe:`
+ * (a best-effort check, not a sanitizer).
+ *
+ * The response headers differ: htmx 2 reads `HX-Push-Url` and `HX-Replace-Url`
+ * as a URL or the literal `false`; it has no `true` value there and would treat
+ * `true` as the relative URL `true`. The header codecs therefore reject
+ * [[HxUrlUpdate.Enabled]]; use [[HxUrlUpdate.Disabled]] or a URL instead.
  *
  * {{{
  * import zio.blocks.html._
@@ -193,6 +200,10 @@ object HxHeadersValue {
  * [[HxSwapOob.True]] swaps it into the page element with the same `id`, with
  * `outerHTML`. `HxSwapOob.using(swap)` picks the strategy, and
  * `HxSwapOob.using(swap, selector)` also picks the page element by selector.
+ * htmx 2 accepts only a bare strategy or `strategy:CSS-selector` there: a
+ * modifier-bearing [[HxSwap]] and a relative selector are rejected rather than
+ * rendered into a value htmx cannot resolve. [[HxSwapOob.False]] leaves the
+ * attribute out, so the element stays in the main response.
  *
  * {{{
  * import zio.blocks.html._
@@ -216,42 +227,117 @@ object HxSwapOob {
   val True: HxSwapOob = HxSwapOob("true")
 
   /**
-   * Renders `false`. htmx 2 has no `false` value: it reads `false` as a swap
-   * style, falls back to its default swap and still swaps the element into the
-   * page element with the same `id`. This is a known bug; leave the attribute
-   * out to keep an element in the main response.
+   * Adds no attribute. htmx 2 has no `false` value for `hx-swap-oob`: a literal
+   * `false` is read as a swap style and the element is still swapped out of
+   * band, so the attribute key omits the attribute for [[False]] and the
+   * element stays in the main response. `rendered` is empty for this value.
    */
-  val False: HxSwapOob = HxSwapOob("false")
+  val False: HxSwapOob = HxSwapOob("")
 
   /**
    * Returns [[True]] for `true` and [[False]] for `false`; see [[False]] for
-   * how htmx 2 treats `false`.
+   * why `false` leaves the attribute out.
    */
   def apply(enabled: Boolean): HxSwapOob = if (enabled) True else False
 
   /**
-   * Swaps the element into the page element with the same `id`, using the given
-   * strategy, such as `innerHTML`.
+   * Swaps the element into the page element with the same `id`, using the
+   * strategy of `swap`, such as `innerHTML`.
    *
-   * The whole [[HxSwap]] is rendered, modifiers included. htmx 2 accepts only a
-   * bare strategy here, so a swap with a modifier such as `swap(10.millis)`
-   * makes htmx drop the whole response; this is a known bug. Pass a swap
-   * without modifiers.
+   * htmx 2 accepts no modifiers on `hx-swap-oob`, so a `swap` with any modifier
+   * (such as `swap(...)`, `settle(...)` or `transition`) is rejected with an
+   * `IllegalArgumentException` instead of rendering a value htmx cannot parse.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `swap` has modifiers
    */
-  def using(swap: HxSwap): HxSwapOob = HxSwapOob(swap.render)
+  def using(swap: HxSwap): HxSwapOob = HxSwapOob(requireStrategyOnly(swap))
 
   /**
    * Swaps the element into the page elements that `selector` matches, using the
-   * given strategy, rendered as `<strategy>:<selector>`.
+   * strategy of `swap`, rendered as `<strategy>:<selector>`.
    *
-   * htmx 2 looks the selector up from the document, so pass a CSS target such
-   * as `HxTarget.css("#toasts")`: a relative one such as
-   * `HxTarget.closest("section")` finds nothing and htmx fires
-   * `htmx:oobErrorNoTarget`. Modifiers on `swap` break the response as in the
-   * one-argument `using`. Both are known bugs.
+   * htmx 2 resolves the selector from the document with no element context, so
+   * relative [[HxTarget]] forms (`closest`, `find`, `next`, `previous`) and
+   * `HxTarget.This` are rejected conservatively with an
+   * `IllegalArgumentException`; pass a CSS target such as
+   * `HxTarget.css("#toasts")`. Modifiers on `swap` are rejected as in the
+   * one-argument `using`.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `swap` has modifiers or `selector` is not a non-empty CSS target
    */
   def using(swap: HxSwap, selector: HxTarget): HxSwapOob =
-    HxSwapOob(swap.render + ":" + selector.render)
+    HxSwapOob(requireStrategyOnly(swap) + ":" + requireCssSelector(selector))
+
+  /**
+   * Swaps the element into the page elements that `selector` matches, using the
+   * strategy of `swap`, rendered as `<strategy>:<selector>`.
+   *
+   * This CSS-only overload rejects modifiers on `swap` and an empty selector
+   * exactly as the [[HxTarget]] overload does.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if `swap` has modifiers or `selector` renders blank
+   */
+  def using(swap: HxSwap, selector: CssSelector): HxSwapOob = {
+    val rendered = requireNonBlankSelector(selector.render)
+    HxSwapOob(requireStrategyOnly(swap) + ":" + rendered)
+  }
+
+  /**
+   * Parses a rendered `hx-swap-oob` value, after trimming it: `true`, a bare
+   * swap strategy such as `innerHTML`, or `<strategy>:<selector>` where the
+   * strategy is a known [[HxSwap.Strategy]] name and the selector is a CSS
+   * target. Relative selectors (`closest`, `find`, `next`, `previous`, `this`),
+   * blank selectors, unknown strategies and modifiers give a `Left`.
+   */
+  def parse(value: String): Either[String, HxSwapOob] = {
+    val trimmed = value.trim
+    if (trimmed.isEmpty) Left("Empty HTMX swap value")
+    else if (trimmed == "true") Right(True)
+    else {
+      val colon = trimmed.indexOf(':')
+      if (colon < 0) HxSwap.Strategy.parse(trimmed).map(strategy => HxSwapOob(strategy.render))
+      else if (colon == 0) Left("Unknown HTMX swap strategy: " + trimmed)
+      else {
+        val strategyPart = trimmed.substring(0, colon)
+        val selectorPart = trimmed.substring(colon + 1)
+        for {
+          strategy <- HxSwap.Strategy.parse(strategyPart)
+          selector <- parseCssSelector(selectorPart)
+        } yield HxSwapOob(strategy.render + ":" + selector)
+      }
+    }
+  }
+
+  private def requireStrategyOnly(swap: HxSwap): String = {
+    if (swap.hasModifiers)
+      throw new IllegalArgumentException(
+        "HTMX hx-swap-oob accepts only a swap strategy without modifiers: " + swap.render
+      )
+    swap.strategyName
+  }
+
+  private def requireCssSelector(selector: HxTarget): String = selector match {
+    case css: HxTarget.Css => requireNonBlankSelector(css.render)
+    case other             =>
+      throw new IllegalArgumentException(
+        "HTMX hx-swap-oob selector must be a CSS target: " + other.render
+      )
+  }
+
+  private def requireNonBlankSelector(rendered: String): String =
+    if (rendered.trim.isEmpty)
+      throw new IllegalArgumentException("HTMX hx-swap-oob selector must be non-empty")
+    else rendered
+
+  private def parseCssSelector(value: String): Either[String, String] =
+    HxTarget.parse(value) match {
+      case Right(css: HxTarget.Css) => Right(css.render)
+      case Right(other)             => Left("HTMX hx-swap-oob selector must be a CSS target: " + other.render)
+      case Left(message)            => Left(message)
+    }
 
   /** Renders the stored value. */
   implicit val toHtmxValue: ToHtmxValue[HxSwapOob] = new ToHtmxValue[HxSwapOob] {
@@ -260,8 +346,9 @@ object HxSwapOob {
 }
 
 /**
- * An `hx-disinherit` value: htmx attribute names, separated by spaces, that the
- * element's children do not inherit.
+ * An `hx-disinherit` or `hx-inherit` value: htmx attribute names, separated by
+ * spaces, that the element's children do not inherit, or do inherit when htmx
+ * inheritance is disabled. `*` means all attributes.
  */
 final case class HxAttributeNames private (rendered: String)
 

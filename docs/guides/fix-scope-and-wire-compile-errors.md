@@ -15,7 +15,7 @@ This guide is a lookup table for the errors that `Scope`, `Resource.from` and `W
 
 The entries cover:
 
-- the errors you will most likely hit first: escaping `$[A]` values, the `$` receiver rule, dependency cycles (which crash the macro in 0.0.56), duplicate providers, and dependencies the macro cannot build;
+- the errors you will most likely hit first: escaping `$[A]` values, the `$` receiver rule, dependency cycles, duplicate providers, and dependencies the macro cannot build;
 - every remaining code from E1 to E13, in code order;
 - the leak warning (W1) and the closed-scope runtime errors (RE1 to RE3).
 
@@ -61,7 +61,7 @@ Three more things to know before you search:
 | none | `No given instance of type zio.blocks.scope.Unscoped[...]` | [Return plain data, not the scoped value](#escaping-scoped-value) |
 | none | `Parameter 1 ('d') must only be used as a method receiver` | [Call a method on the parameter](#dollar-receiver-rule) |
 | none | `value ... is not a member of scope.$[...]` | [Go through `$`](#method-on-scoped-value) |
-| E10 | *(today: `Exception occurred while executing macro expansion` with `key not found`)* | [Break the cycle](#e10-dependency-cycle) |
+| E10 | `Dependency cycle detected` | [Break the cycle](#e10-dependency-cycle) |
 | E11 | `Multiple providers for ...` | [Pass exactly one wire per type](#e11-multiple-providers) |
 | E8 | `Cannot auto-create ...` / `This type is abstract` | [Wire a concrete implementation](#e8-abstract-type) |
 | E7 | `Cannot auto-create ...` / `This type (primitive, collection, or function)` | [Provide the value with `Wire(value)`](#e7-unmakeable-type) |
@@ -236,11 +236,11 @@ class PriceService(inventory: InventoryRepo)
 class Catalog(inventory: InventoryRepo)
 ```
 
-```scala
+```scala mdoc:fail
 Resource.from[Catalog]()
 ```
 
-`ErrorMessages` defines an E10 message with a cycle diagram, but in the current release `Resource.from` never reaches it. A cycle crashes the macro with `Exception occurred while executing macro expansion.` followed by `java.util.NoSuchElementException: key not found:` and the name of a type in the cycle, plus a long stack trace ([zio-blocks#1767](https://github.com/zio/zio-blocks/issues/1767)). If you see that exception from `Resource.from`, look for a cycle.
+`Resource.from` checks the dependency graph for cycles and reports the E10 `Dependency cycle detected` error with a diagram of the cycle path.
 
 Break the cycle by restructuring the dependencies. Here both services only needed shared data, so they now depend on a `Db` instead of on each other:
 

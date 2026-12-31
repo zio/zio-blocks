@@ -53,7 +53,7 @@ import kyo.{
  *
  * Run (allocations + timing):
  * {{{
- * sbt --client -Dsbt.color=false "++3.8.3; sql-benchmarks/Jmh/run -prof gc -f 1 -wi 3 -i 3 -r 1s zio.blocks.sql.bench.RealWorldBenchmark"
+ * sbt --client -Dsbt.color=false "++3.9.0; sql-benchmarks/Jmh/run -prof gc -f 1 -wi 3 -i 3 -r 1s zio.blocks.sql.bench.RealWorldBenchmark"
  * }}}
  *
  * Environment: PostgreSQL 17 at localhost:32886, db `benchdb`, user `bench`.
@@ -284,9 +284,8 @@ class RealWorldBenchmark extends BaseBenchmark {
     )
 
   // ---- large export, bounded memory ----
-  // NOTE: kyo-sql RC6 has no typed-DSL streaming terminal, and its raw
-  // `sql"...".stream` interpolator fails to compile under Scala 3.8.3
-  // (macro position assertion), so only zio-blocks' chunked export is timed;
+  // NOTE: kyo-sql RC6 has no typed-DSL streaming terminal, so only
+  // zio-blocks' chunked export is timed;
   // kyo's closest equivalent is the fully-materializing `kyo_listAll10k`.
 
   @Benchmark

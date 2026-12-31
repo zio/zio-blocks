@@ -79,6 +79,20 @@ object FinalizersSpec extends ZIOSpecDefault {
       finalizers.runAll()
       assertTrue(order.toList == List(3, 1))
     },
+    test("a finalizer throwing an Error still runs the rest and is collected") {
+      val order      = mutable.Buffer[Int]()
+      val finalizers = new Finalizers
+      finalizers.add(order += 1)
+      finalizers.add(throw new AssertionError("fatal"))
+      finalizers.add(order += 3)
+      val fin = finalizers.runAll()
+      assertTrue(
+        order.toList == List(3, 1),
+        fin.errors.size == 1,
+        fin.errors.headOption.exists(_.isInstanceOf[AssertionError]),
+        fin.errors.headOption.exists(_.getMessage == "fatal")
+      )
+    },
     test("if block throws and finalizers throw: primary thrown, finalizer errors suppressed") {
       val finalizers = new Finalizers
       finalizers.add(throw new RuntimeException("finalizer1"))

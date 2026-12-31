@@ -154,6 +154,26 @@ object MaybeSpec extends ZIOSpecDefault {
         someValue.contains(5),
         noneValue.isAbsent
       )
+    },
+    test("apply treats null as absent and preserves every other value as present") {
+      val presentOfAbsent: Maybe[Maybe[Int]] = Maybe.present(Maybe.absent[Int])
+      val wrapped: Maybe[Maybe[Maybe[Int]]]  = Maybe(presentOfAbsent)
+      val wrappedAbsent: Maybe[Maybe[Int]]   = Maybe(Maybe.absent[Int])
+      val presentNull: Maybe[String]         = Maybe.present(null: String)
+      val wrappedNull: Maybe[Maybe[String]]  = Maybe(presentNull)
+      val plain: Maybe[String]               = Maybe("admin")
+      assertTrue(
+        Maybe(null: String).isAbsent,
+        plain.contains("admin"),
+        wrapped.isPresent,
+        wrapped.get.isPresent,
+        wrapped.get.flatten.isAbsent,
+        wrappedAbsent.isPresent,
+        wrappedNull.isPresent,
+        wrappedNull.get == presentNull,
+        wrappedNull.get.isPresent,
+        wrappedNull.get.get == null
+      )
     }
   )
 }

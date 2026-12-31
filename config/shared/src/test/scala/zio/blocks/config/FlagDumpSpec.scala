@@ -21,8 +21,23 @@ import zio.test.TestAspect
 
 object FlagDumpSpec extends ConfigBaseSpec {
 
-  object PlainFlag  extends StaticFlag[String]("plain-value")
-  object SecretFlag extends StaticFlag[Secret](Secret("hunter2"))
+  final case class FakeSecret(value: String)
+
+  private val customSecretReader: Flag.Reader[Secret] =
+    Flag.Reader((_, raw) => Right(Secret(raw)), "CustomSecret")
+
+  private val nonSecretNamedReader: Flag.Reader[FakeSecret] =
+    Flag.Reader((_, raw) => Right(FakeSecret(raw)), "Secret")
+
+  object PlainFlag         extends StaticFlag[String]("plain-value")
+  object SecretFlag        extends StaticFlag[Secret](Secret("hunter2"))
+  object SecretDynamicFlag extends DynamicFlag[Secret](Secret("fallback"), "dyn-s3cr3t-expression")
+  object CustomSecretDynamicFlag
+      extends DynamicFlag[Secret](Secret("fallback"), "custom-secret-expression")(using customSecretReader)
+  object NonSecretNamedDynamicFlag
+      extends DynamicFlag[FakeSecret](FakeSecret("fallback"), "visible-nonsecret-expression")(using
+        nonSecretNamedReader
+      )
 
   def spec = suite("FlagDumpSpec")(
     suite("Flag.dump")(
@@ -39,6 +54,36 @@ object FlagDumpSpec extends ConfigBaseSpec {
           dumped.contains(SecretFlag.name),
           dumped.contains("<secret>"),
           !dumped.contains("hunter2")
+        )
+      },
+      test("redacts dynamic secret expression in dump") {
+        val _      = SecretDynamicFlag.evaluate("key")
+        val dumped = Flag.dump()
+        assertTrue(
+          dumped.contains(SecretDynamicFlag.name),
+          !dumped.contains("dyn-s3cr3t-expression")
+        )
+      },
+      test("redacts custom secret reader expressions and update history") {
+        val _       = CustomSecretDynamicFlag.evaluate("key")
+        val updated = CustomSecretDynamicFlag.update("custom-secret-expression-updated")
+        val history = CustomSecretDynamicFlag.updateHistory
+        val dumped  = Flag.dump()
+        assertTrue(
+          updated == Right(()),
+          dumped.contains(CustomSecretDynamicFlag.name),
+          !dumped.contains("custom-secret-expression"),
+          history.nonEmpty,
+          history.head.oldExpression == "<secret>",
+          history.head.newExpression == "<secret>"
+        )
+      },
+      test("does not redact non-secret reader merely named Secret") {
+        val _      = NonSecretNamedDynamicFlag.evaluate("key")
+        val dumped = Flag.dump()
+        assertTrue(
+          dumped.contains(NonSecretNamedDynamicFlag.name),
+          dumped.contains("visible-nonsecret-expression")
         )
       }
     ),

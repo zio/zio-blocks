@@ -28,5 +28,9 @@ package object yaml {
     /** Same as [[YamlConfigSource.fromString]]. */
     def fromYaml(yaml: String, sourceId: String = "yaml:string"): Either[ConfigError, ConfigSource] =
       YamlConfigSource.fromString(yaml, sourceId)
+
+    /** Like `fromYaml` with an explicit maximum nesting depth. */
+    def fromYaml(yaml: String, sourceId: String, maxNestingDepth: Int): Either[ConfigError, ConfigSource] =
+      YamlConfigSource.fromString(yaml, sourceId, maxNestingDepth)
   }
 }

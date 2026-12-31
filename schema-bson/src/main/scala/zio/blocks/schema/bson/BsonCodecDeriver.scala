@@ -23,6 +23,7 @@ import zio.blocks.schema.binding.{Binding, HasBinding, Register, RegisterOffset,
 import zio.blocks.schema.derive.Deriver
 import zio.blocks.schema.json.Json
 import zio.blocks.typeid.TypeId
+import scala.util.control.NonFatal
 
 /**
  * The deriver with the default [[BsonSchemaCodec.Config]]: pass it to
@@ -90,8 +91,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
     new BsonCodecDeriver(config.withIgnoreExtraFields(value))
 
   /**
-   * Returns a deriver with `useNativeObjectId` set, which has no effect (a
-   * known bug); see [[BsonSchemaCodec.Config]].
+   * Returns a deriver whose `useNativeObjectId` is `value`: with `true` (the
+   * default) an `ObjectId` of [[ObjectIdSupport.objectIdSchema]] is stored as
+   * BSON `OBJECT_ID`; with `false` it is stored as its hex string.
    */
   def withNativeObjectId(value: Boolean): BsonCodecDeriver =
     new BsonCodecDeriver(config.withNativeObjectId(value))
@@ -274,8 +276,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
           fieldIndexMap.get(name) match {
             case Some(idx) =>
               val fieldTrace = BsonTrace.Field(name) :: trace
-              fieldValues(idx) =
+              fieldValues(idx) = BsonDecoder.nested(fieldTrace)(
                 fieldCodecs(idx).decoder.decodeUnsafe(reader, fieldTrace, BsonDecoder.BsonDecoderContext.default)
+              )
               fieldSet(idx) = true
             case None =>
               // Check if we should reject extra fields
@@ -297,23 +300,17 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
           if (fieldSet(i)) {
             registers(i).set(regs, 0, fieldValues(i))
           } else {
-            // Field is missing - check if it's transient or has a default value
-            if (transientFields(i)) {
-              // Transient field - use default value if available
-              fields(i).value.getDefaultValue match {
-                case Some(defaultValue) =>
-                  registers(i).set(regs, 0, defaultValue)
-                case None =>
-                  throw BsonDecoder.Error(trace, s"Missing required transient field: ${fieldNames(i)}")
-              }
-            } else {
-              // Regular field - use default value if available
-              fields(i).value.getDefaultValue match {
-                case Some(defaultValue) =>
-                  registers(i).set(regs, 0, defaultValue)
-                case None =>
-                  throw BsonDecoder.Error(trace, s"Missing required field: ${fieldNames(i)}")
-              }
+            fields(i).value.getDefaultValue match {
+              case Some(defaultValue) =>
+                registers(i).set(regs, 0, defaultValue)
+              case None if fields(i).value.isOption =>
+                registers(i).set(regs, 0, None)
+              case None =>
+                throw BsonDecoder.Error(
+                  trace,
+                  (if (transientFields(i)) "Missing required transient field: " else "Missing required field: ") +
+                    fieldNames(i)
+                )
             }
           }
           i += 1
@@ -348,10 +345,12 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
           fieldIndexMap.get(name) match {
             case Some(idx) =>
               val fieldTrace = BsonTrace.Field(name) :: trace
-              fieldValues(idx) = fieldCodecs(idx).decoder.fromBsonValueUnsafe(
-                entry.getValue(),
-                fieldTrace,
-                BsonDecoder.BsonDecoderContext.default
+              fieldValues(idx) = BsonDecoder.nested(fieldTrace)(
+                fieldCodecs(idx).decoder.fromBsonValueUnsafe(
+                  entry.getValue(),
+                  fieldTrace,
+                  BsonDecoder.BsonDecoderContext.default
+                )
               )
               fieldSet(idx) = true
             case None =>
@@ -371,23 +370,17 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
           if (fieldSet(i)) {
             registers(i).set(regs, 0, fieldValues(i))
           } else {
-            // Field is missing - check if it's transient or has a default value
-            if (transientFields(i)) {
-              // Transient field - use default value if available
-              fields(i).value.getDefaultValue match {
-                case Some(defaultValue) =>
-                  registers(i).set(regs, 0, defaultValue)
-                case None =>
-                  throw BsonDecoder.Error(trace, s"Missing required transient field: ${fieldNames(i)}")
-              }
-            } else {
-              // Regular field - use default value if available
-              fields(i).value.getDefaultValue match {
-                case Some(defaultValue) =>
-                  registers(i).set(regs, 0, defaultValue)
-                case None =>
-                  throw BsonDecoder.Error(trace, s"Missing required field: ${fieldNames(i)}")
-              }
+            fields(i).value.getDefaultValue match {
+              case Some(defaultValue) =>
+                registers(i).set(regs, 0, defaultValue)
+              case None if fields(i).value.isOption =>
+                registers(i).set(regs, 0, None)
+              case None =>
+                throw BsonDecoder.Error(
+                  trace,
+                  (if (transientFields(i)) "Missing required transient field: " else "Missing required field: ") +
+                    fieldNames(i)
+                )
             }
           }
           i += 1
@@ -457,7 +450,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
 
           while (reader.readBsonType() != org.bson.BsonType.END_OF_DOCUMENT) {
             val elemTrace = BsonTrace.Array(idx) :: trace
-            val elem      = elementCodec.decoder.decodeUnsafe(reader, elemTrace, BsonDecoder.BsonDecoderContext.default)
+            val elem      = BsonDecoder.nested(elemTrace)(
+              elementCodec.decoder.decodeUnsafe(reader, elemTrace, BsonDecoder.BsonDecoderContext.default)
+            )
             constructor.add(builder, elem)
             idx += 1
           }
@@ -482,8 +477,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
         while (iter.hasNext()) {
           val elem      = iter.next()
           val elemTrace = BsonTrace.Array(idx) :: trace
-          val decoded   =
+          val decoded   = BsonDecoder.nested(elemTrace)(
             elementCodec.decoder.fromBsonValueUnsafe(elem, elemTrace, BsonDecoder.BsonDecoderContext.default)
+          )
           constructor.add(builder, decoded)
           idx += 1
         }
@@ -568,7 +564,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
               val keyStr     = reader.readName()
               val key        = keyStr.asInstanceOf[K]
               val fieldTrace = BsonTrace.Field(keyStr) :: trace
-              val v          = valueCodec.decoder.decodeUnsafe(reader, fieldTrace, BsonDecoder.BsonDecoderContext.default)
+              val v          = BsonDecoder.nested(fieldTrace)(
+                valueCodec.decoder.decodeUnsafe(reader, fieldTrace, BsonDecoder.BsonDecoderContext.default)
+              )
               constructor.addObject(builder, key, v)
             }
 
@@ -597,10 +595,12 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
             val keyStr     = entry.getKey()
             val key        = keyStr.asInstanceOf[K]
             val fieldTrace = BsonTrace.Field(keyStr) :: trace
-            val v          = valueCodec.decoder.fromBsonValueUnsafe(
-              entry.getValue(),
-              fieldTrace,
-              BsonDecoder.BsonDecoderContext.default
+            val v          = BsonDecoder.nested(fieldTrace)(
+              valueCodec.decoder.fromBsonValueUnsafe(
+                entry.getValue(),
+                fieldTrace,
+                BsonDecoder.BsonDecoderContext.default
+              )
             )
             constructor.addObject(builder, key, v)
           }
@@ -626,6 +626,38 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
     examples: Seq[A]
   )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[BsonCodec[A]] =
     if (typeId == TypeId.of[Json]) Lazy(BsonCodec.json.asInstanceOf[BsonCodec[A]])
+    else if (typeId.isOption)
+      Lazy {
+        val someRecord   = cases(1).value.asRecord.get
+        val valueReflect = someRecord.fields(0).value
+        val valueCodec   = childCodec(valueReflect.asInstanceOf[Reflect[F, Any]]).asInstanceOf[BsonCodec[Any]]
+        val encoder      = new BsonEncoder[A] {
+          def encode(writer: BsonWriter, value: A, ctx: BsonEncoder.EncoderContext): Unit = value match {
+            case Some(v) => valueCodec.encoder.encode(writer, v, ctx)
+            case None    => writer.writeNull()
+          }
+
+          def toBsonValue(value: A): BsonValue = value match {
+            case Some(v) => valueCodec.encoder.toBsonValue(v)
+            case None    => new org.bson.BsonNull()
+          }
+        }
+        val decoder = new BsonDecoder[A] {
+          def decodeUnsafe(reader: BsonReader, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): A = {
+            val currentType = reader.getCurrentBsonType()
+            val bsonType    = if (currentType == null) reader.readBsonType() else currentType
+            if (bsonType == org.bson.BsonType.NULL) {
+              reader.readNull()
+              None.asInstanceOf[A]
+            } else Some(valueCodec.decoder.decodeUnsafe(reader, trace, ctx)).asInstanceOf[A]
+          }
+
+          def fromBsonValueUnsafe(value: BsonValue, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): A =
+            if (value.getBsonType() == org.bson.BsonType.NULL) None.asInstanceOf[A]
+            else Some(valueCodec.decoder.fromBsonValueUnsafe(value, trace, ctx)).asInstanceOf[A]
+        }
+        BsonCodec(encoder, decoder)
+      }
     else
       Lazy {
         val discriminator  = binding.discriminator
@@ -728,8 +760,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
                 caseNameToIndex.get(caseName) match {
                   case Some(idx) =>
                     val caseCodec = caseCodecs(idx)
-                    val decoded   =
+                    val decoded   = BsonDecoder.nested(fieldTrace)(
                       caseCodec.decoder.decodeUnsafe(reader, fieldTrace, BsonDecoder.BsonDecoderContext.default)
+                    )
 
                     // Skip any extra fields
                     while (reader.readBsonType() != org.bson.BsonType.END_OF_DOCUMENT) {
@@ -768,8 +801,11 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
                 caseNameToIndex.get(caseName) match {
                   case Some(idx) =>
                     val caseCodec = caseCodecs(idx)
-                    caseCodec.decoder
-                      .fromBsonValueUnsafe(entry.getValue(), fieldTrace, BsonDecoder.BsonDecoderContext.default)
+                    BsonDecoder
+                      .nested(fieldTrace)(
+                        caseCodec.decoder
+                          .fromBsonValueUnsafe(entry.getValue(), fieldTrace, BsonDecoder.BsonDecoderContext.default)
+                      )
                       .asInstanceOf[A]
 
                   case None =>
@@ -895,7 +931,7 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
                     val caseCodec = caseCodecs(idx)
                     // We pass a context that tells the decoder to ignore the discriminator field
                     val nextCtx = ctx.copy(ignoreExtraField = Some(discriminatorFieldName))
-                    caseCodec.decoder.decodeUnsafe(reader, trace, nextCtx).asInstanceOf[A]
+                    BsonDecoder.nested(trace)(caseCodec.decoder.decodeUnsafe(reader, trace, nextCtx)).asInstanceOf[A]
 
                   case None =>
                     throw BsonDecoder.Error(
@@ -929,7 +965,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
                     // Decode using the same document (the case decoder will read its fields)
                     // We pass a context that tells the decoder to ignore the discriminator field
                     val nextCtx = ctx.copy(ignoreExtraField = Some(discriminatorFieldName))
-                    caseCodec.decoder.fromBsonValueUnsafe(value, trace, nextCtx).asInstanceOf[A]
+                    BsonDecoder
+                      .nested(trace)(caseCodec.decoder.fromBsonValueUnsafe(value, trace, nextCtx))
+                      .asInstanceOf[A]
 
                   case None =>
                     throw BsonDecoder.Error(
@@ -988,8 +1026,11 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
                   caseNameToIndex.get(stringValue) match {
                     case Some(idx) if isCaseObject(idx) =>
                       // Decode the case object using its codec
-                      caseCodecs(idx).decoder
-                        .fromBsonValueUnsafe(new org.bson.BsonDocument(), trace, ctx)
+                      BsonDecoder
+                        .nested(trace)(
+                          caseCodecs(idx).decoder
+                            .fromBsonValueUnsafe(new org.bson.BsonDocument(), trace, ctx)
+                        )
                         .asInstanceOf[A]
                     case _ =>
                       throw BsonDecoder.Error(trace, s"Unknown case object name: $stringValue")
@@ -1004,7 +1045,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
                     if (!transientCases(idx) && !isCaseObject(idx)) {
                       val mark = reader.getMark()
                       try {
-                        val decoded = caseCodecs(idx).decoder.decodeUnsafe(reader, trace, ctx)
+                        val decoded = BsonDecoder.nested(trace)(
+                          caseCodecs(idx).decoder.decodeUnsafe(reader, trace, ctx)
+                        )
                         result = Some(decoded.asInstanceOf[A])
                       } catch {
                         case e: BsonDecoder.Error =>
@@ -1034,8 +1077,11 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
                   caseNameToIndex.get(stringValue) match {
                     case Some(idx) if isCaseObject(idx) =>
                       // Decode the case object using its codec
-                      caseCodecs(idx).decoder
-                        .fromBsonValueUnsafe(new org.bson.BsonDocument(), trace, ctx)
+                      BsonDecoder
+                        .nested(trace)(
+                          caseCodecs(idx).decoder
+                            .fromBsonValueUnsafe(new org.bson.BsonDocument(), trace, ctx)
+                        )
                         .asInstanceOf[A]
                     case _ =>
                       throw BsonDecoder.Error(trace, s"Unknown case object name: $stringValue")
@@ -1049,7 +1095,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
                   while (idx < caseCodecs.length && result.isEmpty) {
                     if (!transientCases(idx) && !isCaseObject(idx)) {
                       try {
-                        val decoded = caseCodecs(idx).decoder.fromBsonValueUnsafe(value, trace, ctx)
+                        val decoded = BsonDecoder.nested(trace)(
+                          caseCodecs(idx).decoder.fromBsonValueUnsafe(value, trace, ctx)
+                        )
                         result = Some(decoded.asInstanceOf[A])
                       } catch {
                         case e: BsonDecoder.Error =>
@@ -1084,10 +1132,9 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
     // ObjectIdSupport uses this exact TypeId to request BSON's native ObjectId representation.
     val isObjectId = typeId.name == "ObjectId" && typeId.owner.asString == "org.bson.types"
 
-    // Use native ObjectId codec if:
-    // 1. It's detected as ObjectId by typename (from ObjectIdSupport), OR
-    // 2. Config explicitly enables native ObjectId support AND it's actually an ObjectId type
-    if (isObjectId || (config.useNativeObjectId && isObjectId)) {
+    // Use native ObjectId codec when ObjectIdSupport's type id is configured for
+    // native ObjectIds; with useNativeObjectId=false the hex-string wrapper is used.
+    if (isObjectId && config.useNativeObjectId) {
       // Use this module's BsonCodec.objectId, which writes BSON OBJECT_ID
       BsonCodec.objectId.asInstanceOf[BsonCodec[A]]
     } else {
@@ -1103,20 +1150,22 @@ class BsonCodecDeriver private[bson] (val config: BsonSchemaCodec.Config) extend
       }
 
       val decoder = new BsonDecoder[A] {
+        private def wrapValue(unwrapped: Any, trace: List[BsonTrace]): A =
+          try binding.wrap(unwrapped.asInstanceOf[B])
+          catch {
+            case error: BsonDecoder.Error => throw error
+            case error: SchemaError       => throw BsonDecoder.Error(trace, s"Failed to wrap value: ${error.message}")
+            case error if NonFatal(error) => throw BsonDecoder.Error(trace, BsonDecoder.errorMessage(error))
+          }
+
         def decodeUnsafe(reader: BsonReader, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): A = {
           val unwrapped = wrappedCodec.decoder.decodeUnsafe(reader, trace, ctx)
-          try binding.wrap(unwrapped)
-          catch {
-            case error: SchemaError => throw BsonDecoder.Error(trace, s"Failed to wrap value: ${error.message}")
-          }
+          wrapValue(unwrapped, trace)
         }
 
         def fromBsonValueUnsafe(value: BsonValue, trace: List[BsonTrace], ctx: BsonDecoder.BsonDecoderContext): A = {
           val unwrapped = wrappedCodec.decoder.fromBsonValueUnsafe(value, trace, ctx)
-          try binding.wrap(unwrapped)
-          catch {
-            case error: SchemaError => throw BsonDecoder.Error(trace, s"Failed to wrap value: ${error.message}")
-          }
+          wrapValue(unwrapped, trace)
         }
       }
 

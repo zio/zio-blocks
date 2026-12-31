@@ -35,8 +35,8 @@ object annotated {
 /**
  * How to Store Case Classes in MongoDB — Choose How Sealed Traits Are Stored
  *
- * Encodes each Status case under each sum-type setting, shows that a codec-wide
- * setting also changes Option, and applies modifiers to single types.
+ * Encodes each Status case under each sum-type setting, shows that Option keeps
+ * its null/value shape, and applies modifiers to single types.
  */
 object Step3SumTypesExample {
   def storedAs(config: Config, status: Status): String =

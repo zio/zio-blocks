@@ -210,5 +210,6 @@ object EntityPath {
     require(!path.contains("/") || !path.contains(".."), s"invalid basePath $path")
     require(!path.contains("\\"), s"invalid basePath $path")
     require(!path.contains(".."), s"invalid basePath $path")
+    require(!path.contains(":") && path.indexOf(0) < 0, s"invalid basePath $path")
   }
 }

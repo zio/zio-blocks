@@ -380,13 +380,27 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
         for {
           store <- InMemoryProjectionStore.make[UserV2]
           _     <- store.upsert(UserV2("u1", "Alice", 30L, "old@old.com"))
-          _     <- store.updateSchemaHash("old-hash")
+          _     <- store.updateSchemaHash(SchemaHash.compute[UserV1])
           mig    = Migration.newBuilder[UserV1, UserV2].addField(_.email, literal("default@example.com")).build
           cur    = SchemaHash.compute[UserV2]
           res   <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), cur)
           r     <- store.findById("u1")
           h     <- store.getSchemaHash
         } yield assertTrue(res, r.exists(_.email == "old@old.com"), h.contains(cur))
+      },
+      test("migration shortcut refuses a migration whose source or target schema does not match") {
+        for {
+          store       <- InMemoryProjectionStore.make[UserV2]
+          _           <- store.upsert(UserV2("u1", "Alice", 30L, "old@old.com"))
+          mig          = Migration.newBuilder[UserV1, UserV2].addField(_.email, literal("default@example.com")).build
+          cur          = SchemaHash.compute[UserV2]
+          _           <- store.updateSchemaHash(SchemaHash.compute[UserV2])
+          wrongSource <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), cur)
+          _           <- store.updateSchemaHash(SchemaHash.compute[UserV1])
+          wrongTarget <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), "not-the-target-hash")
+          ok          <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), cur)
+          h           <- store.getSchemaHash
+        } yield assertTrue(!wrongSource, !wrongTarget, ok, h.contains(cur))
       },
       test("migration shortcut fallback to full rebuild when not simple") {
         for {

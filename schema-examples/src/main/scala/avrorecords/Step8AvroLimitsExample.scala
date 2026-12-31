@@ -15,7 +15,9 @@ import java.time.LocalDate
  * How to Encode and Decode Records with Avro — What Avro Support Does Not Cover
  *
  * Reads old bytes with a new version of a type and new bytes with the old
- * version, then decodes the bytes of one type as another type.
+ * version, then decodes the bytes of one type as another type; exact-message
+ * decoding rejects mismatches that leave trailing bytes, while same-length
+ * layouts can still decode without a schema check.
  */
 object Step8AvroLimitsExample {
 

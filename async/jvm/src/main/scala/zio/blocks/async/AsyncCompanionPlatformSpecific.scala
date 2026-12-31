@@ -60,9 +60,17 @@ private[async] trait AsyncCompanionPlatformSpecific {
    * unwrapped to its cause, so the `Async` fails with what the producer threw,
    * and a cancelled stage fails with its
    * [[java.util.concurrent.CancellationException]]. A stage that fails with an
-   * [[java.util.concurrent.ExecutionException]] is unwrapped as well when it
-   * fails after this call, but not when it has already failed, a known bug.
-   * Cancelling a run of this `Async` does not cancel `stage`, a known bug.
+   * [[java.util.concurrent.ExecutionException]] is unwrapped as well, whether
+   * it has already failed when this call is made or fails afterwards.
+   *
+   * Cancelling a run of this `Async` cancels the stage through
+   * `stage.toCompletableFuture.cancel(false)` when cancellation wins the race
+   * against completion; for a `CompletableFuture` that is the stage itself. It
+   * does not interrupt a task already running for the stage
+   * (`CompletableFuture` ignores `mayInterruptIfRunning`). A custom
+   * `CompletionStage` whose `toCompletableFuture` returns a separate future may
+   * not cancel its source. A stage that has already completed gives a ready
+   * `Async`, so there is nothing to cancel.
    *
    * {{{
    * import java.util.concurrent.CompletableFuture

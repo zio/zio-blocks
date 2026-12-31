@@ -73,10 +73,10 @@ final case class RouteTree[A](
    * names do not count, so `/notes/{id}` and `/notes/{n}` (both `Int`) are the
    * same route.
    *
-   * A pattern with an empty path adds nothing, so a route for `/` cannot be
-   * stored: a known bug (see [[RoutePattern.alternatives]]). Throws
-   * `IllegalStateException` for an `orElse` branch that is not a single
-   * literal, such as `PathCodec("api/v1")`.
+   * A pattern with an empty path stores a route for `/`, and an `orElse` branch
+   * that is the empty path adds its alternative too. Throws
+   * `IllegalStateException` for an `orElse` branch that is not a single literal
+   * or the empty path, such as `PathCodec("api/v1")`.
    */
   def add[A1 >: A](pattern: RoutePattern[?], value: A1): RouteTree[A1] =
     pattern.alternatives.foldLeft(this.asInstanceOf[RouteTree[A1]]) { (tree, alternative) =>

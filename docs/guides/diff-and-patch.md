@@ -475,7 +475,7 @@ The result has two `remove` operations at index 1, because the first removal shi
 Rfc6902.fromJsonPatch(retagged, retagged.diff(trimmed)).map(_.print).foreach(println)
 ```
 
-The conversion loses some detail, and it needs the source document. A number delta becomes a `replace` with the new number, which the converter computes from the source, and a string edit becomes a `replace` of the whole string. The result says "set the price to 39.99", not "lower it by 5.00". The converter accepts the patches that `Json#diff` and `JsonPatch.diff` produce, whose operations all sit at the root path, and returns `Left` for a hand-built patch with a deeper path. Going the other way, reading an RFC 6902 patch that another system sends us, is out of scope for this guide.
+The conversion loses some detail, and it needs the source document. A number delta becomes a `replace` with the new number, which the converter computes from the source, and a string edit becomes a `replace` of the whole string. The result says "set the price to 39.99", not "lower it by 5.00". The converter accepts the patches that `Json#diff` and `JsonPatch.diff` produce, whose operations all sit at the root path, and returns `Left` for a hand-built patch with a deeper path. Going the other way, reading an RFC 6902 patch that another system sends us, is out of scope for this guide; use a dedicated JSON Patch library for inbound patches.
 
 ## Putting It Together
 

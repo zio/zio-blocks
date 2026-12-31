@@ -41,9 +41,9 @@ object JwtJsSecuritySpec extends ZIOSpecDefault {
     new Int8Array(buf, offset, length).toArray
   }
 
-  private def generateRsaKeyPair(): (Array[Byte], Array[Byte]) = {
+  private def generateRsaKeyPair(modulusLength: Int = 2048): (Array[Byte], Array[Byte]) = {
     val crypto  = g.require("crypto")
-    val pair    = crypto.generateKeyPairSync("rsa", js.Dynamic.literal(modulusLength = 2048))
+    val pair    = crypto.generateKeyPairSync("rsa", js.Dynamic.literal(modulusLength = modulusLength))
     val privBuf = pair.privateKey.`export`(js.Dynamic.literal(`type` = "pkcs8", format = "der"))
     val pubBuf  = pair.publicKey.`export`(js.Dynamic.literal(`type` = "spki", format = "der"))
     (bufferToBytes(privBuf), bufferToBytes(pubBuf))
@@ -190,6 +190,47 @@ object JwtJsSecuritySpec extends ZIOSpecDefault {
       test("JWT HS256 roundtrip via Node") {
         val result = Jwt.sign(claims, hmacKey, Algorithm.HS256).flatMap(t => Jwt.decode(t, hmacKey, Algorithm.HS256))
         assertTrue(result == Right(claims))
+      }
+    ),
+    suite("Node key type, size and curve validation")(
+      test("RS256 rejects a 1024-bit RSA key with InvalidKey") {
+        assertTrue(JsCryptoCapability.isAvailable)
+        val (priv, _) = generateRsaKeyPair(1024)
+        val result    = JsJwtCryptoBackend.sign("data".getBytes("UTF-8"), priv, Algorithm.RS256)
+        assertTrue(result match {
+          case Left(_: JwtError.InvalidKey) => true
+          case _                            => false
+        })
+      },
+      test("RS256 rejects an EC key and ES256 rejects an RSA key") {
+        assertTrue(JsCryptoCapability.isAvailable)
+        val (rsaPriv, _) = generateRsaKeyPair()
+        val (ecPriv, _)  = generateEcKeyPair("prime256v1")
+        val rsWithEc     = JsJwtCryptoBackend.sign("data".getBytes("UTF-8"), ecPriv, Algorithm.RS256)
+        val esWithRsa    = JsJwtCryptoBackend.sign("data".getBytes("UTF-8"), rsaPriv, Algorithm.ES256)
+        assertTrue(rsWithEc.left.exists(_.isInstanceOf[JwtError.InvalidKey])) &&
+        assertTrue(esWithRsa.left.exists(_.isInstanceOf[JwtError.InvalidKey]))
+      },
+      test("ES256 rejects a secp384r1 key and ES384 rejects a prime256v1 key") {
+        assertTrue(JsCryptoCapability.isAvailable)
+        val (p384Priv, pub384) = generateEcKeyPair("secp384r1")
+        val (p256Priv, _)      = generateEcKeyPair("prime256v1")
+        val es256WrongCurve    = JsJwtCryptoBackend.sign("data".getBytes("UTF-8"), p384Priv, Algorithm.ES256)
+        val es384WrongCurve    = JsJwtCryptoBackend.sign("data".getBytes("UTF-8"), p256Priv, Algorithm.ES384)
+        val verifyWrongCurve   = JsJwtCryptoBackend.verify(
+          "data".getBytes("UTF-8"),
+          Array.fill(64)(0x01.toByte),
+          pub384,
+          Algorithm.ES256
+        )
+        assertTrue(es256WrongCurve.left.exists(_.isInstanceOf[JwtError.InvalidKey])) &&
+        assertTrue(es384WrongCurve.left.exists(_.isInstanceOf[JwtError.InvalidKey])) &&
+        assertTrue(verifyWrongCurve.left.exists(_.isInstanceOf[JwtError.InvalidKey]))
+      },
+      test("malformed private key returns InvalidKey") {
+        assertTrue(JsCryptoCapability.isAvailable)
+        val result = JsJwtCryptoBackend.sign("data".getBytes("UTF-8"), Array.fill(32)(0x01.toByte), Algorithm.RS256)
+        assertTrue(result.left.exists(_.isInstanceOf[JwtError.InvalidKey]))
       }
     ),
     suite("backend install atomic setter")(

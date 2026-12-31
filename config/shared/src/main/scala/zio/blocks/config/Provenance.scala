@@ -32,8 +32,9 @@ import zio.blocks.maybe.Maybe
  * // defaults supplied cache.ttl
  * }}}
  *
- * `Resolved` holds the raw value and its `toString` prints it, even for a field
- * of type [[Secret]], a known bug.
+ * `Resolved` holds the raw value in `rawValue`; its `toString` hides it as
+ * `<secret>` when the key looks sensitive (the same name-based check as
+ * `ProvenanceMap#dump`), but prints it for other keys.
  *
  * @see
  *   [[https://zioblocks.com/reference/config/config-source/ ConfigSource]]
@@ -60,7 +61,11 @@ object Provenance {
    * @param rawValue
    *   original string value when the source exposes it
    */
-  final case class Resolved(sourceId: String, key: String, rawValue: Maybe[String]) extends Provenance
+  final case class Resolved(sourceId: String, key: String, rawValue: Maybe[String]) extends Provenance {
+    override def toString: String =
+      if (Sensitive.isSensitive(key)) s"Resolved($sourceId,$key,<secret>)"
+      else s"Resolved($sourceId,$key,$rawValue)"
+  }
 
   /**
    * A [[StaticFlag]] value that is the flag's constructor default because no

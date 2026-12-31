@@ -23,19 +23,19 @@ import java.util.UUID
 object LabeledInstrumentsSpec extends ZIOSpecDefault {
 
   private def sumPoints(data: MetricData): List[SumDataPoint] = data match {
-    case MetricData.SumData(points)  => points
-    case MetricData.HistogramData(_) => Nil
-    case MetricData.GaugeData(_)     => Nil
+    case MetricData.SumData(points, _, _) => points
+    case MetricData.HistogramData(_)      => Nil
+    case MetricData.GaugeData(_)          => Nil
   }
 
   private def histogramPoints(data: MetricData): List[HistogramDataPoint] = data match {
-    case MetricData.SumData(_)            => Nil
+    case MetricData.SumData(_, _, _)      => Nil
     case MetricData.HistogramData(points) => points
     case MetricData.GaugeData(_)          => Nil
   }
 
   private def gaugePoints(data: MetricData): List[GaugeDataPoint] = data match {
-    case MetricData.SumData(_)        => Nil
+    case MetricData.SumData(_, _, _)  => Nil
     case MetricData.HistogramData(_)  => Nil
     case MetricData.GaugeData(points) => points
   }

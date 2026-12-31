@@ -739,7 +739,7 @@ replaced.rawGetAll("set-cookie")
 `Headers#remove` drops every entry with a name, `Headers#++` concatenates two collections without deduplicating, and `Headers#toList` and `Headers#toChunk` expose the pairs for iteration. Every operation returns a new `Headers`.
 
 :::warning[Names and values are validated by throwing]
-A header name must be an HTTP token and a value must not contain CR or LF — the latter is what prevents response splitting. The mutating methods enforce both with `IllegalArgumentException`, so check untrusted input with `Headers.validateName` or `Headers.validateValue` first. See [Header](./headers.md) for the rules and the safe pre-checks.
+A header name must be an HTTP token and a value must not contain CR, LF or another disallowed control character (horizontal tab is allowed) — the latter is what prevents response splitting and parser differentials. The mutating methods enforce both with `IllegalArgumentException`, so check untrusted input with `Headers.validateName` or `Headers.validateValue` first. See [Header](./headers.md) for the rules and the safe pre-checks.
 :::
 
 ---
@@ -943,6 +943,8 @@ Charset.ISO_8859_1.name // "ISO-8859-1"
 final case class RequestCookie(name: String, value: String)
 ```
 
+`toString` masks the cookie value as `<redacted>`; `name` and `value` keep the real pair.
+
 ### Creating Request Cookies
 
 ```scala mdoc:compile-only
@@ -995,6 +997,8 @@ final case class ResponseCookie(
   priority: Maybe[CookiePriority] = Maybe.absent
 )
 ```
+
+`toString` masks `value` as `<redacted>` and keeps the remaining fields; `value` and `Cookie.renderResponse` still expose or render the real value.
 
 ### Creating Response Cookies
 
@@ -1182,6 +1186,8 @@ val version = req.version            // Version
 val withAuth = req.addHeader("authorization", "Bearer token")  // Add header
 val transformed = req.updateHeaders(_.add("x-custom", "value")) // Transform headers
 ```
+
+`Request#cookies` reads every `cookie` header, not only the first, so cookies split across headers as HTTP/2 clients may send them are all returned in order. `Request#toString`, `Response#toString` and `Headers#toString` mask `authorization`, `proxy-authorization`, `cookie` and `set-cookie` values as `<redacted>`; other headers, the URL (including query parameters) and other request fields are not masked.
 
 ---
 

@@ -23,8 +23,8 @@ ZIO Blocks publishes every module under two names. The artifacts built with Scal
 | 3.9.x              | `zio-blocks-<module>`          | 3.9.0 LTS  |
 | 3.10.x and newer   | `zio-blocks-next-<module>`     | 3.10.0     |
 
-The 2.13.x row applies to the five foundation modules only — `chunk`, `typeid`, `maybe`, `markdown`
-and `schema` — and only on the JVM. Every other module is Scala 3 only.
+The 2.13.x row applies to the six foundation modules only — `bytes`, `chunk`, `typeid`, `maybe`,
+`markdown` and `schema` — and only on the JVM. Every other module is Scala 3 only.
 
 A Scala 3.9 build uses `zio-blocks-<module>`. A Scala 3.10 build uses `zio-blocks-next-<module>`. The reverse does not work: a Scala 3.9 compiler cannot read code compiled by Scala 3.10, so `zio-blocks-next-<module>` fails there with a "Forward incompatible TASTy file" error.
 
@@ -50,6 +50,7 @@ Every module lives under the `dev.zio` organization. Replace `<module>` in the a
 | `schema-toon`        | TOON codec                                                          | JVM · JS  | 3.x |
 | `schema-xml`         | XML codec                                                           | JVM · JS  | 3.x |
 | `schema-yaml`        | YAML codec                                                          | JVM · JS  | 3.x |
+| `bytes`              | Effect-free region-oriented byte sources and sinks                   | JVM · JS  | 2.13 (JVM) · 3.x |
 | `typeid`             | Compile-time type identity                                          | JVM · JS  | 2.13 (JVM) · 3.x |
 | `chunk`              | Immutable indexed sequences without boxing                          | JVM · JS  | 2.13 (JVM) · 3.x |
 | `maybe`              | Low-allocation optional values                                      | JVM · JS  | 2.13 (JVM) · 3.x |
@@ -132,7 +133,7 @@ def zioBlocks(module: String) = Def.setting {
 }
 
 // ZIO Blocks schema module (the zio-blocks-next- prefix on Scala 3.10+).
-// Only the foundation modules (chunk, typeid, maybe, markdown, schema) publish
+// Only the foundation modules (bytes, chunk, typeid, maybe, markdown, schema) publish
 // Scala 2.13 artifacts; the rest, `streams` included, are Scala 3 only.
 libraryDependencies += zioBlocks("schema").value
 
@@ -197,7 +198,7 @@ Book("Zionomicon", "John A. De Goes, Adam Fraser and Milad Khajavi").toJsonStrin
 
 ## Things to Know
 
-- **Scala 3 only.** Only `chunk`, `typeid`, `maybe`, `markdown` and `schema` publish Scala 2.13 artifacts, and only on the JVM. Every other module has no Scala 2.13 artifacts: the schema codecs (`schema-avro`, `schema-bson`, `schema-csv`, `schema-messagepack`, `schema-thrift`, `schema-toon`, `schema-xml`, `schema-yaml`), plus `scope`, `context`, `combinators`, `ringbuffer`, `async`, `streams`, `config`, `config-yaml`, `config-json`, `config-hocon`, `mediatype`, `http-model`, `http-model-schema`, `mux`, `endpoint`, `openapi`, `html`, `jwt`, `telemetry`, `codegen`, `smithy`, `sql`, `sql-zio`, `data-migration`, `projection`, `datastar`, and `http-htmx`.
+- **Scala 3 only.** Only `bytes`, `chunk`, `typeid`, `maybe`, `markdown` and `schema` publish Scala 2.13 artifacts, and only on the JVM. Every other module has no Scala 2.13 artifacts: the schema codecs (`schema-avro`, `schema-bson`, `schema-csv`, `schema-messagepack`, `schema-thrift`, `schema-toon`, `schema-xml`, `schema-yaml`), plus `scope`, `context`, `combinators`, `ringbuffer`, `async`, `streams`, `config`, `config-yaml`, `config-json`, `config-hocon`, `mediatype`, `http-model`, `http-model-schema`, `mux`, `endpoint`, `openapi`, `html`, `jwt`, `telemetry`, `codegen`, `smithy`, `sql`, `sql-zio`, `data-migration`, `projection`, `datastar`, and `http-htmx`.
 - **JVM only.** `schema-avro`, `schema-bson`, `schema-thrift`, `codegen`, `smithy`, `telemetry-otel`, `sql-zio`, and `projection` have no Scala.js artifacts. The `sql` module's JDBC classes are also JVM-only.
 - **Third-party dependencies.** Most modules depend only on the Scala standard library. The exceptions are:
 

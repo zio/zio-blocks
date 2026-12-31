@@ -53,6 +53,10 @@ In the trace, when a consumer takes an element, you will see the `element` row h
 
 Unlike MPSC (which uses FastFlow's null-check pattern), SPMC determines slot validity purely by index comparison: if `cIdx ≤ slot < pIdx`, the slot is live. After a consumer advances `cIdx`, the slot becomes "stale" — no longer live, but still holding the old value until the producer wraps around and overwrites it. This eliminates the race that would occur if a consumer had to null out the slot while holding the CAS; instead, the producer simply overwrites when it knows the consumer has advanced.
 
+:::warning[Stale slots retain references on the JVM]
+Because JVM consumers do not clear slots, a `SpmcRingBuffer` keeps strong references to up to `capacity` already-taken elements until the producer offers that many more elements and overwrites their slots. With large payloads or a producer that goes quiet, those references pin memory even though `take` returned the elements; `size` and `isEmpty` follow the indices, not the stale slot contents. This is deliberate: clearing a slot would add a write to the consumer's `take` path and reintroduce the producer/consumer ordering race. Size `capacity` with the payload size and retention window in mind, or clear large payloads through another handoff if the producer may stop. On Scala.js there is a single thread and `take` clears the slot, so elements are not retained there.
+:::
+
 The diagram marks stale slots with a dashed border and a "stale" label in grey.
 
 ## Creating Instances
@@ -103,6 +107,6 @@ Retrieves and removes an element from the front of the buffer. Returns immediate
 
 ### Checking State — `size`, `isEmpty`, `isFull`
 
-Ring buffers provide three query methods to check their state. Note that under concurrent access, these results are **approximate** — by the time the method returns, other threads may already modify the buffer.
+Ring buffers provide three query methods to check their state. Note that under concurrent access, these results are **approximate** — by the time the method returns, other threads may already modify the buffer — but `size` is always clamped to `0..capacity`.
 
 All four implementations provide the same method signatures: `size`, `isEmpty`, and `isFull`. See the [`SpscRingBuffer` Operations](./spsc.mdx#operations) section for detailed descriptions and examples of these methods.
