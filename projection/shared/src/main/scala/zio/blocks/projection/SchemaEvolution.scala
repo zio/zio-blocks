@@ -17,9 +17,9 @@
 package zio.blocks.projection
 
 import zio.*
-import zio.blocks.schema.{DynamicOptic, Schema}
+import zio.blocks.schema.{DynamicOptic, Modifier, Schema}
 import zio.blocks.schema.migration.{Migration, MigrationAction}
-import zio.blocks.sql.{SqlDialect, Table}
+import zio.blocks.sql.{ColumnMeta, SqlDialect, SqlNameMapper, Table}
 
 /**
  * Settings for the functions of [[SchemaEvolution]] that take one.
@@ -253,7 +253,8 @@ object SchemaEvolution {
    * Whether `migration` has at least one action, and every action adds a
    * top-level field. Only such a migration can take the add-column shortcut,
    * and [[tryMigrationShortcut]] also requires every added field to be optional
-   * in the row type, which this method does not check.
+   * in the row type, and not an optional record, which this method does not
+   * check.
    */
   def isSimpleAddFieldMigration(migration: Migration[?, ?]): Boolean = {
     val actions = migration.dynamicMigration.actions
@@ -271,9 +272,10 @@ object SchemaEvolution {
    * migration that fits the stored rows: every action adds a top-level field,
    * every added field is an `Option` or a `Maybe` in `A`, the migration's
    * source schema matches the store's saved schema hash, and its target schema
-   * matches `currentHash`. Adds a column for each added field, named in
-   * snake_case and typed from `A` (or `TEXT` when the field is not a column of
-   * `A`), and saves `currentHash` once every column has been added.
+   * matches `currentHash`. Adds the column of each added field, with the name
+   * and type it has in `Table.derived[A]` (the field name in snake_case, or the
+   * name from `@Modifier.rename`), and saves `currentHash` once every column
+   * has been added. A `@Modifier.transient` field has no column.
    *
    * The new columns hold `NULL` in the existing rows, which read back as `None`
    * or `Maybe.absent`; the defaults of the migration are not written. A field
@@ -281,13 +283,15 @@ object SchemaEvolution {
    * one needs a full rebuild.
    *
    * Returns `false`, changing nothing, when there is no such migration, when an
-   * added field is not optional, when the store has no saved hash, or when
-   * either hash does not match. It also returns `false` when `addColumn` or
-   * saving the hash fails: the failure is logged, the saved hash stays as it
-   * was, and the columns added before it remain, so the caller must do a full
-   * rebuild. If the process stops between two columns, the hash is still the
-   * old one, and the next call adds the remaining columns; `addColumn`
-   * therefore has to succeed for a column that is already there.
+   * added field is not optional or is an optional record (which is stored under
+   * `<field>_<subfield>` names), when the store has no saved hash, or when
+   * either hash does not match. It also returns `false` when `Table.derived[A]`
+   * fails, and when `addColumn` or saving the hash fails: the failure is
+   * logged, the saved hash stays as it was, and the columns added before it
+   * remain, so the caller must do a full rebuild. If the process stops between
+   * two columns, the hash is still the old one, and the next call adds the
+   * remaining columns; `addColumn` therefore has to succeed for a column that
+   * is already there.
    */
   @scala.annotation.nowarn
   def tryMigrationShortcut[A: Schema: EntityPath](
@@ -308,23 +312,20 @@ object SchemaEvolution {
               !stored.contains(sourceHash) || targetHash != currentHash ||
               !addActions.forall(_.fieldName.exists(isOptionalField(summon[Schema[A]], _)))
             ) ZIO.succeed(false)
-            else {
-              val table      = Table.derived[A]
-              val colMetaMap = table.columnsMeta.map(c => c.name -> c).toMap
+            else
               ZIO
-                .foreachDiscard(addActions) { action =>
-                  val fieldName = action.fieldName.getOrElse("")
-                  val snake     = zio.blocks.sql.SqlNameMapper.SnakeCase(fieldName)
-                  val sqlType   = colMetaMap.get(snake) match {
-                    case Some(meta) => SqlDialect.SQLite.typeName(meta.dbValue)
-                    case None       => "TEXT"
-                  }
-                  store.addColumn(snake, sqlType)
+                .attempt(addedColumns[A](addActions.flatMap(_.fieldName)))
+                .flatMap {
+                  case None          => ZIO.succeed(false)
+                  case Some(columns) =>
+                    ZIO
+                      .foreachDiscard(columns) { column =>
+                        store.addColumn(column.name, SqlDialect.SQLite.typeName(column.dbValue))
+                      }
+                      .zipRight(store.updateSchemaHash(currentHash))
+                      .as(true)
                 }
-                .zipRight(store.updateSchemaHash(currentHash))
-                .as(true)
                 .catchAll(e => ZIO.logWarning(s"SchemaEvolution migration shortcut failed: ${e.getMessage}").as(false))
-            }
           }
         }
     }
@@ -334,6 +335,24 @@ object SchemaEvolution {
     schema.reflect.asRecord.exists(
       _.fields.exists(field => field.name == name && (field.value.isOption || field.value.isMaybe))
     )
+
+  // The columns of `Table.derived[A]` that hold the added fields, or None when one of them is an optional record, which
+  // is stored under `<field>_<subfield>` names, or has no column of its own. A transient field is not stored at all.
+  private def addedColumns[A: Schema](names: Iterable[String]): Option[List[ColumnMeta]] = {
+    val added  = names.toSet
+    val fields = summon[Schema[A]].reflect.asRecord.toList
+      .flatMap(_.fields)
+      .filter(field => added(field.name) && !field.modifiers.exists(_.isInstanceOf[Modifier.transient]))
+    if (fields.exists(_.value.optionInnerType.exists(_.isRecord))) None
+    else {
+      val columnsByName = Table.derived[A].columnsMeta.map(column => column.name -> column).toMap
+      val columns       = fields.map { field =>
+        val renamed = field.modifiers.collectFirst { case rename: Modifier.rename => rename.name }
+        columnsByName.get(renamed.getOrElse(SqlNameMapper.SnakeCase(field.name)))
+      }
+      if (columns.forall(_.isDefined)) Some(columns.flatten) else None
+    }
+  }
 
   /**
    * [[tryMigrationShortcut]] for a projection whose row type is not known

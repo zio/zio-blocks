@@ -244,7 +244,8 @@ trait ProjectionStore[A] {
    * otherwise runs `ALTER TABLE ... ADD COLUMN` when the column is missing.
    *
    * @param columnName
-   *   the name of the column, in snake_case
+   *   the name of the column: the field name in snake_case, or the name from
+   *   `@Modifier.rename`
    * @param sqlType
    *   the SQL type of the column, such as `TEXT`
    */

@@ -78,6 +78,30 @@ object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
     }
   }
 
+  object WithRenamed {
+    case class User(
+      @Modifier.id id: String,
+      name: String,
+      @Modifier.rename("years") age: Option[Int],
+      @Modifier.rename("nickName") nick: Option[String]
+    )
+    object User {
+      implicit val schema: Schema[User]         = Schema.derived[User]
+      implicit val entityPath: EntityPath[User] = EntityPath.derived[User]
+    }
+  }
+
+  // A one-field record in an Option is stored in the column `contact_email`, not `contact`.
+  object WithRecord {
+    case class Contact(email: String)
+    object Contact { implicit val schema: Schema[Contact] = Schema.derived[Contact] }
+    case class User(@Modifier.id id: String, name: String, contact: Option[Contact])
+    object User {
+      implicit val schema: Schema[User]         = Schema.derived[User]
+      implicit val entityPath: EntityPath[User] = EntityPath.derived[User]
+    }
+  }
+
   private val oldAlice = V1.User("u1", "Alice")
 
   // A row that no event produces: the shortcut keeps it, a full rebuild drops it.
@@ -149,6 +173,23 @@ object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
   private val optionSpec = users((id, e) => WithOption.User(id, e.name, Some(e.age), Some(e.nick)))
   private val maybeSpec  = users((id, e) => WithMaybe.User(id, e.name, Maybe.present(e.nick)))
   private val mixedSpec  = users((id, e) => Mixed.User(id, e.name, Some(e.nick), e.age))
+
+  private val renamedSpec = users((id, e) => WithRenamed.User(id, e.name, Some(e.age), Some(e.nick)))
+  private val recordSpec  =
+    users((id, e) => WithRecord.User(id, e.name, Some(WithRecord.Contact(e.nick))))
+
+  private val renamedMigration =
+    Migration
+      .newBuilder[V1.User, WithRenamed.User]
+      .addField(_.age, SchemaExpr.literal(Option.empty[Int]))
+      .addField(_.nick, SchemaExpr.literal(Option.empty[String]))
+      .build
+
+  private val recordMigration =
+    Migration
+      .newBuilder[V1.User, WithRecord.User]
+      .addField(_.contact, SchemaExpr.literal(Option.empty[WithRecord.Contact]))
+      .build
 
   private val intMigration =
     Migration.newBuilder[V1.User, WithInt.User].addField(_.age, SchemaExpr.literal(7)).build
@@ -300,6 +341,24 @@ object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
           alice.contains(WithOption.User("u1", "Alice", None, None)),
           orphan.contains(WithOption.User("orphan", "Orphan", None, None)),
           hash.contains(SchemaHash.compute[WithOption.User])
+        )
+      }
+    },
+    test("added renamed fields take the shortcut under their column names") {
+      migrate(renamedSpec, renamedMigration).map { case (alice, orphan, hash) =>
+        assertTrue(
+          alice.contains(WithRenamed.User("u1", "Alice", None, None)),
+          orphan.contains(WithRenamed.User("orphan", "Orphan", None, None)),
+          hash.contains(SchemaHash.compute[WithRenamed.User])
+        )
+      }
+    },
+    test("an added optional record means a full rebuild") {
+      migrate(recordSpec, recordMigration).map { case (alice, orphan, hash) =>
+        assertTrue(
+          alice.contains(WithRecord.User("u1", "Alice", Some(WithRecord.Contact("Al")))),
+          orphan.isEmpty,
+          hash.contains(SchemaHash.compute[WithRecord.User])
         )
       }
     },
