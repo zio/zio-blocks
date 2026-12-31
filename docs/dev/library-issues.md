@@ -23416,8 +23416,6 @@ println(Schema.fromJsonSchema(jsonSchema).jsonCodec.decode("""{"title":"Zionomic
 
 **Status.** Fixed by #2143: records with non-tabular-eligible fields fall back to list form, and tabular cells are quoted against the configured delimiter. This entry is historical pre-fix analysis.
 
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
-
 Filed as #1778. Found 2026-10-20 while writing H-12 (`docs/guides/llm-data-with-toon.md`). Verified on 0.0.56 before the fix.
 
 **Summary.** With `withArrayFormat(ArrayFormat.Tabular)`, a record list whose records have a non-primitive field (for example `tags: List[String]`) does not fall back to list form, as the `Tabular` Scaladoc says (`ArrayFormat.scala:34-37`). The writer emits a hybrid row such as `Zionomicon,...,2024,[2]:` followed by `- zio` lines. Decoding it fails with `Array count mismatch: expected 2 items but got 0 at: .books.at(0).tags`.
@@ -23429,8 +23427,6 @@ Filed as #1778. Found 2026-10-20 while writing H-12 (`docs/guides/llm-data-with-
 ### schema-toon: a top-level tabular list cannot be decoded
 
 **Status.** Fixed by #2145: top-level tabular, inline and list forms decode according to the header syntax whatever the deriver setting. This entry is historical pre-fix analysis.
-
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
 
 Filed as #1779. Found 2026-10-20 while writing H-12. Verified on 0.0.56.
 
@@ -23481,8 +23477,6 @@ Root cause: `deriveSequence`'s `decodeValue` (`ToonCodecDeriver.scala:860-930`) 
 ### schema-toon: `withFieldNameMapper` is ignored in tabular headers
 
 **Status.** Fixed by #2147: tabular array headers use `fieldNameMapper` and honour `@Modifier.rename`. This entry is historical pre-fix analysis.
-
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
 
 Filed as #1780. Found 2026-10-20 while writing H-12. Verified on 0.0.56.
 
@@ -23589,7 +23583,9 @@ Filed as #1765. Found 2026-10-20 while writing T-09. Verified on 0.0.56. The int
 
 **Status.** Fixed by #2142: the log macro classifies concrete `Throwable` subtypes before quote-pattern matching. This entry is historical pre-fix analysis.
 
-Found 2026-11-06 while writing the Scaladoc of the `log.*` methods (telemetry Scaladoc rollout, Task 1), on `main` at `121cb1024`. Same at tag `v0.0.56`. Verified by running against the published 0.0.56. Not filed on GitHub yet.
+Filed as [zio/zio-blocks#1560](https://github.com/zio/zio-blocks/issues/1560).
+
+Found 2026-11-06 while writing the Scaladoc of the `log.*` methods (telemetry Scaladoc rollout, Task 1), on `main` at `121cb1024`. Same at tag `v0.0.56`. Verified by running against the published 0.0.56.
 
 **Summary.** The `log.*` macros promise that a `Throwable` argument attaches an exception. On Scala 3, an argument whose static type is `IOException`, `RuntimeException` or any other subclass fails to compile with "No LogEnrichment instance found". Only a value typed exactly `Throwable` compiles, and it takes the slower `LogEnrichment` fallback path rather than the macro's own branch. `catch { case e: java.io.IOException => log.error("write failed", e) }`, the usual way to log a caught exception, does not compile.
 
