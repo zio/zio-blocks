@@ -141,6 +141,10 @@ object SchemaEvolution {
    * saving a source's watermark fails, the whole rebuild fails and the new
    * schema hash is not saved, so the next start rebuilds again.
    *
+   * An empty `sources` list changes nothing, because there is no source to
+   * replay into the emptied store. The engine checks for resolved sources
+   * before calling this method.
+   *
    * @param sources
    *   the resolved sources of the projection, as `(sourceName, eventStore)`
    *   pairs
@@ -151,7 +155,8 @@ object SchemaEvolution {
     spec: Projection[A],
     currentHash: String
   ): Task[Unit] =
-    rebuildInternal(store, sources.map(_._1).distinct, sources, spec, currentHash)
+    if (sources.isEmpty) ZIO.unit
+    else rebuildInternal(store, sources.map(_._1).distinct, sources, spec, currentHash)
 
   private def sourceNamesOf(spec: Projection[?]): List[String] = {
     val declared = spec.bindings.map(_.sourceName).distinct

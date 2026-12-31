@@ -95,8 +95,8 @@ object ProjectionEngineConfig {
  * lazy rebuild.
  *
  * Routing: for each event the engine builds a [[ProjectionContext]] from the
- * [[EventEnvelope]], runs the matching handler (found with
- * [[Projection#handle]], without naming the source), and applies the resulting
+ * [[EventEnvelope]], runs the matching handler of the event's source (found
+ * with [[Projection#handle]] and the source name), and applies the resulting
  * [[ProjectionAction]] to the store chosen by the projection's
  * [[ProjectionScope]]: the primary store for per-entity and global projections,
  * and a shard per routing key for cross-entity ones.
@@ -471,7 +471,9 @@ final class ProjectionEngine private[projection] (
    * source's saved position and starts a fiber that follows the new events.
    * With `lazyRebuild` on, it also starts a fiber that rebuilds the pending
    * projections in the background. A projection whose metadata upgrade or
-   * rebuild fails is logged and skipped for catch-up and pre-warm.
+   * rebuild fails is logged and skipped for catch-up and pre-warm. An engine
+   * with no event stores does not migrate legacy metadata, because it cannot
+   * replay the rows a destructive multi-source upgrade would clear.
    *
    * Each source reads the event store with its name, or else the one named
    * `"_default"`, or else the first of the map, so a misspelt source name reads
@@ -491,10 +493,14 @@ final class ProjectionEngine private[projection] (
     for {
       failedMigrations <- Ref.make(Set.empty[String])
       _                <- ZIO.foreachDiscard(specs) { specAny =>
-             val spec    = specAny.asInstanceOf[Projection[Any]]
-             val store   = primaryStores(spec.name).asInstanceOf[ProjectionStore[Any]]
-             val migrate = store
-               .migrateLegacyWatermark(effectiveSourceNames(specAny))
+             val spec                = specAny.asInstanceOf[Projection[Any]]
+             val store               = primaryStores(spec.name).asInstanceOf[ProjectionStore[Any]]
+             val migrate: Task[Unit] =
+               if (eventStores.isEmpty)
+                 ZIO.logDebug(
+                   s"ProjectionEngine[${spec.name}] no event stores - skipping legacy watermark migration"
+                 )
+               else store.migrateLegacyWatermark(effectiveSourceNames(specAny))
              migrate.foldZIO(
                e =>
                  ZIO.logError(

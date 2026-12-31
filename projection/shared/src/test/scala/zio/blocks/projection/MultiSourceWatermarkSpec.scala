@@ -553,6 +553,39 @@ object MultiSourceWatermarkSpec extends ZIOSpecDefault {
             hash.contains(currentHash[StatsWithNote])
           )
         }
+      },
+      test("engine without event stores does not clear legacy multi-source rows") {
+        ZIO.scoped {
+          for {
+            cache <- TransactorCache.make()
+            store <- InMemoryProjectionStore.makeWithRefs[CounterRow](
+                       Map("agg" -> CounterRow("agg", 5L, 5L)),
+                       9L,
+                       Some(currentHash[CounterRow])
+                     )
+            spec    = statsProjection
+            engine <- ProjectionEngine.makeWithStores(List(spec), Map(spec.name -> store), Map.empty, cache)
+            _      <- engine.start
+            row    <- store.findById("agg")
+            legacy <- store.getLastProcessedSeq
+          } yield assertTrue(
+            row.contains(CounterRow("agg", 5L, 5L)),
+            legacy == 9L
+          )
+        }
+      },
+      test("rebuildAll with no sources changes nothing") {
+        for {
+          store <- InMemoryProjectionStore.make[CounterRow]
+          _     <- store.upsert(CounterRow("agg", 7L, 7L))
+          _     <- store.updateSchemaHash("old-hash")
+          _     <- SchemaEvolution.rebuildAll(store, Nil, statsProjection, currentHash[CounterRow])
+          row   <- store.findById("agg")
+          hash  <- store.getSchemaHash
+        } yield assertTrue(
+          row.contains(CounterRow("agg", 7L, 7L)),
+          hash.contains("old-hash")
+        )
       }
     ),
     suite("single-source regression")(

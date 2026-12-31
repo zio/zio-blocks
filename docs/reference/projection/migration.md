@@ -153,6 +153,7 @@ When a database written by an older version has only the `<table>` row, `start` 
 
 - **Single source:** the legacy `last_seq` is copied to the source's row, so the projection resumes after the last event it had applied and keeps its rows.
 - **Several sources:** the shared `last_seq` cannot be attributed to any one source. Every source starts at 0 and the existing rows are cleared, so the engine replays every source from the beginning once, rebuilding the rows without skipping events and without applying them twice. If the projection is cross-entity, also delete its shard files, as for any rebuild.
+- **No event stores:** an engine created with `make` or `makeWithConfig` has nothing to replay, so `start` skips the upgrade and leaves the legacy metadata and rows intact; a later engine with event stores upgrades them.
 
 A store written by a custom `ProjectionStore[A]` keeps working through the default implementations of `getLastProcessedSeqFor`, `updateLastProcessedSeqFor` and `migrateLegacyWatermark`, which fall back to the old single-watermark methods; override them to track sources independently.
 
@@ -314,7 +315,7 @@ These cases are not handled yet:
 
 - **Cross-entity projections.** A full rebuild writes every row to the main file and leaves the shard files as they were. Later events for those rows fail with `no column named ...`, and queries return the stale rows of the main file. To rebuild such a projection, stop the application and delete the main file and its shard files.
 - **Old multi-source databases.** An existing projection that reads several sources and was written with the old shared watermark cannot recover its per-source positions; on upgrade its rows are cleared and every source replays from 0. See [Metadata for Several Sources](#metadata-for-several-sources).
-- **Engines without event stores.** An engine created with `make` or `makeWithConfig` has no event stores, so it cannot rebuild: it logs `no EventStore for source ...`, keeps the old fingerprint, and queries fail on the changed table.
+- **Engines without event stores.** An engine created with `make` or `makeWithConfig` has no event stores, so it cannot rebuild or migrate old metadata: it logs `no EventStore for source ...`, keeps the old fingerprint, legacy metadata and rows, and queries fail on a changed table.
 - **`TestEngine`.** It starts the engine inside `make`, on new in-memory stores, so a test can neither store an old fingerprint first nor register a migration before `start`. Test a migration with two engines in a row on SQLite files, as the examples on this page do.
 
 ## Advanced: Running the Steps Yourself
@@ -348,7 +349,7 @@ object SchemaEvolution {
 ```
 
 - `needsRebuild` is `true` when a fingerprint is stored and differs from the current one. It is `false` for a new store.
-- `rebuild` does the [full rebuild](#full-rebuild) from one event store, attributed to the projection's first source, saves the fingerprint you pass, and resets all declared source watermarks to 0; the sources not replayed stay at 0 so the next catch-up replays them. `rebuildAll` rebuilds from every `(sourceName, eventStore)` pair, resetting and saving each source's watermark; `rebuildWithHash` computes the fingerprint from `A` and calls `rebuild`.
+- `rebuild` does the [full rebuild](#full-rebuild) from one event store, attributed to the projection's first source, saves the fingerprint you pass, and resets all declared source watermarks to 0; the sources not replayed stay at 0 so the next catch-up replays them. `rebuildAll` rebuilds from every `(sourceName, eventStore)` pair, resetting and saving each source's watermark, and does nothing for an empty list; `rebuildWithHash` computes the fingerprint from `A` and calls `rebuild`.
 - `isSimpleAddFieldMigration` says whether a migration qualifies for the shortcut: it is not empty, and every step adds a top-level field. It is useful in a test.
 - `tryMigrationShortcut` runs the shortcut and returns `true`, or returns `false` when there is no migration, it does not qualify, the store has no saved schema hash, or the migration's source or target schema does not match the stored and current hashes.
 - `checkAndRebuild` compares the fingerprints, then runs the shortcut or a single-store rebuild, like the engine does on `start` for one source. On `start` with several sources the engine calls `rebuildAll`, so it replays every source. It returns `true` when it changed the store.

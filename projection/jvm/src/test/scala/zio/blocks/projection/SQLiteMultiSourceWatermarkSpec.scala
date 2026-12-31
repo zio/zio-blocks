@@ -310,6 +310,33 @@ object SQLiteMultiSourceWatermarkSpec extends ZIOSpecDefault {
           }
         }
       },
+      test("query-only engine start preserves legacy multi-source rows and metadata") {
+        withTempDir { dir =>
+          ZIO.scoped {
+            for {
+              cache  <- TransactorCache.make()
+              path    = dir.resolve("stats.db").toString
+              store  <- SQLiteProjectionStore.make[CounterRow](path, cache)
+              spec    = statsProjection
+              _      <- store.upsert(CounterRow("agg", 1L, 0L))
+              _      <- store.updateSchemaHash(currentHash[CounterRow])
+              _      <- store.updateLastProcessedSeq(2L)
+              engine <- ProjectionEngine.makeWithStores(List(spec), Map(spec.name -> store), Map.empty, cache)
+              _      <- engine.start
+              row    <- store.findById("agg")
+              seqA   <- engine.getLastProcessedSeqFor(spec, "srcA")
+              legacy <- store.getLastProcessedSeq
+              tx     <- cache.get(path)
+              rows    = metaRows(tx)
+            } yield assertTrue(
+              row.contains(CounterRow("agg", 1L, 0L)),
+              seqA == 2L,
+              legacy == 2L,
+              rows.size == 1
+            )
+          }
+        }
+      },
       test("SQLiteProjectionStore tracks per-source watermarks and migrates legacy rows") {
         withTempDir { dir =>
           ZIO.scoped {
