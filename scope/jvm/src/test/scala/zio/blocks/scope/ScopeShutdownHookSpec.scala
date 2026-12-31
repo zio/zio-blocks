@@ -108,7 +108,8 @@ object ScopeShutdownHookSpec extends ZIOSpecDefault {
   /**
    * Runs a [[ShutdownDuringAcquireTestMain]] scenario in a forked JVM and kills
    * it after 60 seconds, so that a hang fails the test. Returns the exit code
-   * (`None` on a hang) and the output lines.
+   * (`None` on a hang) and the output lines, without the notice that the JVM
+   * prints when `JAVA_TOOL_OPTIONS` is set.
    */
   private def runBounded(scenario: String): (Option[Int], List[String]) = {
     val output  = File.createTempFile("scope-shutdown", ".log")
@@ -123,7 +124,7 @@ object ScopeShutdownHookSpec extends ZIOSpecDefault {
       val exited = process.waitFor(60, TimeUnit.SECONDS)
       val source = Source.fromFile(output)
       val lines  =
-        try source.getLines().toList
+        try source.getLines().filterNot(_.startsWith("Picked up ")).toList
         finally source.close()
       (if (exited) Some(process.exitValue()) else None, lines)
     } finally {
