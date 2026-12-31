@@ -375,6 +375,20 @@ object AvroCodec {
   val maxCollectionSize: Int = Integer.MAX_VALUE - 8
 
   /**
+   * The largest number of zero-byte elements, 1048576, that derived sequence
+   * and map codecs decode in one value. An element or map entry takes zero
+   * bytes when its Avro type is `null`, a record whose fields all take zero
+   * bytes, such as `Unit` or a case class without fields, or a `fixed` of size 0.
+   * Because such elements take no input, a few bytes could otherwise declare
+   * billions of them. The limit counts them across all blocks and all nested
+   * collections of the value; going over it returns `Left` with
+   * `Expected zero-byte collection elements not greater than 1048576, got <n>`,
+   * or `Expected zero-byte map elements ...` for a map. Encoding is not
+   * limited.
+   */
+  val maxZeroSizeElements: Int = 1 << 20
+
+  /**
    * Reads one Avro collection or map block count. A non-negative count is
    * returned as is; a negative count is followed by the block's byte size (a
    * long), which is consumed and validated, and the count is normalized to a
@@ -406,16 +420,61 @@ object AvroCodec {
    */
   val maxNestingDepth: Int = 512
 
-  private val nestingDepth = new ThreadLocal[Integer] {
-    override def initialValue(): Integer = Integer.valueOf(0)
+  private final class DecodeState {
+    var depth: Int            = 0
+    var zeroSizeElements: Int = 0
+  }
+
+  private val decodeState = new ThreadLocal[DecodeState] {
+    override def initialValue(): DecodeState = new DecodeState
   }
 
   private[avro] def nested[A](body: => A): A = {
-    val depth = nestingDepth.get.intValue()
+    val state = decodeState.get
+    val depth = state.depth
     if (depth >= maxNestingDepth) throw new AvroCodecError(Nil, "Maximum recursion depth exceeded")
-    nestingDepth.set(Integer.valueOf(depth + 1))
+    if (depth == 0) state.zeroSizeElements = 0
+    state.depth = depth + 1
     try body
-    finally nestingDepth.set(Integer.valueOf(depth))
+    finally state.depth = depth
+  }
+
+  /**
+   * Counts a block of `size` zero-byte elements against
+   * [[maxZeroSizeElements]], before any of them is decoded. It must be called
+   * inside `nested`, whose outermost call starts a new count.
+   */
+  private[avro] def checkZeroSizeElements(size: Long, kind: String): Unit = {
+    val state = decodeState.get
+    val count = state.zeroSizeElements
+    if (size > maxZeroSizeElements - count) {
+      throw new AvroCodecError(
+        Nil,
+        s"Expected zero-byte $kind elements not greater than $maxZeroSizeElements, got ${count + size}"
+      )
+    }
+    state.zeroSizeElements = count + size.toInt
+  }
+
+  /** Whether every value that `schema` describes is encoded in zero bytes. */
+  private[avro] def isZeroSize(schema: AvroSchema): Boolean = {
+    val visited = new java.util.IdentityHashMap[AvroSchema, AvroSchema]
+
+    def loop(schema: AvroSchema): Boolean = schema.getType match {
+      case AvroSchema.Type.NULL   => true
+      case AvroSchema.Type.FIXED  => schema.getFixedSize == 0
+      case AvroSchema.Type.RECORD =>
+        (visited.put(schema, schema) eq null) && {
+          val it  = schema.getFields.iterator()
+          var res = true
+          while (res && it.hasNext) res = loop(it.next().schema())
+          visited.remove(schema)
+          res
+        }
+      case _ => false
+    }
+
+    loop(schema)
   }
 
   /** Writes `Unit` as Avro `null`, which takes no bytes. */
