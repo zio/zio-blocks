@@ -482,15 +482,14 @@ object TypeIdMacros {
       typeLambdaOf(symbolInfo(sym)) match {
         case Some(tl) =>
           tl.paramNames.zipWithIndex.map { case (name, idx) =>
-            val bounds = boundsFromTypeBounds(tl.paramBounds(idx))
+            val bounds = boundsFromInfo(tl.paramBounds(idx))
             TypeParam(name, idx, Variance.Invariant, bounds, analyzeKindFromInfo(tl.paramBounds(idx)))
           }
         case None => Nil
       }
     } else {
-      val typeParams = sym.declaredTypes.filter(_.isTypeParam)
-      typeParams.zipWithIndex.map { case (p, idx) =>
-        TypeParam(p.name, idx, varianceOf(p), analyzeTypeParamBounds(p), analyzeTypeParamKind(p))
+      sym.declaredTypes.filter(_.isTypeParam).zipWithIndex.map { case (p, idx) =>
+        TypeParam(p.name, idx, varianceOf(p), boundsFromInfo(symbolInfo(p)), analyzeTypeParamKind(p))
       }
     }
   }
@@ -540,10 +539,10 @@ object TypeIdMacros {
     }
   }
 
-  private def analyzeTypeParamBounds(using Quotes)(p: quotes.reflect.Symbol): zio.blocks.typeid.TypeBounds = {
+  private def boundsFromInfo(using Quotes)(info: quotes.reflect.TypeRepr): zio.blocks.typeid.TypeBounds = {
     import quotes.reflect.*
 
-    def fromInfo(info: TypeRepr): zio.blocks.typeid.TypeBounds = info match {
+    info match {
       case TypeBounds(lo, hi) =>
         val lower = if (lo =:= TypeRepr.of[Nothing]) None else Some(typeReprValue(lo))
         val upper = hi match {
@@ -552,51 +551,17 @@ object TypeIdMacros {
           case _                            => Some(typeReprValue(hi))
         }
         zio.blocks.typeid.TypeBounds(lower, upper)
-      case tl: TypeLambda => fromInfo(tl.resType)
+      case tl: TypeLambda => boundsFromInfo(tl.resType)
       case _              => zio.blocks.typeid.TypeBounds.Unbounded
     }
-
-    fromInfo(symbolInfo(p))
-  }
-
-  private def boundsFromTypeBounds(using Quotes)(tb: quotes.reflect.TypeBounds): zio.blocks.typeid.TypeBounds = {
-    import quotes.reflect.*
-
-    val lower = if (tb.low =:= TypeRepr.of[Nothing]) None else Some(typeReprValue(tb.low))
-    val upper = tb.hi match {
-      case _: TypeLambda                   => None
-      case _ if tb.hi =:= TypeRepr.of[Any] => None
-      case _                               => Some(typeReprValue(tb.hi))
-    }
-    zio.blocks.typeid.TypeBounds(lower, upper)
   }
 
   private def typeReprValue(using Quotes)(tpe: quotes.reflect.TypeRepr): zio.blocks.typeid.TypeRepr = {
     import quotes.reflect.*
 
     tpe match {
-      case OrType(_, _) =>
-        zio.blocks.typeid.TypeRepr.Union(flattenUnion(tpe).map(typeReprValue))
-      case AndType(_, _) =>
-        zio.blocks.typeid.TypeRepr.Intersection(flattenIntersection(tpe).map(typeReprValue))
       case AppliedType(tycon, args) =>
-        val tyconName = tycon.typeSymbol.fullName
-        if (tyconName == "scala.*:") {
-          unfoldConsTuple(tpe) match {
-            case Some(elems) =>
-              zio.blocks.typeid.TypeRepr.Tuple(elems.map(e => TupleElement(None, typeReprValue(e))))
-            case None =>
-              zio.blocks.typeid.TypeRepr.Applied(typeReprValue(tycon), args.map(typeReprValue))
-          }
-        } else if (isTupleType(tyconName)) {
-          zio.blocks.typeid.TypeRepr.Tuple(args.map(a => TupleElement(None, typeReprValue(a))))
-        } else if (isFunctionType(tyconName)) {
-          zio.blocks.typeid.TypeRepr.Function(args.init.map(typeReprValue), typeReprValue(args.last))
-        } else {
-          zio.blocks.typeid.TypeRepr.Applied(typeReprValue(tycon), args.map(typeReprValue))
-        }
-      case ConstantType(const) =>
-        constantTypeReprValue(const)
+        zio.blocks.typeid.TypeRepr.Applied(typeReprValue(tycon), args.map(typeReprValue))
       case tref: TypeRef =>
         val sym = tref.typeSymbol
         if (sym.isNoSymbol)
@@ -620,12 +585,6 @@ object TypeIdMacros {
           TypeParam(name, idx)
         }
         zio.blocks.typeid.TypeRepr.TypeLambda(params.toList, typeReprValue(tl.resType))
-      case AnnotatedType(underlying, _) =>
-        typeReprValue(underlying)
-      case ByNameType(underlying) =>
-        zio.blocks.typeid.TypeRepr.ByName(typeReprValue(underlying))
-      case ThisType(tref) =>
-        zio.blocks.typeid.TypeRepr.ThisType(analyzeOwner(tref.typeSymbol))
       case bounds: TypeBounds =>
         val lower = if (bounds.low =:= TypeRepr.of[Nothing]) None else Some(typeReprValue(bounds.low))
         val upper = if (bounds.hi =:= TypeRepr.of[Any]) None else Some(typeReprValue(bounds.hi))
@@ -638,21 +597,64 @@ object TypeIdMacros {
     }
   }
 
-  private def constantTypeReprValue(using Quotes)(const: quotes.reflect.Constant): zio.blocks.typeid.TypeRepr = {
-    import zio.blocks.typeid.TypeRepr.Constant
-    const.value match {
-      case i: Int     => Constant.IntConst(i)
-      case l: Long    => Constant.LongConst(l)
-      case f: Float   => Constant.FloatConst(f)
-      case d: Double  => Constant.DoubleConst(d)
-      case b: Boolean => Constant.BooleanConst(b)
-      case ch: Char   => Constant.CharConst(ch)
-      case s: String  => Constant.StringConst(s)
-      case null       => Constant.NullConst
-      case ()         => Constant.UnitConst
-      case other      => Constant.StringConst(String.valueOf(other))
-    }
-  }
+  private val predefinedTypeIdsByFullName: Map[String, TypeId[?]] = Map(
+    "scala.Int"                             -> TypeId.int,
+    "scala.Long"                            -> TypeId.long,
+    "scala.Double"                          -> TypeId.double,
+    "scala.Float"                           -> TypeId.float,
+    "scala.Boolean"                         -> TypeId.boolean,
+    "scala.Byte"                            -> TypeId.byte,
+    "scala.Short"                           -> TypeId.short,
+    "scala.Char"                            -> TypeId.char,
+    "scala.Unit"                            -> TypeId.unit,
+    "java.lang.String"                      -> TypeId.string,
+    "scala.Predef.String"                   -> TypeId.string,
+    "scala.String"                          -> TypeId.string,
+    "scala.math.BigInt"                     -> TypeId.bigInt,
+    "scala.BigInt"                          -> TypeId.bigInt,
+    "scala.math.BigDecimal"                 -> TypeId.bigDecimal,
+    "scala.BigDecimal"                      -> TypeId.bigDecimal,
+    "scala.Option"                          -> TypeId.option,
+    "scala.package.Option"                  -> TypeId.option,
+    "scala.Predef.Option"                   -> TypeId.option,
+    "scala.Some"                            -> TypeId.some,
+    "scala.package.Some"                    -> TypeId.some,
+    "scala.Predef.Some"                     -> TypeId.some,
+    "scala.collection.immutable.List"       -> TypeId.list,
+    "scala.package.List"                    -> TypeId.list,
+    "scala.Predef.List"                     -> TypeId.list,
+    "scala.List"                            -> TypeId.list,
+    "scala.collection.immutable.Vector"     -> TypeId.vector,
+    "scala.package.Vector"                  -> TypeId.vector,
+    "scala.Predef.Vector"                   -> TypeId.vector,
+    "scala.Vector"                          -> TypeId.vector,
+    "scala.collection.immutable.Set"        -> TypeId.set,
+    "scala.package.Set"                     -> TypeId.set,
+    "scala.Predef.Set"                      -> TypeId.set,
+    "scala.Set"                             -> TypeId.set,
+    "scala.collection.immutable.Seq"        -> TypeId.seq,
+    "scala.collection.Seq"                  -> TypeId.seq,
+    "scala.package.Seq"                     -> TypeId.seq,
+    "scala.Predef.Seq"                      -> TypeId.seq,
+    "scala.Seq"                             -> TypeId.seq,
+    "scala.collection.immutable.IndexedSeq" -> TypeId.indexedSeq,
+    "scala.collection.IndexedSeq"           -> TypeId.indexedSeq,
+    "scala.package.IndexedSeq"              -> TypeId.indexedSeq,
+    "scala.Predef.IndexedSeq"               -> TypeId.indexedSeq,
+    "scala.IndexedSeq"                      -> TypeId.indexedSeq,
+    "scala.collection.immutable.Map"        -> TypeId.map,
+    "scala.package.Map"                     -> TypeId.map,
+    "scala.Predef.Map"                      -> TypeId.map,
+    "scala.Map"                             -> TypeId.map,
+    "scala.util.Either"                     -> TypeId.either,
+    "scala.package.Either"                  -> TypeId.either,
+    "scala.Predef.Either"                   -> TypeId.either,
+    "scala.Either"                          -> TypeId.either,
+    "scala.Array"                           -> TypeId.array,
+    "scala.Predef.Array"                    -> TypeId.array,
+    "scala.collection.immutable.ArraySeq"   -> TypeId.arraySeq,
+    "zio.blocks.chunk.Chunk"                -> TypeId.chunk
+  )
 
   private def predefinedTypeIdByFullName(using Quotes)(fullName: String): Option[Expr[TypeId[?]]] =
     fullName match {
@@ -667,30 +669,9 @@ object TypeIdMacros {
       case "scala.Unit"                                                => Some('{ TypeId.unit })
       case "java.lang.String" | "scala.Predef.String" | "scala.String" =>
         Some('{ TypeId.string })
-      case "scala.math.BigInt" | "scala.BigInt"                                                          => Some('{ TypeId.bigInt })
-      case "scala.math.BigDecimal" | "scala.BigDecimal"                                                  => Some('{ TypeId.bigDecimal })
-      case "scala.Option" | "scala.package.Option" | "scala.Predef.Option"                               => Some('{ TypeId.option })
-      case "scala.Some" | "scala.package.Some" | "scala.Predef.Some"                                     => Some('{ TypeId.some })
-      case "scala.collection.immutable.List" | "scala.package.List" | "scala.Predef.List" | "scala.List" =>
-        Some('{ TypeId.list })
-      case "scala.collection.immutable.Vector" | "scala.package.Vector" | "scala.Predef.Vector" | "scala.Vector" =>
-        Some('{ TypeId.vector })
-      case "scala.collection.immutable.Set" | "scala.package.Set" | "scala.Predef.Set" | "scala.Set" =>
-        Some('{ TypeId.set })
-      case "scala.collection.immutable.Seq" | "scala.collection.Seq" | "scala.package.Seq" | "scala.Predef.Seq" |
-          "scala.Seq" =>
-        Some('{ TypeId.seq })
-      case "scala.collection.immutable.IndexedSeq" | "scala.collection.IndexedSeq" | "scala.package.IndexedSeq" |
-          "scala.Predef.IndexedSeq" | "scala.IndexedSeq" =>
-        Some('{ TypeId.indexedSeq })
-      case "scala.collection.immutable.Map" | "scala.package.Map" | "scala.Predef.Map" | "scala.Map" =>
-        Some('{ TypeId.map })
-      case "scala.util.Either" | "scala.package.Either" | "scala.Predef.Either" | "scala.Either" =>
-        Some('{ TypeId.either })
-      case "scala.Array" | "scala.Predef.Array"  => Some('{ TypeId.array })
-      case "scala.collection.immutable.ArraySeq" => Some('{ TypeId.arraySeq })
-      case "zio.blocks.chunk.Chunk"              => Some('{ TypeId.chunk })
-      case _                                     => None
+      case "scala.math.BigInt" | "scala.BigInt"         => Some('{ TypeId.bigInt })
+      case "scala.math.BigDecimal" | "scala.BigDecimal" => Some('{ TypeId.bigDecimal })
+      case other                                        => predefinedTypeIdsByFullName.get(other).map(typeIdToExpr)
     }
 
   private def predefinedTypeReprByFullName(
@@ -700,46 +681,7 @@ object TypeIdMacros {
       case "scala.Any"     => Some(zio.blocks.typeid.TypeRepr.AnyType)
       case "scala.Nothing" => Some(zio.blocks.typeid.TypeRepr.NothingType)
       case "scala.Null"    => Some(zio.blocks.typeid.TypeRepr.NullType)
-      case _               =>
-        predefinedTypeIdValueByFullName(fullName).map(id => zio.blocks.typeid.TypeRepr.Ref(id))
-    }
-
-  private def predefinedTypeIdValueByFullName(fullName: String): Option[TypeId[?]] =
-    fullName match {
-      case "scala.Int"                                                                                   => Some(TypeId.int)
-      case "scala.Long"                                                                                  => Some(TypeId.long)
-      case "scala.Double"                                                                                => Some(TypeId.double)
-      case "scala.Float"                                                                                 => Some(TypeId.float)
-      case "scala.Boolean"                                                                               => Some(TypeId.boolean)
-      case "scala.Byte"                                                                                  => Some(TypeId.byte)
-      case "scala.Short"                                                                                 => Some(TypeId.short)
-      case "scala.Char"                                                                                  => Some(TypeId.char)
-      case "scala.Unit"                                                                                  => Some(TypeId.unit)
-      case "java.lang.String" | "scala.Predef.String" | "scala.String"                                   => Some(TypeId.string)
-      case "scala.math.BigInt" | "scala.BigInt"                                                          => Some(TypeId.bigInt)
-      case "scala.math.BigDecimal" | "scala.BigDecimal"                                                  => Some(TypeId.bigDecimal)
-      case "scala.Option" | "scala.package.Option" | "scala.Predef.Option"                               => Some(TypeId.option)
-      case "scala.Some" | "scala.package.Some" | "scala.Predef.Some"                                     => Some(TypeId.some)
-      case "scala.collection.immutable.List" | "scala.package.List" | "scala.Predef.List" | "scala.List" =>
-        Some(TypeId.list)
-      case "scala.collection.immutable.Vector" | "scala.package.Vector" | "scala.Predef.Vector" | "scala.Vector" =>
-        Some(TypeId.vector)
-      case "scala.collection.immutable.Set" | "scala.package.Set" | "scala.Predef.Set" | "scala.Set" =>
-        Some(TypeId.set)
-      case "scala.collection.immutable.Seq" | "scala.collection.Seq" | "scala.package.Seq" | "scala.Predef.Seq" |
-          "scala.Seq" =>
-        Some(TypeId.seq)
-      case "scala.collection.immutable.IndexedSeq" | "scala.collection.IndexedSeq" | "scala.package.IndexedSeq" |
-          "scala.Predef.IndexedSeq" | "scala.IndexedSeq" =>
-        Some(TypeId.indexedSeq)
-      case "scala.collection.immutable.Map" | "scala.package.Map" | "scala.Predef.Map" | "scala.Map" =>
-        Some(TypeId.map)
-      case "scala.util.Either" | "scala.package.Either" | "scala.Predef.Either" | "scala.Either" =>
-        Some(TypeId.either)
-      case "scala.Array" | "scala.Predef.Array"  => Some(TypeId.array)
-      case "scala.collection.immutable.ArraySeq" => Some(TypeId.arraySeq)
-      case "zio.blocks.chunk.Chunk"              => Some(TypeId.chunk)
-      case _                                     => None
+      case _               => predefinedTypeIdsByFullName.get(fullName).map(zio.blocks.typeid.TypeRepr.Ref(_))
     }
 
   private def analyzeTypeReprMinimal(using Quotes)(tpe: quotes.reflect.TypeRepr): zio.blocks.typeid.TypeRepr = {
