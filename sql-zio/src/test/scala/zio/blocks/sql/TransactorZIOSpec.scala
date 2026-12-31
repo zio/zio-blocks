@@ -45,6 +45,10 @@ object TransactorZIOSpec extends ZIOSpecDefault {
     var commitRelease: CountDownLatch = null,
     // Calls that change or end the connection, in order.
     val events: ListBuffer[String] = ListBuffer.empty,
+    // How often close() handed the connection back to its pool: an aborted
+    // connection is discarded instead.
+    var returned: Int = 0,
+    var aborted: Boolean = false,
     var failDisableAutoCommit: Boolean = false,
     var failClose: Boolean = false
   )
@@ -55,10 +59,13 @@ object TransactorZIOSpec extends ZIOSpecDefault {
         method.getName match {
           case name @ ("setAutoCommit" | "setReadOnly" | "setTransactionIsolation") =>
             state.events += s"$name(${args.nn(0)})"
-          case name @ ("commit" | "rollback" | "close") => state.events += name
-          case _                                        => ()
+          case name @ ("commit" | "rollback" | "abort" | "close") => state.events += name
+          case _                                                  => ()
         }
         method.getName match {
+          case "abort" =>
+            args.nn(0).asInstanceOf[java.util.concurrent.Executor].execute(() => state.aborted = true)
+            null
           case "getAutoCommit"           => java.lang.Boolean.valueOf(state.autoCommit)
           case "getTransactionIsolation" => Integer.valueOf(state.isolation)
           case "isReadOnly"              => java.lang.Boolean.valueOf(state.readOnly)
@@ -91,6 +98,7 @@ object TransactorZIOSpec extends ZIOSpecDefault {
             null
           case "close" =>
             state.closed = true
+            if (!state.aborted) state.returned += 1
             if (state.failClose) throw new java.sql.SQLException("close failed")
             null
           case "isClosed"     => java.lang.Boolean.valueOf(state.closed)
@@ -128,6 +136,219 @@ object TransactorZIOSpec extends ZIOSpecDefault {
 
   private def suppressedMessages(error: Throwable): List[String] =
     error.getSuppressed.toList.map(_.getMessage)
+
+  /** What must happen to a connection whose rollback failed. */
+  private def discarded(state: ConnectionState): Boolean =
+    state.events.toList.dropWhile(_ != "rollback") == List("rollback", "abort", "close") && state.returned == 0
+
+  private val failedRollback = suite("failed rollback")(
+    test("after a failed body keeps the body error primary and discards the connection") {
+      val state = ConnectionState(failRollback = true)
+      val tx    = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      for {
+        exit <- tx.transactZIO(ZIO.fail(new IllegalStateException("body failed"))).exit
+      } yield assertTrue(
+        exit.causeOption.map(c => c.failures.map(_.getMessage)) == Some(List("body failed")),
+        exit.causeOption.map(c => c.defects) == Some(Nil),
+        exit.causeOption.toList.flatMap(throwables).flatMap(suppressedMessages) == List("rollback failed"),
+        state.commitCalls == 0,
+        discarded(state)
+      )
+    },
+    test("after a defect keeps the defect primary and discards the connection") {
+      val state = ConnectionState(failRollback = true)
+      val tx    = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      for {
+        exit <- tx.transactZIO(ZIO.die(new IllegalStateException("body died"))).exit
+      } yield assertTrue(
+        exit.causeOption.map(c => c.defects.map(_.getMessage)) == Some(List("body died")),
+        exit.causeOption.toList.flatMap(throwables).flatMap(suppressedMessages) == List("rollback failed"),
+        discarded(state)
+      )
+    },
+    test("after a typed error that is not a Throwable reports the rollback failure as a defect") {
+      val state = ConnectionState(failRollback = true)
+      val tx    = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      for {
+        either <- tx.transactZIO(ZIO.fail("over the limit")).either
+        state2  = ConnectionState(failRollback = true)
+        tx2     = new TransactorZIO(() => connection(state2), SqlDialect.SQLite)
+        exit   <- tx2.transactZIO(ZIO.fail("over the limit")).exit
+      } yield assertTrue(
+        either == Left("over the limit"),
+        exit.causeOption.map(_.failures) == Some(List("over the limit")),
+        exit.causeOption.map(_.defects.map(_.getMessage)) == Some(List("rollback failed")),
+        discarded(state),
+        discarded(state2)
+      )
+    },
+    test("after a failed commit keeps the commit error primary and discards the connection") {
+      val state = ConnectionState(failCommit = true, failRollback = true)
+      val tx    = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      for {
+        exit <- tx.transactZIO(ZIO.succeed(42)).exit
+      } yield assertTrue(
+        exit.causeOption.map(c => c.failures.map(_.getMessage)) == Some(List("commit failed")),
+        exit.causeOption.toList.flatMap(throwables).flatMap(suppressedMessages) == List("rollback failed"),
+        state.rollbackCalls == 1,
+        discarded(state)
+      )
+    },
+    test("after an interruption discards the connection and reports the rollback failure") {
+      val state = ConnectionState(failRollback = true)
+      val tx    = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      for {
+        started <- Promise.make[Nothing, Unit]
+        fiber   <- tx.transactZIO(started.succeed(()) *> ZIO.never).fork
+        _       <- started.await
+        exit    <- fiber.interrupt
+      } yield assertTrue(
+        exit.causeOption.exists(_.isInterrupted),
+        exit.causeOption.map(_.defects.map(_.getMessage)) == Some(List("rollback failed")),
+        state.commitCalls == 0,
+        discarded(state)
+      )
+    },
+    test("with an isolation level restores no setting on the discarded connection") {
+      val state = ConnectionState(failRollback = true)
+      val tx    = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      for {
+        exit <- tx
+                  .transactZIO(TransactionIsolation.Serializable, readOnly = false)(
+                    ZIO.fail(new IllegalStateException("body failed"))
+                  )
+                  .exit
+      } yield assertTrue(exit.isFailure, discarded(state))
+    },
+    test("in the blocking transact discards the connection") {
+      val state              = ConnectionState(failRollback = true)
+      val tx                 = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      val body: DbTx ?=> Int = throw new IllegalStateException("body failed")
+      for {
+        exit <- tx.transact(body).exit
+      } yield assertTrue(
+        exit.causeOption.toList.flatMap(throwables).flatMap(suppressedMessages) == List("rollback failed"),
+        discarded(state)
+      )
+    },
+    test("that succeeds restores auto-commit and returns the connection to its pool") {
+      val state = ConnectionState()
+      val tx    = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      for {
+        either <- tx.transactZIO(ZIO.fail("over the limit")).either
+      } yield assertTrue(
+        either == Left("over the limit"),
+        state.events.toList == List("setAutoCommit(false)", "rollback", "setAutoCommit(true)", "close"),
+        state.returned == 1
+      )
+    }
+  )
+
+  /**
+   * One pooled physical connection: `close` on the handle leaves it open, as a
+   * pool does. With `failRollback`, `rollback` always fails and leaves the
+   * transaction open.
+   */
+  private def pooled(physical: Connection, failRollback: Boolean): Connection = {
+    val handler = new InvocationHandler {
+      override def invoke(proxy: Any, method: Method, args: Array[AnyRef] | Null): AnyRef =
+        method.getName match {
+          case "close"                    => null
+          case "rollback" if failRollback => throw new java.sql.SQLException("rollback failed")
+          case _                          =>
+            try method.invoke(physical, (if (args == null) Array.empty[AnyRef] else args.nn)*)
+            catch { case e: java.lang.reflect.InvocationTargetException => throw e.getCause.nn }
+        }
+    }
+    Proxy.newProxyInstance(getClass.getClassLoader, Array(classOf[Connection]), handler).asInstanceOf[Connection]
+  }
+
+  // sqlite-jdbc's Connection#abort does nothing, so this needs the real driver.
+  private val sqliteFailedRollback =
+    test("transactZIO closes a pooled SQLite connection whose rollback failed") {
+      ZIO.attempt(Class.forName("org.sqlite.JDBC")) *>
+        withTempSqlite { path =>
+          val url   = s"jdbc:sqlite:$path"
+          val plain = TransactorZIO.fromUrl(url, SqlDialect.SQLite)
+          ZIO.acquireReleaseWith(ZIO.attempt(java.sql.DriverManager.getConnection(url)))(c => ZIO.succeed(c.close())) {
+            physical =>
+              val tx = new TransactorZIO(() => pooled(physical, failRollback = true), SqlDialect.SQLite)
+              for {
+                _    <- plain.connect(sql"CREATE TABLE t (x INTEGER)".update)
+                exit <- tx.transactZIO {
+                          ZIO.attemptBlocking(sql"INSERT INTO t VALUES (1)".update) *>
+                            ZIO.fail(new IllegalStateException("body failed"))
+                        }.exit
+                closed = physical.isClosed
+                // What the next borrower of a connection that is still open may do.
+                _    <- ZIO.attempt(physical.setAutoCommit(true)).unless(closed)
+                rows <- plain.connect(sql"SELECT x FROM t".query[Int])
+              } yield assertTrue(exit.isFailure, closed, rows == Nil)
+          }
+        }
+    }
+
+  // ON CONFLICT ROLLBACK makes SQLite end the transaction itself, so the
+  // rollback that follows fails although the connection is healthy.
+  private val sqliteAlreadyEnded =
+    test("transactZIO keeps a pooled SQLite connection whose transaction SQLite had already ended") {
+      ZIO.attempt(Class.forName("org.sqlite.JDBC")) *>
+        withTempSqlite { path =>
+          val url   = s"jdbc:sqlite:$path"
+          val plain = TransactorZIO.fromUrl(url, SqlDialect.SQLite)
+          ZIO.acquireReleaseWith(ZIO.attempt(java.sql.DriverManager.getConnection(url)))(c => ZIO.succeed(c.close())) {
+            physical =>
+              val tx = new TransactorZIO(() => pooled(physical, failRollback = false), SqlDialect.SQLite)
+
+              def signUp(email: String): Task[Int] =
+                tx.transactZIO[Any, Throwable, Int](ZIO.attemptBlocking(sql"INSERT INTO signup VALUES ($email)".update))
+
+              for {
+                _          <- plain.connect(sql"CREATE TABLE signup (email TEXT UNIQUE ON CONFLICT ROLLBACK)".update)
+                _          <- signUp("a")
+                first      <- signUp("a").either
+                errors      = first.left.toOption.toList
+                closed      = physical.isClosed
+                autoCommit <- ZIO.attempt(physical.getAutoCommit)
+                next       <- signUp("b").either
+                rows       <- plain.connect(sql"SELECT email FROM signup ORDER BY email".query[String])
+              } yield assertTrue(
+                errors.flatMap(suppressedMessages).size == 1,
+                errors.flatMap(suppressedMessages).forall(_.contains("cannot rollback - no transaction is active")),
+                !closed,
+                autoCommit,
+                next.left.map(_.getMessage) == Right(1),
+                rows == List("a", "b")
+              )
+          }
+        }
+    }
+
+  // A body that turns auto-commit on leaves no transaction to roll back.
+  private def sqliteAutoCommitTurnedOn(fail: Boolean) =
+    test(s"transactZIO leaves no transaction open after auto-commit was turned on (body fails: $fail)") {
+      ZIO.attempt(Class.forName("org.sqlite.JDBC")) *>
+        withTempSqlite { path =>
+          val url   = s"jdbc:sqlite:$path"
+          val plain = TransactorZIO.fromUrl(url, SqlDialect.SQLite)
+          ZIO.acquireReleaseWith(ZIO.attempt(java.sql.DriverManager.getConnection(url)))(c => ZIO.succeed(c.close())) {
+            physical =>
+              val tx = new TransactorZIO(() => pooled(physical, failRollback = false), SqlDialect.SQLite)
+              for {
+                _    <- plain.connect(sql"CREATE TABLE t (x INTEGER)".update)
+                exit <- tx.transactZIO {
+                          ZIO.attemptBlocking {
+                            summon[DbTx].connection.setAutoCommit(true)
+                            sql"INSERT INTO t VALUES (1)".update
+                          } *> ZIO.when(fail)(ZIO.fail(new IllegalStateException("body failed")))
+                        }.exit
+                closed = physical.isClosed
+                _     <- tx.connect(sql"INSERT INTO t VALUES (2)".update)
+                rows  <- plain.connect(sql"SELECT x FROM t".query[Int])
+              } yield assertTrue(exit.isFailure, !closed, rows == List(1, 2))
+          }
+        }
+    }
 
   private val setupFailure =
     test("transactZIO restores the settings and suppresses a close failure when setAutoCommit(false) fails") {
@@ -185,6 +406,11 @@ object TransactorZIOSpec extends ZIOSpecDefault {
     }
 
   def spec: Spec[TestEnvironment, Any] = suite("TransactorZIOSpec")(
+    failedRollback,
+    sqliteFailedRollback,
+    sqliteAlreadyEnded,
+    sqliteAutoCommitTurnedOn(fail = true),
+    sqliteAutoCommitTurnedOn(fail = false),
     setupFailure,
     test("transactZIO rolls back when commit fails after a successful body") {
       val state                                               = ConnectionState(failCommit = true)

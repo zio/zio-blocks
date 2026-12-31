@@ -14899,6 +14899,132 @@ object Repro {
 
 **Suggested fix.** Build the class name from the type's simple name plus its arguments' simple names with non-identifier characters dropped (or add an optional `className` to `ExtensionBlock`), then `escapeName` it. Add a test with `TypeRef.list(...)`.
 
+### sql: when `ROLLBACK TO SAVEPOINT` fails in a nested `transact`, the outer transaction can still commit the nested writes
+
+Found 2026-12-31 in an adversarial review of the connection-handling fixes for `JdbcTransactor` and `TransactorZIO`. Verified: the reproduction below was run with `scala-cli run Repro.sc --server=false` against the published `0.0.56` and `0.0.58` and printed the same output. Not filed on GitHub yet.
+
+**Summary.** `DbTx#transact` promises that when the nested block throws, only its own statements are undone. If `ROLLBACK TO SAVEPOINT` itself fails, the failure is added to the block's exception as suppressed and the exception is rethrown. A caller that handles that exception, which is the point of a nested transaction, goes on, and the outer commit keeps the writes of the nested block that failed.
+
+**Reproduction.**
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-sql:0.0.58
+//> using dep org.xerial:sqlite-jdbc:3.55.0.0
+import zio.blocks.sql.*
+import java.lang.reflect.{InvocationHandler, InvocationTargetException, Method, Proxy}
+import java.sql.{Connection, DriverManager, SQLException, Statement}
+
+def forward(target: AnyRef, method: Method, args: Array[AnyRef]): AnyRef =
+  try method.invoke(target, (if (args == null) Array.empty[AnyRef] else args)*)
+  catch { case e: InvocationTargetException => throw e.getCause }
+
+def proxy[A](iface: Class[A])(f: (Method, Array[AnyRef]) => AnyRef): A =
+  Proxy
+    .newProxyInstance(
+      iface.getClassLoader,
+      Array[Class[?]](iface),
+      new InvocationHandler {
+        def invoke(p: AnyRef, m: Method, a: Array[AnyRef]): AnyRef = f(m, a)
+      }
+    )
+    .asInstanceOf[A]
+
+// A real SQLite connection on which ROLLBACK TO SAVEPOINT fails.
+def failingRollbackTo(real: Connection): Connection =
+  proxy(classOf[Connection]) { (m, a) =>
+    if (m.getName != "createStatement") forward(real, m, a)
+    else {
+      val stmt = forward(real, m, a).asInstanceOf[Statement]
+      proxy(classOf[Statement]) { (sm, sa) =>
+        if (sm.getName == "execute" && sa(0).toString.startsWith("ROLLBACK TO"))
+          throw new SQLException("rollback to savepoint failed")
+        else forward(stmt, sm, sa)
+      }
+    }
+  }
+
+val db = java.nio.file.Files.createTempFile("nested", ".db")
+db.toFile.deleteOnExit()
+val url = "jdbc:sqlite:" + db
+val xa  = new JdbcTransactor(() => failingRollbackTo(DriverManager.getConnection(url)), SqlDialect.SQLite)
+
+xa.connect(sql"CREATE TABLE audit (event TEXT)".update)
+xa.transact {
+  sql"INSERT INTO audit VALUES ('order placed')".update
+  try
+    summon[DbTx].transact {
+      sql"INSERT INTO audit VALUES ('coupon applied')".update
+      throw new IllegalArgumentException("coupon expired")
+    }
+  catch {
+    case e: IllegalArgumentException => println(s"caught: ${e.getMessage}, suppressed: ${e.getSuppressed.toList}")
+  }
+}
+println(xa.connect(sql"SELECT event FROM audit".query[String]))
+
+// caught: coupon expired, suppressed: List(java.sql.SQLException: rollback to savepoint failed)
+// List(order placed, coupon applied)
+```
+
+**Expected.** The outer transaction can no longer commit: it rolls back and fails, and the table stays empty.
+
+**Root cause.** `sql/shared/src/main/scala/zio/blocks/sql/DbTx.scala:151-157`: the `catch` around the nested block records a `rollbackTo` failure only as a suppressed exception. Nothing marks the transaction, so `JdbcTransactor#transact` and `TransactorZIO#transactZIO` commit as usual.
+
+**Impact.** Writes of a block that failed are committed. It needs a `ROLLBACK TO SAVEPOINT` failure on a connection that can still commit, so it is rare.
+
+**Test gap.** `NestedTransactSpec` records the savepoint statements on success and failure, but no test makes `ROLLBACK TO SAVEPOINT` fail.
+
+**Suggested fix.** Mark the `DbTx` rollback-only when `rollbackTo` throws, and have both transactors roll back instead of committing, failing with an exception that carries the `rollbackTo` failure. Test both transactors with a connection like the one above.
+
+### sql: on SQLite, statements run after an automatic rollback are committed even though `transact` fails
+
+Found 2026-12-31 while testing the connection-handling fixes for `JdbcTransactor` with `ON CONFLICT ROLLBACK`. Verified: the reproduction below was run with `scala-cli run Repro.sc --server=false` against the published `0.0.58`. Not filed on GitHub yet.
+
+**Summary.** SQLite ends a transaction itself on some errors (`ON CONFLICT ROLLBACK`, `INSERT OR ROLLBACK`, `RAISE(ROLLBACK)` in a trigger). If the `transact` block catches that error and runs more statements, they run outside any transaction and are saved one by one. The commit then fails, so the caller is told that the transaction failed although part of it was written.
+
+**Reproduction.**
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-sql:0.0.58
+//> using dep org.xerial:sqlite-jdbc:3.55.0.0
+import zio.blocks.sql.*
+import java.sql.SQLException
+
+val db = java.nio.file.Files.createTempFile("partial", ".db")
+db.toFile.deleteOnExit()
+val xa = JdbcTransactor.fromUrl("jdbc:sqlite:" + db, SqlDialect.SQLite)
+
+xa.connect(sql"CREATE TABLE signup (email TEXT UNIQUE ON CONFLICT ROLLBACK)".update)
+xa.transact(sql"INSERT INTO signup VALUES ('a')".update)
+
+val result = scala.util.Try {
+  xa.transact {
+    sql"INSERT INTO signup VALUES ('b')".update
+    try sql"INSERT INTO signup VALUES ('a')".update
+    catch { case _: SQLException => println("duplicate caught") }
+    sql"INSERT INTO signup VALUES ('c')".update
+  }
+}
+println(result)
+println(xa.connect(sql"SELECT email FROM signup ORDER BY email".query[String]))
+
+// duplicate caught
+// Failure(org.sqlite.SQLiteException: [SQLITE_ERROR] SQL error or missing database (cannot commit - no transaction is active))
+// List(a, c)
+```
+
+**Expected.** A `transact` that fails writes nothing: the table holds `a` only.
+
+**Root cause.** `JdbcTransactor#transact` turns auto-commit off once, and sqlite-jdbc begins a transaction then and after each `commit` or `rollback`. It does not begin one again when SQLite ends a transaction by itself, and nothing in `sql/jvm/src/main/scala/zio/blocks/sql/JdbcTransactor.scala` notices that it ended.
+
+**Impact.** A failed transaction is partly committed. It needs one of the conflict clauses above and a block that handles the error and goes on.
+
+**Test gap.** No test runs a statement after SQLite has ended the transaction.
+
+**Suggested fix.** After a failed statement on SQLite, check whether the transaction is still open and, if it is not, mark the `DbTx` rollback-only and refuse further statements. Test with the schema above on both transactors.
+
 ## Usability traps
 
 These behave as designed but surprise users. Each should at least be documented where users meet it.

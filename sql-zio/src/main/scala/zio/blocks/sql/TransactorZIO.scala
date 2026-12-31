@@ -205,7 +205,15 @@ class TransactorZIO(
    *
    * The body is evaluated lazily, and the transaction is rolled back before
    * auto-commit is restored when `f` throws while building its effect, fails,
-   * dies, or is interrupted (for example by `timeout`).
+   * dies, or is interrupted (for example by `timeout`), and when the commit
+   * fails.
+   *
+   * A failed rollback is handled as in
+   * `JdbcTransactor#transact(isolation, readOnly)`: the original error stays
+   * the effect's error and, if it is a `Throwable`, gets the rollback failure
+   * as suppressed. If the connection had to be discarded and there is no such
+   * error (a typed error that is not a `Throwable`, or an interruption), the
+   * rollback failure is added to the effect's cause as a defect instead.
    */
   def transactZIO[R, E, A](f: DbTx ?=> ZIO[R, E, A]): ZIO[R, E | Throwable, A] =
     transactZIOInternal(None, None)(f)
@@ -271,21 +279,26 @@ class TransactorZIO(
               catch { case ce: Throwable => if (ce ne e) e.addSuppressed(ce) }
               throw e
           }
-        }) { case ((conn, dbConn, prevAutoCommit, prevIsolation, prevReadOnly, settled), _) =>
-          ZIO.attemptBlocking {
-            // A transaction that neither committed nor rolled back explicitly
-            // (failure, defect, eager throw, or interruption) is rolled back
-            // before auto-commit is restored, since changing auto-commit
-            // commits an open transaction.
-            if (!settled.get()) {
-              try conn.rollback()
+        }) { case ((conn, dbConn, prevAutoCommit, prevIsolation, prevReadOnly, committed), exit) =>
+          ZIO
+            .blocking(ZIO.succeed {
+              // Anything uncommitted is rolled back before auto-commit is
+              // restored, since changing auto-commit commits an open
+              // transaction. A discarded connection is only closed.
+              val failedRollback =
+                if (committed.get()) None else JdbcTransactor.rollbackOrAbort(conn)
+              if (!failedRollback.exists(_.discarded))
+                restoreSettings(conn, prevAutoCommit, prevIsolation, prevReadOnly)
+              try dbConn.close()
               catch { case _: Throwable => () }
+              failedRollback
+            })
+            .flatMap {
+              case Some(failed) => reportRollbackFailure(exit, failed)
+              case None         => ZIO.unit
             }
-            restoreSettings(conn, prevAutoCommit, prevIsolation, prevReadOnly)
-            dbConn.close()
-          }.ignore
         }
-        .flatMap { case (conn, dbConn, _, _, _, settled) =>
+        .flatMap { case (conn, dbConn, _, _, _, committed) =>
           val tx = new DbTx {
             val connection: DbConnection                = dbConn
             val dialect: SqlDialect                     = TransactorZIO.this.dialect
@@ -296,15 +309,11 @@ class TransactorZIO(
             override def rollbackTo(name: String): Unit = dbConn.rollbackTo(name)
           }
           ZIO.suspendSucceed(f(using tx)).flatMap { value =>
+            // A failed commit leaves `committed` unset, so release rolls back.
             ZIO
               .attemptBlocking(conn.commit())
               .as(value)
-              .catchAll { commitError =>
-                ZIO.attemptBlocking(conn.rollback()).catchAll { rollbackError =>
-                  ZIO.succeed(commitError.addSuppressed(rollbackError))
-                } *> ZIO.succeed(settled.set(true)) *> ZIO.fail(commitError)
-              }
-              .flatMap(value => ZIO.succeed(settled.set(true)).as(value))
+              .flatMap(value => ZIO.succeed(committed.set(true)).as(value))
           }
         }
     }
@@ -327,6 +336,20 @@ class TransactorZIO(
     try conn.setAutoCommit(autoCommit)
     catch { case _: Throwable => () }
   }
+
+  /**
+   * Attaches a failed rollback to the effect's errors, as `transactZIO`
+   * documents.
+   */
+  private def reportRollbackFailure(exit: Exit[Any, Any], failed: JdbcTransactor.FailedRollback): UIO[Unit] =
+    ZIO.suspendSucceed {
+      val originals = exit match {
+        case Exit.Failure(cause) => (cause.failures ++ cause.defects).collect { case t: Throwable => t }
+        case Exit.Success(_)     => Nil
+      }
+      if (originals.isEmpty && failed.discarded) ZIO.die(failed.error)
+      else ZIO.succeed(originals.foreach(e => if (e ne failed.error) e.addSuppressed(failed.error)))
+    }
 }
 
 /** Constructors for [[TransactorZIO]]. */

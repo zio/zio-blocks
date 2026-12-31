@@ -413,7 +413,9 @@ A typed failure, a defect, a statement written directly in the body that throws 
 :::
 
 :::caution
-If `commit` itself fails after a successful body, a rollback is attempted. If both `commit` and `rollback` fail, the rollback error is suppressed onto the commit error (via `addSuppressed`), and the commit error is the one that propagates. The body's return value is discarded in either failure case.
+If `commit` itself fails after a successful body, a rollback is attempted and the commit error propagates. The body's return value is discarded.
+
+A failed rollback is handled as in [Transactor](./transactor.md): a SQLite connection without an open transaction is restored, and any other connection is discarded. The original error stays the effect's error, with the rollback failure added as suppressed. If the connection was discarded and the original error is not a `Throwable` (for example `ZIO.fail("over the limit")`), or the fiber was interrupted, the rollback failure appears in the cause as a defect after the original.
 :::
 
 ## Comparison: `TransactorZIO` vs `JdbcTransactor`

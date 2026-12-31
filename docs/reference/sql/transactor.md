@@ -245,9 +245,24 @@ trait Transactor {
 ![Flowchart of Transactor#transact from top to bottom: open the connection; turn auto-commit off (the two-arg form first sets the isolation level and the read-only flag); run the block with a DbTx; if the block returns, commit; if it throws, roll back and rethrow; both paths then restore the settings and close the connection.](./img/transact-lifecycle-light.svg#gh-light-mode-only)
 ![Flowchart of Transactor#transact from top to bottom: open the connection; turn auto-commit off (the two-arg form first sets the isolation level and the read-only flag); run the block with a DbTx; if the block returns, commit; if it throws, roll back and rethrow; both paths then restore the settings and close the connection.](./img/transact-lifecycle-dark.svg#gh-dark-mode-only)
 
-Both overloads follow this order: open, turn auto-commit off, run the block, then commit or roll back, and always restore the settings and close at the end. The two-arg form adds the isolation and read-only steps before auto-commit is turned off.
+Both overloads follow this order: open, turn auto-commit off, run the block, then commit or roll back, and restore the settings and close at the end (a failed rollback, described below, is the one case that skips the restore). The two-arg form adds the isolation and read-only steps before auto-commit is turned off.
 
-The two-arg overload acquires a connection, saves the previous isolation level and `readOnly` flag, calls `setTransactionIsolation(isolation.jdbcLevel)` (fail-fast — isolation failures propagate) and best-effort `setReadOnly(readOnly)` (SQLite may throw, which is swallowed), sets `autoCommit = false` (fail-fast), synthesizes a `DbTx` given value, and runs the body. On success it calls `conn.commit()`. On any exception it calls `conn.rollback()`, adds any rollback failure as a suppressed exception, and rethrows the original. Previous isolation, `readOnly`, and `autoCommit` are restored and the connection is closed in the `finally` block regardless of outcome. SQLite natively supports only `SERIALIZABLE` — other levels are accepted via `setTransactionIsolation` but the engine still behaves as serializable.
+The two-arg overload acquires a connection, saves the previous isolation level and `readOnly` flag, calls `setTransactionIsolation(isolation.jdbcLevel)` (fail-fast — isolation failures propagate) and best-effort `setReadOnly(readOnly)` (SQLite may throw, which is swallowed), sets `autoCommit = false` (fail-fast), synthesizes a `DbTx` given value, and runs the body. On success it calls `conn.commit()`. On any exception it calls `conn.rollback()` and rethrows the original. Previous isolation, `readOnly`, and `autoCommit` are restored and the connection is closed in the `finally` block.
+
+If `rollback()` itself fails, the failure is added to the original exception as suppressed. SQLite ends a transaction itself on some errors (`ON CONFLICT ROLLBACK`, `INSERT OR ROLLBACK`, `RAISE(ROLLBACK)` in a trigger), so its rollback fails with `cannot rollback - no transaction is active`. Nothing is open then: the settings are restored and the connection is closed as usual.
+
+Otherwise the transaction may still be open. No setting is restored (turning auto-commit back on would commit the transaction), and the connection is ended with `Connection#abort` before it is closed. sqlite-jdbc's `abort` does nothing, so for SQLite the physical connection is also closed, unwrapped from a pool's wrapper. This applies to both overloads.
+
+:::caution
+After discarding a connection, watch the pool:
+
+- A pool that has not noticed may keep handing out the closed connection, and every borrower then gets `The database has been closed`. HikariCP does not check a connection used in the last 500 ms, so a busy pool can fail this way until the connection reaches `maxLifetime`.
+- With another driver whose `abort` throws or does nothing, or a SQLite pool whose connections cannot be unwrapped, `close` can return the connection to the pool with the transaction still open.
+
+In both cases, evict the connections or restart the pool.
+:::
+
+SQLite natively supports only `SERIALIZABLE` — other levels are accepted via `setTransactionIsolation` but the engine still behaves as serializable.
 
 The no-arg overload preserves driver defaults (e.g. PostgreSQL `READ_COMMITTED`) and does not force `SERIALIZABLE`; it simply sets `autoCommit = false` before running the body, with the same commit/rollback and cleanup guarantees.
 
