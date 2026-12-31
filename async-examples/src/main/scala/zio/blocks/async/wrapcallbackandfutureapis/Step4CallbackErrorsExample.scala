@@ -7,7 +7,8 @@ import zio.blocks.async._
  *
  * Demonstrates `Async.promise` with a `Completer`: `Completer#succeed` on the
  * success branch and `Completer#fail` on the error branch. The body is a Scala
- * 3 context function (`c ?=>`); on Scala 2 write `c =>`.
+ * 3 context function (`c ?=>`); on Scala 2 write `c =>` (or `implicit c =>` to
+ * use the bare `succeed`/`fail` helpers).
  *
  * Run with:
  * {{{

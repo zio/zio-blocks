@@ -176,7 +176,8 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
    * A `Running[A]` is itself an `Async[A]`: `block` it, compose it with `map`
    * or `zipWith`, or hand it to anything that takes an `Async`. Every consumer
    * sees the same settled outcome, and the work runs once. Share the handle
-   * rather than driving the original value twice.
+   * rather than driving the original raw value twice: a second concurrent
+   * driver of that raw value fails fast with `IllegalStateException`.
    *
    * `cancel()` stops the driver: no outcome is published, so the run never
    * completes and a `block` on it waits forever on the JVM (on Scala.js it
@@ -1728,6 +1729,7 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
    */
   private final class RescheduledRunningPollable[A](effect: Async[A], onStarted: () => Unit)
       extends Operation[A]
+      with FanOutSafe
       with Runnable {
     private val ready                         = new Completer[Unit]
     private var scheduled                     = false
@@ -1916,6 +1918,40 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
     owner: AnyRef
   )(register: Running[A] => Unit): Running[A] =
     AsyncRunner.startRegisteredOwned(fa, owner)(register)
+
+  /**
+   * Claims the right to drive a raw pending `pollable` for one consumer. A
+   * second concurrent driver fails fast instead of racing the pollable.
+   * `FanOutSafe` pollables (such as `Completer`) and `Running` need no claim;
+   * they return a null token.
+   */
+  private[async] def claimDriver(pollable: Pollable[?]): AnyRef =
+    if (isFanOutSafe(pollable)) null
+    else {
+      val token = PlatformAsync.tryClaimDriver(pollable)
+      if (token == null)
+        throw new IllegalStateException(
+          "this Async is already being driven; use Async.start and share the Async.Running it returns"
+        )
+      token
+    }
+
+  /**
+   * Marks a driver claim inactive so a successor can claim after terminal
+   * publication.
+   */
+  private[async] def markClaimInactive(token: AnyRef): Unit =
+    if (token != null) PlatformAsync.markClaimInactive(token)
+
+  /**
+   * Releases a driver claim taken by [[claimDriver]], only if still owned by
+   * `token`.
+   */
+  private[async] def releaseDriver(pollable: Pollable[?], token: AnyRef): Unit =
+    if (token != null) PlatformAsync.releaseDriver(pollable, token)
+
+  private def isFanOutSafe(pollable: Pollable[?]): Boolean =
+    pollable.isInstanceOf[FanOutSafe] || pollable.isInstanceOf[Running[?]]
 
   /**
    * An [[Async]] that never completes: its `poll` always returns itself and
@@ -2505,8 +2541,11 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
      * Drive `target` for effects; return `observed` (pollable-as-value
      * `.block`).
      */
-    private def awaitObservedPollable[A](target: Pollable[A], observed: A): A =
-      awaitSuspended(new ObservedPollable(target, observed))
+    private def awaitObservedPollable[A](target: Pollable[A], observed: A): A = {
+      val claim = Async.claimDriver(target)
+      try awaitSuspendedUnchecked(new ObservedPollable(target, observed))
+      finally Async.releaseDriver(target, claim)
+    }
 
     /**
      * Drive `fa` to its value. Bare [[Pollable]] encodings are suspended
@@ -2547,7 +2586,12 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
      */
     def awaitSuspended[A](pa0: Pollable[A]): A = {
       if (pa0.isInstanceOf[Failure]) Failure.throwCause(pa0.asInstanceOf[Failure].cause)
+      val claim = Async.claimDriver(pa0)
+      try awaitSuspendedUnchecked(pa0)
+      finally Async.releaseDriver(pa0, claim)
+    }
 
+    private def awaitSuspendedUnchecked[A](pa0: Pollable[A]): A = {
       val parker = PlatformAsync.newParker()
 
       @tailrec def loop(cur: Pollable[A]): A = {
@@ -2581,19 +2625,16 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
     // `collectAll`'s spent iterator.
     //
     // The memo is a plain `var`, NOT a synchronization primitive: it does NOT
-    // make CONCURRENT fan-out safe. Driving the same raw `Async` from two
-    // threads at once (e.g. two `fa.start`s, or `fa.start` racing `fa.block`,
-    // on the JVM) is undefined — the user function may fire more than once and
-    // (for `collectAll`) the shared buffer/iterator may be observed mid-drain.
-    // This cannot occur on Scala.js (single-threaded), so it is exactly the
-    // "platform-specific" case [[Pollable]] already disclaims. To fan a value
-    // out to several CONCURRENT consumers, share the [[Async.Running]] handle
-    // from `fa.start` — its result is published once through an atomic, so the
-    // underlying `Async` is driven exactly once — rather than re-driving the
-    // raw `Async`. Making the memo itself thread-safe was measured to cost a
-    // per-pollable allocation (an `AtomicReference`, ~+63% bytes/op on the
-    // suspended path) plus a settle-time claim, and was rejected in favor of
-    // this documented contract.
+    // make CONCURRENT fan-out safe. The built-in drivers reject a second
+    // concurrent driver of the same raw `Async` (claimDriver), so the user
+    // function cannot fire twice through them; direct concurrent `poll` calls
+    // remain outside the contract. To fan a value out to several CONCURRENT
+    // consumers, share the [[Async.Running]] handle from `fa.start` — its
+    // result is published once through an atomic, so the underlying `Async` is
+    // driven exactly once — rather than re-driving the raw `Async`. Making the
+    // memo itself thread-safe was measured to cost a per-pollable allocation
+    // (an `AtomicReference`, ~+63% bytes/op on the suspended path) plus a
+    // settle-time claim, and was rejected in favor of this documented contract.
     //
     // The null check is a perfectly-predicted branch dwarfed by the `pa.poll`
     // it guards, the `done` field fits the object's alignment padding (0 extra

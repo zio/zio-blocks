@@ -258,6 +258,7 @@ private final class AsyncChannelReader(channel: AsynchronousByteChannel, bufferS
 
   private final class ReadOperation(token: Long)
       extends Async.Operation[Int]
+      with FanOutSafe
       with CompletionHandler[Integer, ReadOperation]
       with Runnable {
     private val completion                        = new Completer[Int]

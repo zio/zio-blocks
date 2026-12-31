@@ -175,6 +175,10 @@ The `await` method is enforced by the compiler to be used only inside an `Async.
 Try deleting the `Async.async { … }` wrapper — the compiler will tell you immediately.
 :::
 
+:::note[Scala.js direct-position cancellation]
+On Scala.js, an `Async.async` block whose awaits are all in direct position compiles to native `js.async`/`js.await` over a `js.Promise`, which cannot propagate cancellation to awaited leaves. Cancelling the returned `Async` or a `Running` on it stops waiting but does not call `Pollable.cancel` on an awaited `Async.cancellable` leaf (or `Async.fromCompletionStage` on the JVM). Compose cancellable steps with explicit `map`/`flatMap` on Scala.js (or cancel the source's own handle directly); on the JVM `Async.async` propagates cancellation normally. This is an accepted platform limitation.
+:::
+
 <details>
   <summary>Runnable version: <code>Concept3DirectStyleExample.scala</code></summary>
 
@@ -254,7 +258,9 @@ Promise resolved: hello from callback
 - The `block` call waits until the completer fires and returns the resolved value.
 
 :::warning[Scala 3: do not annotate the binder]
-On Scala 3, `Async.promise[String] { (c: Completer[String]) => ... }` compiles, but the statements inside the lambda never run, so the completer is never completed and `block` waits forever. Use the Scala 3 form above, `summon[Completer[String]]` or `{ c ?=> ... }`. Compiler warning E190 at the call site is the only hint.
+On Scala 3, `Async.promise[String] { (c: Completer[String]) => ... }` is rejected at compile time with a clear error. The explicit binder is a function value, not a context-function body; it would be discarded and never complete the `Async`. Use the Scala 3 forms above: `summon[Completer[String]]`, `{ c ?=> ... }`, or the bare `succeed`/`fail` helpers. `Async.cancellable` follows the same rule.
+
+On Scala 2 (in releases that still cross-build 2.13), the body is a plain function: use `{ c => c.succeed(v) }`, or bind it as implicit to use the helpers: `{ implicit c => succeed(v) }`. The bare `succeed(v)` form does not compile on Scala 2 because there is no implicit `Completer` in scope.
 :::
 
 <details>

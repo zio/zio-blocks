@@ -37,13 +37,13 @@ private[async] trait AsyncCompanionVersionSpecific {
    *
    * The body's shape differs by Scala version. On Scala 2 it is a plain
    * function: call the completer (`c => c.succeed(v)`), or mark it implicit to
-   * use the `succeed` and `fail` helpers (`implicit c => succeed(v)`); a body
-   * that calls the helpers without binding the completer does not compile on
-   * Scala 2 (a known bug). On Scala 3 it is a context function: call
-   * `succeed(v)` and `fail(t)` directly, or bind the completer with `c ?=>`. On
-   * Scala 3 a body written `(c: Completer[A]) => ...` compiles, but its
-   * statements never run and the `Async` never completes; the compiler only
-   * warns (E190). This is a known bug.
+   * use the `succeed` and `fail` helpers (`implicit c => succeed(v)`); the bare
+   * helpers do not compile on Scala 2 without that implicit binding, because a
+   * plain function parameter is not implicit. On Scala 3 it is a context
+   * function: call `succeed(v)` and `fail(t)` directly, or bind the completer
+   * with `c ?=>`. A body written `(c: Completer[A]) => ...` is rejected at
+   * compile time with a clear error: the explicit binder is a function value
+   * that would never run, not a context-function body.
    *
    * Cancelling a run of the result stops the driver but does not reach the
    * callback source, because the `Completer` ignores cancellation. When the
@@ -82,15 +82,17 @@ private[async] trait AsyncCompanionVersionSpecific {
    *   [[https://zioblocks.com/reference/async/#callback-bridge Callback Bridge]]
    */
   inline def promise[A](inline body: Completer[A] ?=> Unit): Async[A] =
-    Async.promiseInternal[A](c => body(using c))
+    ${ zio.blocks.async.internal.AsyncPromiseMacro.promiseImpl[A]('body) }
 
   /**
    * Creates a cancellable [[Async]] from a callback API. Like [[promise]], the
    * body receives a [[Completer]] and runs at once, on the calling thread; it
-   * also returns a function that stops the underlying call. If the body
-   * completes the completer before returning, the result is ready and the
-   * cancel function is never called; a throw from the body escapes at the call
-   * site.
+   * also returns a function that stops the underlying call. Like [[promise]],
+   * its body is a context function: write `{ c ?=> ... }` (or use `summon` /
+   * `succeed` / `fail`), not a function-valued `(c: Completer[A]) => ...`,
+   * which is rejected at compile time. If the body completes the completer
+   * before returning, the result is ready and the cancel function is never
+   * called; a throw from the body escapes at the call site.
    *
    * Cancelling a run of the result signals the active leaf. If the bridge still
    * observes the completer as pending when cancellation reaches it, the
@@ -118,7 +120,7 @@ private[async] trait AsyncCompanionVersionSpecific {
    *   [[https://zioblocks.com/reference/async/#callback-bridge Callback Bridge]]
    */
   inline def cancellable[A](inline body: Completer[A] ?=> (() => Unit)): Async[A] =
-    Async.cancellablePromise[A](c => body(using c))
+    ${ zio.blocks.async.internal.AsyncPromiseMacro.cancellableImpl[A]('body) }
 
   /**
    * Runs `body` at once, on the calling thread, and returns its value as a

@@ -15884,7 +15884,7 @@ object NoWayBack {
 
 ### async: driving one `Async` from two consumers (`toFuture` and `block`) can hang forever with no error
 
-**Status.** Named as a known bug in the Scaladoc of `block`, the `Async` alias and `Async.Running` (async Scaladoc rollout); the library bug is open.
+**Status.** Fixed by #2179: a second concurrent driver of one raw pending `Async` fails fast with `IllegalStateException` ("this Async is already being driven; use Async.start and share the Async.Running it returns"). Shared `Async.Running` handles and raw `Completer` fan-out remain supported; sequential re-use after settlement is allowed for built-in memoizing values (`Completer`, `Running`, combinator continuations), while a custom raw `Pollable` must memoize its own terminal result. Stream-internal operations opt in explicitly through `FanOutSafe`; `RescheduledPollable` remains guarded while `AsyncInterpreter.ReadOperation` supports concurrent drivers through its observer list, and Scala.js holds the claim through reentrant cancellation signalling. The Scaladoc and reference page no longer call this a known bug.
 
 Found 2026-10-21 by the M-04 session (`docs/guides/streaming-library-migration.md`, PR #1801): Build Docs hit its 30-minute timeout because mdoc hung. Reproduced again on main `e79a7617` against the published 0.0.56 (scala-cli, Scala 3.9.0, JDK 21).
 
@@ -16921,7 +16921,7 @@ object Repro {
 
 ### async: on Scala 3, an `Async.promise` body written `(c: Completer[A]) => ...` compiles, and the `Async` never completes
 
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1885); the library bug is open.
+**Status.** Fixed by #2179: the Scala 3 `Async.promise` macro rejects a function-valued `(c: Completer[A]) => ...` body at compile time with a clear error, while `{ c ?=> ... }`, `{ summon[Completer[A]] ... }` and bare `succeed`/`fail` continue to compile. The reference page and guide document the rejection, and compile-error tests cover both `Async.promise` and `Async.cancellable`.
 
 Found 2026-10-26 while writing H-26 (`docs/guides/run-streams-without-blocking.md`), on `main` at `7f551627c`. Tested against `zio-blocks-async` 0.0.56; the Scala 3 signature is the same on `main`. Verified by running (scratch sbt project, since scala-cli hung on that machine).
 
@@ -18477,6 +18477,8 @@ Repro.scala:10: error: Cannot derive IsNominalType for non-nominal type: 8080. O
 
 ### async: `Async.promise(succeed(...))` compiles on Scala 3 but not on 2.13: the Scala 2 `promise` body is a plain function, so the bare `succeed`/`fail` helpers find no implicit `Completer`
 
+**Status.** Documented by #2179 (this entry is docs-only; the repo's `async` module is Scala 3-only on this main). The `Async.promise` Scaladoc, reference page, guides and examples show the Scala 2 form `{ implicit c => succeed(v) }` / `{ c => c.succeed(v) }`; the bare `succeed`/`fail` helpers still need the implicit `Completer` binding on Scala 2.
+
 Found 2026-11-04 while making async-examples compile on 2.13 (PR #1936, branch base `02856d333`; the sources are identical at 0.0.56). `AsyncShowcaseExample.scala:177`.
 
 **Summary.** The Scala 3 `Async.promise` takes a context function `Completer[A] ?=> Unit`, so the body can call the bare helpers `succeed(v)` / `fail(e)`, whose `Completer` comes from `using`. The Scala 2 `promise` takes a plain `Completer[A] => Unit`, so the lambda parameter is not implicit and `succeed(v)` (which needs an `implicit c: Completer[A]`) fails to compile. The `Completer => Unit` form works on both; the docs' bare form works on Scala 3 only. On 2.13 the body must bind the completer: `{ implicit c => succeed(v) }` or `c => c.succeed(v)`.
@@ -19903,6 +19905,8 @@ object CallbackFailure {
 **Suggested fix.** Wrap each instrument's `collect()` in `MeterRegistry.collectAll` (or the callback call in each observable instrument) in a `try`/`catch NonFatal` that skips that instrument and reports the error (as `BatchProcessor` does, on standard error), and add a test with one failing callback among healthy instruments.
 
 ### ringbuffer: `SpmcRingBuffer` on the JVM keeps every taken element reachable until the producer reuses its slot
+
+**Status.** Documented; retention is by design (accepted limitation). `docs/reference/ringbuffer/spmc.mdx` (warning "Stale slots retain references on the JVM") and the `SpmcRingBuffer` Scaladoc state that up to `capacity` taken elements stay reachable until the producer overwrites their slots, and the module keeps this wait-free design.
 
 Found 2026-11-06 while writing the `ringbuffer` Scaladoc, on `main` at `07f71de18`. Same at v0.0.56.
 
@@ -21737,7 +21741,7 @@ The maximum varies from run to run (other runs: 5152, 37784; the reviewer saw 38
 
 **Fixed in #2138.**
 
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1885) and in the Scaladoc of `Async.Running`, `Completer` and `Async.promise` (async Scaladoc rollout); the library bug is open.
+**Status.** Fixed by #2138; audited by #2179. `Async.cancellable` forwards a callback API's cancel handle and `Async.fromCompletionStage` cancels the stage through `toCompletableFuture.cancel(false)`. `Async.promise`, `Async.fromFuture` and `Async.fromJsPromise` remain non-cancellable by platform design, because `Completer`, `scala.concurrent.Future` and `js.Promise` expose no cancel operation; do not claim cancellation for those bridges. The Scaladoc and reference page now state this limitation and point to the cancel-aware bridges.
 
 Found 2026-10-22 while writing the how-to guide `docs/guides/wrap-callback-and-future-apis.md` (backlog H-28), on branch `async-interop` at `94080050`. Same at tag `v0.0.56`: `async/` differs from the tag only by an import cleanup in `scala-3/AsyncSyntaxVersionSpecific.scala`. Verified by running.
 

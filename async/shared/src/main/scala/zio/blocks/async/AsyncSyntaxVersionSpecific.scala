@@ -105,9 +105,12 @@ private[async] trait AsyncSyntaxVersionSpecific {
      * that happens later, such as a timer, I/O or another microtask. Inside
      * `Async.async` use `await` instead.
      *
-     * Drive a pending value from one consumer only: `block` racing another
-     * driver of the same value, such as `toFuture`, can hang forever (a known
-     * bug). Call `start` once and `block` on the `Async.Running` it returns.
+     * Drive a pending value from one consumer at a time. If another driver of
+     * the same raw value, such as `toFuture`, `start` or `toCompletableFuture`,
+     * is already active, `block` throws `IllegalStateException` rather than
+     * racing the pollable and hanging. Call `start` once and share the
+     * `Async.Running` it returns to serve several consumers; a raw `Completer`
+     * also accepts several drivers directly.
      *
      * {{{
      * Async.succeed(8080).map(_ + 1).block // 8081

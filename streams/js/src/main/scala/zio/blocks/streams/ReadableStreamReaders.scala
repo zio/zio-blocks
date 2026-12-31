@@ -268,7 +268,7 @@ private final class JsReadableStreamReader(
     }
   }
 
-  private final class ReadOperation(token: Long) extends Async.Operation[Unit] {
+  private final class ReadOperation(token: Long) extends Async.Operation[Unit] with FanOutSafe {
     private val completion     = new Completer[Unit]
     private val underlyingDone = new Completer[Unit]
     private var emptyRetries   = 0

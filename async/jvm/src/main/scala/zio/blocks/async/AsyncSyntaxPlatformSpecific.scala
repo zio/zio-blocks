@@ -41,9 +41,11 @@ private[async] trait AsyncSyntaxPlatformSpecific {
      * caller and the later ones run on `ec` (after a long run of ready steps,
      * on a `setTimeout` macrotask).
      *
-     * Hand each pending `Async` to one consumer. On the JVM, driving it from
-     * two, such as `toFuture` and `block`, can hang forever, a known bug. Call
-     * `start` once and share the `Async.Running` instead.
+     * A pending raw `Async` may be driven by one consumer at a time. If another
+     * driver, such as `block` or `start`, already owns it, `toFuture` throws
+     * `IllegalStateException` instead of racing the pollable and hanging. Call
+     * `start` once and share the `Async.Running` instead; a raw `Completer`
+     * also accepts several drivers.
      *
      * {{{
      * import scala.concurrent.{ExecutionContext, Future}
@@ -68,8 +70,9 @@ private[async] trait AsyncSyntaxPlatformSpecific {
      * for Java APIs. It runs like `toFuture`: a pending `Async` runs on
      * `ForkJoinPool.commonPool()` and `ec` runs only the short steps that check
      * it and complete the result. Cancelling the returned future does not stop
-     * this `Async`, and driving the same pending `Async` from a second consumer
-     * can hang, the known bug that `toFuture` describes.
+     * this `Async`. A second concurrent driver of the same pending raw `Async`,
+     * such as `block` or another `toFuture`, throws `IllegalStateException`;
+     * share an `Async.Running` from `start` to serve several consumers.
      *
      * {{{
      * import java.util.concurrent.CompletableFuture

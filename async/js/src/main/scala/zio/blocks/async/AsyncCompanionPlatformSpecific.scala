@@ -36,7 +36,9 @@ private[async] trait AsyncCompanionPlatformSpecific {
    * a JavaScript promise rejected with `null`) becomes a `null` cause.
    *
    * Cancelling a run of this `Async` stops waiting for `future` but cannot stop
-   * it: a `Future` has no cancel operation.
+   * it: a `Future` has no cancel operation, so `fromFuture` is non-cancellable
+   * by design. Use [[Async.cancellable]] when the callback source returns a
+   * cancel handle.
    *
    * {{{
    * import scala.concurrent.Future
@@ -61,7 +63,9 @@ private[async] trait AsyncCompanionPlatformSpecific {
    * with any other value fails with a [[scala.scalajs.js.JavaScriptException]]
    * that wraps it, and a rejection with `null` fails with a `null` cause.
    * Cancelling a run of this `Async` stops waiting for `promise` but cannot
-   * stop it: a JavaScript promise has no cancel operation.
+   * stop it: a JavaScript promise has no cancel operation, so `fromJsPromise`
+   * is non-cancellable by design. Use [[Async.cancellable]] when the callback
+   * source returns a cancel handle.
    *
    * {{{
    * // no-check: Scala.js only

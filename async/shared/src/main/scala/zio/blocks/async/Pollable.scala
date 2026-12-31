@@ -17,6 +17,14 @@
 package zio.blocks.async
 
 /**
+ * Marker for library-owned pollables that support several concurrent drivers:
+ * their `poll` registers every driver's callback and observes one shared
+ * completion. Other raw pollables fail fast when driven a second time while the
+ * first driver is active.
+ */
+private[blocks] trait FanOutSafe
+
+/**
  * The extension point for a source of results that are not there yet: a timer,
  * a non-blocking socket read, a job you check by asking. A `Pollable[A]` is
  * itself an `Async[A]`, so it works with every operator. Most code never
