@@ -104,6 +104,13 @@ object TextLogEscapingSpec extends ZIOSpecDefault {
     sw.toString
   }
 
+  private def printed(r: LogRecord): String = {
+    val out = new java.io.ByteArrayOutputStream()
+    Console.withOut(out)(new StdoutLogRecordProcessor().onEmit(r))
+    new String(out.toByteArray, java.nio.charset.Charset.defaultCharset())
+      .stripSuffix(java.lang.System.lineSeparator())
+  }
+
   /** The three ways text reaches a reader. */
   private def renderAll(
     body: String,
@@ -112,7 +119,8 @@ object TextLogEscapingSpec extends ZIOSpecDefault {
   ): List[String] =
     List(
       format(body, attributes, throwable),
-      formatRecord(record(body, attributes.build, throwable = throwable))
+      formatRecord(record(body, attributes.build, throwable = throwable)),
+      printed(record(body, attributes.build, throwable = throwable))
     )
 
   private def all(rendered: List[String], expected: String): TestResult =
@@ -150,10 +158,8 @@ object TextLogEscapingSpec extends ZIOSpecDefault {
         .put("code.lineno", 1L)
         .build
 
-      assertTrue(
-        formatRecord(record("m", attributes, severityText = "IN\nFO")) ==
-          "2024-07-01T00:10:00.123Z IN\\nFO [Svc\\n.run\\r:1] m"
-      )
+      val r = record("m", attributes, severityText = "IN\nFO")
+      all(List(formatRecord(r), printed(r)), "2024-07-01T00:10:00.123Z IN\\nFO [Svc\\n.run\\r:1] m")
     },
     test("leaves ordinary text unchanged") {
       all(

@@ -25,7 +25,7 @@ Both render the record's timestamp, severity, source location (from the `code.*`
 
 ## Control Characters in Text Output
 
-Logged data often comes from users. Written raw, a CR or LF in it could start a line that looks like a record of its own, and an ANSI escape sequence could rewrite what a terminal shows. `TextLogFormatter` therefore escapes control characters (C0 including tab, DEL and C1) and the Unicode line and paragraph separators in the severity text, the source location, the message and the attribute keys and values. They appear as `\n`, `\r`, `\t`, `\b`, `\f`, or a backslash, `u` and four hex digits.
+Logged data often comes from users. Written raw, a CR or LF in it could start a line that looks like a record of its own, and an ANSI escape sequence could rewrite what a terminal shows. `TextLogFormatter` and the default console output (`ConsoleLogRecordProcessor`) therefore escape control characters (C0 including tab, DEL and C1) and the Unicode line and paragraph separators in the severity text, the source location, the message and the attribute keys and values. They appear as `\n`, `\r`, `\t`, `\b`, `\f`, or a backslash, `u` and four hex digits.
 
 This call writes one line:
 

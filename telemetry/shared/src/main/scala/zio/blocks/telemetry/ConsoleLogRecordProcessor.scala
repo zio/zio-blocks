@@ -22,6 +22,9 @@ package zio.blocks.telemetry
  * followed by the stack trace when the record carries an exception. It is the
  * default output of the global [[log]].
  *
+ * Control characters in logged data are escaped, and the continuation lines of
+ * exception messages are indented, as [[TextLogFormatter]] describes.
+ *
  * When it is a logger's only processor and accepts every severity (its
  * `minimumLevel` is at or below `Severity.Trace.number`), most `log.*` calls
  * skip `onEmit` and format the line with [[TextLogFormatter]] themselves, so a
