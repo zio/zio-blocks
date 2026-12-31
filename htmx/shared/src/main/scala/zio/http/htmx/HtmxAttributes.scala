@@ -29,7 +29,8 @@ import _root_.zio.blocks.html.{CssSelector, Dom, Js}
  * key.
  *
  * Most keys take a narrower type than a string: `hxSwap` takes [[HxSwap]],
- * `hxTarget` takes [[HxTarget]], and selector-only keys take a
+ * `hxTarget`, `hxInclude`, `hxIndicator` and `hxDisabledElt` take [[HxTarget]],
+ * and selector-only keys such as `hxSelect` take a
  * [[zio.blocks.html.CssSelector CssSelector]], so a misspelled value fails at
  * compile time. The request keys (`hxGet`, `hxPost`, ...) take a `String`, a
  * [[zio.http.Path Path]] or a [[zio.http.URL URL]], and the [[HxOnKey]] keys of
@@ -42,7 +43,7 @@ import _root_.zio.blocks.html.{CssSelector, Dom, Js}
  *   hxPost := "/cart/items",
  *   hxTarget := HxTarget.css("#cart"),
  *   hxSwap := HxSwap.OuterHTML,
- *   hxIndicator := CssSelector.id("cart-spinner")
+ *   hxIndicator := HxTarget.css("#cart-spinner")
  * )("Add to cart").render
  * // <button hx-post="/cart/items" hx-target="#cart" hx-swap="outerHTML" hx-indicator="#cart-spinner">Add to cart</button>
  * }}}
@@ -90,7 +91,9 @@ trait HtmxAttributes {
 
   /**
    * `hx-boost`: with `true`, htmx turns the links and forms on and inside the
-   * element into htmx requests that swap the page body.
+   * element into htmx requests that swap the page body. htmx compares the value
+   * with `"true"`, so `false` renders `hx-boost="false"` and disables boost,
+   * including under an ancestor that sets `hxBoost := true`.
    */
   lazy val hxBoost: HtmxAttrKey[Boolean] = HtmxAttrKey.stringValue[Boolean]("hx-boost")
 
@@ -112,6 +115,13 @@ trait HtmxAttributes {
   /**
    * `hx-select-oob`: parts of the response that htmx swaps in out of band, each
    * into the page element with the same `id`.
+   *
+   * htmx 2 reads this attribute as a comma-separated list of
+   * `<id-selector>[:<swap-strategy>]` entries, where the id selector is looked
+   * up in the response (with an optional leading `#`) and the strategy defaults
+   * to `true` (`outerHTML`). This key accepts one
+   * [[zio.blocks.html.CssSelector CssSelector]]; pass `CssSelector.raw` for the
+   * list and strategy forms, which the HTML renderer writes unchanged.
    */
   lazy val hxSelectOob: HtmxAttrKey[CssSelector] = HtmxAttrKey.stringValue[CssSelector]("hx-select-oob")
 
@@ -138,27 +148,39 @@ trait HtmxAttributes {
   /**
    * `hx-disable`: htmx ignores the element and its children.
    *
-   * htmx 2 checks only that the attribute is present, so `hxDisable := false`
-   * disables htmx too; this is a known bug. Leave the attribute out to keep
-   * htmx on.
+   * htmx 2 checks only that the attribute is present, not its value, so the key
+   * is presence-only: `true` renders `hx-disable="true"` and `false` leaves the
+   * attribute out, keeping htmx on.
    */
-  lazy val hxDisable: HtmxAttrKey[Boolean] = HtmxAttrKey.stringValue[Boolean]("hx-disable")
+  lazy val hxDisable: HtmxAttrKey[Boolean] = HtmxAttrKey.optionalValue[Boolean]("hx-disable")(identity)
 
   /**
    * `hx-disabled-elt`: elements that htmx gives the `disabled` attribute while
    * the request is in flight.
+   *
+   * htmx accepts the extended selector forms of [[HxTarget]] (`this`,
+   * `closest`, `find`, `next`, `previous`) and a CSS selector. For a
+   * comma-separated list or the `inherit` keyword, pass the whole value to
+   * `HxTarget.css`.
    */
-  lazy val hxDisabledElt: HtmxAttrKey[CssSelector] = HtmxAttrKey.stringValue[CssSelector]("hx-disabled-elt")
+  lazy val hxDisabledElt: HtmxAttrKey[HxTarget] = HtmxAttrKey.stringValue[HxTarget]("hx-disabled-elt")
 
   /**
    * `hx-indicator`: the element that htmx gives the `htmx-request` class while
    * the request is in flight.
+   *
+   * htmx accepts the extended selector forms of [[HxTarget]] (`this`,
+   * `closest`, `find`, `next`, `previous`) and a CSS selector. For a
+   * comma-separated list or the `inherit` keyword, pass the whole value to
+   * `HxTarget.css`.
    */
-  lazy val hxIndicator: HtmxAttrKey[CssSelector] = HtmxAttrKey.stringValue[CssSelector]("hx-indicator")
+  lazy val hxIndicator: HtmxAttrKey[HxTarget] = HtmxAttrKey.stringValue[HxTarget]("hx-indicator")
 
   /**
    * `hx-include`: more elements whose values htmx adds to the request; see
-   * [[HxTarget]].
+   * [[HxTarget]]. htmx resolves relative forms from the element that triggers
+   * the request and accepts a comma-separated list and the `inherit` keyword;
+   * pass those through `HxTarget.css`.
    */
   lazy val hxInclude: HtmxAttrKey[HxTarget] = HtmxAttrKey.stringValue[HxTarget]("hx-include")
 
@@ -170,7 +192,10 @@ trait HtmxAttributes {
 
   /**
    * `hx-validate`: with `true`, htmx runs the browser's form validation on the
-   * element before the request.
+   * element before the request. htmx compares the value with `"true"`, so
+   * `false` renders `hx-validate="false"`, which behaves like leaving the
+   * attribute out; a `<form>` still validates by default unless it has the HTML
+   * `novalidate` attribute.
    */
   lazy val hxValidate: HtmxAttrKey[Boolean] = HtmxAttrKey.stringValue[Boolean]("hx-validate")
 
@@ -178,11 +203,11 @@ trait HtmxAttributes {
    * `hx-preserve`: htmx keeps the element, matched by `id`, unchanged when the
    * content around it is swapped.
    *
-   * htmx 2 checks only that the attribute is present, so `hxPreserve := false`
-   * preserves the element too; this is a known bug. Leave the attribute out
-   * instead.
+   * htmx 2 checks only that the attribute is present, not its value, so the key
+   * is presence-only: `true` renders `hx-preserve="true"` and `false` leaves
+   * the attribute out.
    */
-  lazy val hxPreserve: HtmxAttrKey[Boolean] = HtmxAttrKey.stringValue[Boolean]("hx-preserve")
+  lazy val hxPreserve: HtmxAttrKey[Boolean] = HtmxAttrKey.optionalValue[Boolean]("hx-preserve")(identity)
 
   /** `hx-encoding`: the request body encoding; see [[HxEncoding]]. */
   lazy val hxEncoding: HtmxAttrKey[HxEncoding] = HtmxAttrKey.stringValue[HxEncoding]("hx-encoding")
@@ -200,7 +225,9 @@ trait HtmxAttributes {
 
   /**
    * `hx-history`: with `false`, htmx keeps the page out of its history cache,
-   * for pages that show sensitive data.
+   * for pages that show sensitive data. htmx looks for `hx-history="false"`
+   * (case-insensitively) anywhere in the document, so `true` renders
+   * `hx-history="true"`, which has no effect.
    */
   lazy val hxHistory: HtmxAttrKey[Boolean] = HtmxAttrKey.stringValue[Boolean]("hx-history")
 
@@ -231,8 +258,28 @@ trait HtmxAttributes {
   lazy val hxDisinherit: HtmxAttrKey[HxAttributeNames] = HtmxAttrKey.stringValue[HxAttributeNames]("hx-disinherit")
 
   /**
+   * Creates an `hx-inherit` attribute that enables inheritance of the named
+   * htmx attributes when `htmx.config.disableInheritance` is on, such as
+   * `hxInherit("hx-target", "hx-get")`, or `hxInherit("*")` for all of them.
+   *
+   * @throws java.lang.IllegalArgumentException
+   *   if a name is blank
+   */
+  def hxInherit(first: String, rest: String*): Dom.Attribute =
+    hxInherit := HxAttributeNames(first, rest*)
+
+  /** The `hx-inherit` key, for an [[HxAttributeNames]] value. */
+  lazy val hxInherit: HtmxAttrKey[HxAttributeNames] = HtmxAttrKey.stringValue[HxAttributeNames]("hx-inherit")
+
+  /**
    * Builds `hx-on:<event>` attributes, which run JavaScript when the event
    * fires: `hxOn.click := Js("...")` renders `hx-on:click`.
+   *
+   * HTML attribute names are lower-cased by the browser, so write htmx event
+   * names in kebab case: `hxOn("htmx:after-swap")` renders
+   * `hx-on:htmx:after-swap`, whereas `hxOn("htmx:afterSwap")` renders an
+   * attribute the browser lower-cases to `hx-on:htmx:afterswap`, which htmx
+   * never fires.
    */
   lazy val hxOn: PartialHxOn = new PartialHxOn
 }

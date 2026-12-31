@@ -315,7 +315,7 @@ In a browser, the button changes to "In cart (1)" and the header's badge changes
 `HxSwapOob.True` replaces the whole element with the same `id`. `HxSwapOob.using(HxSwap.InnerHTML)` swaps only its content, and `HxSwapOob.using(HxSwap.InnerHTML, HxTarget.css("#cart-count"))` names the target explicitly, so the element in the response can have another `id` or none.
 
 :::note
-`HxSwapOob.using` renders only the `HxSwap` strategy. Modifiers on the `HxSwap`, such as `swap(...)` or `settle(...)`, are omitted, because htmx 2 reads `hx-swap-oob` as a bare strategy or `strategy:selector` and would reject a modifier there.
+`HxSwapOob.using` accepts only a bare `HxSwap` strategy and a CSS target. Modifiers on the `HxSwap`, such as `swap(...)` or `settle(...)`, and relative targets such as `HxTarget.closest` are rejected with an `IllegalArgumentException`, because htmx 2 reads `hx-swap-oob` as `true`, a bare strategy, or `strategy:CSS-selector` and cannot parse a modifier or resolve a relative selector there.
 :::
 
 ## Tell the Page Something Happened
@@ -353,7 +353,7 @@ show(cartSummaryFragment)
 
 In a browser, one click on "Add to cart" sends the `POST`, the button and the badge update, the summary sends `GET /cart/summary` with `HX-Trigger: cart-summary` (the requesting element's id) and swaps in the new totals, and `#message` shows "Added Assam".
 
-The JSON payload must be an object. `HxEventPayload.JsonValue` also accepts other JSON values, such as an array, but htmx then treats the whole header as a comma-separated list of event names: in the browser, `HX-Trigger: ["cart-updated"]` fired no `cart-updated` event. To send several plain events, write them as one name list, `HxEventPayload.Event("cart-updated, show-banner")`, or use several keys in one JSON object.
+The JSON payload must be an object. htmx reads the header as JSON only when it starts with `{`; anything else is a comma-separated list of event names. `HxEventPayload.JsonValue` therefore accepts only `Json.Object`, and `HxEventPayload.parse` treats a leading `[` as a plain event name. To send several plain events, write them as one name list, `HxEventPayload.Event("cart-updated, show-banner")`, or use several keys in one JSON object.
 
 :::note
 `HxEventPayload.JsonValue` and `HxLocation` render their JSON with non-ASCII characters written as `\u` escapes, so the header value stays ASCII. htmx parses the escaped JSON back into the same text, and the typed header read gives back the original characters.
@@ -452,7 +452,7 @@ show(checkout())
 The first checkout sends `hx-location` with the JSON object htmx expects, and the second one, with the cart now empty, sends `hx-redirect`. In a browser, "Place order" swaps the receipt into `#main`, the header and the summary stay and both drop to 0 items, the address bar shows `/orders/1001`, and Back returns to the cart. The tab title still says "Cart - Tea Shop", because the fragment has no `<title>`. Back shows the cart as htmx saved it in its history cache, with both teas and a badge of 2: a history cache hit restores the saved snapshot without asking the server.
 
 :::warning
-Always give `HxLocation` a target that is a plain CSS selector, such as `HxTarget.css("#main")`. Without a target, htmx swaps the answer into `<body>`; our handler sees `HX-Request: true` without `HX-Boosted` and sends the `#main` fragment, so the header and the summary disappeared in the browser. `HxLocation` also accepts relative targets, such as `HxTarget.closest("main")`, but htmx 2 resolves the `HX-Location` target with `document.querySelector`, so in the browser it raised `htmx:targetError` and nothing happened. This is a known bug in 0.0.56.
+Always give `HxLocation` a target that is a plain CSS selector, such as `HxTarget.css("#main")`. Without a target, htmx swaps the answer into `<body>`; our handler sees `HX-Request: true` without `HX-Boosted` and sends the `#main` fragment, so the header and the summary disappeared in the browser. htmx 2 resolves the `HX-Location` target with `document.querySelector`, so a relative target such as `HxTarget.closest("main")` raised `htmx:targetError` and nothing happened; `HxLocation` now rejects relative targets with an `IllegalArgumentException` instead of rendering them.
 :::
 
 `HX-Redirect`, `HX-Location` and `HX-Refresh` end htmx's handling of the response before the swap. An `HxTriggerHeader` sent with them still fires, but `HxTriggerAfterSwap` and `HxTriggerAfterSettle` don't: in the browser, a response with `HX-Redirect` and `HX-Trigger-After-Settle` fired only the `HX-Trigger` event before the new page loaded.
@@ -517,7 +517,7 @@ def catalogRoute(request: Request): Response = {
 }
 ```
 
-`HxUrlUpdate` is the same type the `hxPushUrl` attribute takes, so `HxUrlUpdate(true)`, `HxUrlUpdate(false)` and a URL work in both places. The handler adds the header only to an htmx fragment, because a full page load already shows its own URL. `catalogUrl` leaves out the default sort, so a sort by name replaces the address with `/?category=Green` and a sort by price with `/?category=Green&sort=price`:
+`HxUrlUpdate` is the same type the `hxPushUrl` attribute takes, but the headers and attributes differ in how htmx reads `true`: on the attribute, `HxUrlUpdate(true)` means the request URL, while `HX-Push-Url` and `HX-Replace-Url` accept only a URL or the literal `false`, and htmx would treat `true` as the relative URL `true`. The header codecs reject `HxUrlUpdate.Enabled`; use `HxUrlUpdate.Disabled` or a URL here. The handler adds the header only to an htmx fragment, because a full page load already shows its own URL. `catalogUrl` leaves out the default sort, so a sort by name replaces the address with `/?category=Green` and a sort by price with `/?category=Green&sort=price`:
 
 ```scala mdoc
 show(catalogRoute(get("/?category=Green&sort=price", HxRequest(true))))

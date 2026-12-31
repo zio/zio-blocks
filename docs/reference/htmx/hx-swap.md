@@ -42,7 +42,7 @@ Core HTMX strategies define where and how content replaces the DOM:
 - `HxSwap.BeforeEnd` — Inserts the response as the last child of the target element.
 - `HxSwap.AfterEnd` — Inserts the response as a sibling after the target element.
 - `HxSwap.Delete` — Removes the target element; response content is discarded.
-- `HxSwap.NoneSwap` — Prevents any content from being swapped into the DOM; the response is ignored.
+- `HxSwap.NoneSwap` — Does not put the response into the target; out-of-band elements in the response are still swapped.
 
 All strategies are available as immutable `HxSwap` values, ready for modifier chaining:
 
@@ -121,7 +121,7 @@ div(hxSwap := HxSwap.InnerHTML.scroll(HxSwap.ScrollPosition.Top))
 div(hxSwap := HxSwap.BeforeEnd.scroll(HxSwap.ScrollPosition.Bottom))
 ```
 
-**`scroll(target: HxTarget, position: HxSwap.ScrollPosition)`** adds the extended form `scroll:<selector>:top` or `scroll:<selector>:bottom`, which scrolls the element the target selects instead of the swapped content:
+**`scroll(target: HxTarget, position: HxSwap.ScrollPosition)`** adds the extended form `scroll:<selector>:top` or `scroll:<selector>:bottom`, which scrolls the element the target selects instead of the swapped content. htmx splits `hx-swap` on whitespace, so the target must be a single token without whitespace: a CSS selector such as `HxTarget.css("#panel")`, or the bare `HxTarget.next` / `HxTarget.previous`. Compound relative forms such as `HxTarget.closest("form")`, `HxTarget.find("x")`, `HxTarget.next(".item")` and `HxTarget.This` are rejected. htmx resolves the target from the first settled element (usually the target itself, or the first inserted element for a replacing swap):
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -130,7 +130,7 @@ import zio.http.htmx._
 div(hxSwap := HxSwap.InnerHTML.scroll(HxTarget.css("#panel"), HxSwap.ScrollPosition.Bottom))
 ```
 
-**`show(position: HxSwap.ShowPosition)`** adds a `show:` modifier to control where newly swapped content becomes visible. Valid positions are `HxSwap.ShowPosition.Top` and `HxSwap.ShowPosition.Bottom`, and the two-argument overload **`show(target: HxTarget, position: HxSwap.ShowPosition)`** adds `show:<selector>:top` or `show:<selector>:bottom`; `HxTarget.css("window")` scrolls the viewport as `show:window:top` or `show:window:bottom`:
+**`show(position: HxSwap.ShowPosition)`** adds a `show:` modifier to control where newly swapped content becomes visible. Valid positions are `HxSwap.ShowPosition.Top`, `HxSwap.ShowPosition.Bottom` and `HxSwap.ShowPosition.None_`. `HxSwap.ShowPosition.None_` renders `show:none`; htmx uses it to turn off the `show:top` default that boosted links and forms get. The two-argument overload **`show(target: HxTarget, position: HxSwap.ShowPosition)`** adds `show:<selector>:top`, `show:<selector>:bottom` or `show:<selector>:none`; `HxTarget.css("window")` scrolls the viewport as `show:window:top` or `show:window:bottom`. Like `scroll(target, position)`, it requires a single-token target without whitespace, allows bare `HxTarget.next` / `HxTarget.previous`, and rejects compound relative forms and `HxTarget.This`.
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -181,7 +181,7 @@ val swap = HxSwap.InnerHTML.swap(1.second).settle(500.millis).transition
 swap.render  // "innerHTML swap:1s settle:500ms transition:true"
 ```
 
-**`HxSwap.parse(value: String): Either[String, HxSwap]`** decodes a rendered HTMX swap string into a typed `HxSwap` value. The parser accepts the same format that `render` produces, including targeted `scroll:<selector>:top` and `show:<selector>:top` forms and htmx's `focus-scroll:true`/`focus-scroll:false` token (the legacy `focusScroll:` token is also accepted):
+**`HxSwap.parse(value: String): Either[String, HxSwap]`** decodes a rendered HTMX swap string into a typed `HxSwap` value. The parser accepts the same format that `render` produces, including targeted `scroll:<selector>:top`/`:bottom` and `show:<selector>:top`/`:bottom`/`:none` forms, `show:none`, `transition:false`/`ignoreTitle:false` (which equal the defaults and render as no modifier), and htmx's `focus-scroll:true`/`focus-scroll:false` token (the legacy `focusScroll:` token is also accepted):
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -193,6 +193,8 @@ val parsed = HxSwap.parse("outerHTML swap:2s settle:250ms transition:true scroll
 val targeted = HxSwap.parse("innerHTML scroll:#panel:bottom show:window:top")
 // Right(HxSwap.InnerHTML.scroll(HxTarget.css("#panel"), Bottom).show(HxTarget.css("window"), Top))
 ```
+
+Delays are whole numbers with an `ms` or `s` suffix, or bare milliseconds; fractions such as `1.5s` and the `m` (minutes) suffix are intentionally rejected even though htmx's own `parseInterval` accepts them.
 
 Parse failures return a descriptive `Left` with the error reason:
 
@@ -291,3 +293,5 @@ button(
 ```
 
 The `ToHtmxValue[HxSwap]` type class renders automatically, enabling you to assign `HxSwap` values directly using the `:=` operator on the `hxSwap` attribute key.
+
+For `hx-swap-oob`, pass only a bare `HxSwap` strategy to `HxSwapOob.using`: htmx accepts no modifiers there, so `HxSwapOob.using` rejects a modifier-bearing `HxSwap` with an `IllegalArgumentException`.

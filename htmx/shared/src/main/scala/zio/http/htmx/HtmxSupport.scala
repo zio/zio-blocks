@@ -43,7 +43,9 @@ private[htmx] object HtmxSupport {
 
   /**
    * Parses `<n>ms`, `<n>s` or a bare number of milliseconds, where `n` is a
-   * non-negative whole number.
+   * non-negative whole number. htmx's `parseInterval` also accepts an `m`
+   * (minutes) suffix and fractions such as `1.5s`; those are intentionally not
+   * accepted here.
    */
   def parseDuration(value: String): Either[String, FiniteDuration] =
     if (value.endsWith("ms")) {
