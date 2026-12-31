@@ -2000,6 +2000,19 @@ object JsonCodecDeriverSpec extends SchemaBaseSpec {
         decodeError("""{"bl":false}""", "missing required field \"b\" at: .", codec3) &&
         decodeError("""{"bl":false,"s":"VVV"}""", "missing required field \"b\" at: .", codec3)
       },
+      test("None and empty collections are left out only when a missing field decodes to them") {
+        val codec = Schema[OtherDefaults].derive(JsonCodecDeriver.withTransientDefaultValue(false))
+        roundTrip(
+          OtherDefaults(None, Maybe.absent, Nil, Map.empty, None, Nil, None, Nil),
+          """{"someOpt":null,"presentMaybe":null,"list":[],"map":{}}""",
+          codec
+        ) &&
+        roundTrip(
+          OtherDefaults(noDefaultOpt = Some(1), noDefaultList = List(2)),
+          """{"someOpt":"a","presentMaybe":"b","list":["c"],"map":{"d":1},"noDefaultOpt":1,"noDefaultList":[2]}""",
+          codec
+        )
+      },
       test("tuple record with a custom codec for primitives injected by type names") {
         val codec = Schema
           .derived[Tuple10[Unit, Boolean, Byte, Short, Int, Long, Float, Double, Char, String]]
@@ -3961,6 +3974,21 @@ object JsonCodecDeriverSpec extends SchemaBaseSpec {
 
     val bigInt: Lens[Record5, BigInt]         = $(_.bigInt)
     val bigDecimal: Lens[Record5, BigDecimal] = $(_.bigDecimal)
+  }
+
+  case class OtherDefaults(
+    someOpt: Option[String] = Some("a"),
+    presentMaybe: Maybe[String] = Maybe.present("b"),
+    list: List[String] = List("c"),
+    map: Map[String, Int] = Map("d" -> 1),
+    noneOpt: Option[String] = None,
+    emptyList: List[String] = Nil,
+    noDefaultOpt: Option[Int],
+    noDefaultList: List[Int]
+  )
+
+  object OtherDefaults {
+    implicit val schema: Schema[OtherDefaults] = Schema.derived
   }
 
   case class Record6(
