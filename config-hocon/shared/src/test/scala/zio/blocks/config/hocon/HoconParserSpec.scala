@@ -289,6 +289,26 @@ object HoconParserSpec extends ZIOSpecDefault {
             )
           )
         )
+      },
+      test("quoted key with dot is a single key segment") {
+        val result = parsed("\"metrics.prefix\" = app\n\"cache.ttl\" = 60\ncache = redis")
+        assertTrue(
+          result == HoconValue.Obj(
+            Map(
+              "metrics.prefix" -> HoconValue.Str("app"),
+              "cache.ttl"      -> HoconValue.Num(60.0),
+              "cache"          -> HoconValue.Str("redis")
+            )
+          )
+        )
+      },
+      test("partly quoted key keeps dot inside quoted segment") {
+        val result = parsed("""{ a."b.c" = 1 }""")
+        assertTrue(
+          result == HoconValue.Obj(
+            Map("a" -> HoconValue.Obj(Map("b.c" -> HoconValue.Num(1.0))))
+          )
+        )
       }
     ),
     suite("object merging")(
@@ -369,8 +389,28 @@ object HoconParserSpec extends ZIOSpecDefault {
         assertTrue(
           result == HoconValue.Obj(
             Map(
-              "db"  -> HoconValue.Obj(Map("host" -> HoconValue.Str("localhost"))),
+              "db" -> HoconValue.Obj(
+                Map(
+                  "host" -> HoconValue.Str("localhost")
+                )
+              ),
               "url" -> HoconValue.Str("localhost")
+            )
+          )
+        )
+      },
+      test("resolves quoted key with dot in substitution") {
+        val input =
+          """{
+            |  "metrics.prefix" = app
+            |  name = ${"metrics.prefix"}
+            |}""".stripMargin
+        val result = parsed(input)
+        assertTrue(
+          result == HoconValue.Obj(
+            Map(
+              "metrics.prefix" -> HoconValue.Str("app"),
+              "name"           -> HoconValue.Str("app")
             )
           )
         )

@@ -223,24 +223,44 @@ object HoconParser {
 
     // ── Key parsing ──────────────────────────────────────────────────
 
-    private def parseKey(): String =
-      if (ch == '"') parseQuotedString()
-      else parseUnquotedKey()
-
-    private def parseUnquotedKey(): String = {
+    private def parseKey(): String = {
       val sb = new java.lang.StringBuilder()
       while (
         !eof && !isKeySeparator(ch) && ch != '{' && ch != '}' && ch != '[' && ch != ']' &&
         ch != ',' && ch != '\n' && ch != '#'
       ) {
         if (ch == '/' && pos + 1 < len && input.charAt(pos + 1) == '/') {
-          // start of // comment — stop here
           val result = sb.toString.trim
           if (result.isEmpty) error("Empty key")
           return result
+        } else if (ch == '"') {
+          val s =
+            if (pos + 2 < len && input.charAt(pos + 1) == '"' && input.charAt(pos + 2) == '"') parseTripleQuotedString()
+            else parseQuotedString()
+          sb.append('"')
+          var i = 0
+          while (i < s.length) {
+            val c = s.charAt(i)
+            if (c == '"' || c == '\\') sb.append('\\')
+            sb.append(c)
+            i += 1
+          }
+          sb.append('"')
+          var j = pos
+          while (j < len && (input.charAt(j) == ' ' || input.charAt(j) == '\t' || input.charAt(j) == '\r')) j += 1
+          if (j < len) {
+            val nc = input.charAt(j)
+            val ok =
+              nc == '.' || nc == '=' || nc == ':' || nc == '+' || nc == '{' || nc == '}' ||
+                nc == '[' || nc == ']' || nc == ',' || nc == '\n' || nc == '#' ||
+                (nc == '/' && j + 1 < len && input.charAt(j + 1) == '/')
+            if (!ok && j != pos) error(s"Unexpected character '$nc' after quoted key")
+          }
+          pos = j
+        } else {
+          sb.append(ch)
+          pos += 1
         }
-        sb.append(ch)
-        pos += 1
       }
       val result = sb.toString.trim
       if (result.isEmpty) error("Empty key")
@@ -556,8 +576,7 @@ object HoconParser {
   }
 
   private def splitKeyPath(key: String): Seq[String] = {
-    // Split on dots outside quotes, as in a."b.c". A fully quoted key arrives here
-    // without its quotes, so "a.b" is split too.
+    // Split on dots outside quotes, as in a."b.c" or a fully quoted "metrics.prefix".
     val parts = new scala.collection.mutable.ArrayBuffer[String]()
     val sb    = new java.lang.StringBuilder()
     var i     = 0
@@ -565,7 +584,23 @@ object HoconParser {
     while (i < key.length) {
       val c = key.charAt(i)
       if (c == '"') { inQ = !inQ; i += 1 }
-      else if (c == '.' && !inQ) {
+      else if (c == '\\' && inQ && i + 1 < key.length) {
+        val next = key.charAt(i + 1)
+        next match {
+          case '"'                       => sb.append('"'); i += 2
+          case '\\'                      => sb.append('\\'); i += 2
+          case '/'                       => sb.append('/'); i += 2
+          case 'b'                       => sb.append('\b'); i += 2
+          case 'f'                       => sb.append('\f'); i += 2
+          case 'n'                       => sb.append('\n'); i += 2
+          case 'r'                       => sb.append('\r'); i += 2
+          case 't'                       => sb.append('\t'); i += 2
+          case 'u' if i + 5 < key.length =>
+            try { sb.append(Integer.parseInt(key.substring(i + 2, i + 6), 16).toChar); i += 6 }
+            catch { case _: NumberFormatException => sb.append(c); i += 1 }
+          case _ => sb.append(c); i += 1
+        }
+      } else if (c == '.' && !inQ) {
         parts += sb.toString
         sb.setLength(0)
         i += 1
