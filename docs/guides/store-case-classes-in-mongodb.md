@@ -221,7 +221,7 @@ We create the id in the application with `new ObjectId()` before inserting the t
 Don't make the id an `Option[ObjectId]` so the driver can fill it in. `None` is stored as BSON `null`, so the `_id` field is present as `null` rather than absent, and a second document with a `null` `_id` fails the unique index (`E11000 duplicate key error`).
 :::
 
-You don't need `BsonSchemaCodec.Config#withNativeObjectId` for this: the `ObjectIdSupport` import already selects the native type, and in 0.0.56 the setting changes nothing.
+You don't need `BsonSchemaCodec.Config#withNativeObjectId` for this: the `ObjectIdSupport` import already selects the native type, which is the default. Call `withNativeObjectId(false)` only if you want ObjectIds stored as their hex strings.
 
 <details>
   <summary>Runnable version, with setup from the previous section: <code>Step2ObjectIdExample.scala</code></summary>

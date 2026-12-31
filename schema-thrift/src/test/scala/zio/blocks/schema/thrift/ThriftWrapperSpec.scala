@@ -113,6 +113,38 @@ object ThriftWrapperSpec extends SchemaBaseSpec {
     implicit val schema: Schema[WrapperInOption] = Schema.derived
   }
 
+  case class EventV2(service: String, traceId: UserId)
+
+  object EventV2 {
+    implicit val schema: Schema[EventV2] = Schema.derived
+  }
+
+  case class EventV1(service: String)
+
+  object EventV1 {
+    implicit val schema: Schema[EventV1] = Schema.derived
+  }
+
+  case class PingV2(host: String, ack: Unit)
+
+  object PingV2 {
+    implicit val schema: Schema[PingV2] = Schema.derived
+  }
+
+  case class PingV1(host: String)
+
+  object PingV1 {
+    implicit val schema: Schema[PingV1] = Schema.derived
+  }
+
+  sealed trait WrappedVariant
+
+  object WrappedVariant {
+    case class Active(id: UserId) extends WrappedVariant
+
+    implicit val schema: Schema[WrappedVariant] = Schema.derived
+  }
+
   def roundTrip[A](value: A)(implicit schema: Schema[A]): TestResult = {
     val bytes = schema.encode(ThriftFormat)(value)
     assertTrue(schema.decode(ThriftFormat)(bytes) == Right(value))
@@ -173,6 +205,108 @@ object ThriftWrapperSpec extends SchemaBaseSpec {
       },
       test("encode/decode wrapper with min Long value") {
         roundTrip(UserId(Long.MinValue))
+      }
+    ),
+    suite("field type headers")(
+      test("wrapper field carries wrapped type and an older reader skips it") {
+        val codec    = Schema[EventV2].derive(ThriftFormat)
+        val bytes    = codec.encode(EventV2("billing", UserId(Long.MaxValue)))
+        val protocol = new org.apache.thrift.protocol.TBinaryProtocol(
+          new org.apache.thrift.transport.TMemoryInputTransport(bytes)
+        )
+        val first = protocol.readFieldBegin()
+        protocol.readString()
+        protocol.readFieldEnd()
+        val second       = protocol.readFieldBegin()
+        val skipProtocol = new org.apache.thrift.protocol.TBinaryProtocol(
+          new org.apache.thrift.transport.TMemoryInputTransport(bytes)
+        )
+        assertTrue(
+          first.`type` == org.apache.thrift.protocol.TType.STRING,
+          second.`type` == org.apache.thrift.protocol.TType.I64,
+          second.id == 2.toShort,
+          scala.util
+            .Try(
+              org.apache.thrift.protocol.TProtocolUtil.skip(skipProtocol, org.apache.thrift.protocol.TType.STRUCT)
+            )
+            .isSuccess,
+          Schema[EventV1].derive(ThriftFormat).decode(bytes) == Right(EventV1("billing"))
+        )
+      },
+      test("list of wrappers declares the wrapped element type") {
+        val bytes = Schema[List[UserId]].derive(ThriftFormat).encode(List(UserId(1L)))
+        assertTrue(bytes(0) == org.apache.thrift.protocol.TType.I64)
+      },
+      test("Unit field is an empty struct and an older reader skips it") {
+        val codec    = Schema[PingV2].derive(ThriftFormat)
+        val bytes    = codec.encode(PingV2("api-1", ()))
+        val protocol = new org.apache.thrift.protocol.TBinaryProtocol(
+          new org.apache.thrift.transport.TMemoryInputTransport(bytes)
+        )
+        val first = protocol.readFieldBegin()
+        protocol.readString()
+        protocol.readFieldEnd()
+        val second       = protocol.readFieldBegin()
+        val skipProtocol = new org.apache.thrift.protocol.TBinaryProtocol(
+          new org.apache.thrift.transport.TMemoryInputTransport(bytes)
+        )
+        assertTrue(
+          first.`type` == org.apache.thrift.protocol.TType.STRING,
+          second.`type` == org.apache.thrift.protocol.TType.STRUCT,
+          second.id == 2.toShort,
+          scala.util
+            .Try(
+              org.apache.thrift.protocol.TProtocolUtil.skip(skipProtocol, org.apache.thrift.protocol.TType.STRUCT)
+            )
+            .isSuccess,
+          Schema[PingV1].derive(ThriftFormat).decode(bytes) == Right(PingV1("api-1")),
+          Schema[PingV2].derive(ThriftFormat).decode(bytes) == Right(PingV2("api-1", ())),
+          Schema[PingV2].derive(ThriftFormat).decode(Schema[PingV1].derive(ThriftFormat).encode(PingV1("api-1"))) ==
+            Right(PingV2("api-1", ()))
+        )
+      },
+      test("decodes Unit written by older versions with a VOID header") {
+        val transport = new org.apache.thrift.transport.TMemoryBuffer(64)
+        val protocol  = new org.apache.thrift.protocol.TBinaryProtocol(transport)
+        protocol.writeFieldBegin(
+          new org.apache.thrift.protocol.TField("host", org.apache.thrift.protocol.TType.STRING, 1)
+        )
+        protocol.writeString("api-1")
+        protocol.writeFieldEnd()
+        protocol.writeFieldBegin(new org.apache.thrift.protocol.TField("ack", org.apache.thrift.protocol.TType.VOID, 2))
+        protocol.writeFieldEnd()
+        protocol.writeFieldStop()
+        val bytes = transport.getArray().take(transport.length())
+        assertTrue(
+          Schema[PingV2].derive(ThriftFormat).decode(bytes) == Right(PingV2("api-1", ())),
+          Schema[PingV1].derive(ThriftFormat).decode(bytes) == Right(PingV1("api-1"))
+        )
+      },
+      test("wrapper map key and value headers carry the wrapped type") {
+        val bytes    = Schema[Map[UserId, UserId]].derive(ThriftFormat).encode(Map(UserId(1L) -> UserId(2L)))
+        val protocol = new org.apache.thrift.protocol.TBinaryProtocol(
+          new org.apache.thrift.transport.TMemoryInputTransport(bytes)
+        )
+        val header = protocol.readMapBegin()
+        assertTrue(
+          header.keyType == org.apache.thrift.protocol.TType.I64,
+          header.valueType == org.apache.thrift.protocol.TType.I64,
+          header.size == 1
+        )
+      },
+      test("variant case wrapper field carries the wrapped type") {
+        val bytes    = Schema[WrappedVariant].derive(ThriftFormat).encode(WrappedVariant.Active(UserId(1L)))
+        val protocol = new org.apache.thrift.protocol.TBinaryProtocol(
+          new org.apache.thrift.transport.TMemoryInputTransport(bytes)
+        )
+        val caseField  = protocol.readFieldBegin()
+        val innerField = protocol.readFieldBegin()
+        assertTrue(
+          caseField.`type` == org.apache.thrift.protocol.TType.STRUCT,
+          caseField.id == 1.toShort,
+          innerField.`type` == org.apache.thrift.protocol.TType.I64,
+          innerField.id == 1.toShort
+        )
       }
     )
   )

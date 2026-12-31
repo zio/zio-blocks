@@ -754,7 +754,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
         ) &&
         roundTrip[TrafficLight](TrafficLight.Green, 1) &&
         roundTrip[TrafficLight](TrafficLight.Yellow, 1) &&
-        roundTrip[TrafficLight](TrafficLight.Red, 1)
+        roundTrip[TrafficLight](TrafficLight.Red, 1) &&
         decodeError[TrafficLight](Array[Byte](6), "Expected enum index from 0 to 2, got 3 at: .")
       },
       test("option") {
