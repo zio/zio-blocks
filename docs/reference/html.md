@@ -837,6 +837,8 @@ html"<script>var shopper = '$shopper';</script>"
 
 `js""` quotes and escapes a string, so write no quotes around the value. `css""` escapes quotes, `<`, `>` and `&` in a string but lets `;`, `{` and `}` through, so do not give it untrusted text. `Js(...)` and `Css.Raw(...)` are inserted as written; pass them only trusted text. Whatever the value, `</` renders as `<\/`, so it cannot close the element.
 
+The output for a `String` is a JavaScript literal, not JSON: it writes `'` as `\'`, which JSON parsers reject. In a data script such as `<script type="application/ld+json">`, put the whole document in one value of a type with a `Schema`, as in `${js"$product"}`. That is encoded as JSON, with `<` and `>` escaped.
+
 Attributes of the `script` tag, such as `src` or `data-id`, and event handlers such as `onclick="$code"` are attribute values as everywhere else.
 
 :::note Source compatibility
