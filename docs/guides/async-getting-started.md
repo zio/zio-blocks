@@ -176,7 +176,7 @@ Try deleting the `Async.async { … }` wrapper — the compiler will tell you im
 :::
 
 :::note[Scala.js direct-position cancellation]
-On Scala.js, an `Async.async` block whose awaits are all in direct position compiles to native `js.async`/`js.await` over a `js.Promise`, which cannot propagate cancellation to awaited leaves. Cancelling the returned `Async` or a `Running` on it stops waiting but does not call `Pollable.cancel` on an awaited `Async.cancellable` or `Async.fromCompletionStage`. Compose cancellable steps with explicit `map`/`flatMap` on Scala.js (or cancel the source's own handle directly); on the JVM `Async.async` propagates cancellation normally. This is an accepted platform limitation.
+On Scala.js, an `Async.async` block whose awaits are all in direct position compiles to native `js.async`/`js.await` over a `js.Promise`, which cannot propagate cancellation to awaited leaves. Cancelling the returned `Async` or a `Running` on it stops waiting but does not call `Pollable.cancel` on an awaited `Async.cancellable` leaf (or `Async.fromCompletionStage` on the JVM). Compose cancellable steps with explicit `map`/`flatMap` on Scala.js (or cancel the source's own handle directly); on the JVM `Async.async` propagates cancellation normally. This is an accepted platform limitation.
 :::
 
 <details>

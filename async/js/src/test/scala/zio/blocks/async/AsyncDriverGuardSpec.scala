@@ -57,6 +57,10 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
     case _ => false
   }
 
+  private final class ThrowingPoll extends Pollable[Int] {
+    def poll(onComplete: Runnable): Async[Int] = throw new RuntimeException("poll-boom")
+  }
+
   def spec = suite("AsyncDriverGuardSpec (Scala.js)")(
     test("toFuture active: block, toFuture, toJsPromise and start fail fast; first future completes") {
       val pending  = new ManualPending(42)
@@ -136,6 +140,37 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
       val next = pending.toFuture
       pending.complete()
       ZIO.fromFuture(_ => next).map(value => assertTrue(value == 9))
+    },
+    test("a poll exception releases the driver claim") {
+      val throwing = new ThrowingPoll
+      val first    = throwing.toFuture
+      val second   = Try(throwing.toFuture).toOption
+      val pair     = second match {
+        case Some(secondFuture) =>
+          for {
+            e1 <- ZIO.fromFuture(_ => first.failed)
+            e2 <- ZIO.fromFuture(_ => secondFuture.failed)
+          } yield (e1.getMessage, e2.getMessage)
+        case None => ZIO.succeed(("second threw", ""))
+      }
+      pair.map { case (m1, m2) => assertTrue(m1 == "poll-boom", m2 == "poll-boom") }
+    },
+    test("depth-1 pollable-as-value carriers claim their wrapped pollable") {
+      val inner   = new ManualPending(42)
+      val wrapped = Async.succeed(inner)
+      val running = wrapped.start
+      val second  = Try(wrapped.start).failed.toOption
+      val future  = running.toFuture
+      inner.complete()
+      ZIO.fromFuture(_ => future).map(value => assertTrue(alreadyDriven(second), value.asInstanceOf[AnyRef] eq inner))
+    },
+    test("Async.reschedule is guarded as a single-driver raw Async") {
+      val pending = new ManualPending(42)
+      val fa      = Async.reschedule[Int](() => pending)
+      val first   = fa.toFuture
+      val second  = Try(fa.toFuture).failed.toOption
+      pending.complete()
+      ZIO.fromFuture(_ => first).map(value => assertTrue(alreadyDriven(second), value == 42))
     }
-  )
+  ) @@ TestAspect.timeout(30.seconds)
 }

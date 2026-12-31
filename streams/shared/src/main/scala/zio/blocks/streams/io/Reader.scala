@@ -2497,7 +2497,7 @@ object Reader {
     override def readShort(sentinel: Int)(implicit ev: A <:< Short): Async[Int] =
       pull(sentinel)(_.readShortPhysical(sentinel))(_ == sentinel)
     override def readInt(sentinel: Long)(implicit ev: A <:< Int): Async[Long] =
-      intPull.prepare(sentinel)
+      new IntPull().prepare(sentinel)
     override private[streams] def pollInt(
       sentinel: Long,
       onComplete: Runnable,
@@ -2537,7 +2537,6 @@ object Reader {
       if (n <= 0) Async.succeed(Chunk.empty)
       else pull[Chunk[B]](Chunk.empty[B])(_.readUpToN[B](n))(_.isEmpty)
 
-    private val intPull = new IntPull
     private val intPoll = new IntPoll
 
     private final class IntPoll extends Async.LongStepFold[Unit] {
@@ -2553,7 +2552,7 @@ object Reader {
       def pendingLong(pollable: Pollable[Long]): Unit =
         downstream.pendingLong(
           pollable
-            .flatMap(value => continueInt(reader, token, value, sentinel))
+            .flatMap(value => continueInt(reader, token, value, sentinel, new IntPull()))
             .asInstanceOf[Pollable[Long]]
         )
 
@@ -2561,7 +2560,7 @@ object Reader {
         if (!accepted) downstream.successLong(sentinel)
         else if (value != sentinel) downstream.successLong(value)
         else {
-          val continued = continueInt(reader, token, value, sentinel)
+          val continued = continueInt(reader, token, value, sentinel, new IntPull())
           val observed  = continued match {
             case pending: Pollable[?] =>
               try pending.asInstanceOf[Pollable[Long]].poll(onComplete)
@@ -2634,7 +2633,7 @@ object Reader {
       }
 
       private def continue(reader: AsyncReader[A], token: Long, result: Long): Async[Long] =
-        continueInt(reader, token, result, sentinel)
+        continueInt(reader, token, result, sentinel, this)
 
       private def failed(reader: AsyncReader[A], token: Long): Async[Long] = {
         val accepted = synchronized(!closed && epoch == token && (current eq reader))
@@ -2650,11 +2649,17 @@ object Reader {
       }
     }
 
-    private def continueInt(reader: AsyncReader[A], token: Long, result: Long, sentinel: Long): Async[Long] = {
+    private def continueInt(
+      reader: AsyncReader[A],
+      token: Long,
+      result: Long,
+      sentinel: Long,
+      nextPull: IntPull
+    ): Async[Long] = {
       val accepted = synchronized(!closed && epoch == token && (current eq reader))
       if (!accepted) Async.succeed(sentinel)
       else if (result != sentinel) Async.succeed(result)
-      else next(reader, token).flatMap(if (_) intPull.prepare(sentinel) else Async.succeed(sentinel))
+      else next(reader, token).flatMap(if (_) nextPull.prepare(sentinel) else Async.succeed(sentinel))
     }
 
     private def lazyEffect[B](closedEffect: => Async[B])(f: (AsyncReader[A], Long) => Async[B]): Async[B] =

@@ -38,6 +38,12 @@ private[async] object AsyncPromiseMacro {
     '{ Async.promiseInternal[A](c => $body(using c)) }
   }
 
+  def cancellableImpl[A: Type](body: Expr[Completer[A] ?=> (() => Unit)])(using Quotes): Expr[Async[A]] = {
+    import quotes.reflect.*
+    rejectDiscardedFunctionBody(body.asTerm)
+    '{ Async.cancellablePromise[A](c => $body(using c)) }
+  }
+
   private def rejectDiscardedFunctionBody(using Quotes)(term: quotes.reflect.Term): Unit = {
     import quotes.reflect.*
 
@@ -78,8 +84,8 @@ private[async] object AsyncPromiseMacro {
         if (stats.isEmpty) checkBodyRhs(expr)
         else if (stats.exists(isLambdaStatement) && isUnitLiteral(expr))
           report.errorAndAbort(
-            "Async.promise body is a function value `(c: Completer[A]) => ...`; it is never executed. " +
-              "Write `{ c ?=> ... }`, call `succeed`/`fail` directly, or use `summon[Completer[A]]`."
+            "Async.promise / Async.cancellable body discards a function value `(c: Completer[A]) => ...`; " +
+              "it is never executed. Write `{ c ?=> ... }`, call `succeed`/`fail` directly, or use `summon[Completer[A]]`."
           )
       case _ => ()
     }

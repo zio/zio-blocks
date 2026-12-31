@@ -59,13 +59,13 @@ private[async] object AsyncRunner {
       run
     } else if (AsyncEncoding.isSuspended(any)) {
       val pollable = any.asInstanceOf[Pollable[A]]
-      Async.claimDriver(pollable)
+      val claim    = Async.claimDriver(pollable)
       try {
-        val run = new SuspendedRunning[A](pollable, executionOwner, cancellationBatch, pollable)
+        val run = new SuspendedRunning[A](pollable, executionOwner, cancellationBatch, pollable, claim)
         register(run)
         run.drive()
         run
-      } catch { case t: Throwable => Async.releaseDriver(pollable); throw t }
+      } catch { case t: Throwable => Async.releaseDriver(pollable, claim); throw t }
     } else if (any.isInstanceOf[AsyncEncoding.WrappedPollable]) {
       // A depth-1 ready success whose value is the user pollable itself: drive
       // it for its effects via microtasks — `start` cannot block on JS — and
@@ -80,18 +80,19 @@ private[async] object AsyncRunner {
         run
       } else {
         val pollable = w.value.asInstanceOf[Pollable[A]]
-        Async.claimDriver(pollable)
+        val claim    = Async.claimDriver(pollable)
         try {
           val run = new SuspendedRunning[A](
             Async.slowPath.observe(pollable, w.value.asInstanceOf[A]),
             executionOwner,
             cancellationBatch,
-            pollable
+            pollable,
+            claim
           )
           register(run)
           run.drive()
           run
-        } catch { case t: Throwable => Async.releaseDriver(pollable); throw t }
+        } catch { case t: Throwable => Async.releaseDriver(pollable, claim); throw t }
       }
     } else {
       val run = new CompletedRunning[A](any)
@@ -130,7 +131,8 @@ private[async] object AsyncRunner {
     initial: Pollable[A],
     executionOwner: AnyRef,
     cancellationBatch: AnyRef,
-    claimed: Pollable[?]
+    claimed: Pollable[?],
+    claimToken: AnyRef
   ) extends Async.Running[A] {
 
     private[blocks] def isDriverThread: Boolean = polling
@@ -239,10 +241,15 @@ private[async] object AsyncRunner {
       polling = false
     }
 
-    private def releaseClaim(): Unit = if (claimed ne null) Async.releaseDriver(claimed)
+    private def markClaimInactive(): Unit =
+      if ((claimed ne null) && (claimToken ne null)) Async.markClaimInactive(claimToken)
+
+    private def releaseClaim(): Unit =
+      if ((claimed ne null) && (claimToken ne null)) Async.releaseDriver(claimed, claimToken)
 
     private def complete(value: Any): Unit =
       if (!cancelled && !settled) {
+        markClaimInactive()
         settled = true
         terminal = value
         hasTerminal = true
@@ -278,7 +285,6 @@ private[async] object AsyncRunner {
       if (!settled) {
         settled = true
         cancelled = true
-        releaseClaim()
         val joined = new CancellationCleanup
         cancellationCleanup = joined
         cancellationEffect = joined.effect
@@ -291,6 +297,8 @@ private[async] object AsyncRunner {
           joined.primary(cleanup)
           if (!polling) joined.noReplacement()
         }
+        markClaimInactive()
+        releaseClaim()
       }
       if (cancellationEffect == null) Async.succeed(()) else cancellationEffect
     }
@@ -299,7 +307,6 @@ private[async] object AsyncRunner {
       if (!settled) {
         settled = true
         cancelled = true
-        releaseClaim()
         val joined = new CancellationCleanup
         cancellationCleanup = joined
         cancellationEffect = joined.effect
@@ -312,6 +319,8 @@ private[async] object AsyncRunner {
           joined.primary(cleanup)
           if (!polling) joined.noReplacement()
         }
+        markClaimInactive()
+        releaseClaim()
         driveCleanup(joined.effect, onCleanupFailure, executionOwner, cancellationBatch)
       }
   }

@@ -809,7 +809,9 @@ private[streams] object AsyncConcurrentReaders {
       if (hook ne null) hook()
     }
 
-    private final class PullOperation[B](cancelResult: () => B, effect: Long => Async[B]) extends Async.Operation[B] {
+    private final class PullOperation[B](cancelResult: () => B, effect: Long => Async[B])
+        extends Async.Operation[B]
+        with FanOutSafe {
       private val completion                       = new Completer[B]
       private var started                          = false
       private var cancelled                        = false

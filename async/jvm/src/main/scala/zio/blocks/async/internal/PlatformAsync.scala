@@ -38,25 +38,94 @@ private[async] object PlatformAsync {
   private val continuationScratch2     = new ThreadLocal[AnyRef]
   private val bracketCancellationDepth = new ThreadLocal[BracketCancellationDepth]
   private val bracketPollDepth         = new ThreadLocal[BracketPollDepth]
-  private val activeDrivers            = new java.util.WeakHashMap[AnyRef, AnyRef]
-  private val ClaimedDriver            = new AnyRef
+
+  private val activeDriverQueue = new java.lang.ref.ReferenceQueue[AnyRef]
 
   /**
-   * Atomically claims `pollable` for one driver. Returns false when another
-   * driver currently owns it.
+   * Weak key compared by referent identity, so a public pollable that overrides
+   * `equals`/`hashCode` cannot collide with another pollable in the
+   * active-driver map, and an abandoned pending pollable can still be
+   * reclaimed. Dead keys are drained through the reference queue instead of
+   * scanning the map per driver.
    */
-  def tryClaimDriver(pollable: AnyRef): Boolean = activeDrivers.synchronized {
-    if (activeDrivers.containsKey(pollable)) false
-    else {
-      activeDrivers.put(pollable, ClaimedDriver)
-      true
+  private final class IdentityKey(pollable: AnyRef)
+      extends java.lang.ref.WeakReference[AnyRef](pollable, activeDriverQueue) {
+    private val hash = java.lang.System.identityHashCode(pollable)
+
+    override def hashCode(): Int = hash
+
+    override def equals(other: Any): Boolean = other match {
+      case that: IdentityKey =>
+        (this eq that) || {
+          val a = get()
+          (a ne null) && (a eq that.get())
+        }
+      case _ => false
     }
   }
 
-  /** Releases a driver claim. */
-  def releaseDriver(pollable: AnyRef): Unit = activeDrivers.synchronized {
-    val _ = activeDrivers.remove(pollable)
-    ()
+  private final class DriverClaim(val key: IdentityKey) {
+    @volatile var active: Boolean = true
+  }
+
+  private val activeDrivers = new java.util.concurrent.ConcurrentHashMap[IdentityKey, DriverClaim]
+
+  private def cleanupDeadKeys(): Unit = {
+    var dead = activeDriverQueue.poll()
+    while (dead ne null) {
+      dead match {
+        case key: IdentityKey => activeDrivers.remove(key); ()
+        case _                => ()
+      }
+      dead = activeDriverQueue.poll()
+    }
+  }
+
+  /**
+   * Atomically claims `pollable` for one driver. Returns a fresh owner token,
+   * or null when another live driver currently owns it.
+   */
+  def tryClaimDriver(pollable: AnyRef): AnyRef = {
+    cleanupDeadKeys()
+    val lookup         = new IdentityKey(pollable)
+    var result: AnyRef = null
+    var done           = false
+    while (!done) {
+      val existing = activeDrivers.get(lookup)
+      if ((existing ne null) && existing.active) done = true
+      else if (existing eq null) {
+        val claim = new DriverClaim(lookup)
+        if (activeDrivers.putIfAbsent(lookup, claim) eq null) {
+          result = claim
+          done = true
+        }
+      } else {
+        val claim = new DriverClaim(existing.key)
+        if (activeDrivers.replace(existing.key, existing, claim)) {
+          result = claim
+          done = true
+        }
+      }
+    }
+    result
+  }
+
+  /**
+   * Marks a claim as no longer owning the raw pollable; a successor may claim
+   * it.
+   */
+  def markClaimInactive(claim: AnyRef): Unit =
+    if (claim ne null) claim.asInstanceOf[DriverClaim].active = false
+
+  /** Releases `claim` (owner-checked), never removing a successor's claim. */
+  def releaseDriver(pollable: AnyRef, claim: AnyRef): Unit = {
+    val _ = pollable
+    cleanupDeadKeys()
+    if (claim ne null) {
+      val driverClaim = claim.asInstanceOf[DriverClaim]
+      activeDrivers.remove(driverClaim.key, driverClaim)
+      ()
+    }
   }
 
   def currentExecutionOwner: AnyRef    = executionOwner.get()

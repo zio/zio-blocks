@@ -46,24 +46,38 @@ private[async] object PlatformAsync {
   private var bracketCancellationDepth: Int = 0
   private var bracketPollDepth: Int         = 0
   private val activeDrivers                 = new java.util.IdentityHashMap[AnyRef, AnyRef]
-  private val ClaimedDriver                 = new AnyRef
+
+  private final class DriverClaim {
+    var active: Boolean = true
+  }
 
   /**
-   * Claims `pollable` for one driver. Returns false when another driver
-   * currently owns it.
+   * Claims `pollable` for one driver. Returns a fresh owner token, or null when
+   * another live driver currently owns it.
    */
-  def tryClaimDriver(pollable: AnyRef): Boolean =
-    if (activeDrivers.containsKey(pollable)) false
+  def tryClaimDriver(pollable: AnyRef): AnyRef = {
+    val existing = activeDrivers.get(pollable).asInstanceOf[DriverClaim]
+    if ((existing ne null) && existing.active) null
     else {
-      activeDrivers.put(pollable, ClaimedDriver)
-      true
+      val claim = new DriverClaim
+      activeDrivers.put(pollable, claim)
+      claim
     }
-
-  /** Releases a driver claim. */
-  def releaseDriver(pollable: AnyRef): Unit = {
-    val _ = activeDrivers.remove(pollable)
-    ()
   }
+
+  /**
+   * Marks a claim as no longer owning the raw pollable; a successor may claim
+   * it.
+   */
+  def markClaimInactive(claim: AnyRef): Unit =
+    if (claim ne null) claim.asInstanceOf[DriverClaim].active = false
+
+  /** Releases `claim` (owner-checked), never removing a successor's claim. */
+  def releaseDriver(pollable: AnyRef, claim: AnyRef): Unit =
+    if ((claim ne null) && (activeDrivers.get(pollable) eq claim)) {
+      activeDrivers.remove(pollable)
+      ()
+    }
 
   def currentExecutionOwner: AnyRef    = executionOwner
   def currentCancellationBatch: AnyRef = cancellationBatch

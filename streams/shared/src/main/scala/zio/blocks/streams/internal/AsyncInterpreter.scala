@@ -587,7 +587,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     if (count == 0 || count % ReadyBudget != 0) next
     else new BulkYield((count / ReadyBudget) % MicrotaskYieldsBeforeMacrotask == 0).flatMap(_ => next)
 
-  private final class BulkYield(forceMacrotask: Boolean) extends Async.Operation[Unit] with Runnable {
+  private final class BulkYield(forceMacrotask: Boolean) extends Async.Operation[Unit] with FanOutSafe with Runnable {
     private val completion = new Completer[Unit]
     private var scheduled  = false
     private var cancelled  = false
@@ -2778,7 +2778,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private final class RootClose(reader: Reader.AsyncReader[Any]) extends Async.Operation[Unit] {
+  private final class RootClose(reader: Reader.AsyncReader[Any]) extends Async.Operation[Unit] with FanOutSafe {
     private val completion                        = new Completer[Unit]
     private var started                           = false
     private var constructingThread: Thread        = null
@@ -2824,7 +2824,8 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     mode: Int,
     onCancel: () => Async[Unit],
     cancelResult: () => A = null
-  ) extends Async.Operation[A] {
+  ) extends Async.Operation[A]
+      with FanOutSafe {
     private val completion                       = new Completer[A]
     private var started                          = false
     private var cancelled                        = false
@@ -3004,7 +3005,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     }
   }
 
-  private final class OwnedClose extends Async.Operation[Unit] {
+  private final class OwnedClose extends Async.Operation[Unit] with FanOutSafe {
     private val completion                        = new Completer[Unit]
     private var started                           = false
     private var constructingThread: Thread        = null
@@ -3170,6 +3171,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
 
   private final class ReadersClose(readers: scala.collection.mutable.ArrayBuffer[Reader.AsyncReader[Any]])
       extends Async.Operation[Unit]
+      with FanOutSafe
       with Async.StepFold[Any, Unit]
       with Runnable {
     private val completion                 = new Completer[Unit]
@@ -4105,6 +4107,7 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
     val controlOwner: ControlOperation[?],
     val terminalFold: TerminalFold
   ) extends Async.Operation[A]
+      with FanOutSafe
       with Async.StepFold[Any, Unit]
       with Async.IntStepFold[Unit]
       with Async.LongStepFold[Unit]
@@ -4349,7 +4352,8 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
    * never cancels it.
    */
   private final class RecoveryOwnerClose(reader: Reader.AsyncReader[Any])
-      extends Async.Operation[Either[Throwable, Unit]] {
+      extends Async.Operation[Either[Throwable, Unit]]
+      with FanOutSafe {
     private val done    = new Completer[Either[Throwable, Unit]]
     private var started = false
 

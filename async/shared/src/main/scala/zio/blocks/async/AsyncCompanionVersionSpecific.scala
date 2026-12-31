@@ -120,7 +120,7 @@ private[async] trait AsyncCompanionVersionSpecific {
    *   [[https://zioblocks.com/reference/async/#callback-bridge Callback Bridge]]
    */
   inline def cancellable[A](inline body: Completer[A] ?=> (() => Unit)): Async[A] =
-    Async.cancellablePromise[A](c => body(using c))
+    ${ zio.blocks.async.internal.AsyncPromiseMacro.cancellableImpl[A]('body) }
 
   /**
    * Runs `body` at once, on the calling thread, and returns its value as a

@@ -113,13 +113,16 @@ private[async] object AsyncInterop {
         if (any.isInstanceOf[AsyncEncoding.WrappedPollable])
           any.asInstanceOf[AsyncEncoding.WrappedPollable].value.asInstanceOf[Pollable[A]]
         else any.asInstanceOf[Pollable[A]]
-      Async.claimDriver(claimed)
+      val claim                = Async.claimDriver(claimed)
       var current: Pollable[A] =
         if (any.isInstanceOf[AsyncEncoding.WrappedPollable]) {
           val w = any.asInstanceOf[AsyncEncoding.WrappedPollable]
           Async.slowPath.observe(w.value.asInstanceOf[Pollable[A]], w.value.asInstanceOf[A])
         } else any.asInstanceOf[Pollable[A]]
-      def releaseClaim(): Unit = Async.releaseDriver(claimed)
+      def releaseClaim(): Unit = {
+        Async.markClaimInactive(claim)
+        Async.releaseDriver(claimed, claim)
+      }
       // `settled` makes resumption idempotent: a pollable may fire its waker
       // more than once (a legitimate spurious / multi-source wakeup), scheduling
       // several resumption microtasks. Without this guard a redundant `step`

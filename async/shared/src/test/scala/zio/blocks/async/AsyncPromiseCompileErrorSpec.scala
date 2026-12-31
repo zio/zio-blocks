@@ -19,6 +19,8 @@ package zio.blocks.async
 import zio.test._
 import zio.test.Assertion._
 
+import scala.compiletime.testing.typeCheckErrors
+
 /**
  * Enforces the Scala 3 body shape of `Async.promise` and `Async.cancellable`:
  * an explicit function-valued binder `(c: Completer[A]) => ...` must be a
@@ -35,6 +37,19 @@ object AsyncPromiseCompileErrorSpec extends ZIOSpecDefault {
         fa
         """
       }.map(result => assert(result)(isLeft))
+    },
+    test("Async.promise typed binder diagnostic names the discarded function body") {
+      val errors = typeCheckErrors(
+        """
+        import zio.blocks.async._
+        val fa: Async[String] = Async.promise[String] { (c: Completer[String]) => c.succeed("x") }
+        fa
+        """
+      )
+      assertTrue(
+        errors.exists(_.message.contains("discards a function value")),
+        errors.exists(_.message.contains("never executed"))
+      )
     },
     test("Async.promise rejects a typed binder whose lambda returns Unit explicitly") {
       typeCheck {
@@ -55,6 +70,9 @@ object AsyncPromiseCompileErrorSpec extends ZIOSpecDefault {
       }.map(result => assert(result)(isLeft))
     },
     test("Async.cancellable rejects an explicit (c: Completer[A]) => ... binder at compile time") {
+      // The typer rejects the function value before macro expansion because
+      // the expected result of a cancellable body is `() => Unit`; the
+      // constructor still validates valid bodies through the same macro.
       typeCheck {
         """
         import zio.blocks.async._
@@ -62,6 +80,15 @@ object AsyncPromiseCompileErrorSpec extends ZIOSpecDefault {
         fa
         """
       }.map(result => assert(result)(isLeft))
+    },
+    test("Async.cancellable accepts the documented context-function body") {
+      typeCheck {
+        """
+        import zio.blocks.async._
+        val fa: Async[String] = Async.cancellable[String] { c ?=> c.succeed("ok"); () => () }
+        fa
+        """
+      }.map(result => assert(result)(isRight))
     }
   )
 }

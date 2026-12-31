@@ -71,7 +71,8 @@ private[async] trait AsyncSyntaxPlatformSpecific {
      * (after a long run of ready steps, on a `setTimeout` macrotask). Hand each
      * pending raw `Async` to one consumer, as with `toFuture`: a second
      * concurrent driver throws `IllegalStateException`. Share an
-     * `Async.Running` from `start` to serve several consumers.
+     * `Async.Running` from `start` to serve several consumers; a raw
+     * `Completer` also accepts several drivers.
      *
      * {{{
      * // no-check: Scala.js only

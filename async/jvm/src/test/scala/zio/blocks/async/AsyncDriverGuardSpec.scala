@@ -90,6 +90,26 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
     case _ => false
   }
 
+  private final class ThrowingPoll extends Pollable[Int] {
+    def poll(onComplete: Runnable): Async[Int] = throw new RuntimeException("poll-boom")
+  }
+
+  private final class CancelGate extends Pollable[Int] {
+    private val firstCancel = new java.util.concurrent.atomic.AtomicBoolean(true)
+    val cancelEntered       = new CountDownLatch(1)
+    val cancelGate          = new CountDownLatch(1)
+
+    def poll(onComplete: Runnable): Async[Int] = this
+
+    override private[async] def cancelWithCleanup(): Async[Unit] = {
+      if (firstCancel.getAndSet(false)) {
+        cancelEntered.countDown()
+        cancelGate.await(5, TimeUnit.SECONDS)
+      }
+      Async.succeed(())
+    }
+  }
+
   def spec = suite("AsyncDriverGuardSpec")(
     test("two concurrent block calls on one raw Async fail fast instead of hanging") {
       val pending = new ManualPending(42)
@@ -178,9 +198,10 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
       val fa   = gate.peek.map(_ + 1)
       val fut  = fa.toFuture
       gate.succeed(41)
-      assertTrue(Await.result(fut, 5.seconds) == 42)
-      assertTrue(fa.block == 42)
-      assertTrue(Await.result(fa.toFuture, 5.seconds) == 42)
+      val first   = Await.result(fut, 5.seconds)
+      val blocked = fa.block
+      val third   = Await.result(fa.toFuture, 5.seconds)
+      assertTrue(first == 42, blocked == 42, third == 42)
     },
     test("rapid sequential start/block calls on one pollable never race the claim release") {
       val fa                 = AsyncTestSupport.succeedAfter(1, 0)
@@ -211,6 +232,46 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
       pending.complete()
       next.join()
       assertTrue(started, polled, next.result == Right(9))
+    },
+    test("a driver claim stays held while cancellation signals the leaf") {
+      val gate     = new CancelGate
+      val running  = gate.start
+      val canceler = new Thread(() => running.cancel())
+      canceler.setDaemon(true)
+      canceler.start()
+      val entered = gate.cancelEntered.await(5, TimeUnit.SECONDS)
+      val second  = Try(gate.start).failed.toOption
+      gate.cancelGate.countDown()
+      canceler.join(5000L)
+      val rerun = Try(gate.start)
+      rerun.foreach(_.cancel())
+      assertTrue(entered, alreadyDriven(second), rerun.isSuccess)
+    },
+    test("a poll exception releases the driver claim") {
+      val throwing = new ThrowingPoll
+      val first    = Await.result(throwing.toFuture.failed, 5.seconds)
+      val second   = Await.result(throwing.toFuture.failed, 5.seconds)
+      assertTrue(first.getMessage == "poll-boom", second.getMessage == "poll-boom")
+    },
+    test("depth-1 pollable-as-value carriers claim their wrapped pollable") {
+      val inner   = new ManualPending(42)
+      val wrapped = Async.succeed(inner)
+      val running = wrapped.start
+      val started = inner.awaitStarted()
+      val second  = Try(wrapped.start).failed.toOption
+      inner.complete()
+      val value = running.block
+      assertTrue(started, alreadyDriven(second), value eq inner)
+    },
+    test("Async.reschedule is guarded as a single-driver raw Async") {
+      val pending = new ManualPending(42)
+      val fa      = Async.reschedule[Int](() => pending)
+      val first   = fa.toFuture
+      val started = pending.awaitStarted()
+      val second  = Try(fa.toFuture).failed.toOption
+      pending.complete()
+      val value = Await.result(first, 5.seconds)
+      assertTrue(started, alreadyDriven(second), value == 42)
     }
   ) @@ TestAspect.timeout(30.seconds)
 }

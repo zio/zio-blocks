@@ -1729,6 +1729,7 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
    */
   private final class RescheduledRunningPollable[A](effect: Async[A], onStarted: () => Unit)
       extends Operation[A]
+      with FanOutSafe
       with Runnable {
     private val ready                         = new Completer[Unit]
     private var scheduled                     = false
@@ -1921,22 +1922,36 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
   /**
    * Claims the right to drive a raw pending `pollable` for one consumer. A
    * second concurrent driver fails fast instead of racing the pollable.
-   * `FanOutSafe` pollables (such as `Completer`) and `Running` need no claim.
+   * `FanOutSafe` pollables (such as `Completer`) and `Running` need no claim;
+   * they return a null token.
    */
-  private[async] def claimDriver(pollable: Pollable[?]): Unit =
-    if (!isFanOutSafe(pollable) && !PlatformAsync.tryClaimDriver(pollable))
-      throw new IllegalStateException(
-        "this Async is already being driven; use Async.start and share the Async.Running it returns"
-      )
+  private[async] def claimDriver(pollable: Pollable[?]): AnyRef =
+    if (isFanOutSafe(pollable)) null
+    else {
+      val token = PlatformAsync.tryClaimDriver(pollable)
+      if (token == null)
+        throw new IllegalStateException(
+          "this Async is already being driven; use Async.start and share the Async.Running it returns"
+        )
+      token
+    }
 
-  /** Releases a driver claim taken by [[claimDriver]]. */
-  private[async] def releaseDriver(pollable: Pollable[?]): Unit =
-    if (!isFanOutSafe(pollable)) PlatformAsync.releaseDriver(pollable)
+  /**
+   * Marks a driver claim inactive so a successor can claim after terminal
+   * publication.
+   */
+  private[async] def markClaimInactive(token: AnyRef): Unit =
+    if (token != null) PlatformAsync.markClaimInactive(token)
+
+  /**
+   * Releases a driver claim taken by [[claimDriver]], only if still owned by
+   * `token`.
+   */
+  private[async] def releaseDriver(pollable: Pollable[?], token: AnyRef): Unit =
+    if (token != null) PlatformAsync.releaseDriver(pollable, token)
 
   private def isFanOutSafe(pollable: Pollable[?]): Boolean =
-    pollable.isInstanceOf[FanOutSafe] ||
-      pollable.isInstanceOf[Running[?]] ||
-      pollable.isInstanceOf[Operation[?]]
+    pollable.isInstanceOf[FanOutSafe] || pollable.isInstanceOf[Running[?]]
 
   /**
    * An [[Async]] that never completes: its `poll` always returns itself and
@@ -2527,9 +2542,9 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
      * `.block`).
      */
     private def awaitObservedPollable[A](target: Pollable[A], observed: A): A = {
-      Async.claimDriver(target)
+      val claim = Async.claimDriver(target)
       try awaitSuspendedUnchecked(new ObservedPollable(target, observed))
-      finally Async.releaseDriver(target)
+      finally Async.releaseDriver(target, claim)
     }
 
     /**
@@ -2571,9 +2586,9 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
      */
     def awaitSuspended[A](pa0: Pollable[A]): A = {
       if (pa0.isInstanceOf[Failure]) Failure.throwCause(pa0.asInstanceOf[Failure].cause)
-      Async.claimDriver(pa0)
+      val claim = Async.claimDriver(pa0)
       try awaitSuspendedUnchecked(pa0)
-      finally Async.releaseDriver(pa0)
+      finally Async.releaseDriver(pa0, claim)
     }
 
     private def awaitSuspendedUnchecked[A](pa0: Pollable[A]): A = {

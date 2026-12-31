@@ -19711,7 +19711,7 @@ Repro.scala:10: error: Cannot derive IsNominalType for non-nominal type: 8080. O
 
 ### async: `Async.promise(succeed(...))` compiles on Scala 3 but not on 2.13: the Scala 2 `promise` body is a plain function, so the bare `succeed`/`fail` helpers find no implicit `Completer`
 
-**Status.** Documented by #2179 (docs-only: the repo's `async` module is Scala 3-only on this main). The `Async.promise` Scaladoc, reference page, guides and examples show the Scala 2 form `{ implicit c => succeed(v) }` / `{ c => c.succeed(v) }`; the bare `succeed`/`fail` helpers still need the implicit `Completer` binding on Scala 2.
+**Status.** Documented by #2179 (this entry is docs-only; the repo's `async` module is Scala 3-only on this main). The `Async.promise` Scaladoc, reference page, guides and examples show the Scala 2 form `{ implicit c => succeed(v) }` / `{ c => c.succeed(v) }`; the bare `succeed`/`fail` helpers still need the implicit `Completer` binding on Scala 2.
 
 Found 2026-11-04 while making async-examples compile on 2.13 (PR #1936, branch base `02856d333`; the sources are identical at 0.0.56). `AsyncShowcaseExample.scala:177`.
 
