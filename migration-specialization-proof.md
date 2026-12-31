@@ -1,7 +1,7 @@
 # Migration Specialization — Implementation and Benchmark Proof
 
-Date: 2026-12-29
-Baseline: `main@origin` `151b4b13` (#1738 migration hardening; migration API is Scala 3 only), PR #2105
+Date: 2026-12-31
+Implementation started from `main@origin` `151b4b13` (#1738 migration hardening; migration API is Scala 3 only); latest reviewed `main@origin` `db89bb5`, PR #2105
 
 ## Verdict
 
@@ -11,7 +11,7 @@ Migration specialization is implemented in `zio-blocks-schema` itself and runs a
 - **Register plan** (runtime compiler over schema register layouts, Scala 3 JVM/JS): **3.00M ops/s**, **112 B/op** — **5.60× throughput** and **6.86× less allocation** than dynamic.
 - **Fallback**: `DynamicFallback(reason)` wraps the unchanged canonical `DynamicValue` path; every fallback case returns the exact same result or structured `SchemaError` (path + kind) as before.
 - **Observability**: `Migration#plan` exposes `MigrationPlan.Specialized` or `MigrationPlan.DynamicFallback(reason)`, with `isSpecialized` and `fallbackReason`. The concrete Direct/Register execution tiers are `private[migration]` implementation details used only by the benchmark and tests in `zio.blocks.schema.migration`.
-- **Verification**: 7,315 schema tests pass on Scala 3.9 JVM and 3.10 JVM; 6,332 on Scala 2.13 JVM (migration is Scala 3-only on current main); 7,080 on Scala 3.9 JS (8 pre-existing ignored); coverage 89.03% statement / 83.25% branch; scaladoc-check 53 tests pass on 3.9 and 3.10; migration docs mdoc compile with 0 errors.
+- **Verification**: 7,354 schema tests pass on Scala 3.9 JVM and 3.10 JVM (CI on current PR head); 6,332 on Scala 2.13 JVM (migration is Scala 3-only on current main); 7,080 on Scala 3.9 JS (8 pre-existing ignored); coverage 89.03% statement / 83.25% branch; scaladoc-check 53 tests pass on 3.9 and 3.10; migration docs mdoc compile with 0 errors.
 
 ## Implementation
 
