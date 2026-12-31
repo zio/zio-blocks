@@ -23,7 +23,6 @@ env:
     branches-ignore:
     - gh-pages
 permissions:
-  id-token: write
   contents: read
 concurrency:
   group: ci-pr-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
@@ -578,6 +577,9 @@ jobs:
       group: release-docs-${{ github.ref }}
       cancel-in-progress: false
     continue-on-error: false
+    permissions:
+      contents: read
+      id-token: write
     needs:
     - release
     if: ${{ (github.event_name == 'release' && github.event.action == 'published') || (github.event_name == 'workflow_dispatch') }}

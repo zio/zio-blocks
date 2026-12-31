@@ -743,6 +743,8 @@ object CiWorkflow {
         ),
         SingleStep(name = "Publish Docs to NPM Registry", run = Some("sbt docs/publishToNpm"))
       )
-    )
+      // `npm publish` has no token here: it authenticates through npm trusted publishing, which needs the OIDC token.
+      // Job permissions replace the workflow's, so `contents` is repeated.
+    ).withPermissions("contents" -> "read", "id-token" -> "write")
   )
 }

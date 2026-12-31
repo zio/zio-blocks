@@ -47,4 +47,25 @@ for file in "$dir"/*.yml; do
   done < "$file"
 done
 
+# `id-token: write` lets a job obtain an OIDC token. Only the npm trusted publishing in `release-docs` needs one.
+if [[ -f "$dir/ci.yml" ]]; then
+  job=''
+  release_docs_has_token=false
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^[^[:space:]] ]]; then
+      job=''
+    elif [[ "$line" =~ $job_re ]]; then
+      job="${BASH_REMATCH[1]}"
+    elif [[ "$line" == *'id-token: write'* ]]; then
+      if [[ "$job" == 'release-docs' ]]; then
+        release_docs_has_token=true
+      else
+        fail "$dir/ci.yml: 'id-token: write' outside the release-docs job (found in '${job:-workflow}')"
+      fi
+    fi
+  done < "$dir/ci.yml"
+  [[ "$release_docs_has_token" == true ]] ||
+    fail "$dir/ci.yml: release-docs lacks 'id-token: write', which npm trusted publishing needs"
+fi
+
 exit "$status"

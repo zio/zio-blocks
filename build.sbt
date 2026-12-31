@@ -36,6 +36,9 @@ inThisBuild(
 inThisBuild(
   List(
     ciEnabledBranches := Seq("main"),
+    // No `id-token: write` for the whole workflow (the plugin's default): any step of any job could then request an
+    // OIDC token. `CiWorkflow.releaseDocs` grants it to the one job that needs it.
+    ciWorkflowPermissions := Some(Map("contents" -> "read")),
     // JVM flags go through SBT_OPTS rather than JDK_JAVA_OPTIONS: the latter makes `java -version`
     // print a NOTE containing commas, which breaks cache key validation in setup-sbt and
     // coursier/cache-action.
