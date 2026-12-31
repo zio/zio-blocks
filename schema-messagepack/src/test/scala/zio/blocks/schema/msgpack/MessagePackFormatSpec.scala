@@ -778,6 +778,26 @@ object MessagePackFormatSpec extends SchemaBaseSpec {
           codec.decodeFrom(ByteSource(input, from, to)) == Right("hello"),
           codec.decode(input, from, to - 1).isLeft
         )
+      },
+      test("decode rejects trailing bytes on array, slice and ByteBuffer paths") {
+        val codec   = MessagePackCodec.stringCodec
+        val payload = codec.encode("hello")
+        val extra   = payload ++ Array[Byte](0x01)
+        val heap    = java.nio.ByteBuffer.wrap(extra)
+        val direct  = java.nio.ByteBuffer.allocateDirect(extra.length)
+        direct.put(extra)
+        direct.flip()
+        def isTrailing(result: Either[SchemaError, String]): Boolean =
+          result.left.toOption.exists(_.getMessage == "Trailing bytes after the MessagePack value at: .")
+        assertTrue(
+          codec.decode(payload) == Right("hello"),
+          isTrailing(codec.decode(extra)),
+          isTrailing(codec.decode(heap)),
+          isTrailing(codec.decode(direct)),
+          isTrailing(codec.decode(extra, 0, extra.length)),
+          isTrailing(codec.decodeFrom(ByteSource(extra))),
+          codec.decode(extra, 0, payload.length) == Right("hello")
+        )
       }
     )
   )

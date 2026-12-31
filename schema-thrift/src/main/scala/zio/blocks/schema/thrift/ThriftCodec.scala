@@ -40,10 +40,10 @@ import java.math.{BigInteger, MathContext, RoundingMode}
  * whose Thrift type on the wire differs from this type's field type is skipped
  * like an unknown field, so a missing field with a default value or an `Option`
  * field falls back to its default and a missing required field fails with
- * `Missing field: <name>`. A known bug breaks skipping for a field of type
- * `Unit`, or of a wrapper type (such as one built with `Schema#transform`) over
- * a type that is not a struct: the field's header names the wrong Thrift type,
- * so a reader that does not know the field can fail or misread it.
+ * `Missing field: <name>`. A wrapper field (such as one built with
+ * `Schema#transform`) carries the Thrift type of the wrapped value, and a
+ * `Unit` field is an empty Thrift struct, so a reader that does not know either
+ * can skip it.
  *
  * Decoding returns `Left` with a `SchemaError` whose message ends with the path
  * of the part that failed; errors that come from the Thrift library start with
@@ -282,14 +282,26 @@ object ThriftCodec {
   val maxCollectionSize: Int = Integer.MAX_VALUE - 8
 
   /**
-   * Writes `Unit` as no bytes. As a struct field its type is Thrift `void`,
-   * which libthrift cannot skip: a known bug makes a reader that does not know
-   * the field fail with `Thrift protocol error: Unrecognized type 1`.
+   * Writes `Unit` as an empty Thrift struct, a single STOP byte, which readers
+   * can skip like any other struct.
    */
   val unitCodec: ThriftCodec[Unit] = new ThriftCodec[Unit] {
-    def decodeValue(protocol: TProtocol): Unit = ()
+    def decodeValue(protocol: TProtocol): Unit = {
+      protocol.readStructBegin()
+      var field = protocol.readFieldBegin()
+      while (field.`type` != TType.STOP) {
+        if (field.`type` != TType.VOID) TProtocolUtil.skip(protocol, field.`type`)
+        protocol.readFieldEnd()
+        field = protocol.readFieldBegin()
+      }
+      protocol.readStructEnd()
+    }
 
-    def encodeValue(value: Unit, protocol: TProtocol): Unit = ()
+    def encodeValue(value: Unit, protocol: TProtocol): Unit = {
+      protocol.writeStructBegin(new TStruct("Unit"))
+      protocol.writeFieldStop()
+      protocol.writeStructEnd()
+    }
   }
 
   /** Writes a `Boolean` as Thrift `bool`, one byte. */
@@ -381,10 +393,10 @@ object ThriftCodec {
    * Writes a `BigDecimal` as a Thrift struct with the fields `mantissa`
    * (`binary`, id 1, the unscaled value), `scale` (`i32`, id 2), `precision`
    * (`i32`, id 3) and `roundingMode` (`byte`, id 4, the ordinal of its
-   * `RoundingMode`); the last two come from its `MathContext`. A known bug:
-   * decoding rounds the value to the precision of that `MathContext`, so a
-   * value with more significant digits than the precision, such as one made
-   * with `BigDecimal(java.math.BigDecimal)`, comes back rounded.
+   * `RoundingMode`); the last two come from its `MathContext`. Decoding keeps
+   * every digit of the unscaled value, so a value with more significant digits
+   * than the precision, such as one made with
+   * `BigDecimal(java.math.BigDecimal)`, round-trips unchanged.
    */
   val bigDecimalCodec: ThriftCodec[BigDecimal] = new ThriftCodec[BigDecimal] {
     private val mantissaField     = new TField("mantissa", TType.STRING, 1)
@@ -406,7 +418,8 @@ object ThriftCodec {
       val roundingMode = protocol.readByte()
       protocol.readFieldBegin() // expected to be STOP; not checked
       new BigDecimal(
-        new java.math.BigDecimal(mantissa, scale, new MathContext(precision, RoundingMode.valueOf(roundingMode)))
+        new java.math.BigDecimal(mantissa, scale),
+        new MathContext(precision, RoundingMode.valueOf(roundingMode))
       )
     }
 

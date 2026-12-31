@@ -37,10 +37,11 @@ import scala.util.control.NonFatal
  * mismatch that carries the reader's message and the path to the value that
  * failed, such as `Expected string header, got: 1 at: .sensor`, where the
  * number after `got:` is the unexpected format byte in decimal. A `decode`
- * method reads one value from the start of its input and ignores any bytes
- * after it. The `encode` methods do not validate the value: they throw only
- * what the codecs of its parts throw, and, for a `ByteBuffer`, what
- * `ByteBuffer#put` throws.
+ * method reads one value from the start of its input and returns `Left` if
+ * bytes follow the value, with `Trailing bytes after the MessagePack value`.
+ * The `encode` methods do not validate the value: they throw only what the
+ * codecs of its parts throw, and, for a `ByteBuffer`, what `ByteBuffer#put`
+ * throws.
  *
  * {{{
  * import zio.blocks.schema._
@@ -102,7 +103,8 @@ abstract class MessagePackCodec[A] extends Codec[A] {
    * Decodes one value from the bytes between the buffer's position and its
    * limit. A buffer with an accessible array (`hasArray`) is read in place and
    * keeps its position; any other buffer, such as a direct or read-only one, is
-   * copied first, which moves its position to its limit.
+   * copied first, which moves its position to its limit. Bytes after the value
+   * fail with `Trailing bytes after the MessagePack value`.
    *
    * {{{
    * import java.nio.ByteBuffer
@@ -129,7 +131,9 @@ abstract class MessagePackCodec[A] extends Codec[A] {
         offset = 0
       }
       reader.reset(bytes, offset, length)
-      new Right(decodeValue(reader))
+      val value = decodeValue(reader)
+      if (reader.hasRemaining) error("Trailing bytes after the MessagePack value")
+      new Right(value)
     } catch {
       case error if NonFatal(error) => new Left(toError(error))
     } finally reader.release()
@@ -165,7 +169,8 @@ abstract class MessagePackCodec[A] extends Codec[A] {
 
   /**
    * Decodes one value from the start of `input`, or returns `Left` with the
-   * first problem found. Bytes after the value are ignored.
+   * first problem found. Bytes after the value fail with
+   * `Trailing bytes after the MessagePack value`.
    *
    * {{{
    * MessagePackCodec.intCodec.decode(Array[Byte](0xcd.toByte, 0x03, 0xf5.toByte)) // Right(1013)
@@ -176,14 +181,18 @@ abstract class MessagePackCodec[A] extends Codec[A] {
 
   /**
    * Decodes one value from the bytes of `input` between `from` (inclusive) and
-   * `to` (exclusive), ignoring bytes outside the range.
+   * `to` (exclusive). Bytes after the value within the range fail with
+   * `Trailing bytes after the MessagePack value`; bytes outside the range are
+   * ignored.
    */
   protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] = {
     var reader = MessagePackCodec.readerPool.get
     if (reader.isInUse) reader = new MessagePackReader()
     try {
       reader.reset(input, from, to - from)
-      new Right(decodeValue(reader))
+      val value = decodeValue(reader)
+      if (reader.hasRemaining) error("Trailing bytes after the MessagePack value")
+      new Right(value)
     } catch {
       case error if NonFatal(error) => new Left(toError(error))
     } finally reader.release()

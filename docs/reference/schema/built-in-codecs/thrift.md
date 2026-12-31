@@ -334,7 +334,7 @@ All 30 primitives of ZIO Blocks Schema are supported:
 - Temporal: `Instant`, `LocalDate`, `LocalDateTime`, `LocalTime`, `Duration`, `Period`, `Year`, `YearMonth`, `MonthDay`, `Month`, `DayOfWeek`, `ZonedDateTime`, `OffsetDateTime`, `OffsetTime`, `ZoneId`, `ZoneOffset`
 - Special: `UUID`, `Currency`, `Unit`
 
-`Float` is written as a Thrift `double`. `UUID`, `Currency` and most of the `java.time` types are Thrift strings. A `DynamicValue` cannot be decoded.
+`Float` is written as a Thrift `double`. `UUID`, `Currency` and most of the `java.time` types are Thrift strings. `Unit` is an empty Thrift struct. A wrapper (such as one built with `Schema#transform`) is written with the Thrift type of the value it wraps, and a `DynamicValue` is a tagged Thrift struct with one field per kind; both can be skipped by generic Thrift readers and decode back with their type intact. `DynamicValue` keeps its kind and primitive type, including records, variants, sequences, maps and null.
 
 ### Record Type Support
 
@@ -357,6 +357,7 @@ When you read data you did not write yourself:
 
 - A record field missing from the input uses its schema default value, an `Option` field decodes as `None`, and any other missing field fails with `Missing field: <name>` and the field's path.
 - A field whose Thrift type on the wire differs from the schema's field type is skipped like an unknown field, so it falls back to its default (or fails if required).
+- A wrapper field's header carries the Thrift type of the wrapped value, and a `Unit` field is an empty struct, so an older reader that does not know the field can skip it.
 - Whole-message `decode` rejects bytes after the first value with `Trailing bytes after the Thrift value`.
 
 ### Variant Type Support
