@@ -655,6 +655,31 @@ object HoconParserSpec extends ZIOSpecDefault {
           bombResult.isLeft,
           bombResult.left.exists(_.message.contains("Substitution expansion exceeds limit"))
         )
+      },
+      test("charges empty arrays, objects and strings against the expansion budget") {
+        // Five levels of sixteen references each: just over a million expanded nodes, so it
+        // is past the budget but still finishes quickly if nothing is charged.
+        def nested(leaf: String): String =
+          (s"a0 = $leaf" +: (1 to 5).map { i =>
+            s"a$i = [" + Seq.fill(16)(s"$${a${i - 1}}").mkString(", ") + "]"
+          }).mkString("\n")
+        // Reduced to a message so that a failure doesn't print the expanded tree.
+        val outcomes = List("[]", "{}", "\"\"").map { leaf =>
+          HoconParser.parse(nested(leaf)).fold(_.message, _ => "parsed")
+        }
+        assertTrue(outcomes.forall(_.contains("Substitution expansion exceeds limit")))
+      },
+      test("accepts many empty arrays and objects, written out or substituted") {
+        val literals      = (1 to 2000).map(i => s"k$i = []\no$i = {}").mkString("\n")
+        val substitutions = (1 to 2000).map(i => s"r$i = $${emptyArr}\ns$i = $${emptyObj}").mkString("\n")
+        val result        = HoconParser.parse(s"emptyArr = []\nemptyObj = {}\n$literals\n$substitutions")
+        assertTrue(
+          result.map {
+            case HoconValue.Obj(fields) =>
+              (fields.size, fields.get("r2000"), fields.get("s2000"))
+            case _ => (0, None, None)
+          } == Right((8002, Some(HoconValue.Arr(Nil)), Some(HoconValue.Obj(Map.empty))))
+        )
       }
     )
   )
