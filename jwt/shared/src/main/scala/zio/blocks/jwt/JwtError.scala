@@ -131,9 +131,10 @@ object JwtError {
 
   /**
    * A required field is absent: `alg` in the header, `iss` when
-   * [[JwtDecodeOptions]] sets `issuer`, or `aud` when it sets
-   * `expectedAudience`. An `iss` or `aud` that is JSON `null` counts as absent;
-   * an `alg` that is `null` gives `InvalidClaim("alg", "must be a string")`.
+   * [[JwtDecodeOptions]] sets `issuer`, `aud` when it sets `expectedAudience`,
+   * or `exp` when it sets `requireExp`. An `iss`, `aud` or `exp` that is JSON
+   * `null` counts as absent; an `alg` that is `null` gives
+   * `InvalidClaim("alg", "must be a string")`.
    */
   case class MissingClaim(claim: String) extends JwtError {
 

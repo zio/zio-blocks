@@ -288,8 +288,14 @@ val foreverToken: String = Jwt.sign(claims.copy(exp = None), secret, Algorithm.H
 report(Jwt.decode(foreverToken, secret, Algorithm.HS256, catalogOptions.copy(nowSeconds = Some(now + 10L * 365 * 24 * 3600))))
 ```
 
+If your service must only accept tokens that expire, set `requireExp`. A missing `exp`, or `"exp": null`, is then rejected with `MissingClaim("exp")`:
+
+```scala mdoc
+report(Jwt.decode(foreverToken, secret, Algorithm.HS256, catalogOptions.copy(requireExp = true)))
+```
+
 :::warning
-The module does not require an `exp` claim. If your service must only accept tokens that expire, check `claims.exp.isDefined` yourself after a successful `Jwt.decode`.
+`requireExp` is `false` by default. Set it wherever a token that never expires would be a problem. It does not limit how long a token lives, only that it has an end.
 :::
 
 ## Rejecting Hostile Tokens
@@ -462,7 +468,7 @@ Before you rely on the module, know its limits:
 
 - **No JWK or JWKS.** You cannot point it at an identity provider's key-set URL, and it does not pick a key by the header's `kid`. Fetch the provider's public key yourself, convert it to X.509 DER, and verify with it as shown above.
 - **No encryption (JWE).** Tokens are signed only, so their claims are readable by anyone who holds them.
-- **No required claims beyond what you configure.** `exp`, `nbf`, `iss` and `aud` are checked only when present or configured, and `typ`, `iat` and `jti` are never checked.
+- **No required claims beyond what you configure.** `exp` (unless `requireExp` is set), `nbf`, `iss` and `aud` are checked only when present or configured, and `typ`, `iat` and `jti` are never checked.
 - **A new API.** The module is new and has no binary-compatibility baseline yet, so expect API changes between releases.
 
 `Jwt.decodeWithoutVerification` reads a token's header and claims **without checking its signature**. Use it only to inspect a token, for example while debugging. Its output is whatever the sender wrote, so never use it to make an access decision.

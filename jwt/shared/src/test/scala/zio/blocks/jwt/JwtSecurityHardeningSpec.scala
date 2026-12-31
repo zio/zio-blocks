@@ -149,6 +149,44 @@ object JwtSecurityHardeningSpec extends ZIOSpecDefault {
         assertTrue(tinyDecode == Left(JwtError.ExpiredToken(0L, 0L)))
       }
     ),
+    suite("requiring exp")(
+      test("a token without exp, or with exp null, is accepted by default") {
+        val missing = decodeRaw("""{"sub":"x"}""")
+        val isNull  = decodeRaw("""{"sub":"x","exp":null}""")
+        assertTrue(!JwtDecodeOptions.Default.requireExp) &&
+        assertTrue(missing.map(_.exp) == Right(None)) &&
+        assertTrue(isNull.map(_.exp) == Right(None))
+      },
+      test("requireExp rejects a missing or null exp with MissingClaim") {
+        val options                 = JwtDecodeOptions(nowSeconds = Some(0L), requireExp = true)
+        def decode(payload: String) = Jwt.decode(rawToken(headerJson, payload), key256, Algorithm.HS256, options)
+        assertTrue(decode("""{"sub":"x"}""") == Left(JwtError.MissingClaim("exp"))) &&
+        assertTrue(decode("""{"sub":"x","exp":null}""") == Left(JwtError.MissingClaim("exp")))
+      },
+      test("requireExp accepts a live token and still checks its expiry and type") {
+        val options                            = JwtDecodeOptions(nowSeconds = Some(999L), requireExp = true)
+        def decode(payload: String, now: Long) =
+          Jwt.decode(rawToken(headerJson, payload), key256, Algorithm.HS256, options.copy(nowSeconds = Some(now)))
+        assertTrue(decode("""{"sub":"x","exp":1000}""", 999L).map(_.exp) == Right(Some(1000L))) &&
+        assertTrue(decode("""{"sub":"x","exp":1000}""", 1000L) == Left(JwtError.ExpiredToken(1000L, 1000L))) &&
+        assertTrue(
+          decode("""{"sub":"x","exp":"1000"}""", 999L) == Left(JwtError.InvalidClaim("exp", "must be a number"))
+        )
+      },
+      test("requireExp is reported before nbf, iss and aud, and after the signature") {
+        val options = JwtDecodeOptions(
+          issuer = Some("me"),
+          expectedAudience = Some("you"),
+          nowSeconds = Some(0L),
+          requireExp = true
+        )
+        val token    = rawToken(headerJson, """{"sub":"x","nbf":1000}""")
+        val result   = Jwt.decode(token, key256, Algorithm.HS256, options)
+        val otherKey = Jwt.decode(token, Array.fill(32)(0x02.toByte), Algorithm.HS256, options)
+        assertTrue(result == Left(JwtError.MissingClaim("exp"))) &&
+        assertTrue(otherKey == Left(JwtError.InvalidSignature("HS256")))
+      }
+    ),
     suite("JSON parsing hardening")(
       test("rejects duplicate claim keys in payload and nested objects") {
         val topLevel = decodeRaw("""{"sub":"user","sub":"admin"}""")

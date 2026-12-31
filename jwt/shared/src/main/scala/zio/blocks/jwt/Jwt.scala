@@ -203,12 +203,13 @@ object JwtLimits {
  * After the signature verifies, `decode` checks the claims in this order and
  * returns the first failure: `exp`, `nbf`, then `iss` (if `issuer` is set) and
  * `aud` (if `expectedAudience` is set). `exp` and `nbf` are checked only when
- * the token has them, so a token without `exp` never expires, and `iat` is not
- * compared with the clock (only its type and sign are checked). The audience
- * check follows RFC 7519 §4.1.3: the token's `aud` must be present (else
- * `MissingClaim("aud")`) and equal the expected value, or contain it when `aud`
- * is an array (else `InvalidClaim("aud", ...)`, with the reason "expected
- * notes-api but found billing-api").
+ * the token has them, so by default a token without `exp` never expires; set
+ * `requireExp` to reject it. `iat` is not compared with the clock (only its
+ * type and sign are checked). The audience check follows RFC 7519 §4.1.3: the
+ * token's `aud` must be present (else `MissingClaim("aud")`) and equal the
+ * expected value, or contain it when `aud` is an array (else
+ * `InvalidClaim("aud", ...)`, with the reason "expected notes-api but found
+ * billing-api").
  *
  * {{{
  * val key   = "demo-secret-do-not-use-0123456789".getBytes("UTF-8")
@@ -247,6 +248,10 @@ object JwtLimits {
  *   checks; `None` uses `System.currentTimeMillis() / 1000`. Fix it in tests.
  * @param limits
  *   the size and shape limits for the token
+ * @param requireExp
+ *   if `true`, the token must have an `exp` claim, else `MissingClaim("exp")`.
+ *   `"exp": null` counts as absent, like a `null` `iss` or `aud`. Default
+ *   `false`. It does not limit how far in the future `exp` may be.
  *
  * @see
  *   [[https://zioblocks.com/reference/jwt/#decoding-and-verifying JWT]]
@@ -257,7 +262,8 @@ final case class JwtDecodeOptions(
   expectedAudience: Option[String] = None,
   backend: Option[JwtCryptoBackend] = None,
   nowSeconds: Option[Long] = None,
-  limits: JwtLimits = JwtLimits.Default
+  limits: JwtLimits = JwtLimits.Default,
+  requireExp: Boolean = false
 )
 
 /** Holds the default [[JwtDecodeOptions]]. */
@@ -265,8 +271,8 @@ object JwtDecodeOptions {
 
   /**
    * The options of `Jwt.decode(token, key, alg)`: no clock skew, no issuer or
-   * audience check, the global backend, the system clock and
-   * [[JwtLimits.Default]].
+   * audience check, `exp` not required, the global backend, the system clock
+   * and [[JwtLimits.Default]].
    */
   val Default: JwtDecodeOptions = JwtDecodeOptions()
 }
@@ -562,11 +568,11 @@ object Jwt {
    * support `alg`, for example the default backend with `RS256`, `InvalidKey`
    * for a key the backend cannot use, and `InvalidSignature`), and only then
    * the payload and its claims (`InvalidToken`, the JSON limits,
-   * `InvalidClaim`, `ExpiredToken`, `NotYetValid`, `MissingClaim`,
-   * `InvalidClaim`). A tampered payload is therefore reported as
-   * `InvalidSignature`. The header fields other than `alg`, `typ`, `kid` and
-   * `crit` are not read; a `crit` header is rejected because this module
-   * implements no critical extensions.
+   * `InvalidClaim`, `MissingClaim("exp")` when `requireExp` is set,
+   * `ExpiredToken`, `NotYetValid`, `MissingClaim`, `InvalidClaim`). A tampered
+   * payload is therefore reported as `InvalidSignature`. The header fields
+   * other than `alg`, `typ`, `kid` and `crit` are not read; a `crit` header is
+   * rejected because this module implements no critical extensions.
    */
   def decode(
     token: String,
@@ -587,6 +593,7 @@ object Jwt {
       verified  <- backend.verify(JwtText.encodeUtf8(parts.signingInput), signature, key, alg)
       _         <- if (verified) Right(()) else Left(JwtError.InvalidSignature(alg.name))
       claims    <- JwtClaims.parse(parts.payloadSegment, limits)
+      _         <- validateExpPresent(claims, options.requireExp)
       _         <- validateClaims(claims, options.clockSkewSeconds, options.issuer, now)
       _         <- validateAudience(claims, options.expectedAudience)
     } yield claims
@@ -679,6 +686,10 @@ object Jwt {
   private def validateAlgorithm(expected: Algorithm, found: Algorithm): Either[JwtError, Unit] =
     if (expected == found) Right(())
     else Left(JwtError.AlgorithmMismatch(expected.name, found.name))
+
+  private def validateExpPresent(claims: JwtClaims, requireExp: Boolean): Either[JwtError, Unit] =
+    if (requireExp && claims.exp.isEmpty) Left(JwtError.MissingClaim("exp"))
+    else Right(())
 
   private def validateClaims(
     claims: JwtClaims,

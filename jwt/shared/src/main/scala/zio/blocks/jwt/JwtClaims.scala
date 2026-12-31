@@ -26,8 +26,9 @@ import zio.blocks.chunk.ChunkBuilder
  * Build one to pass to `Jwt.sign`; `Jwt.decode` returns one after the signature
  * and claim checks pass. Every field is optional. `Jwt.decode` checks `exp` and
  * `nbf` whenever they are present, against the clock and skew of
- * [[JwtDecodeOptions]], and checks `iss` and `aud` only when the options name
- * an expected issuer or audience.
+ * [[JwtDecodeOptions]], requires `exp` only when the options set `requireExp`,
+ * and checks `iss` and `aud` only when the options name an expected issuer or
+ * audience.
  *
  * The NumericDate claims (`exp`, `nbf`, `iat`) are whole seconds since the Unix
  * epoch. Parsing accepts integer, fractional and exponent JSON numbers and

@@ -54,7 +54,7 @@ val result: Either[JwtError, JwtClaims] =
 
 Time checks:
 
-- `exp` and `nbf` are only checked when present. A token without `exp` never expires; check `claims.exp.isDefined` yourself if your service requires it.
+- `exp` and `nbf` are only checked when present. By default a token without `exp` never expires. Set `JwtDecodeOptions(requireExp = true)` to reject it with `MissingClaim("exp")`; `"exp": null` counts as absent, so it is rejected too. The option does not limit how far in the future `exp` may be.
 - A token is expired when `now - clockSkewSeconds >= exp`, and not yet valid when `now + clockSkewSeconds < nbf`. A token whose `exp` equals `now` (or `now + clockSkewSeconds`) is therefore expired, as RFC 7519 §4.1.4 requires `now` to be before `exp`.
 - `now` is `System.currentTimeMillis() / 1000` unless `JwtDecodeOptions(nowSeconds = Some(t))` fixes it, which is useful in tests.
 
@@ -204,7 +204,7 @@ All errors are represented as `JwtError` subtypes (no stack traces). Limits and 
 | `NotYetValid`        | `nbf` is in the future                       |
 | `InvalidSignature`   | Signature did not verify (after `alg` check, before claims parsing) |
 | `UnsupportedAlgorithm` | Backend does not support the algorithm, or the `alg` header is unknown (`FOO`, `none`) |
-| `MissingClaim`       | Required claim absent (`alg`, `iss` when `issuer` is set, `aud` when `expectedAudience` is set) |
+| `MissingClaim`       | Required claim absent (`alg`, `iss` when `issuer` is set, `aud` when `expectedAudience` is set, `exp` when `requireExp` is set) |
 | `InvalidClaim`       | A claim has the wrong type (`iss`/`sub` not a string, `exp` not a number, `aud` array with non-strings), `iss`/`aud` does not match `issuer`/`expectedAudience`, a registered claim name appears in `JwtClaims.extra`, or a `crit` header is present |
 | `AlgorithmMismatch`  | On `decode`, the token's `alg` header differs from the `alg` argument; on `sign`, `header.alg` differs from the `alg` argument |
 | `InvalidKey`         | Key bytes are malformed, in the wrong format, or too weak (short HMAC secret, HMAC key that looks like asymmetric key material; on JVM, RSA under 2048 bits or a P-256/P-384/P-521 key with the wrong `ES*` algorithm) |
