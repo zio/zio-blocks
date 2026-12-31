@@ -209,8 +209,9 @@ object Frag {
 
   /**
    * Returns the clause that fetches the page after `lastValue` in keyset
-   * pagination: ` WHERE <orderCol> > ? ORDER BY <orderCol> ASC LIMIT <limit>`,
-   * with `lastValue` bound to the `?` and a leading space, ready to append to a
+   * pagination:
+   * ` WHERE "<orderCol>" > ? ORDER BY "<orderCol>" ASC LIMIT <limit>`, with
+   * `lastValue` bound to the `?` and a leading space, ready to append to a
    * `SELECT`. This overload also checks that `orderCol` is one of
    * `table.columns`.
    *
@@ -223,34 +224,34 @@ object Frag {
    * val products = Table.derived[Product]
    * val page     = sql"SELECT id, name FROM product" ++ Frag.keysetAfter(products, "id", DbValue.DbInt(40), 20)
    *
-   * page.sql(SqlDialect.SQLite) // SELECT id, name FROM product WHERE id > ? ORDER BY id ASC LIMIT 20
+   * page.sql(SqlDialect.SQLite) // SELECT id, name FROM product WHERE "id" > ? ORDER BY "id" ASC LIMIT 20
    * }}}
    *
-   * The column is written without quotes, so a column whose name is an SQL
-   * keyword, such as `order`, passes the checks and then fails when the
-   * statement runs: a known bug in 0.0.56. It orders by one column only.
+   * The column is double-quoted, so keyword columns such as `order` and
+   * mixed-case columns work. It orders by one column only.
    *
    * @throws java.lang.IllegalArgumentException
    *   if `orderCol` is not made of ASCII letters, digits and underscores
    *   (starting with a letter or underscore), is not one of `table.columns`, or
    *   if `limit` is not positive
    */
-  def keysetAfter(table: Table[_], orderCol: String, lastValue: DbValue, limit: Int): Frag = {
+  def keysetAfter(table: Table[?], orderCol: String, lastValue: DbValue, limit: Int): Frag = {
     require(limit > 0, s"Frag.keysetAfter: limit must be > 0, got $limit")
     val validated = SqlIdentifier.validate("column", orderCol)
     if (!table.columns.contains(validated))
       throw new IllegalArgumentException(
         s"Column '$validated' not found in table '${table.name}' columns: ${table.columns.mkString(", ")}"
       )
+    val quoted = SqlIdentifier.quote(validated)
     Frag(
-      IndexedSeq(s" WHERE $validated > ", s" ORDER BY $validated ASC LIMIT $limit"),
+      IndexedSeq(s" WHERE $quoted > ", s" ORDER BY $quoted ASC LIMIT $limit"),
       IndexedSeq(lastValue)
     )
   }
 
   /**
    * Returns the keyset-pagination clause
-   * ` WHERE <orderCol> > ? ORDER BY <orderCol> ASC LIMIT <limit>`, with
+   * ` WHERE "<orderCol>" > ? ORDER BY "<orderCol>" ASC LIMIT <limit>`, with
    * `lastValue` bound to the `?`. Unlike the overload that takes a [[Table]],
    * it does not check that the column exists.
    *
@@ -258,12 +259,11 @@ object Frag {
    * val lastSeen = DbValue.DbInt(40)
    * val page     = sql"SELECT id, name FROM product" ++ Frag.keysetAfter("id", lastSeen, 20)
    *
-   * page.sql(SqlDialect.SQLite) // SELECT id, name FROM product WHERE id > ? ORDER BY id ASC LIMIT 20
+   * page.sql(SqlDialect.SQLite) // SELECT id, name FROM product WHERE "id" > ? ORDER BY "id" ASC LIMIT 20
    * page.params                 // Vector(DbInt(40))
    * }}}
    *
-   * The column is written without quotes, so a keyword column such as `order`
-   * fails when the statement runs: a known bug in 0.0.56.
+   * The column is double-quoted, so a keyword column such as `order` works.
    *
    * @throws java.lang.IllegalArgumentException
    *   if `orderCol` is not made of ASCII letters, digits and underscores
@@ -272,8 +272,9 @@ object Frag {
   def keysetAfter(orderCol: String, lastValue: DbValue, limit: Int): Frag = {
     require(limit > 0, s"Frag.keysetAfter: limit must be > 0, got $limit")
     val validated = SqlIdentifier.validate("column", orderCol)
+    val quoted    = SqlIdentifier.quote(validated)
     Frag(
-      IndexedSeq(s" WHERE $validated > ", s" ORDER BY $validated ASC LIMIT $limit"),
+      IndexedSeq(s" WHERE $quoted > ", s" ORDER BY $quoted ASC LIMIT $limit"),
       IndexedSeq(lastValue)
     )
   }
@@ -521,12 +522,10 @@ object Frag {
      * // Right(Chunk(2,2,1))
      * }}}
      *
-     * A failing statement or a row that fails to decode ends the stream with
-     * `Left(error)` from terminal operations such as `runCollect`, and the
-     * stream reports one event to the connection's [[SqlLogger]]. When the
-     * result set has fewer columns than the row type needs, the terminal
-     * operation throws instead and the logger records a success: a known bug in
-     * 0.0.56.
+     * A failing statement, a result set with fewer columns than the row type
+     * needs, or a row that fails to decode ends the stream with `Left(error)`
+     * from terminal operations such as `runCollect`, and the stream reports one
+     * event to the connection's [[SqlLogger]].
      *
      * @throws java.lang.IllegalArgumentException
      *   when called with a `chunkSize` below 1, before any stream is built
@@ -541,14 +540,23 @@ object Frag {
         // the stream must not inherit a stale duration.
         val start                   = System.nanoTime()
         var ps: DbPreparedStatement = null
+        var rs: DbResultSet         = null
         try {
           ps = con.connection.prepareStatement(sqlStr)
           writeParams(ps.paramWriter, frag.queryParams)
-          val rs = ps.executeQuery()
-          (ps, rs, FinishMark(start))
+          rs = ps.executeQuery()
+          // Resolve the row decoder during acquisition so a column-count
+          // mismatch fails through the acquire error channel without adding
+          // another stream stage.
+          val reader = rs.reader
+          val decode = rowDecoder(reader, codec)
+          (ps, rs, FinishMark(start), reader, decode)
         } catch {
           case e: Throwable =>
             // release does not run when acquire fails.
+            if (rs ne null)
+              try rs.close()
+              catch { case _: Throwable => () }
             if (ps ne null)
               try ps.close()
               catch { case _: Throwable => () }
@@ -559,7 +567,7 @@ object Frag {
       }.flatMap { resource =>
         Stream.fromAcquireRelease(
           acquire = resource,
-          release = { case (ps, rs, mark) =>
+          release = { case (ps, rs, mark, _, _) =>
             try rs.close()
             finally ps.close()
             // A consumer that closes early must still produce exactly one
@@ -570,9 +578,7 @@ object Frag {
               con.logger.onSuccess(SqlLogger.SuccessEvent(sqlStr, frag.queryParams, duration, mark.count.get))
             }
           }
-        ) { case (_, rs, mark) =>
-          val reader = rs.reader
-          val decode = rowDecoder(reader, codec)
+        ) { case (_, rs, mark, reader, decode) =>
           Stream
             .fromReader[Throwable, A](new Reader.SyncReader[A] {
               private var done                    = false
@@ -717,6 +723,7 @@ object Frag {
         case DbValue.DbFloat(v)         => writer.setFloat(idx, v)
         case DbValue.DbBoolean(v)       => writer.setBoolean(idx, v)
         case DbValue.DbString(v)        => writer.setString(idx, v)
+        case DbValue.DbJsonb(v)         => writer.setJsonb(idx, v)
         case DbValue.DbBigDecimal(v)    => writer.setBigDecimal(idx, v.bigDecimal)
         case DbValue.DbBytes(v)         => writer.setBytes(idx, v)
         case DbValue.DbShort(v)         => writer.setShort(idx, v)
@@ -729,6 +736,7 @@ object Frag {
         case DbValue.DbDuration(v)      => writer.setDuration(idx, v)
         case DbValue.DbUUID(v)          => writer.setUUID(idx, v)
         case DbValue.DbArray(t, elems)  => writer.setArray(idx, t, elems)
+        case DbValue.Raw(t, v)          => writer.setRaw(idx, t, v)
       }
       i += 1
     }

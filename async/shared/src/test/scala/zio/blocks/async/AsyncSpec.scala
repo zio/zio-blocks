@@ -71,7 +71,7 @@ object AsyncSpec extends ZIOSpecDefault {
         val n = Async.never
         // Drive the pollable once and observe it returns itself.
         val nany = n.asInstanceOf[Any]
-        assertTrue(nany.isInstanceOf[Pollable[_]])
+        assertTrue(nany.isInstanceOf[Pollable[?]])
       }
     ),
     suite("map")(
@@ -822,7 +822,7 @@ object AsyncSpec extends ZIOSpecDefault {
         test("promise_succeedNull_peekIsReadyNullNotPending") {
           val a         = Async.promiseInternal[String](c => c.succeed(null))
           val any       = a.asInstanceOf[Any]
-          val suspended = any != null && any.isInstanceOf[Pollable[_]]
+          val suspended = any != null && any.isInstanceOf[Pollable[?]]
           assertTrue(!suspended, a.block == null)
         }
       ),

@@ -21,20 +21,32 @@ import zio.blocks.streams.io.{Reader, Writer}
 
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.nio.channels.WritableByteChannel
+import java.nio.channels.{SelectableChannel, WritableByteChannel}
 
 /**
  * Writer adapter that writes bytes to a `WritableByteChannel` with internal
- * buffering. A known bug: a failed flush marks the writer closed, so a later
- * `close()` never closes the channel.
+ * buffering. The channel must be in blocking mode so a zero-progress write
+ * cannot spin the flush loop. A failed flush stops writes but does not release
+ * channel ownership: a later `close()` still attempts to flush the remaining
+ * buffer and always closes the channel once.
  */
 private[streams] final class ChannelWriter(ch: WritableByteChannel, bufSize: Int) extends Writer[Byte] {
 
-  private var closed = false
-  private val buf    = ByteBuffer.allocate(bufSize)
+  if (ch.isInstanceOf[SelectableChannel]) {
+    val selectable = ch.asInstanceOf[SelectableChannel]
+    require(
+      selectable.isBlocking,
+      "NioWriters.fromChannel requires a channel in blocking mode"
+    )
+  }
+
+  private var closed        = false
+  private var channelClosed = false
+  private val buf           = ByteBuffer.allocate(bufSize)
 
   def close(): Unit =
-    if (!closed) {
+    if (!channelClosed) {
+      channelClosed = true
       closed = true
       try {
         buf.flip()

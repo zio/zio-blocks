@@ -33,7 +33,7 @@ object AsyncStreamConcurrentReachableCoverageSpec extends StreamsBaseSpec {
     Reader.fromChunk(Chunk.fromIterable(values)).toAsync
 
   private class FailingClose[A: JvmType.Infer](values: A*)(failure: Throwable) extends Reader.AsyncReader[A] {
-    private val delegate                                                 = async(values: _*)
+    private val delegate                                                 = async(values*)
     override val jvmType                                                 = implicitly[JvmType.Infer[A]].jvmType
     def isClosed                                                         = delegate.isClosed
     def readable()                                                       = delegate.readable()

@@ -12,11 +12,11 @@ The module integrates with org.bson to provide native BSON type support includin
 ## Motivation
 
 BSON is the native wire format for MongoDB and appears widely across modern applications. Manually writing BSON encoders and decoders is error-prone and repetitive, especially for complex types with records, nested structures, and recursive definitions. `zio-blocks-schema-bson` eliminates this friction by deriving codec instances directly from your Scala types using ZIO Blocks Schema. You describe your data shape once, and the module handles:
-- Full BSON type support (documents, arrays, strings, numbers, ObjectId, Decimal128, timestamps, etc.)
+- BSON documents, arrays, strings, numbers, `ObjectId` and `Decimal128`. The `java.time` types (`Instant`, `LocalDate`, `LocalDateTime`, `OffsetDateTime`, `ZonedDateTime`, `Duration` and the rest) and `UUID` are written as ISO-8601 or text `STRING`s, never as BSON `DATE_TIME` or `TIMESTAMP`, so MongoDB date queries and TTL indexes don't apply to them
 - Configurable sum type handling (discriminator fields, wrapper types, or no discriminator)
 - Flexible field name mapping for compatibility with MongoDB conventions
 - Native ObjectId support with automatic detection and encoding
-- Precise error reporting with location traces showing the path to errors
+- Error reporting with location traces showing the path to errors; malformed strings (such as a bad `UUID`), wrong BSON types, out-of-range `Byte`/`Short` values and over-deep recursive values return a `Left`
 - Recursive type support with automatic cycle detection
 - JVM support (not available for Scala.js)
 
@@ -29,12 +29,13 @@ To store case classes in MongoDB with the official Java driver, step by step, se
 Add the module to your `build.sbt`:
 
 ```sbt
+// ZIO Blocks schema bson module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-bson" % "@VERSION@"
 ```
 
 **Note:** This module is JVM-only and is not available for Scala.js.
 
-Supported Scala versions: 2.13.x and 3.x. On Scala 3.9 and newer, use the `zio-blocks-next-schema-bson` module instead and add `scalacOptions += "-experimental"`, as [How to Add ZIO Blocks to Your Build](../../../getting-started/installation.md) explains.
+Supported Scala versions: 3.9.x and 3.10.x. On Scala 3.10 and newer, use the `zio-blocks-next-schema-bson` module instead and add `scalacOptions += "-experimental"`, as [How to Add ZIO Blocks to Your Build](../../../getting-started/installation.md) explains.
 
 ## Introduction
 
@@ -43,7 +44,7 @@ The module provides a complete pipeline for BSON codec derivation and usage:
 1. **Define your type** — Any Scala type with a `Schema` instance
 2. **Derive a codec** — Use `schema.derive(BsonCodecDeriver)` to obtain a `BsonCodec[A]`
 3. **Encode or decode** — Call `codec.encoder.toBsonValue()` or `codec.decoder.fromBsonValue()`
-4. **Handle errors** — Catch `BsonDecoder.Error` with location traces showing where the error occurred
+4. **Handle errors** — `decode` and `fromBsonValue` return a `BsonDecoder.Error`, with the path to the bad value, in a `Left`; only the `*Unsafe` methods throw it
 
 The derivation process is automatic for all supported types (all 30 primitives, records, variants, sequences, maps). The module provides flexible configuration for sum type handling, field mapping, and ObjectId support.
 
@@ -90,7 +91,7 @@ schema.derive(configuredBsonCodecDeriver) → BsonCodec[Person]
 Use codec.encoder.toBsonValue(person) to serialize
 Use codec.decoder.fromBsonValue(bsonValue) to deserialize
     ↓
-Handle BsonDecoder.Error with location trace on failure
+Handle the Left(BsonDecoder.Error) with its location trace on failure
 ```
 
 ## Common Patterns
@@ -175,7 +176,7 @@ val codec = BsonSchemaCodec.bsonCodec(Status.schema, discriminatorConfig)
 
 ### Pattern 4: Use ObjectId with Native BSON Encoding
 
-ObjectId fields are encoded using BSON's native ObjectId type for compatibility with MongoDB. Importing `ObjectIdSupport._` is all it takes; `BsonSchemaCodec.Config#withNativeObjectId` is not needed and has no effect in 0.0.56.
+ObjectId fields are encoded using BSON's native ObjectId type for compatibility with MongoDB. Importing `ObjectIdSupport._` is all it takes; `BsonSchemaCodec.Config#withNativeObjectId` defaults to `true` and can be set to `false` to store the hex string instead.
 
 To derive a codec that stores an `ObjectId` field natively:
 
@@ -271,7 +272,7 @@ Trait for encoding Scala values to BSON format. Provides methods for writing to 
 
 ### Overview
 
-`BsonEncoder[A]` is responsible for converting values of type `A` to BSON representation. It supports skipping absent values and provides two encoding paths: direct BsonValue conversion or streaming to a BsonWriter.
+`BsonEncoder[A]` is responsible for converting values of type `A` to BSON representation. It provides two encoding paths: direct BsonValue conversion or streaming to a BsonWriter.
 
 ### Key Methods
 
@@ -286,6 +287,8 @@ trait BsonEncoder[A] {
   def isAbsent(value: A): Boolean = false
 }
 ```
+
+`BsonEncoder#isAbsent` exists, but no code in the module calls it, so no field is ever skipped because of it. A field is left out only when it carries `Modifier.transient`.
 
 ### Contramap for Transformations
 
@@ -357,7 +360,7 @@ val customConfig = defaultConfig
   .withSumTypeHandling(BsonSchemaCodec.SumTypeHandling.DiscriminatorField("_type"))
   .withClassNameMapping(_.toLowerCase)
   .withIgnoreExtraFields(false)
-  .withNativeObjectId(true) // no effect in 0.0.56, see Pattern 4
+  .withNativeObjectId(true) // the default; use false to store ObjectIds as hex strings
 ```
 
 ### Sum Type Handling Options
@@ -422,6 +425,10 @@ Record-level `Modifier.fieldNaming` and `Modifier.noExtraFields` annotations ove
 ### Semantic Json Values
 
 `zio.blocks.schema.json.Json` objects, arrays, scalars, and nulls map directly to their semantic BSON equivalents. Finite BSON doubles other than signed zero retain their exact value when converted through `Json`; BSON signed zero is normalized to JSON zero because `Json.Number` does not retain its sign. Duplicate `Json.Object` field names are rejected because `BsonDocument` cannot represent them without data loss.
+
+### Language Mapping Notes
+
+`Option` follows MongoDB conventions: `None` is stored as BSON `null`, `Some(x)` as the encoded `x`, and a missing or `null` field decodes as `None`. `BsonSchemaCodec.SumTypeHandling` applies to other sealed traits only. The decoder rejects values nested deeper than `BsonDecoder.MaxNestingDepth` (100 levels, MongoDB's limit) with `Maximum recursion depth exceeded`.
 
 ---
 
@@ -492,4 +499,4 @@ object MongoDocument {
 
 ### ObjectId and Configuration
 
-When ObjectIdSupport is imported, ObjectId automatically uses native BSON encoding regardless of the `useNativeObjectId` configuration setting.
+When `ObjectIdSupport` is imported, ObjectId uses native BSON encoding by default (`useNativeObjectId` is `true`). Set `withNativeObjectId(false)` to store and read the 24-character hex string instead.

@@ -140,7 +140,7 @@ object AsyncNioReadersSpec extends StreamsBaseSpec {
     private val channel = new TestChannel
 
     def awaitReads(expected: Int): Unit = channel.awaitReads(expected)
-    def complete(bytes: Byte*): Unit    = channel.complete(bytes: _*)
+    def complete(bytes: Byte*): Unit    = channel.complete(bytes*)
     def eof(): Unit                     = channel.eof()
 
     def isOpen: Boolean = channel.isOpen
@@ -295,7 +295,7 @@ object AsyncNioReadersSpec extends StreamsBaseSpec {
       val pending = reader.readN[Byte](257).start
       val bytes   = Array.tabulate[Byte](258)(_.toByte)
       channel.awaitReads(1)
-      channel.complete(bytes.toSeq: _*)
+      channel.complete(bytes.toSeq*)
       for {
         values  <- await(pending)
         generic <- await(reader.read[Byte]((-1).toByte))

@@ -3,7 +3,7 @@ id: emitter-config
 title: "EmitterConfig"
 ---
 
-`EmitterConfig` controls how `ScalaEmitter` formats Scala code. Customize indentation, import sorting, trailing commas, and target Scala version (2 vs 3) by creating a configured instance.
+`EmitterConfig` controls how `ScalaEmitter` formats Scala code. Customize indentation, import sorting, trailing commas, and the syntax of the emitted code (Scala 3 or Scala 2) by creating a configured instance. The codegen module itself builds on Scala 3 only.
 
 ## Use Cases
 
@@ -297,16 +297,17 @@ import zio.blocks.codegen.emit._
 ScalaEmitter.emit(file, config)
 ```
 
-## Cross-Scala Behavior
+## Output Dialects
 
-The `scala3Syntax` field affects code generation:
+The `scala3Syntax` field affects the code the emitter generates:
 
 ### Scala 3 Features
 
 When targeting Scala 3, the emitter uses:
 
-- **Enums**: `enum Color { case Red; case Blue }`
-- **Derives (case classes only)**: `derives Show, Eq` (sealed traits and enums do not emit derives)
+- **Enums**: `enum Color { case Red; case Blue }`, with type parameters, a companion object and a `derives` clause when the IR sets them
+- **Derives**: `derives Show, Eq` on case classes, sealed traits and enums
+- **Given instances**: an implicit `val` becomes `given name: Type = value`; an implicit `def` whose parameter lists are all using or implicit lists becomes `given name[A](using ...): Type = body`. Implicit defs with ordinary parameter lists stay `implicit def` because a Scala 3 given cannot take them
 - **Wildcard imports**: `import scala.collection.*`
 - **Rename imports**: `import foo.{bar as baz}`
 - **Opaque types**: `opaque type UserId = Long`
@@ -315,8 +316,9 @@ When targeting Scala 3, the emitter uses:
 
 When targeting Scala 2, the emitter uses:
 
-- **Sealed traits** instead of enums: `sealed trait Color` + `case object Red`
-- **Implicit/given** syntax converts to Scala 2 compatible form
+- **Sealed traits** instead of enums: `sealed trait Color` + `case object Red`; type parameters and companion members are kept
+- **Implicit syntax**: `implicit val` and `implicit def`
+- **Derives omitted**: Scala 2 has no `derives` clause
 - **Wildcard imports**: `import scala.collection._`
 - **Rename imports**: `import foo.{bar => baz}`
 - **Type aliases** instead of opaque types: `type UserId = Long`

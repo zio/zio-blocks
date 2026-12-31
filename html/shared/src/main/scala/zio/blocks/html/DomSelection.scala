@@ -43,12 +43,11 @@ import zio.blocks.chunk.{Chunk, ChunkBuilder}
  * // Chunk(Fresh bread,Cheese)
  * }}}
  *
- * Matching reads attributes in a different way from rendering, which is a known
- * bug: for repeated attributes it reads the first value where rendering keeps
- * the last, `attrs` and id and attribute tests skip values added with `+=`, and
- * a class test stops at the first `class` set with `:=`, so
- * `className := "card", className += "sale"` renders `class="card sale"` but
- * does not match `.sale`.
+ * Attribute reads follow the renderer's merge rules: the last `:=` beats
+ * earlier ones, `+=` values are joined after it, and an attribute the renderer
+ * leaves out (such as a disabled boolean attribute or `false` `BooleanValue`)
+ * does not count. Void elements built with the DSL, such as `img(...)` and
+ * `input(...)`, are element nodes for selection and filtering.
  *
  * @see
  *   [[https://zioblocks.com/reference/html/#dom-querying-with-domselection DOM Querying with DomSelection]]
@@ -89,16 +88,14 @@ final case class DomSelection(nodes: Chunk[Dom]) extends AnyVal {
    * `selector`, in document order. The selected nodes themselves are not
    * candidates, except as the left side of `>` (child) or `>>` (descendant).
    *
-   * Matching covers tag, class, id, `*`, attribute selectors, `&`, `|` and
-   * `not`. Pseudo-classes and pseudo-elements are ignored, so `li().firstChild`
-   * matches every `li`, and the sibling combinators `+` and `~` match nothing.
-   *
-   * Known bugs: a [[CssSelector.Raw]], which `selector"..."` builds, matches
-   * nothing; void elements built with the DSL, such as `img(...)` and
-   * `input(...)`, are never returned; a `>` or `>>` nested inside another
-   * selector, as in `ul > li > a` or `(nav > a) | (footer > a)`, matches
-   * nothing; an element below two nested matches of the left side of `>>` is
-   * returned twice; and attributes are read as the class description says.
+   * Matching covers tag, class, id, `*`, attribute selectors, `&`, `|`, `not`,
+   * the `>` child, `>>` descendant and `+`/`~` sibling combinators, including
+   * nested combinators, and each matching element is returned once. Void
+   * elements built with the DSL, such as `img(...)` and `input(...)`, match
+   * like other elements. [[CssSelector.Raw]] is parsed as CSS selector text and
+   * follows the same rules; a Raw selector that cannot be parsed makes the
+   * whole selector match nothing. Pseudo-classes other than `:not` and
+   * pseudo-elements are ignored, so `li().firstChild` matches every `li`.
    *
    * {{{
    * val shop = div(
@@ -109,20 +106,18 @@ final case class DomSelection(nodes: Chunk[Dom]) extends AnyVal {
    * // Chunk(Cake)
    * }}}
    */
-  def select(selector: CssSelector): DomSelection = selector match {
-    case CssSelector.Child(parent, child) =>
-      DomSelection.selectChild(nodes, parent, child)
-    case CssSelector.Descendant(ancestor, desc) =>
-      DomSelection.selectDescendant(nodes, ancestor, desc)
-    case _ =>
-      val builder = ChunkBuilder.make[Dom]()
-      var i       = 0
-      while (i < nodes.length) {
-        DomSelection.collectDescendants(nodes(i), selector, builder)
-        i += 1
-      }
-      new DomSelection(builder.result())
-  }
+  def select(selector: CssSelector): DomSelection =
+    DomSelection.prepareSelector(selector) match {
+      case Some(prepared) =>
+        val builder = ChunkBuilder.make[Dom]()
+        var i       = 0
+        while (i < nodes.length) {
+          DomSelection.collectMatches(nodes(i), prepared, builder)
+          i += 1
+        }
+        new DomSelection(builder.result())
+      case None => DomSelection.empty
+    }
 
   // ─────────────────────────────────────────────────────────────────────────
   // Navigation
@@ -196,15 +191,15 @@ final case class DomSelection(nodes: Chunk[Dom]) extends AnyVal {
   // ─────────────────────────────────────────────────────────────────────────
 
   /**
-   * Keeps only the [[Dom.Element]] nodes. Void elements built with the DSL,
-   * such as `img(...)`, are not [[Dom.Element]] values and are dropped.
+   * Keeps only the element nodes: [[Dom.Element]] and [[Dom.Element.Void]]
+   * values, so void elements built with the DSL such as `img(...)` stay.
    */
-  def elements: DomSelection = new DomSelection(nodes.filter(_.isInstanceOf[Dom.Element]))
+  def elements: DomSelection = new DomSelection(nodes.filter(DomSelection.isElementNode))
 
   /**
    * Returns one string per text or element node: a text node's content, or the
    * text of every text node below an element, concatenated without separators.
-   * Other nodes are skipped.
+   * Other nodes, including void elements, are skipped.
    */
   def texts: Chunk[String] = {
     val builder = ChunkBuilder.make[String]()
@@ -222,20 +217,16 @@ final case class DomSelection(nodes: Chunk[Dom]) extends AnyVal {
 
   /**
    * Returns the value of attribute `name` for each element node that has one,
-   * with multi-values joined by their separator. The first `:=` value is read
-   * and values added with `+=` are skipped, which is a known bug.
+   * with repeated attributes merged as rendering does and an attribute the
+   * renderer leaves out skipped. Void elements expose their attributes too.
    */
   def attrs(name: String): Chunk[String] = {
     val builder = ChunkBuilder.make[String]()
     var i       = 0
     while (i < nodes.length) {
-      nodes(i) match {
-        case el: Dom.Element =>
-          DomSelection.getAttributeValue(el, name) match {
-            case Some(v) => builder += v
-            case None    => ()
-          }
-        case _ => ()
+      DomSelection.getAttributeValue(nodes(i), name) match {
+        case Some(v) => builder += v
+        case None    => ()
       }
       i += 1
     }
@@ -250,39 +241,50 @@ final case class DomSelection(nodes: Chunk[Dom]) extends AnyVal {
   def filter(predicate: Dom => Boolean): DomSelection =
     new DomSelection(nodes.filter(predicate))
 
-  /** Keeps the element nodes whose tag is `tag`. */
+  /** Keeps the element nodes, void elements included, whose tag is `tag`. */
   def withTag(tag: String): DomSelection = new DomSelection(nodes.filter {
-    case el: Dom.Element => el.tag == tag
-    case _               => false
-  })
-
-  /** Keeps the element nodes that have the class `cls`. */
-  def withClass(cls: String): DomSelection = new DomSelection(nodes.filter {
-    case el: Dom.Element => DomSelection.hasClass(el, cls)
-    case _               => false
-  })
-
-  /** Keeps the element nodes whose `id` is `idValue`. */
-  def withId(idValue: String): DomSelection = new DomSelection(nodes.filter {
-    case el: Dom.Element => DomSelection.hasAttributeValue(el, "id", idValue)
-    case _               => false
+    case el: Dom.Element     => el.tag == tag
+    case v: Dom.Element.Void => v.tag == tag
+    case _                   => false
   })
 
   /**
-   * Keeps the element nodes that have attribute `name` with any value. A
-   * disabled boolean attribute such as `disabled := false` does not count, but
-   * a `false` value set with [[AttributeKey]] `:=` does, although it renders
-   * nothing, which is a known bug.
+   * Keeps the element nodes, void elements included, that have the class `cls`.
    */
-  def withAttribute(name: String): DomSelection = new DomSelection(nodes.filter {
-    case el: Dom.Element => DomSelection.hasAttribute(el, name)
-    case _               => false
+  def withClass(cls: String): DomSelection = new DomSelection(nodes.filter {
+    case el: Dom.Element     => DomSelection.hasClass(el, cls)
+    case v: Dom.Element.Void => DomSelection.hasClass(v, cls)
+    case _                   => false
   })
 
-  /** Keeps the element nodes whose attribute `name` equals `value`. */
+  /**
+   * Keeps the element nodes, void elements included, whose `id` is `idValue`.
+   */
+  def withId(idValue: String): DomSelection = new DomSelection(nodes.filter {
+    case el: Dom.Element     => DomSelection.hasAttributeValue(el, "id", idValue)
+    case v: Dom.Element.Void => DomSelection.hasAttributeValue(v, "id", idValue)
+    case _                   => false
+  })
+
+  /**
+   * Keeps the element nodes, void elements included, that have attribute `name`
+   * with any rendered value. A disabled boolean attribute or a `false`
+   * `BooleanValue` renders nothing and does not count.
+   */
+  def withAttribute(name: String): DomSelection = new DomSelection(nodes.filter {
+    case el: Dom.Element     => DomSelection.hasAttribute(el, name)
+    case v: Dom.Element.Void => DomSelection.hasAttribute(v, name)
+    case _                   => false
+  })
+
+  /**
+   * Keeps the element nodes, void elements included, whose attribute `name`
+   * equals `value`.
+   */
   def withAttribute(name: String, value: String): DomSelection = new DomSelection(nodes.filter {
-    case el: Dom.Element => DomSelection.hasAttributeValue(el, name, value)
-    case _               => false
+    case el: Dom.Element     => DomSelection.hasAttributeValue(el, name, value)
+    case v: Dom.Element.Void => DomSelection.hasAttributeValue(v, name, value)
+    case _                   => false
   })
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -290,8 +292,9 @@ final case class DomSelection(nodes: Chunk[Dom]) extends AnyVal {
   // ─────────────────────────────────────────────────────────────────────────
 
   /**
-   * Returns a selection with `f` applied to each element node; other nodes are
-   * kept as they are. The tree the nodes came from is not changed.
+   * Returns a selection with `f` applied to each [[Dom.Element]] node; other
+   * nodes, including void elements, are kept as they are. The tree the nodes
+   * came from is not changed.
    */
   def modifyAll(f: Dom.Element => Dom.Element): DomSelection =
     new DomSelection(nodes.map {
@@ -344,66 +347,184 @@ object DomSelection {
 
   // ─── Internal helpers ────────────────────────────────────────────────
 
-  private[html] def selectorMatches(el: Dom.Element, selector: CssSelector): Boolean =
-    selector match {
-      case CssSelector.Element(tag)                    => el.tag == tag
-      case CssSelector.Class(cls)                      => hasClass(el, cls)
-      case CssSelector.Id(idVal)                       => hasAttributeValue(el, "id", idVal)
-      case CssSelector.Universal                       => true
-      case CssSelector.And(a, b)                       => selectorMatches(el, a) && selectorMatches(el, b)
-      case CssSelector.Or(a, b)                        => selectorMatches(el, a) || selectorMatches(el, b)
-      case CssSelector.Not(inner, neg)                 => selectorMatches(el, inner) && !selectorMatches(el, neg)
-      case CssSelector.Attribute(inner, attr, matcher) =>
-        selectorMatches(el, inner) && matchesAttribute(el, attr, matcher)
-      case CssSelector.PseudoClass(inner, _)   => selectorMatches(el, inner)
-      case CssSelector.PseudoElement(inner, _) => selectorMatches(el, inner)
-      case CssSelector.Raw(_)                  => false
-      case CssSelector.Child(_, _)             => false
-      case CssSelector.Descendant(_, _)        => false
-      case CssSelector.AdjacentSibling(_, _)   => false
-      case CssSelector.GeneralSibling(_, _)    => false
+  private[html] def isElementNode(node: Dom): Boolean = node match {
+    case _: Dom.Element      => true
+    case _: Dom.Element.Void => true
+    case _                   => false
+  }
+
+  private def tagEquals(node: Dom, tag: String): Boolean = node match {
+    case el: Dom.Element     => el.tag == tag
+    case v: Dom.Element.Void => v.tag == tag
+    case _                   => false
+  }
+
+  private def attributesOf(node: Dom): Chunk[Dom.Attribute] = node match {
+    case el: Dom.Element     => el.attributes
+    case v: Dom.Element.Void => v.attributes
+    case _                   => Chunk.empty
+  }
+
+  private final class NodeContext(
+    val node: Dom,
+    val parent: NodeContext,
+    val siblings: Chunk[Dom],
+    val index: Int
+  )
+
+  /**
+   * Matches `node` against `selector` without parent or sibling context. The
+   * simple selectors and `Raw` selectors match; combinators that need a parent
+   * or sibling (`Child`, `Descendant`, `AdjacentSibling`, `GeneralSibling`)
+   * return `false`.
+   */
+  private[html] def selectorMatches(node: Dom, selector: CssSelector): Boolean =
+    prepareSelector(selector) match {
+      case Some(prepared) =>
+        val context = new NodeContext(node, null, Chunk.empty, 0)
+        matches(context, prepared)
+      case None => false
     }
 
-  private def matchesAttribute(el: Dom.Element, attr: String, matcher: Option[CssSelector.AttributeMatch]): Boolean =
+  private def prepareSelector(selector: CssSelector): Option[CssSelector] =
+    selector match {
+      case CssSelector.Raw(value)                  => CssSelectorParser.parse(value).toOption
+      case CssSelector.And(left, right)            => preparePair(left, right)((a, b) => CssSelector.And(a, b))
+      case CssSelector.Or(left, right)             => preparePair(left, right)((a, b) => CssSelector.Or(a, b))
+      case CssSelector.Child(parent, child)        => preparePair(parent, child)((a, b) => CssSelector.Child(a, b))
+      case CssSelector.Descendant(parent, child)   => preparePair(parent, child)((a, b) => CssSelector.Descendant(a, b))
+      case CssSelector.AdjacentSibling(prev, next) =>
+        preparePair(prev, next)((a, b) => CssSelector.AdjacentSibling(a, b))
+      case CssSelector.GeneralSibling(prev, next) =>
+        preparePair(prev, next)((a, b) => CssSelector.GeneralSibling(a, b))
+      case CssSelector.Not(inner, negated)             => preparePair(inner, negated)((a, b) => CssSelector.Not(a, b))
+      case CssSelector.Attribute(inner, attr, matcher) =>
+        prepareSelector(inner).map(CssSelector.Attribute(_, attr, matcher))
+      case CssSelector.PseudoClass(inner, pseudoClass) =>
+        prepareSelector(inner).map(CssSelector.PseudoClass(_, pseudoClass))
+      case CssSelector.PseudoElement(inner, pseudoElement) =>
+        prepareSelector(inner).map(CssSelector.PseudoElement(_, pseudoElement))
+      case element: CssSelector.Element => Some(element)
+      case cls: CssSelector.Class       => Some(cls)
+      case id: CssSelector.Id           => Some(id)
+      case CssSelector.Universal        => Some(CssSelector.Universal)
+    }
+
+  private def preparePair(
+    left: CssSelector,
+    right: CssSelector
+  )(build: (CssSelector, CssSelector) => CssSelector): Option[CssSelector] =
+    prepareSelector(left) match {
+      case None        => None
+      case Some(pleft) =>
+        prepareSelector(right) match {
+          case None         => None
+          case Some(pright) => Some(build(pleft, pright))
+        }
+    }
+
+  private def matches(context: NodeContext, selector: CssSelector): Boolean =
+    selector match {
+      case CssSelector.Element(tag)                    => tagEquals(context.node, tag)
+      case CssSelector.Class(cls)                      => hasClass(context.node, cls)
+      case CssSelector.Id(idVal)                       => hasAttributeValue(context.node, "id", idVal)
+      case CssSelector.Universal                       => true
+      case CssSelector.And(a, b)                       => matches(context, a) && matches(context, b)
+      case CssSelector.Or(a, b)                        => matches(context, a) || matches(context, b)
+      case CssSelector.Not(inner, neg)                 => matches(context, inner) && !matches(context, neg)
+      case CssSelector.Attribute(inner, attr, matcher) =>
+        matches(context, inner) && matchesAttribute(context.node, attr, matcher)
+      case CssSelector.PseudoClass(inner, _)   => matches(context, inner)
+      case CssSelector.PseudoElement(inner, _) => matches(context, inner)
+      case CssSelector.Raw(_)                  => false
+      case CssSelector.Child(parent, child)    =>
+        matches(context, child) && context.parent != null && matches(context.parent, parent)
+      case CssSelector.Descendant(ancestor, descendant) =>
+        matches(context, descendant) && hasMatchingAncestor(context.parent, ancestor)
+      case CssSelector.AdjacentSibling(previous, next) =>
+        matches(context, next) && matchesPrecedingSibling(context, previous, adjacentOnly = true)
+      case CssSelector.GeneralSibling(previous, sibling) =>
+        matches(context, sibling) && matchesPrecedingSibling(context, previous, adjacentOnly = false)
+    }
+
+  private def hasMatchingAncestor(parent: NodeContext, selector: CssSelector): Boolean = {
+    var current = parent
+    while (current != null) {
+      if (matches(current, selector)) return true
+      current = current.parent
+    }
+    false
+  }
+
+  private def matchesPrecedingSibling(
+    context: NodeContext,
+    selector: CssSelector,
+    adjacentOnly: Boolean
+  ): Boolean = {
+    var i = context.index - 1
+    while (i >= 0) {
+      val sibling = context.siblings(i)
+      if (isElementNode(sibling)) {
+        val siblingContext = new NodeContext(sibling, context.parent, context.siblings, i)
+        if (matches(siblingContext, selector)) return true
+        if (adjacentOnly) return false
+      }
+      i -= 1
+    }
+    false
+  }
+
+  private def matchesAttribute(node: Dom, attr: String, matcher: Option[CssSelector.AttributeMatch]): Boolean =
     matcher match {
-      case None    => hasAttribute(el, attr)
+      case None    => hasAttribute(node, attr)
       case Some(m) =>
-        getAttributeValue(el, attr) match {
+        getAttributeValue(node, attr) match {
           case None    => false
           case Some(v) =>
             m match {
-              case CssSelector.AttributeMatch.Exact(expected)            => v == expected
-              case CssSelector.AttributeMatch.Contains(sub)              => v.indexOf(sub) >= 0
-              case CssSelector.AttributeMatch.StartsWith(prefix)         => v.startsWith(prefix)
-              case CssSelector.AttributeMatch.EndsWith(suffix)           => v.endsWith(suffix)
-              case CssSelector.AttributeMatch.WhitespaceContains(word)   => v.split("\\s+").exists(_ == word)
+              case CssSelector.AttributeMatch.Exact(expected)    => v == expected
+              case CssSelector.AttributeMatch.Contains(sub)      => sub.nonEmpty && v.indexOf(sub) >= 0
+              case CssSelector.AttributeMatch.StartsWith(prefix) =>
+                prefix.nonEmpty && v.startsWith(prefix)
+              case CssSelector.AttributeMatch.EndsWith(suffix) =>
+                suffix.nonEmpty && v.endsWith(suffix)
+              case CssSelector.AttributeMatch.WhitespaceContains(word) =>
+                word.nonEmpty && v.split("\\s+").exists(_ == word)
               case CssSelector.AttributeMatch.HyphenPrefix(hyphenPrefix) =>
-                v == hyphenPrefix || v.startsWith(hyphenPrefix + "-")
+                hyphenPrefix.nonEmpty && (v == hyphenPrefix || v.startsWith(hyphenPrefix + "-"))
             }
         }
     }
 
   /**
-   * Collects descendants of a node matching the selector (excludes the node
-   * itself).
+   * Collects descendants of `root`, including void elements, matching
+   * `selector` in document order.
    */
-  private[html] def collectDescendants(
-    node: Dom,
+  private def collectMatches(root: Dom, selector: CssSelector, builder: ChunkBuilder[Dom]): Unit =
+    root match {
+      case el: Dom.Element =>
+        val rootContext = new NodeContext(el, null, Chunk.empty, 0)
+        collectChildMatches(el.children, rootContext, selector, builder)
+      case _ => ()
+    }
+
+  private def collectChildMatches(
+    children: Chunk[Dom],
+    parent: NodeContext,
     selector: CssSelector,
     builder: ChunkBuilder[Dom]
-  ): Unit = node match {
-    case el: Dom.Element =>
-      var i = 0
-      while (i < el.children.length) {
-        el.children(i) match {
-          case childEl: Dom.Element =>
-            if (selectorMatches(childEl, selector)) builder += childEl
-            collectDescendants(childEl, selector, builder)
-          case _ => ()
-        }
-        i += 1
+  ): Unit = {
+    var i = 0
+    while (i < children.length) {
+      val child        = children(i)
+      val childContext = new NodeContext(child, parent, children, i)
+      if (isElementNode(child) && matches(childContext, selector)) builder += child
+      child match {
+        case el: Dom.Element => collectChildMatches(el.children, childContext, selector, builder)
+        case _               => ()
       }
-    case _ => ()
+      i += 1
+    }
   }
 
   /** Collects every node below `el`, of any kind. */
@@ -418,83 +539,6 @@ object DomSelection {
       }
       i += 1
     }
-  }
-
-  /**
-   * Handles `Child(parent, child)` selector: find children of parent-matching
-   * elements.
-   */
-  private def selectChild(
-    roots: Chunk[Dom],
-    parentSel: CssSelector,
-    childSel: CssSelector
-  ): DomSelection = {
-    val parentBuilder = ChunkBuilder.make[Dom]()
-    var i             = 0
-    while (i < roots.length) {
-      collectSelfAndDescendants(roots(i), parentSel, parentBuilder)
-      i += 1
-    }
-    val parents = parentBuilder.result()
-
-    val resultBuilder = ChunkBuilder.make[Dom]()
-    i = 0
-    while (i < parents.length) {
-      parents(i) match {
-        case el: Dom.Element =>
-          var j = 0
-          while (j < el.children.length) {
-            el.children(j) match {
-              case childEl: Dom.Element if selectorMatches(childEl, childSel) =>
-                resultBuilder += childEl
-              case _ => ()
-            }
-            j += 1
-          }
-        case _ => ()
-      }
-      i += 1
-    }
-    new DomSelection(resultBuilder.result())
-  }
-
-  /** Handles `Descendant(ancestor, desc)` selectors. */
-  private def selectDescendant(
-    roots: Chunk[Dom],
-    ancestorSel: CssSelector,
-    descSel: CssSelector
-  ): DomSelection = {
-    val ancestorBuilder = ChunkBuilder.make[Dom]()
-    var i               = 0
-    while (i < roots.length) {
-      collectSelfAndDescendants(roots(i), ancestorSel, ancestorBuilder)
-      i += 1
-    }
-    val ancestors = ancestorBuilder.result()
-
-    val resultBuilder = ChunkBuilder.make[Dom]()
-    i = 0
-    while (i < ancestors.length) {
-      collectDescendants(ancestors(i), descSel, resultBuilder)
-      i += 1
-    }
-    new DomSelection(resultBuilder.result())
-  }
-
-  /** Collects self (if matching) and all descendants matching a selector. */
-  private def collectSelfAndDescendants(
-    node: Dom,
-    selector: CssSelector,
-    builder: ChunkBuilder[Dom]
-  ): Unit = node match {
-    case el: Dom.Element =>
-      if (selectorMatches(el, selector)) builder += el
-      var i = 0
-      while (i < el.children.length) {
-        collectSelfAndDescendants(el.children(i), selector, builder)
-        i += 1
-      }
-    case _ => ()
   }
 
   /** Extracts concatenated text content from an element. */
@@ -515,37 +559,12 @@ object DomSelection {
     case _ => ()
   }
 
-  /**
-   * Checks whether `el` has class `cls`. Reads `+=` values up to the first
-   * `class` set with `:=`, then that value, and stops.
-   */
-  private[html] def hasClass(el: Dom.Element, cls: String): Boolean = {
-    var i = 0
-    while (i < el.attributes.length) {
-      el.attributes(i) match {
-        case Dom.Attribute.KeyValue("class", Dom.AttributeValue.StringValue(v)) =>
-          return splitContains(v, cls)
-        case Dom.Attribute.KeyValue("class", Dom.AttributeValue.MultiValue(values, _)) =>
-          var j = 0
-          while (j < values.length) {
-            if (values(j) == cls) return true
-            j += 1
-          }
-          return false
-        case Dom.Attribute.AppendValue("class", Dom.AttributeValue.StringValue(v), _) =>
-          if (splitContains(v, cls)) return true
-        case Dom.Attribute.AppendValue("class", Dom.AttributeValue.MultiValue(values, _), _) =>
-          var j = 0
-          while (j < values.length) {
-            if (values(j) == cls) return true
-            j += 1
-          }
-        case _ => ()
-      }
-      i += 1
+  /** Checks whether a node has class `cls` as resolved by rendering. */
+  private[html] def hasClass(node: Dom, cls: String): Boolean =
+    getAttributeValue(node, "class") match {
+      case Some(value) => splitContains(value, cls)
+      case None        => false
     }
-    false
-  }
 
   private def splitContains(spaceDelimited: String, target: String): Boolean = {
     val len = spaceDelimited.length
@@ -562,52 +581,63 @@ object DomSelection {
     false
   }
 
-  /** Checks if an element has an attribute with the given name. */
-  private[html] def hasAttribute(el: Dom.Element, name: String): Boolean = {
-    var i = 0
-    while (i < el.attributes.length) {
-      el.attributes(i) match {
-        case Dom.Attribute.KeyValue(n, _)               => if (n == name) return true
-        case Dom.Attribute.AppendValue(n, _, _)         => if (n == name) return true
-        case Dom.Attribute.BooleanAttribute(n, enabled) =>
-          if (n == name && enabled) return true
+  /** Checks if a node has an attribute with the given name as rendered. */
+  private[html] def hasAttribute(node: Dom, name: String): Boolean = {
+    val attrs = Dom.resolveAttributes(attributesOf(node))
+    var i     = 0
+    while (i < attrs.length) {
+      attrs(i) match {
+        case Dom.Attribute.KeyValue(n, value) if n == name =>
+          val present = value match {
+            case Dom.AttributeValue.StringValue(_)        => true
+            case Dom.AttributeValue.MultiValue(values, _) => values.nonEmpty
+            case Dom.AttributeValue.JsValue(_)            => true
+            case Dom.AttributeValue.BooleanValue(v)       => v
+          }
+          if (present) return true
+        case Dom.Attribute.BooleanAttribute(n, enabled) if n == name =>
+          if (enabled) return true
+        case _ => ()
       }
       i += 1
     }
     false
   }
 
-  /** Checks if an element has an attribute with the given name and value. */
-  private[html] def hasAttributeValue(el: Dom.Element, name: String, value: String): Boolean =
-    getAttributeValue(el, name) match {
+  /** Checks if a node has an attribute with the given name and value. */
+  private[html] def hasAttributeValue(node: Dom, name: String, value: String): Boolean =
+    getAttributeValue(node, name) match {
       case Some(v) => v == value
       case None    => false
     }
 
   /**
-   * Returns the first `:=` value of attribute `name`; `+=` values are skipped.
+   * Returns the rendered value of attribute `name`, merging repeated attributes
+   * as rendering does; attributes the renderer leaves out return `None`.
    */
-  private[html] def getAttributeValue(el: Dom.Element, name: String): Option[String] = {
-    var i = 0
-    while (i < el.attributes.length) {
-      el.attributes(i) match {
-        case Dom.Attribute.KeyValue(n, Dom.AttributeValue.StringValue(v)) =>
-          if (n == name) return new Some(v)
-        case Dom.Attribute.KeyValue(n, Dom.AttributeValue.MultiValue(values, sep)) =>
-          if (n == name) {
-            val sb = new java.lang.StringBuilder
-            var j  = 0
-            while (j < values.length) {
-              if (j > 0) sb.append(sep.render)
-              sb.append(values(j))
-              j += 1
-            }
-            return new Some(sb.toString)
-          }
-        case Dom.Attribute.KeyValue(n, Dom.AttributeValue.BooleanValue(v)) =>
-          if (n == name) return new Some(v.toString)
-        case Dom.Attribute.KeyValue(n, Dom.AttributeValue.JsValue(js)) =>
-          if (n == name) return new Some(js.value)
+  private[html] def getAttributeValue(node: Dom, name: String): Option[String] = {
+    val attrs = Dom.resolveAttributes(attributesOf(node))
+    var i     = 0
+    while (i < attrs.length) {
+      attrs(i) match {
+        case Dom.Attribute.KeyValue(n, value) if n == name =>
+          return (value match {
+            case Dom.AttributeValue.StringValue(v)          => new Some(v)
+            case Dom.AttributeValue.MultiValue(values, sep) =>
+              if (values.isEmpty) None
+              else {
+                val sb = new java.lang.StringBuilder
+                var j  = 0
+                while (j < values.length) {
+                  if (j > 0) sb.append(sep.render)
+                  sb.append(values(j))
+                  j += 1
+                }
+                new Some(sb.toString)
+              }
+            case Dom.AttributeValue.BooleanValue(v) => if (v) new Some("true") else None
+            case Dom.AttributeValue.JsValue(js)     => new Some(js.value)
+          })
         case _ => ()
       }
       i += 1

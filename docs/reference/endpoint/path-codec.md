@@ -192,7 +192,7 @@ import zio.blocks.endpoint.PathCodec._
 final case class UserId(value: Int)
 
 val userIdCodec: PathCodec[UserId] =
-  PathCodec.int("id").transform(UserId(_), _.value)
+  PathCodec.int("id").transform(UserId(_))(_.value)
 ```
 
 ### `PathCodec#transformOrFail`
@@ -205,9 +205,66 @@ import zio.blocks.endpoint.RoutePattern._
 
 val nonNegativeInt: PathCodec[Int] =
   PathCodec.int("count").transformOrFail(
-    n => if (n >= 0) Right(n) else Left(s"Expected non-negative, got $n"),
+    n => if (n >= 0) Right(n) else Left(s"Expected non-negative, got $n")
+  )(
     (n: Int) => Right(n)
   )
+```
+
+### Typed parameters: `PathCodec.param`
+
+`PathCodec.param[A]("name")` captures a segment as `A` using a `PathCodecOf[A]` instance. Primitive instances exist for `Boolean`, `Int`, `Long`, `String` and `java.util.UUID`:
+
+```scala mdoc:compile-only
+import zio.blocks.endpoint._
+
+val id: PathCodec[Int] = PathCodec.param[Int]("id")
+```
+
+A single-field case class, an `AnyVal` wrapper, or an opaque type is derived from its companion's `apply` plus an accessor returning the same type. The accessor name is free:
+
+```scala mdoc:compile-only
+import zio.blocks.endpoint._
+
+final case class CustomerId(value: java.util.UUID)
+val customer: PathCodec[CustomerId] = PathCodec.param[CustomerId]("customerId")
+
+object AccountFixture {
+  opaque type AccountId = Long
+  object AccountId {
+    def apply(value: Long): AccountId          = value
+    extension (id: AccountId) def value: Long  = id
+  }
+}
+import AccountFixture.*
+val account: PathCodec[AccountId] = PathCodec.param[AccountId]("accountId")
+```
+
+A fallible `apply` can return `Either[String, A]` or `Option[A]`; a throwing `apply` is treated as a parse failure:
+
+```scala mdoc:compile-only
+import zio.blocks.endpoint._
+
+object EmailFixture {
+  opaque type Email = String
+  object Email {
+    def apply(value: String): Either[String, Email] =
+      if (value.contains("@")) Right(value) else Left("invalid email")
+    extension (email: Email) def value: String = email
+  }
+}
+import EmailFixture.*
+val email: PathCodec[Email] = PathCodec.param[Email]("email")
+```
+
+For explicit control, use `transform` / `transformOrFail` on a codec. Transforming a **single-capture** codec also retypes its path-variable registry entry, so name-aware consumers see the domain type:
+
+```scala mdoc:compile-only
+import zio.blocks.endpoint._
+
+final case class OrderId(value: Long)
+val order: PathCodec[OrderId] =
+  PathCodec.long("orderId").transform(OrderId(_))(_.value)
 ```
 
 ## Rendering

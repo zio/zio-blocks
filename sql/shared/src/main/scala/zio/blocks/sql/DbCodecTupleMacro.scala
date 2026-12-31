@@ -39,7 +39,7 @@ private[sql] object DbCodecTupleMacro {
       }
     }
 
-    val codecsArray = '{ IArray(${ Varargs(codecExprs) }: _*) }
+    val codecsArray = '{ IArray(${ Varargs(codecExprs) }*) }
     val arity       = elementTypes.size
 
     '{

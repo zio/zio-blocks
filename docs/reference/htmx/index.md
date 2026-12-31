@@ -44,7 +44,7 @@ The typed HTMX DSL catches these mistakes at compile time:
 - Strategy names are exhaustive case objects: `HxSwap.InnerHTML`, `HxSwap.AfterBegin`, etc.
 - Modifier methods enforce correct grouping: repeated calls within the same modifier group (`swap()` or `settle()`) replace earlier values, while different groups (`swap`, `settle`, `transition`) can be combined
 - Type-safe attributes like `hxTarget` prevent passing raw strings where structured selectors belong
-- Extensible type class `ToHtmxValue` lets custom domain values render themselves to HTMX syntax
+- The `ToHtmxValue` type class renders the built-in value types to HTMX syntax
 
 ## Installation
 
@@ -58,11 +58,12 @@ libraryDependencies += "dev.zio" %% "zio-blocks-http-htmx" % "@VERSION@"
 libraryDependencies += "dev.zio" %%% "zio-blocks-http-htmx" % "@VERSION@"
 ```
 
-On Scala 3.9 or newer, use the `zio-blocks-next-` prefix and enable experimental features:
+On Scala 3.10 or newer, use the `zio-blocks-next-` prefix and enable experimental features:
 
 ```scala
 scalaVersion := "3.9.0"
 
+// ZIO Blocks http htmx for Scala 3.10+ (experimental)
 libraryDependencies += "dev.zio" %% "zio-blocks-next-http-htmx" % "@VERSION@"
 
 scalacOptions += "-experimental"
@@ -86,40 +87,22 @@ Each type in the module addresses a specific HTMX concern:
 
 **Event Triggering:** `HxTrigger` declares which event fires a request (click, input, load, custom). Modifiers add timing (`HxTrigger#delay`, `HxTrigger#throttle`), use `HxTrigger#filter` for filtering, source control (`from`), and queue strategy (`queue`). `HxTriggerSet` composes multiple triggers in a comma-separated list for more complex interactions.
 
-**Swap Strategies:** `HxSwap` selects how the response content replaces the DOM (innerHTML, outerHTML, beforeBegin, etc.). Modifiers control timing with `HxSwap#swap` and `HxSwap#settle`, animation (`transition`), scrolling (`scroll`, `show`), and focus behavior (`focusScroll`, `ignoreTitle`).
+**Swap Strategies:** `HxSwap` selects how the response content replaces the DOM (innerHTML, outerHTML, beforeBegin, etc.). Modifiers control timing with `HxSwap#swap` and `HxSwap#settle`, animation (`transition`), scrolling (`scroll`, `show`, including targeted `scroll:<selector>:top` and `show:<selector>:top` forms), and focus behavior (`focusScroll`, `ignoreTitle`).
 
 **Target Selection:** `HxTarget` selects where swap happens (current element, closest ancestor, next sibling, custom CSS selector). Variants support common patterns like `HxTarget.This`, `HxTarget.closest(selector)`, and `HxTarget.next(selector)`.
 
 **Request Control:** `HxParams` filters which form fields are submitted (all, none, only listed, all except listed). `HxUrlUpdate` controls whether the URL bar updates after the request. `HxEncoding` and `HxSync` handle multi-step request concerns.
 
-**Infrastructure:** `HtmxAttrKey` is the typed attribute key binding a name to a value type. `ToHtmxValue` is the type class rendering domain values to HTMX attribute strings, enabling custom types to participate in the DSL.
+**Infrastructure:** `HtmxAttrKey` is the typed attribute key binding a name to a value type. `ToHtmxValue` is the type class rendering domain values to HTMX attribute strings, for the built-in value types. The set of attribute keys is closed, so a custom instance does not make a new type assignable to a key.
 
 ## How They Work Together
 
-A typical HTMX request flow combines multiple types: trigger defines when, swap defines what, target defines where, and request control refines how. Here is the overall flow:
+A typical HTMX request flow combines multiple types: trigger defines when, swap defines what, target defines where, and request control refines how. Here is the flow of one request:
 
-```
-User Action
-    ↓
-HxTrigger (when: click, input, load, every N seconds, etc.)
-    ├─ Modifiers: delay, throttle, filter, from, queue
-    ↓
-Request Sent
-    ├─ URL: hxPost, hxGet, hxPut, hxPatch, hxDelete
-    ├─ Parameters: HxParams (all, none, only, not)
-    ├─ Encoding: HxEncoding (multipart override; default is URL-encoded)
-    └─ Synchronization: HxSync (queue strategy, abort behavior)
-    ↓
-Response Received
-    ↓
-HxTarget (where: this, closest, find, next, previous, css selector)
-    ↓
-HxSwap (how: innerHTML, outerHTML, beforeBegin, etc.)
-    ├─ Modifiers: swap delay, settle delay, transition, scroll, show
-    └─ Focus: ignoreTitle, focusScroll
-    ↓
-DOM Updated & Settled
-```
+![One htmx request in two lanes. In the browser, htmx handles the event, filtered by hxTrigger, then prepares the request: it checks hxSync, resolves hxTarget and collects hxParams. A request with the HX-Request, HX-Target and HX-Trigger headers goes down to the server handler, which answers with an HTML fragment and optional HX-* headers. Back in the browser, htmx swaps the fragment in with hxSwap, settles it and updates the URL.](./img/request-flow-light.svg#gh-light-mode-only)
+![One htmx request in two lanes. In the browser, htmx handles the event, filtered by hxTrigger, then prepares the request: it checks hxSync, resolves hxTarget and collects hxParams. A request with the HX-Request, HX-Target and HX-Trigger headers goes down to the server handler, which answers with an HTML fragment and optional HX-* headers. Back in the browser, htmx swaps the fragment in with hxSwap, settles it and updates the URL.](./img/request-flow-dark.svg#gh-dark-mode-only)
+
+Read the picture in order: htmx decides when the event counts, resolves the target and collects the parameters, sends the request, and then swaps in the HTML fragment the server returns. The target is resolved before the request goes out, which is why htmx can report its id in the `HX-Target` request header, and a response can still override the target and the swap with `HX-Retarget` and `HX-Reswap`.
 
 **Example workflow:** When a user types in a search input, fire a POST request to `/api/search` after a 500ms delay. Send only the query and page parameters. Replace the results section (the closest parent with CSS class `results`) with innerHTML strategy, wait 250ms for CSS transitions, then scroll the results into view:
 
@@ -162,6 +145,8 @@ nav(
   )
 )
 ```
+
+`hxBoost`, `hxValidate` and `hxHistory` compare the rendered value (`"true"`/`"false"`). In contrast, `hx-disable` and `hx-preserve` are presence-only in htmx 2: `hxDisable := false` and `hxPreserve := false` omit the attribute, while `true` renders `="true"`.
 
 ### Pattern 2: Polling and Periodic Updates
 
@@ -244,15 +229,15 @@ The `Js` type is intentionally raw—do not build it from unsanitized user input
 
 **With `zio.blocks.schema` for JSON encoding:** For domain values, use `HxVals.from(...)` and `HxHeadersValue.from(...)` to encode values via their `Schema` to JSON. This allows schema-backed types to be automatically JSON-encoded in HTMX attributes.
 
-**With CSS selectors:** Attributes that accept selectors (hxTarget, hxSelect, hxDisabledElt, hxIndicator) accept `CssSelector` from `zio.blocks.html`, providing type-safe selector construction.
+**With CSS selectors:** CSS-only attributes (`hxSelect`, `hxSelectOob`) accept `CssSelector` from `zio.blocks.html`, providing type-safe selector construction. Attributes that accept htmx's extended selector syntax (`hxTarget`, `hxInclude`, `hxIndicator`, `hxDisabledElt`, and the target of `hxSync`) take `HxTarget`; see the usage contexts in [`HxTarget`](./hx-target.md#usage-contexts). `hxSelectOob` takes one `CssSelector`; for htmx's comma-separated `selector[:strategy]` list, pass the whole value to `CssSelector.raw`.
 
-**With JavaScript:** Attributes that accept raw JavaScript expressions (`hxOn:*`, `hxTrigger.filter()`) accept the `Js` type, making it explicit that you're writing unescaped JavaScript code. This prevents accidental XSS while allowing intentional dynamic behavior.
+**With JavaScript:** Attributes that accept raw JavaScript expressions (`hxOn:*`, `hxTrigger.filter()`) accept the `Js` type, making it explicit that you're writing unescaped JavaScript code. This prevents accidental XSS while allowing intentional dynamic behavior. HTML lower-cases attribute names, so name htmx events in `hxOn` with kebab case, such as `hxOn("htmx:after-swap")`.
 
 **With headers:** The [`zio.http.htmx.headers`](./response-headers.md) submodule provides typed HTMX request/response headers (HX-Request, HX-Trigger, HX-Redirect, etc.), letting you inspect and build headers with the same type safety as attributes.
 
 **In a tutorial:** [Add Interactivity to a Page with HTMX](../../guides/add-interactivity-with-htmx.md) builds a live book search with these attributes, step by step.
 
-**Extending with custom types:** Implement `ToHtmxValue[MyType]` to let your domain types render themselves in the DSL. For example, a custom `enum Status { Active, Inactive }` defines `implicit val statusToHtmx: ToHtmxValue[Status] = ...` and renders directly in HTMX attributes.
+**Custom types:** A `ToHtmxValue[MyType]` instance does not make `MyType` usable in an attribute: each key takes a fixed value type. Convert a domain value to the key's value type (usually a `String`) before assigning it.
 
 ## Running the Examples
 

@@ -98,7 +98,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
             }
           }
           val parasitic: ExecutionContext = ExecutionContext.parasitic
-          val future                      = AsyncInterop.toFuture(p)(parasitic)
+          val future                      = AsyncInterop.toFuture(p)(using parasitic)
           assertTrue(future.value.exists(_.get == 42), polls == 1)
         }
       ),
@@ -195,7 +195,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val (c, a) = AsyncTestSupport.pendingNullFail
         c.succeed(())
         for {
-          result <- ZIO.fromFuture(_ => AsyncInterop.toFuture(a)(queue)).either
+          result <- ZIO.fromFuture(_ => AsyncInterop.toFuture(a)(using queue)).either
         } yield assertTrue(AsyncTestSupport.unwindFutureEither(result) == Left(null))
       },
       test("unsafeRunAsync_pollThrowsNullCauseMarker_deliversLeftNull") {
@@ -208,13 +208,13 @@ object AsyncInteropSpec extends ZIOSpecDefault {
       },
       test("toFuture_pollThrowsNullCauseMarker_failsWithNullCause") {
         for {
-          result <- ZIO.fromFuture(_ => AsyncInterop.toFuture(markerThrowingPollable)(queue)).either
+          result <- ZIO.fromFuture(_ => AsyncInterop.toFuture(markerThrowingPollable)(using queue)).either
           _      <- Live.live(ZIO.sleep(50.millis))
         } yield assertTrue(AsyncTestSupport.unwindFutureEither(result) == Left(null))
       },
       test("toFuture_readyNullFail_observesNullCause") {
         for {
-          result <- ZIO.fromFuture(_ => AsyncInterop.toFuture(Async.fail(null))(queue)).either
+          result <- ZIO.fromFuture(_ => AsyncInterop.toFuture(Async.fail(null))(using queue)).either
           _      <- Live.live(ZIO.sleep(10.millis))
         } yield assertTrue(AsyncTestSupport.unwindFutureEither(result) == Left(null))
       }

@@ -200,10 +200,14 @@ object Config {
    */
   def loadWithProvenance[A](
     source: ConfigSource
-  )(implicit schema: Schema[A]): Either[::[ConfigError], ProvenanceMap[A]] =
-    load[A](source).map { a =>
-      ProvenanceMap(a, source)
+  )(implicit schema: Schema[A]): Either[::[ConfigError], ProvenanceMap[A]] = {
+    val secretPaths = scala.collection.mutable.Set.empty[String]
+    val deriver     = new ConfigDecoderDeriver()
+    deriver.secretPathCollector = path => secretPaths += path
+    schema.deriving(deriver).derive.decode(source, "").map { a =>
+      ProvenanceMap(a, source).withSecretPaths(secretPaths.toSet)
     }
+  }
 
   private def formatErrors(errors: ::[ConfigError]): String = {
     val sb = new StringBuilder

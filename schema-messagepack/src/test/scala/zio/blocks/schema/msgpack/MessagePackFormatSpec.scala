@@ -16,6 +16,7 @@
 
 package zio.blocks.schema.msgpack
 
+import zio.blocks.bytes.ByteSource
 import zio.blocks.schema._
 import zio.blocks.schema.JavaTimeGen._
 import zio.blocks.schema.msgpack.MessagePackTestUtils._
@@ -322,7 +323,7 @@ object MessagePackFormatSpec extends SchemaBaseSpec {
   case class Email(value: String)
 
   object Email {
-    private[this] val EmailRegex       = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$".r
+    private val EmailRegex             = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$".r
     implicit val typeId: TypeId[Email] = TypeId.of[Email]
     implicit val schema: Schema[Email] =
       Schema[String].transform[Email](
@@ -739,20 +740,64 @@ object MessagePackFormatSpec extends SchemaBaseSpec {
       test("truncated double - only 4 bytes after marker") {
         decodeError[Double]("cb00000000", "Unexpected end of input")
       },
-      test("variant with invalid format - array instead of int") {
-        // 0x91 is fixarray with 1 element, but variant expects int index first
-        decodeError[OneOf]("9100", "Expected int value, got: 145")
+      test("variant with invalid layout - array of one element") {
+        // 0x91 is fixarray with 1 element, but a variant is an array of two: index and value
+        decodeError[OneOf]("9100", "Expected variant array of 2, got: 1")
       },
       test("variant with out of range index") {
-        // 0x0a = index 10 (out of range for OneOf which has 3 cases), followed by fixstr "hello"
-        decodeError[OneOf]("0aa568656c6c6f", "Expected variant index from 0 to")
+        // [10, "hello"]: index 10 is out of range for OneOf which has 3 cases
+        decodeError[OneOf]("920aa568656c6c6f", "Expected variant index from 0 to")
       },
-      test("record with wrong field count") {
-        decodeError[BasicInt]("80", "Expected 1 fields, got: 0")
+      test("variant encodes as one two-element array value") {
+        encode[OneOf](StringValue("hello"), "920081a576616c7565a568656c6c6f") &&
+        roundTrip[OneOf](StringValue("hello"))
+      },
+      test("missing required field fails with the field name") {
+        decodeError[BasicInt]("80", "Missing field: value")
+      },
+      test("missing record fields decode from defaults and missing Option fields decode as None") {
+        decode[HighArity]("81a2663105", HighArity(f1 = 5)) &&
+        decode[ClassWithOption]("81a66e756d62657201", ClassWithOption(1, None))
       },
       test("record with wrong field name") {
         // Map with "wrong" instead of expected "value": {wrong: 1}
         decodeError[BasicInt]("81a577726f6e6701", "Unknown field: wrong")
+      }
+    ),
+    suite("byte ranges")(
+      test("decode and decodeFrom honor a nonzero offset and trimmed suffix") {
+        val codec   = MessagePackCodec.stringCodec
+        val payload = codec.encode("hello")
+        val prefix  = Array[Byte](0x01, 0x02)
+        val suffix  = Array[Byte](0x03, 0x04)
+        val input   = prefix ++ payload ++ suffix
+        val from    = prefix.length
+        val to      = from + payload.length
+        assertTrue(
+          codec.decode(input, from, to) == Right("hello"),
+          codec.decodeFrom(ByteSource(input, from, to)) == Right("hello"),
+          codec.decode(input, from, to - 1).isLeft
+        )
+      },
+      test("decode rejects trailing bytes on array, slice and ByteBuffer paths") {
+        val codec   = MessagePackCodec.stringCodec
+        val payload = codec.encode("hello")
+        val extra   = payload ++ Array[Byte](0x01)
+        val heap    = java.nio.ByteBuffer.wrap(extra)
+        val direct  = java.nio.ByteBuffer.allocateDirect(extra.length)
+        direct.put(extra)
+        direct.flip()
+        def isTrailing(result: Either[SchemaError, String]): Boolean =
+          result.left.toOption.exists(_.getMessage == "Trailing bytes after the MessagePack value at: .")
+        assertTrue(
+          codec.decode(payload) == Right("hello"),
+          isTrailing(codec.decode(extra)),
+          isTrailing(codec.decode(heap)),
+          isTrailing(codec.decode(direct)),
+          isTrailing(codec.decode(extra, 0, extra.length)),
+          isTrailing(codec.decodeFrom(ByteSource(extra))),
+          codec.decode(extra, 0, payload.length) == Right("hello")
+        )
       }
     )
   )

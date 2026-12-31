@@ -262,12 +262,12 @@ object AsyncZipLaneCoverageSpec extends StreamsBaseSpec {
         def combine(left: Int, right: Int): (Int, Int) = throw failure
         def separate(out: (Int, Int)): (Int, Int)      = out
       }
-      val zip    = Stream.Zip.fromTuples[Int, Int, (Int, Int)](tuples)
+      val zip    = Stream.Zip.fromTuples[Int, Int, (Int, Int)](using tuples)
       val left   = Reader.singleInt(1).toAsync.withReleaseAsync { () => leftCloses += 1; Async.succeed(()) }
       val right  = Reader.singleInt(2).toAsync.withReleaseAsync { () => rightCloses += 1; Async.succeed(()) }
       val zipped = Stream
         .fromReader[Nothing, Int](left)
-        .&&(Stream.fromReader[Nothing, Int](right))(
+        .&&(Stream.fromReader[Nothing, Int](right))(using
           implicitly[zio.blocks.combinators.Concat.WithOut[Nothing, Nothing, Nothing]],
           zip,
           implicitly[JvmType.Infer[(Int, Int)]]

@@ -522,7 +522,7 @@ object SyncInterpreterSpec extends StreamsBaseSpec {
       )
     },
     test("every physical lane and reference maps to normalized Boolean") {
-      def value(source: Reader.SyncReader[_], in: JvmType, f: Any): Int = {
+      def value(source: Reader.SyncReader[?], in: JvmType, f: Any): Int = {
         val p = SyncInterpreter(source)
         p.addMap[Any, Boolean](in, JvmType.Boolean)(f.asInstanceOf[Any => Boolean])
         p.asInstanceOf[Reader.SyncReader[Boolean]].readBoolean(-1)
@@ -1392,7 +1392,7 @@ object SyncInterpreterSpec extends StreamsBaseSpec {
     },
     test("shallow flatMap is a stable asynchronous runtime-transition boundary") {
       val reader = Stream.range(0, 3).flatMap(i => Stream.range(0, i)).compile(0).expectedAsync
-      assertTrue(!reader.isInstanceOf[Reader.SyncReader[_]], reader.jvmType == JvmType.Int)
+      assertTrue(!reader.isInstanceOf[Reader.SyncReader[?]], reader.jvmType == JvmType.Int)
     },
     test("shallow flatMap close preserves the active inner close failure") {
       val closeFailure = new RuntimeException("inner-close")
@@ -2362,7 +2362,7 @@ object SyncInterpreterSpec extends StreamsBaseSpec {
       val concatReplay = replayFor { p =>
         (Stream.empty: Stream[Nothing, Any]) ++ Stream.fromReader[Nothing, Any] {
           p.close()
-          Reader.single[Any](1)(JvmType.Infer.boxed[Any])
+          Reader.single[Any](1)(using JvmType.Infer.boxed[Any])
         }
       }
       var combines  = 0

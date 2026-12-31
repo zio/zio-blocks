@@ -59,9 +59,8 @@ object BsonSchemaCodec {
 
   /**
    * How a codec stores a value of a sealed trait. `Option` is a sealed trait
-   * too, so the setting applies to `Option` fields as well, which are stored as
-   * a sub-document (or, for `None` under [[SumTypeHandling.NoDiscriminator]],
-   * the string `"None"`) rather than as the value or `null` (a known bug).
+   * too, but it is not affected: `None` is stored as BSON `null` and `Some(x)`
+   * as the encoded `x`, and a missing or `null` field decodes as `None`.
    * `Modifier.discriminator` on a trait overrides the setting for that trait.
    */
   sealed trait SumTypeHandling
@@ -114,9 +113,11 @@ object BsonSchemaCodec {
    *   `Invalid extra field.` and its path, as `Modifier.noExtraFields` does for
    *   one type.
    * @param useNativeObjectId
-   *   Has no effect (a known bug). An `org.bson.types.ObjectId` field whose
+   *   When `true` (the default), an `org.bson.types.ObjectId` field whose
    *   schema is [[ObjectIdSupport.objectIdSchema]] is stored as a BSON
-   *   `OBJECT_ID` whatever this setting is. Default: `false`.
+   *   `OBJECT_ID`. When `false`, it is treated as its regular wrapper over the
+   *   24-character hex string, so it is stored as a BSON `STRING` and only
+   *   decodes from one. Default: `true`.
    *
    * @see
    *   [[https://zioblocks.com/reference/schema/built-in-codecs/bson/ BSON Codec Module]]
@@ -144,14 +145,14 @@ object BsonSchemaCodec {
       copy(ignoreExtraFields = ignoreExtraFields)
 
     /**
-     * Returns a copy with `useNativeObjectId` set, which has no effect (a known
-     * bug); [[ObjectIdSupport.objectIdSchema]] alone makes an `ObjectId` a BSON
-     * `OBJECT_ID`.
+     * Returns a copy that stores an `ObjectId` of
+     * [[ObjectIdSupport.objectIdSchema]] as BSON `OBJECT_ID` when `true`, or as
+     * its regular wrapper over the hex string (BSON `STRING`) when `false`.
      */
     def withNativeObjectId(useNativeObjectId: Boolean): Config =
       copy(useNativeObjectId = useNativeObjectId)
 
-    private[this] def copy(
+    private def copy(
       sumTypeHandling: SumTypeHandling = sumTypeHandling,
       classNameMapping: TermMapping = classNameMapping,
       ignoreExtraFields: Boolean = ignoreExtraFields,
@@ -162,14 +163,14 @@ object BsonSchemaCodec {
 
   /**
    * The default settings: [[SumTypeHandling.WrapperWithClassNameField]], case
-   * names unchanged, unknown fields ignored, and `useNativeObjectId = false`.
+   * names unchanged, unknown fields ignored, and `useNativeObjectId = true`.
    */
   object Config
       extends Config(
         sumTypeHandling = SumTypeHandling.WrapperWithClassNameField,
         classNameMapping = identity,
         ignoreExtraFields = true,
-        useNativeObjectId = false
+        useNativeObjectId = true
       )
 
   /**

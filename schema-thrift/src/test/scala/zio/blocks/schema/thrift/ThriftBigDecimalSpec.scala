@@ -63,10 +63,8 @@ object ThriftBigDecimalSpec extends SchemaBaseSpec {
   }
 
   def roundTrip[A](value: A)(implicit schema: Schema[A]): TestResult = {
-    val buffer = ByteBuffer.allocate(8192)
-    schema.encode(ThriftFormat)(buffer)(value)
-    buffer.flip()
-    assertTrue(schema.decode(ThriftFormat)(buffer) == Right(value))
+    val bytes = schema.encode(ThriftFormat)(value)
+    assertTrue(schema.decode(ThriftFormat)(bytes) == Right(value))
   }
 
   def spec = suite("ThriftBigDecimalSpec")(
@@ -93,6 +91,16 @@ object ThriftBigDecimalSpec extends SchemaBaseSpec {
     suite("BigDecimal precision")(
       test("encode/decode high precision") {
         roundTrip(BigDecimalRecord(BigDecimal("123456789.123456789123456789")))
+      },
+      test("encode/decode keeps digits beyond MathContext precision") {
+        val value   = BigDecimal(new java.math.BigDecimal("1234567890123456789012345678901234567890.5"))
+        val codec   = Schema[BigDecimal].derive(ThriftFormat)
+        val bytes   = codec.encode(value)
+        val decoded = codec.decode(bytes)
+        assertTrue(
+          decoded == Right(value),
+          decoded.toOption.exists(_.underlying().toPlainString == "1234567890123456789012345678901234567890.5")
+        )
       },
       test("encode/decode with specific MathContext - DECIMAL32") {
         val value = BigDecimal("1234567", MathContext.DECIMAL32)

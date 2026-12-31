@@ -152,7 +152,7 @@ class StreamAsyncEvalBench {
       case "zb"    => AsyncParity.fold(zb)
       case "fs2"   => fs2.compile.fold(0L)(_ + _).unsafeRunSync()
       case "kyo"   => KyoApp.Unsafe.runAndBlock(kyo.Duration.Infinity)(kyoStream.foldPure(0L)(_ + _)).getOrThrow
-      case "pekko" => Await.result(pekko.runWith(PekkoSink.fold(0L)(_ + _))(pekkoMat), ScalaDuration.Inf)
+      case "pekko" => Await.result(pekko.runWith(PekkoSink.fold(0L)(_ + _))(using pekkoMat), ScalaDuration.Inf)
     }
 
   private def drain(): Long = {
@@ -160,7 +160,7 @@ class StreamAsyncEvalBench {
       case "zb"    => zb.runDrainAsync.block.toOption.get
       case "fs2"   => fs2.compile.drain.unsafeRunSync()
       case "kyo"   => KyoApp.Unsafe.runAndBlock(kyo.Duration.Infinity)(kyoStream.discard).getOrThrow
-      case "pekko" => Await.result(pekko.runWith(PekkoSink.ignore)(pekkoMat), ScalaDuration.Inf)
+      case "pekko" => Await.result(pekko.runWith(PekkoSink.ignore)(using pekkoMat), ScalaDuration.Inf)
     }
     0L
   }

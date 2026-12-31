@@ -7,8 +7,8 @@ import zio.blocks.sql.*
  * How to Write Joins and Inspect the Generated SQL: Keep Authors Who Have No
  * Books
  *
- * Left join: shows the bogus Book decoded from NULL columns, and the
- * BookColumns fix that yields Option[Book].
+ * Left join: shows the IllegalStateException from decoding NULL columns into
+ * a plain Book, and the BookColumns fix that yields Option[Book].
  *
  * Run with: cd sql-examples && sbt "runMain
  * writejoinsandinspectgeneratedsql.Step3LeftJoinExample"
@@ -24,7 +24,7 @@ object Step3LeftJoinExample {
     val everyAuthor = SqlQuery.from(authors).leftJoin(authorBooks)
 
     transactor.connect {
-      everyAuthor.toFrag(SqlDialect.SQLite).query[(Author, Book)].foreach(println)
+      println(scala.util.Try(everyAuthor.toFrag(SqlDialect.SQLite).query[(Author, Book)]))
     }
 
     transactor.connect {

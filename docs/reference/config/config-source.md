@@ -74,7 +74,7 @@ An unset variable is absent. An empty string is present — `FOO=""` resolves to
 `SysPropSource` reads JVM system properties using the dotted path directly, with no translation.
 
 :::info[Scala.js behavior]
-On Scala.js, `EnvSource` reads `process.env` when it is available and returns absent for everything when it is not. `SysPropSource` always returns empty results, since JS has no system properties.
+On Scala.js, `EnvSource` reads `process.env` when it is available and returns absent for everything when it is not. `SysPropSource` always returns empty results, even for properties set with `System.setProperty`, which Scala.js emulates: the source never reads them.
 :::
 
 ### From a File Format
@@ -293,7 +293,7 @@ loaded.provenanceOf("nonexistent")
 println(loaded.dump())
 ```
 
-Values are redacted when the key name looks sensitive. The check lowercases the path, normalizes hyphens to underscores, and looks for any of `secret`, `password`, `passwd`, `token`, `apikey`, `api_key`, `accesskey`, `access_key`, `privatekey`, `private_key`, `credential`, or `credentials` as a substring:
+Values are redacted when the key name looks sensitive. The check lowercases the path with a locale-independent mapping, normalizes hyphens to underscores, and looks for any of `secret`, `password`, `passwd`, `token`, `apikey`, `api_key`, `accesskey`, `access_key`, `privatekey`, `private_key`, `credential`, or `credentials` as a substring:
 
 ```scala mdoc:silent:reset
 import zio.blocks.config._
@@ -310,8 +310,8 @@ The key is still listed — you can see that it was set — but the value is rep
 println(ProvenanceMap((), withSecret).dump())
 ```
 
-:::warning[Redaction is name-based only]
-`ProvenanceMap#dump` redacts by key name, not by type. A secret stored under a key like `db.credentials_blob` is redacted; the same secret under `db.blob` is printed in full, even when the field it decodes into is a `Secret`. `ProvenanceMap#provenanceOf` returns the raw value inside its `Provenance` whatever the key. In 0.0.56 this is a known bug: give secret keys a name that contains one of the words above, and don't log their provenance.
+:::note[Redaction by key name and by Secret fields]
+`ProvenanceMap#dump` redacts a value when its key name looks sensitive or when `Config.loadWithProvenance` decoded that path into a `Secret`, so a `Secret` field under `db.blob` is hidden too. `Provenance.Resolved#toString` hides `rawValue` as `<secret>` for a sensitive key, and `ProvenanceMap#provenanceOf` replaces the raw value with `<secret>` for redacted paths. The `rawValue` field of a `Provenance.Resolved` obtained directly from a source still holds the raw string; read it only where printing it is safe.
 :::
 
 ## Secrets
@@ -341,6 +341,33 @@ Reading the value back requires the explicit `Secret.unwrap`, which makes every 
 
 ```scala mdoc
 Secret.unwrap(token)
+```
+
+### Schema Decoding
+
+`Secret` carries its own `Schema[Secret]`, derived by transforming `Schema[String]` rather than reflecting over a case class. That means a `Secret` field decodes like any other primitive wherever `Schema.derived` is used — no per-field annotation or special-casing at the call site:
+
+```scala mdoc:silent:reset
+import zio.blocks.config._
+import zio.blocks.schema.Schema
+
+case class Db(host: String, password: Secret)
+
+object Db {
+  implicit val schema: Schema[Db] = Schema.derived[Db]
+}
+```
+
+The raw string is read from the source exactly like any other field, then wrapped:
+
+```scala mdoc
+Config.load[Db](ConfigSource.fromMap(Map("host" -> "localhost", "password" -> "hunter2"), "defaults"))
+```
+
+The decoded `password` is a `Secret`, so the value never appears in a `toString` of the loaded record even though the source held it as a plain string:
+
+```scala mdoc
+Config.load[Db](ConfigSource.fromMap(Map("host" -> "localhost", "password" -> "hunter2"), "defaults")).map(_.password)
 ```
 
 ### Displayable

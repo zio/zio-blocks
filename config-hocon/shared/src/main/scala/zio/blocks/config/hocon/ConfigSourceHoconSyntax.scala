@@ -36,12 +36,15 @@ trait ConfigSourceHoconSyntax {
      *
      * Substitutions are resolved from the document only, never from environment
      * variables, and every `include` is skipped without an error, because this
-     * method has no way to read other files; both are known bugs. A syntax
-     * error is a [[zio.blocks.config.ConfigError.ParseError]] whose message has
-     * no line or column (they are in its `cause`), also a known bug.
+     * method has no way to read other files; both are known bugs. Objects,
+     * arrays, dotted key paths and substitution chains deeper than 256 levels
+     * are rejected. A syntax error is a
+     * [[zio.blocks.config.ConfigError.ParseError]] whose message has no line or
+     * column (they are in its `cause`), also a known bug.
      *
      * {{{
      * import zio.blocks.config._
+     * import zio.blocks.config.hocon._
      *
      * val source = ConfigSource.fromHocon(
      *   """
@@ -60,5 +63,9 @@ trait ConfigSourceHoconSyntax {
      */
     def fromHocon(hocon: String, sourceId: String = "hocon:string"): Either[ConfigError, ConfigSource] =
       HoconConfigSource.fromStringWithId(hocon, sourceId)
+
+    /** Like `fromHocon` with an explicit maximum nesting depth. */
+    def fromHocon(hocon: String, sourceId: String, maxNestingDepth: Int): Either[ConfigError, ConfigSource] =
+      HoconConfigSource.fromStringWithId(hocon, sourceId, maxNestingDepth)
   }
 }

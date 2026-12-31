@@ -99,7 +99,7 @@ class StreamAsyncSetupBench {
           .getOrThrow
       case "pekko" =>
         Await.result(
-          stream.asInstanceOf[Source[Int, ?]].runWith(PekkoSink.fold(0L)(_ + _))(pekkoMat),
+          stream.asInstanceOf[Source[Int, ?]].runWith(PekkoSink.fold(0L)(_ + _))(using pekkoMat),
           ScalaDuration.Inf
         )
     }

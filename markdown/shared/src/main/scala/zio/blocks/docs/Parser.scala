@@ -19,34 +19,93 @@ package zio.blocks.docs
 import zio.blocks.chunk.Chunk
 
 /**
- * Parser for GitHub Flavored Markdown.
+ * Reads GitHub Flavored Markdown text into a [[Doc]].
  *
- * Provides strict parsing of GFM documents, returning either a parsed [[Doc]]
- * or a [[ParseError]] with position information.
+ * [[Parser.parse]] is a small line-based parser, not a full CommonMark
+ * implementation. It returns a [[ParseError]] for the cases listed on
+ * [[ParseError]]; every other input gives a `Doc`, with anything it does not
+ * understand kept as plain text.
  *
- * ==Supported Features==
- *   - ATX headings (# to ######)
- *   - Fenced code blocks (``` or ~~~)
- *   - Thematic breaks (---, ***, ___)
- *   - Block quotes (> prefix)
- *   - Bullet and ordered lists
- *   - Task lists (- [ ] and - [x])
- *   - Tables with alignment
- *   - Inline formatting (emphasis, strong, strikethrough, code)
- *   - Links and images
- *   - Autolinks
- *   - HTML blocks and inline HTML
+ * ==What it reads==
+ *   - ATX headings, `#` to `######`. A closing run of `#` is dropped, even
+ *     without a space before it (`# C#` reads as `C`), but not when spaces
+ *     follow it (`## x ### ` keeps `x ###`). A line that starts with one to six
+ *     `#` and has no space after them becomes a level-1 heading holding the
+ *     whole line as text.
+ *   - Fenced code blocks opened with backticks or tildes. The info string is
+ *     the rest of the opening line, trimmed.
+ *   - Thematic breaks: three or more `-`, `*` or `_` of one kind, with optional
+ *     spaces between them.
+ *   - Block quotes, with other blocks (including nested quotes) inside. Every
+ *     line of a quote needs its own `>`.
+ *   - Bullet lists (`-`, `*`, `+`) and ordered lists (`1.`). An item continues
+ *     on the following lines while they are indented by at least two spaces.
+ *     Task items (`[ ]`, `[x]`, `[X]`) are read in bullet lists only.
+ *   - Tables: a header row with a `|`, then a delimiter row whose cells are
+ *     `---`, `:---`, `---:` or `:---:` (at least three dashes), then rows for
+ *     as long as lines contain a `|`.
+ *   - HTML blocks, and inline HTML. A line that starts with an HTML tag, or
+ *     with a `<` that has no `>` after it on the line, starts an HTML block,
+ *     and the whole line belongs to the block.
+ *   - Emphasis (`*a*`, `_a_`), strong (`**a**`, `__a__`), `***a***` as strong
+ *     emphasis, strikethrough (`~~a~~`), code spans, links and images with an
+ *     optional title in double quotes, `<url>` and `<email>` autolinks, bare
+ *     `http://` and `https://` addresses, backslash escapes for ASCII
+ *     punctuation (`\*`, `\_`, ...), and hard breaks (two trailing spaces or a
+ *     backslash).
  *
- * ==Not Supported==
- *   - YAML frontmatter (causes parse error)
- *   - Setext headings (use ATX style)
- *   - Indented code blocks (use fenced)
- *   - Link reference definitions
+ * ==What it does not read==
+ *   - Setext headings, indented code blocks, link reference definitions and
+ *     lazy continuation lines in a quote.
+ *   - Nested lists: an indented `- b` under `- a` is a sibling item, not a
+ *     child.
+ *   - Loose lists: a blank line ends a list, so the next item starts a new list
+ *     (an ordered one starts at its own number). Lists are always tight.
+ *   - YAML frontmatter. A text whose first line is `---`, that has another
+ *     `---` line below it, and whose lines between look like YAML (`key: value`
+ *     lines, indented or list lines, comments or blanks) is rejected. A
+ *     thematic break at the start with prose between it and the next one is
+ *     read normally.
+ *   - A `\|` inside a table cell: it still splits the cell.
+ *
+ * Some inputs read differently from what you may expect. An asterisk inside a
+ * word starts emphasis (`2*3*4` has emphasized `3`), while an underscore
+ * between two letters or digits does not (`snake_case_name` stays text). A bare
+ * address stops before trailing punctuation (`.`, `,`, `;`, `:`, `!`, `?`, `'`,
+ * `"`, `*`, `_`, `~` and an unmatched `)`), and `<b>hi</b> there` at the start
+ * of a line is one HTML block, not a paragraph. U+0000 is replaced with U+FFFD,
+ * as CommonMark requires for security. Block quotes and list items nested
+ * deeper than 100 levels give a `Left`, as does an ordered-list marker above
+ * 2147483647 (`2147483648. a`).
+ *
+ * @example
+ *   {{{
+ * val markdown = "# Release 1.4\n\n- Faster startup\n- Fixed `--dry-run`"
+ *
+ * val doc = Parser.parse(markdown).toOption.get
+ * val kinds = doc.blocks.map(_.productPrefix)
+ * // Chunk(Heading,BulletList)
+ * val html = doc.toHtmlFragment
+ * // <h1>Release 1.4</h1><ul><li><p>Faster startup</p></li><li><p>Fixed <code>--dry-run</code></p></li></ul>
+ *   }}}
+ *
+ * @see
+ *   [[https://zioblocks.com/reference/docs/ Docs]]
  */
 object Parser {
 
+  /** The deepest nesting of block quotes and list items the parser accepts. */
+  private val MaxNestingDepth: Int = 100
+
+  private val NestingErrorMessage: String = s"Nesting too deep (max is $MaxNestingDepth)"
+
+  private def isNestingError(err: ParseError): Boolean = err.message == NestingErrorMessage
+
   /**
    * Parses a markdown string into a Doc.
+   *
+   * The input is split on `\n`, so a `\r` left by Windows line endings stays at
+   * the end of the text of each line. The document's metadata is always empty.
    *
    * @param input
    *   The markdown string to parse
@@ -54,18 +113,28 @@ object Parser {
    *   Either a [[ParseError]] with position info, or the parsed [[Doc]]
    *
    * @example
-   *   {{{ Parser.parse("# Hello") match { case Right(doc) => println(s"Parsed
-   *   $${doc.blocks.size} blocks") case Left(err) => println(s"Error at line
-   *   $${err.line}: $${err.message}") } }}}
+   *   {{{
+   * val ok = Parser.parse("# Hello")
+   * val count = ok.map(_.blocks.size)
+   * // Right(1)
+   *
+   * val failed = Parser.parse("```\ncode")
+   * val message = failed.left.map(err => s"line \${err.line}: \${err.message}")
+   * // Left(line 2: Unclosed code fence)
+   *   }}}
    */
   def parse(input: String): Either[ParseError, Doc] = {
-    val state = new ParserState(input)
+    val sanitized = input.replace("\u0000", "\uFFFD")
+    val state     = new ParserState(sanitized)
     state.parseDocument()
   }
 
-  private class ParserState(input: String) {
+  private class ParserState(input: String, depth: Int = 0) {
     private val lines: Array[String] = input.split("\n", -1)
     private var lineIndex: Int       = 0
+
+    private def nestingError(): ParseError =
+      ParseError(NestingErrorMessage, lineIndex + 1, 1, currentLine)
 
     def parseDocument(): Either[ParseError, Doc] =
       for {
@@ -74,14 +143,14 @@ object Parser {
       } yield Doc(blocks)
 
     private def checkFrontmatter(): Either[ParseError, Unit] =
-      if (lines.nonEmpty && lines(0) == "---") {
-        var i        = 1
-        var foundEnd = false
-        while (i < lines.length && !foundEnd) {
-          if (lines(i) == "---") foundEnd = true
+      if (lines.nonEmpty && lines(0).trim == "---") {
+        var i       = 1
+        var endLine = -1
+        while (i < lines.length && endLine < 0) {
+          if (lines(i).trim == "---") endLine = i
           i += 1
         }
-        if (foundEnd && i > 2) {
+        if (endLine > 1 && looksLikeYaml(lines.slice(1, endLine))) {
           Left(ParseError("Frontmatter is not supported", 1, 1, lines(0)))
         } else {
           Right(())
@@ -89,6 +158,21 @@ object Parser {
       } else {
         Right(())
       }
+
+    private def looksLikeYaml(lines: Array[String]): Boolean = {
+      def isKeyLine(line: String): Boolean = {
+        val trimmed = line.trim
+        trimmed.nonEmpty && !trimmed.startsWith("#") &&
+        trimmed.matches("""(?:"[^"]*"|'[^']*'|[A-Za-z0-9_.-]+)\s*:.*""")
+      }
+      def isListItem(line: String): Boolean = line.trim.startsWith("- ")
+      def isYamlLine(line: String): Boolean = {
+        val trimmed = line.trim
+        trimmed.isEmpty || trimmed.startsWith("#") || line.startsWith(" ") || line.startsWith("\t") ||
+        isListItem(line) || isKeyLine(line)
+      }
+      lines.nonEmpty && lines.exists(line => isKeyLine(line) || isListItem(line)) && lines.forall(isYamlLine)
+    }
 
     private def parseBlocks(): Either[ParseError, Chunk[Block]] = {
       val blocks = Chunk.newBuilder[Block]
@@ -202,6 +286,8 @@ object Parser {
     }
 
     private def parseBlockQuote(): Either[ParseError, BlockQuote] = {
+      if (depth >= MaxNestingDepth) return Left(nestingError())
+
       val quoteLines = Chunk.newBuilder[String]
 
       while (lineIndex < lines.length && currentLine.startsWith(">")) {
@@ -212,7 +298,7 @@ object Parser {
       }
 
       val innerInput = quoteLines.result().toList.mkString("\n")
-      val innerState = new ParserState(innerInput)
+      val innerState = new ParserState(innerInput, depth + 1)
       innerState.parseBlocks().map(blocks => BlockQuote(blocks))
     }
 
@@ -234,6 +320,8 @@ object Parser {
     }
 
     private def parseBulletList(): Either[ParseError, BulletList] = {
+      if (depth >= MaxNestingDepth) return Left(nestingError())
+
       val items = Chunk.newBuilder[ListItem]
 
       while (lineIndex < lines.length && isBulletListItem(currentLine)) {
@@ -254,8 +342,12 @@ object Parser {
         }
 
         val itemText    = continuationLines.result().toList.mkString("\n")
-        val innerState  = new ParserState(itemText)
-        val innerBlocks = innerState.parseBlocks().getOrElse(Chunk.empty)
+        val innerState  = new ParserState(itemText, depth + 1)
+        val innerBlocks = innerState.parseBlocks() match {
+          case Right(blocks)                    => blocks
+          case Left(err) if isNestingError(err) => return Left(err)
+          case Left(_)                          => Chunk.empty
+        }
 
         val finalBlocks =
           if (innerBlocks.isEmpty) Chunk(Paragraph(parseInlines(itemText)))
@@ -285,6 +377,8 @@ object Parser {
     }
 
     private def parseOrderedList(): Either[ParseError, OrderedList] = {
+      if (depth >= MaxNestingDepth) return Left(nestingError())
+
       val items = Chunk.newBuilder[ListItem]
       var start = 1
 
@@ -293,7 +387,10 @@ object Parser {
         val line    = currentLine
         val trimmed = line.dropWhile(_ == ' ')
         val digits  = trimmed.takeWhile(_.isDigit)
-        val num     = digits.toInt
+        val num     = digits.toIntOption match {
+          case Some(value) => value
+          case None        => return Left(ParseError(s"Invalid ordered list start: $digits", lineIndex + 1, 1, line))
+        }
 
         if (first) {
           start = num
@@ -312,8 +409,12 @@ object Parser {
         }
 
         val itemText    = continuationLines.result().toList.mkString("\n")
-        val innerState  = new ParserState(itemText)
-        val innerBlocks = innerState.parseBlocks().getOrElse(Chunk.empty)
+        val innerState  = new ParserState(itemText, depth + 1)
+        val innerBlocks = innerState.parseBlocks() match {
+          case Right(blocks)                    => blocks
+          case Left(err) if isNestingError(err) => return Left(err)
+          case Left(_)                          => Chunk.empty
+        }
 
         val finalBlocks =
           if (innerBlocks.isEmpty) Chunk(Paragraph(parseInlines(itemText)))
@@ -468,22 +569,97 @@ object Parser {
       result.result()
     }
 
+    private def isAsciiPunctuation(c: Char): Boolean =
+      (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~')
+
+    private def isIntrawordUnderscore(text: String, pos: Int, runLength: Int): Boolean =
+      text.charAt(pos) == '_' && {
+        val prev    = if (pos > 0) text.charAt(pos - 1) else '\u0000'
+        val nextIdx = pos + runLength
+        val next    = if (nextIdx < text.length) text.charAt(nextIdx) else '\u0000'
+        prev.isLetterOrDigit && next.isLetterOrDigit
+      }
+
+    private def trimTrailingPunctuation(url: String): String = {
+      var end      = url.length
+      var continue = true
+      while (continue && end > 0) {
+        val c = url.charAt(end - 1)
+        if (".,;:!?'\"*_~".indexOf(c) >= 0) {
+          end -= 1
+        } else if (c == ')') {
+          val prefix = url.substring(0, end)
+          if (prefix.count(_ == ')') > prefix.count(_ == '(')) end -= 1
+          else continue = false
+        } else {
+          continue = false
+        }
+      }
+      url.substring(0, end)
+    }
+
+    private def isEscapedAt(text: String, index: Int): Boolean = {
+      var i     = index - 1
+      var count = 0
+      while (i >= 0 && text.charAt(i) == '\\') {
+        count += 1
+        i -= 1
+      }
+      count % 2 == 1
+    }
+
+    private def findUnescapedChar(text: String, ch: Char, from: Int): Int = {
+      var idx = text.indexOf(ch, from)
+      while (idx >= 0 && isEscapedAt(text, idx)) {
+        idx = text.indexOf(ch, idx + 1)
+      }
+      idx
+    }
+
+    private def findUnescapedDelimiter(
+      text: String,
+      delimiter: String,
+      startOffset: Int,
+      checkUnderscore: Boolean
+    ): Int = {
+      var idx = text.indexOf(delimiter, startOffset)
+      while (idx >= 0) {
+        val valid = idx > startOffset && !isEscapedAt(text, idx) &&
+          (!checkUnderscore || !isIntrawordUnderscore(text, idx, delimiter.length))
+        if (valid) return idx
+        idx = text.indexOf(delimiter, idx + 1)
+      }
+      -1
+    }
+
+    private def normalizeCodeSpan(raw: String): String =
+      if (raw.length >= 2 && raw.startsWith(" ") && raw.endsWith(" ") && raw.exists(_ != ' '))
+        raw.substring(1, raw.length - 1)
+      else raw
+
     private def parseInlines(text: String): Chunk[Inline] = {
       val result = Chunk.newBuilder[Inline]
       var pos    = 0
 
       while (pos < text.length) {
-        val remaining = text.substring(pos)
+        val remaining     = text.substring(pos)
+        val underscoreRun = remaining.takeWhile(_ == '_').length
 
-        if (remaining.startsWith("***") || remaining.startsWith("___")) {
+        if (underscoreRun > 0 && isIntrawordUnderscore(text, pos, underscoreRun)) {
+          result += Text("_" * underscoreRun)
+          pos += underscoreRun
+        } else if (remaining.startsWith("\\") && remaining.length > 1 && isAsciiPunctuation(remaining.charAt(1))) {
+          result += Text(remaining.charAt(1).toString)
+          pos += 2
+        } else if (remaining.startsWith("***") || remaining.startsWith("___")) {
           val marker = remaining.head
-          val endIdx = findMatchingDelimiter(remaining, marker.toString * 3, 3)
+          val endIdx = findUnescapedDelimiter(remaining, marker.toString * 3, 3, marker == '_')
           if (endIdx > 3) {
             val inner = remaining.substring(3, endIdx)
             result += Strong(Chunk(Emphasis(parseInlines(inner))))
             pos += endIdx + 3
           } else {
-            val endIdx2 = findMatchingDelimiter(remaining, marker.toString * 2, 2)
+            val endIdx2 = findUnescapedDelimiter(remaining, marker.toString * 2, 2, marker == '_')
             if (endIdx2 > 2) {
               val inner = remaining.substring(2, endIdx2)
               result += Strong(parseInlines(inner))
@@ -496,7 +672,7 @@ object Parser {
         } else if (remaining.startsWith("**") || remaining.startsWith("__")) {
           val marker    = remaining.substring(0, 2)
           val markerCh  = remaining.head
-          val endIdx    = findMatchingDelimiter(remaining, marker, 2)
+          val endIdx    = findUnescapedDelimiter(remaining, marker, 2, markerCh == '_')
           val hasTriple = endIdx > 2 && endIdx + 2 < remaining.length && remaining(endIdx + 2) == markerCh
           if (hasTriple) {
             val inner = remaining.substring(2, endIdx + 1)
@@ -511,7 +687,7 @@ object Parser {
             pos += 2
           }
         } else if (remaining.startsWith("~~")) {
-          val endIdx = remaining.indexOf("~~", 2)
+          val endIdx = findUnescapedDelimiter(remaining, "~~", 2, checkUnderscore = false)
           if (endIdx > 2) {
             val inner = remaining.substring(2, endIdx)
             result += Strikethrough(parseInlines(inner))
@@ -522,7 +698,7 @@ object Parser {
           }
         } else if (remaining.startsWith("*") || remaining.startsWith("_")) {
           val marker = remaining.head
-          val endIdx = remaining.indexOf(marker, 1)
+          val endIdx = findUnescapedDelimiter(remaining, marker.toString, 1, marker == '_')
           if (endIdx > 1) {
             val inner = remaining.substring(1, endIdx)
             result += Emphasis(parseInlines(inner))
@@ -536,7 +712,7 @@ object Parser {
           val afterOpening  = remaining.drop(backtickCount)
           val endIdx        = afterOpening.indexOf("`" * backtickCount)
           if (endIdx >= 0) {
-            val code = afterOpening.substring(0, endIdx).trim
+            val code = normalizeCodeSpan(afterOpening.substring(0, endIdx))
             result += Code(code)
             pos += backtickCount + endIdx + backtickCount
           } else {
@@ -546,7 +722,7 @@ object Parser {
         } else if (remaining.startsWith("`")) {
           val endIdx = remaining.indexOf('`', 1)
           if (endIdx > 1) {
-            val code = remaining.substring(1, endIdx)
+            val code = normalizeCodeSpan(remaining.substring(1, endIdx))
             result += Code(code)
             pos += endIdx + 1
           } else {
@@ -554,9 +730,9 @@ object Parser {
             pos += 1
           }
         } else if (remaining.startsWith("![")) {
-          val closeBracket = remaining.indexOf(']', 2)
+          val closeBracket = findUnescapedChar(remaining, ']', 2)
           if (closeBracket > 2 && remaining.length > closeBracket + 1 && remaining(closeBracket + 1) == '(') {
-            val closeParen = remaining.indexOf(')', closeBracket + 2)
+            val closeParen = findUnescapedChar(remaining, ')', closeBracket + 2)
             if (closeParen > closeBracket + 2) {
               val alt          = remaining.substring(2, closeBracket)
               val urlPart      = remaining.substring(closeBracket + 2, closeParen)
@@ -572,9 +748,9 @@ object Parser {
             pos += 1
           }
         } else if (remaining.startsWith("[")) {
-          val closeBracket = remaining.indexOf(']', 1)
+          val closeBracket = findUnescapedChar(remaining, ']', 1)
           if (closeBracket > 1 && remaining.length > closeBracket + 1 && remaining(closeBracket + 1) == '(') {
-            val closeParen = remaining.indexOf(')', closeBracket + 2)
+            val closeParen = findUnescapedChar(remaining, ')', closeBracket + 2)
             if (closeParen > closeBracket + 2) {
               val linkText     = remaining.substring(1, closeBracket)
               val urlPart      = remaining.substring(closeBracket + 2, closeParen)
@@ -608,8 +784,10 @@ object Parser {
             pos += 1
           }
         } else if (remaining.startsWith("https://") || remaining.startsWith("http://")) {
-          val urlEnd = remaining.indexWhere(c => c == ' ' || c == '\n' || c == '\t', 0)
-          val url    = if (urlEnd > 0) remaining.substring(0, urlEnd) else remaining
+          val urlEnd  = remaining.indexWhere(c => c == ' ' || c == '\n' || c == '\t', 0)
+          val rawUrl  = if (urlEnd > 0) remaining.substring(0, urlEnd) else remaining
+          val trimmed = trimTrailingPunctuation(rawUrl)
+          val url     = if (trimmed.isEmpty) rawUrl else trimmed
           result += Autolink(url, isEmail = false)
           pos += url.length
         } else {
@@ -630,25 +808,46 @@ object Parser {
       mergeAdjacentText(result.result())
     }
 
-    private def findMatchingDelimiter(text: String, delimiter: String, startOffset: Int): Int = {
-      val idx = text.indexOf(delimiter, startOffset)
-      if (idx > startOffset) idx else -1
+    private def unescapeMarkdown(text: String): String = {
+      val sb = new StringBuilder(text.length)
+      var i  = 0
+      while (i < text.length) {
+        val c = text.charAt(i)
+        if (c == '\\' && i + 1 < text.length && isAsciiPunctuation(text.charAt(i + 1))) {
+          sb.append(text.charAt(i + 1))
+          i += 2
+        } else {
+          sb.append(c)
+          i += 1
+        }
+      }
+      sb.toString
     }
 
     private def parseUrlAndTitle(urlPart: String): (String, Option[String]) = {
       val trimmed  = urlPart.trim
-      val quoteIdx = trimmed.indexOf('"')
+      var quoteIdx = -1
+      var i        = 0
+      while (i < trimmed.length && quoteIdx < 0) {
+        if (trimmed.charAt(i) == '"' && !isEscapedAt(trimmed, i)) quoteIdx = i
+        i += 1
+      }
       if (quoteIdx > 0) {
-        val url      = trimmed.substring(0, quoteIdx).trim
-        val titleEnd = trimmed.lastIndexOf('"')
+        val urlRaw   = trimmed.substring(0, quoteIdx).trim
+        var titleEnd = -1
+        i = trimmed.length - 1
+        while (i > quoteIdx && titleEnd < 0) {
+          if (trimmed.charAt(i) == '"' && !isEscapedAt(trimmed, i)) titleEnd = i
+          i -= 1
+        }
         if (titleEnd > quoteIdx) {
           val title = trimmed.substring(quoteIdx + 1, titleEnd)
-          (url, Some(title))
+          (unescapeMarkdown(urlRaw), Some(unescapeMarkdown(title)))
         } else {
-          (trimmed, None)
+          (unescapeMarkdown(trimmed), None)
         }
       } else {
-        (trimmed, None)
+        (unescapeMarkdown(trimmed), None)
       }
     }
 
@@ -656,7 +855,7 @@ object Parser {
       var i = 0
       while (i < text.length) {
         val c = text(i)
-        if (c == '*' || c == '_' || c == '`' || c == '[' || c == '!' || c == '<' || c == '~') {
+        if (c == '\\' || c == '*' || c == '_' || c == '`' || c == '[' || c == '!' || c == '<' || c == '~') {
           return i
         }
         if (i + 6 < text.length && text.substring(i, i + 7) == "http://") {
@@ -673,21 +872,29 @@ object Parser {
     private def mergeAdjacentText(inlines: Chunk[Inline]): Chunk[Inline] = {
       if (inlines.isEmpty) return inlines
 
-      val result                  = Chunk.newBuilder[Inline]
-      var pending: Option[String] = None
+      val result     = Chunk.newBuilder[Inline]
+      val pending    = new StringBuilder
+      var hasPending = false
+
+      def flush(): Unit =
+        if (hasPending) {
+          result += Text(pending.toString)
+          pending.clear()
+          hasPending = false
+        }
 
       for (inline <- inlines) {
         inline match {
           case Text(value) =>
-            pending = Some(pending.getOrElse("") + value)
+            pending.append(value)
+            hasPending = true
           case other =>
-            pending.foreach(t => result += Text(t))
-            pending = None
+            flush()
             result += other
         }
       }
 
-      pending.foreach(t => result += Text(t))
+      flush()
       result.result()
     }
   }

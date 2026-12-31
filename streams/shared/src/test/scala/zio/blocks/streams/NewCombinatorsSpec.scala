@@ -527,9 +527,9 @@ object NewCombinatorsSpec extends StreamsBaseSpec {
             )
         } yield assertTrue(
           booleans == Chunk(Chunk(true, false), Chunk(false)),
-          bytes == Chunk(Chunk(Byte.MinValue, -1.toByte), Chunk(Byte.MaxValue)),
+          bytes == Chunk(Chunk(Byte.MinValue, (-1).toByte), Chunk(Byte.MaxValue)),
           chars == Chunk(Chunk(Char.MinValue, 'x'), Chunk(Char.MaxValue)),
-          shorts == Chunk(Chunk(Short.MinValue, -1.toShort), Chunk(Short.MaxValue)),
+          shorts == Chunk(Chunk(Short.MinValue, (-1).toShort), Chunk(Short.MaxValue)),
           ints == Chunk(Chunk(Int.MinValue, -1), Chunk(Int.MaxValue)),
           longs == Chunk(Chunk(Long.MinValue, -1L), Chunk(Long.MaxValue)),
           floats.map(_.map(java.lang.Float.floatToRawIntBits)) ==

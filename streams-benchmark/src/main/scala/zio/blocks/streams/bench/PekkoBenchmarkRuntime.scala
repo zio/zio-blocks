@@ -45,10 +45,10 @@ class PekkoBenchmarkRuntime {
     if (system != null) Await.result(system.terminate(), Duration(30, "s"))
 
   def fold(source: Source[Int, ?]): Long =
-    Await.result(source.runWith(Sink.fold(0L)(_ + _))(materializer), Duration.Inf)
+    Await.result(source.runWith(Sink.fold(0L)(_ + _))(using materializer), Duration.Inf)
 
   def drain(source: Source[Int, ?]): Unit = {
-    Await.result(source.runWith(Sink.ignore)(materializer), Duration.Inf)
+    Await.result(source.runWith(Sink.ignore)(using materializer), Duration.Inf)
     ()
   }
 }

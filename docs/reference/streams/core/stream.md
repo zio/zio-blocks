@@ -966,7 +966,7 @@ The result type follows the same widening rules as Scala 3 unions:
 - siblings with a common meaningful supertype widen to that supertype (`Dog ++ Cat => Animal`, when both extend a sealed `Animal`)
 - otherwise the result is a disjoint union (`String ++ Int => String | Int`)
 
-On Scala 3, disjoint concat results are native unions. On Scala 2, the same/subtype and sibling cases collapse to the wider existing type (zero-cost, values are reused as-is); only types without a shared meaningful supertype fall back to `Either[L, R]`.
+Disjoint concat results are native unions.
 
 Evaluation is sequential: the second stream only starts when the first completes:
 
@@ -979,26 +979,12 @@ val combined = first ++ second
 val result = combined.runCollect
 ```
 
-For unrelated element types, Scala 3 produces a direct union while Scala 2 produces `Either`:
-
-<Tabs groupId="scala-version" defaultValue="scala2">
-  <TabItem value="scala2" label="Scala 2.13">
-
-```scala
-val combined: Stream[Nothing, Either[String, Int]] =
-  Stream.succeed("left") ++ Stream.succeed(1)
-```
-
-  </TabItem>
-  <TabItem value="scala3" label="Scala 3.x">
+For unrelated element types, Scala 3 produces a direct union:
 
 ```scala
 val combined: Stream[Nothing, String | Int] =
   Stream.succeed("left") ++ Stream.succeed(1)
 ```
-
-  </TabItem>
-</Tabs>
 
 ```scala mdoc
 import zio.blocks.streams.*

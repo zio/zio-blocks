@@ -86,16 +86,18 @@ The practical result is that Chunk gives you a sequence type that's genuinely ef
 Chunk is available in the core `zio-blocks` library:
 
 ```scala
+// ZIO Blocks chunk module
 libraryDependencies += "dev.zio" %% "zio-blocks-chunk" % "@VERSION@"
 ```
 
 For Scala.js support:
 
 ```scala
+// ZIO Blocks chunk module
 libraryDependencies += "dev.zio" %%% "zio-blocks-chunk" % "@VERSION@"
 ```
 
-Supports Scala 2.13.x and 3.x.
+Supports Scala 2.13.x (JVM only) and 3.x.
 
 ## Factory Methods
 
@@ -1693,10 +1695,11 @@ trait Chunk[+A] {
 }
 ```
 
-Chunks are equal if they contain the same elements in the same order. The comparison works correctly regardless of the internal representation (array-backed vs. tree-structured):
+Chunks are equal if they contain the same elements in the same order. The comparison works correctly regardless of the internal representation (array-backed vs. tree-structured). A chunk also equals any other `Seq`, mutable or immutable, with the same elements in the same order, in either direction:
 
 ```scala mdoc:reset
 import zio.blocks.chunk.Chunk
+import scala.collection.mutable.ArrayBuffer
 
 val chunk1 = Chunk(1, 2, 3)
 val chunk2 = Chunk(1, 2, 3)
@@ -1704,6 +1707,8 @@ val chunk3 = Chunk(1, 2, 4)
 
 chunk1 == chunk2
 chunk1 == chunk3
+chunk1 == ArrayBuffer(1, 2, 3)
+ArrayBuffer(1, 2, 3) == chunk1
 ```
 
 #### `Chunk#hashCode` — Hash Code Computation

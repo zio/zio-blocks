@@ -6,7 +6,7 @@ package object querydslsql {
   // SQL rendering helpers
   // ---------------------------------------------------------------------------
 
-  def columnName(optic: Optic[_, _]): String =
+  def columnName(optic: Optic[?, ?]): String =
     optic.toDynamic.nodes.collect { case f: DynamicOptic.Node.Field => f.name }.mkString("_")
 
   def columnName(optic: DynamicOptic): String =

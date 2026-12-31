@@ -56,21 +56,29 @@ Declaring the requirement does not fix it either. ZIO Blocks' endpoint module ha
 Add the HTTP model, the JWT module and the config module to your `build.sbt`. The endpoint module is only needed for the `AuthType` section:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-http-model" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-jwt"        % "@VERSION@",
-  "dev.zio" %% "zio-blocks-config"     % "@VERSION@",
-  "dev.zio" %% "zio-blocks-endpoint"   % "@VERSION@" // optional
-)
+// Scala 3.9
+libraryDependencies += "dev.zio" %% "zio-blocks-http-model" % "@VERSION@"
 
-// Scala 3.9 and newer
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-next-http-model" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-jwt"        % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-config"     % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-endpoint"   % "@VERSION@" // optional
-)
+// ZIO Blocks jwt module
+libraryDependencies += "dev.zio" %% "zio-blocks-jwt"        % "@VERSION@"
+
+// ZIO Blocks config module
+libraryDependencies += "dev.zio" %% "zio-blocks-config"     % "@VERSION@"
+
+// optional
+libraryDependencies += "dev.zio" %% "zio-blocks-endpoint"   % "@VERSION@"
+
+// Scala 3.10 and newer
+libraryDependencies += "dev.zio" %% "zio-blocks-next-http-model" % "@VERSION@"
+
+// ZIO Blocks jwt for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-jwt"        % "@VERSION@"
+
+// ZIO Blocks config for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-config"     % "@VERSION@"
+
+// optional
+libraryDependencies += "dev.zio" %% "zio-blocks-next-endpoint"   % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
@@ -291,10 +299,12 @@ The default is `404 Not Found`, chosen to hide that a protected endpoint exists 
 
 ## Reading the Bearer Token
 
-The HTTP model parses the `Authorization` header into one of four cases: `Header.Authorization.Basic`, `Bearer`, `Digest` or `Unparsed`. `Request#header` takes the header's companion object and returns an `Option`, so reading a bearer token is a `collect` on that `Option`:
+The HTTP model parses the `Authorization` header into one of four cases: `Header.Authorization.Basic`, `Bearer`, `Digest` or `Unparsed`. `Request#header` takes the header's companion object and returns a `Maybe`, so reading a bearer token is a `collect` on that `Maybe`:
 
 ```scala mdoc:silent
-def bearerToken(request: Request): Option[String] =
+import zio.blocks.maybe.Maybe
+
+def bearerToken(request: Request): Maybe[String] =
   request.header(Header.Authorization).collect { case Header.Authorization.Bearer(token) => token }
 ```
 
@@ -307,7 +317,7 @@ def ordersRequest(authorization: Option[String]): Request = {
 }
 ```
 
-A bearer header gives the token whatever the case of the scheme name; a Basic header, a header with no token and a missing header all give `None`:
+A bearer header gives the token whatever the case of the scheme name; a Basic header, a header with no token and a missing header all give an absent `Maybe`:
 
 ```scala mdoc
 println(bearerToken(ordersRequest(Some("Bearer eyJhbGciOiJIUzI1NiJ9.e30.c2ln"))))
@@ -317,7 +327,7 @@ println(bearerToken(ordersRequest(Some("Bearer"))))
 println(bearerToken(ordersRequest(None)))
 ```
 
-`Bearer` with no token is not a valid header, and `Headers#get` skips values it cannot parse (see the [headers reference](../reference/http-model/headers.md)), so it reads as a missing header. All three `None` cases get the same answer: a client that sent no usable token is asked to sign in.
+`Bearer` with no token is not a valid header, and `Headers#get` skips values it cannot parse (see the [headers reference](../reference/http-model/headers.md)), so it reads as a missing header. All three absent cases get the same answer: a client that sent no usable token is asked to sign in.
 
 :::warning
 Read the token only from the `Authorization` header. Tokens in query strings end up in access logs, browser history and `Referer` headers.
@@ -364,7 +374,7 @@ object TestTokens {
 ```
 
 :::caution
-Keep registered claims such as `iss` and `exp` out of `JwtClaims#extra`. If `JwtClaims#extra` also holds one, `Jwt.sign` writes the claim twice and verifiers read the `JwtClaims#extra` value.
+Keep registered claims such as `iss` and `exp` out of `JwtClaims#extra` and set them through their typed fields. `Jwt.sign` rejects a registered claim name in `extra` with `InvalidClaim` rather than writing a duplicate claim.
 :::
 
 On the API side, a handler should not work with raw claims. We turn a verified token into a `Caller`: who the user is and what roles they have. A `Verifier` is any function from a token to a `Caller` or a `JwtError`:
@@ -485,9 +495,9 @@ def authenticated(verify: Verifier, requiredRole: Option[String] = None)(
 ): Request => Response =
   request =>
     bearerToken(request) match {
-      case None        => missingToken
-      case Some(token) =>
-        verify(token) match {
+      case token if token.isAbsent => missingToken
+      case token =>
+        verify(token.get) match {
           case Left(error) =>
             // Log why, never the token itself.
             println(s"auth: rejected token: ${error.getClass.getSimpleName}")

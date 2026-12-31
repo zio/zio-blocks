@@ -113,7 +113,7 @@ object SinkExactLaneSpec extends StreamsBaseSpec {
     JvmType.Double  -> java.lang.Double.longBitsToDouble(0x7ff8000000000001L)
   )
 
-  private def asynchronousSinks[A]: List[(String, Sink[Nothing, A, _])] = List(
+  private def asynchronousSinks[A]: List[(String, Sink[Nothing, A, ?])] = List(
     "existsAsync"   -> Sink.existsAsync[A](_ => Async.succeed(true)),
     "findAsync"     -> Sink.findAsync[A](_ => Async.succeed(true)),
     "foldLeftAsync" -> Sink.foldLeftAsync[A, Int](0)((n, _) => Async.succeed(n + 1)),
@@ -121,9 +121,9 @@ object SinkExactLaneSpec extends StreamsBaseSpec {
     "foreachAsync"  -> Sink.foreachAsync[A](_ => Async.succeed(()))
   )
 
-  private def sinks[A]: List[(String, Sink[Nothing, A, _])] = synchronousSinks[A] ++ asynchronousSinks[A]
+  private def sinks[A]: List[(String, Sink[Nothing, A, ?])] = synchronousSinks[A] ++ asynchronousSinks[A]
 
-  private def synchronousSinks[A]: List[(String, Sink[Nothing, A, _])] = List(
+  private def synchronousSinks[A]: List[(String, Sink[Nothing, A, ?])] = List(
     "collectAll" -> Sink.collectAll[A],
     "count"      -> Sink.count,
     "drain"      -> Sink.drain,
@@ -218,14 +218,14 @@ object SinkExactLaneSpec extends StreamsBaseSpec {
     },
     test("lane-specific writers and numeric sums use authoritative physical pulls") {
       val out                                                = new ByteArrayOutputStream; val text = new StringWriter
-      val cases: List[(JvmType, Any, Sink[Nothing, Any, _])] = List(
+      val cases: List[(JvmType, Any, Sink[Nothing, Any, ?])] = List(
         (JvmType.Byte, 1.toByte, Sink.fromOutputStream(out)),
         (JvmType.Char, 'x', Sink.fromJavaWriter(text)),
         (JvmType.Int, 1, Sink.sumInt),
         (JvmType.Long, Long.MinValue, Sink.sumLong),
         (JvmType.Float, 1.0f, Sink.sumFloat),
         (JvmType.Double, Double.NaN, Sink.sumDouble)
-      ).asInstanceOf[List[(JvmType, Any, Sink[Nothing, Any, _])]]
+      ).asInstanceOf[List[(JvmType, Any, Sink[Nothing, Any, ?])]]
       val checks = cases.map { case (lane, value, sink) =>
         val state = new State(lane, List(value)); sink.drain(new SyncProbe(state)); assertTrue(state.calls.nonEmpty)
       }
@@ -233,7 +233,7 @@ object SinkExactLaneSpec extends StreamsBaseSpec {
     },
     test("lane-specific writers and numeric sums use authoritative asynchronous pulls") {
       val out   = new ByteArrayOutputStream; val text = new StringWriter
-      val cases = List[(JvmType, Any, Sink[Nothing, Any, _])](
+      val cases = List[(JvmType, Any, Sink[Nothing, Any, ?])](
         (JvmType.Byte, 1.toByte, Sink.fromOutputStream(out).asInstanceOf[Sink[Nothing, Any, Unit]]),
         (JvmType.Char, 'x', Sink.fromJavaWriter(text).asInstanceOf[Sink[Nothing, Any, Unit]]),
         (JvmType.Int, 1, Sink.sumInt.asInstanceOf[Sink[Nothing, Any, Long]]),

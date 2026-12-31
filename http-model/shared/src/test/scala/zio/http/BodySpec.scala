@@ -18,6 +18,7 @@ package zio.http
 
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 import zio.blocks.streams.Stream
 
 object BodySpec extends HttpModelBaseSpec {
@@ -27,7 +28,7 @@ object BodySpec extends HttpModelBaseSpec {
         assertTrue(Body.empty.toChunk == Chunk.empty[Byte])
       },
       test("length is Some(0L)") {
-        assertTrue(Body.empty.length == Some(0L))
+        assertTrue(Body.empty.length.contains(0L))
       },
       test("isEmpty is true") {
         assertTrue(Body.empty.isEmpty)
@@ -56,7 +57,7 @@ object BodySpec extends HttpModelBaseSpec {
       test("length returns Some(chunk.length.toLong)") {
         val chunk = Chunk[Byte](1, 2, 3, 4, 5)
         val body  = Body.fromChunk(chunk)
-        assertTrue(body.length == Some(5L))
+        assertTrue(body.length.contains(5L))
       },
       test("preserves content type") {
         val ct   = ContentType.`text/html`
@@ -83,7 +84,7 @@ object BodySpec extends HttpModelBaseSpec {
       test("length returns Some(bytes.length.toLong)") {
         val bytes = Array[Byte](1, 2, 3)
         val body  = Body.fromArray(bytes)
-        assertTrue(body.length == Some(3L))
+        assertTrue(body.length.contains(3L))
       },
       test("aliases the supplied mutable array") {
         val bytes = Array[Byte](1, 2, 3)
@@ -109,17 +110,17 @@ object BodySpec extends HttpModelBaseSpec {
         val body = Body.fromString("hello")
         assertTrue(
           body.contentType.mediaType == zio.blocks.mediatype.MediaTypes.text.`plain`,
-          body.contentType.charset == Some(Charset.UTF8)
+          body.contentType.charset.contains(Charset.UTF8)
         )
       },
       test("length returns Some(5L) for 'hello'") {
-        assertTrue(Body.fromString("hello").length == Some(5L))
+        assertTrue(Body.fromString("hello").length.contains(5L))
       },
       test("encodes with specified charset") {
         val body = Body.fromString("hello", Charset.ASCII)
         assertTrue(
           body.asString(Charset.ASCII) == "hello",
-          body.contentType.charset == Some(Charset.ASCII)
+          body.contentType.charset.contains(Charset.ASCII)
         )
       },
       test("round-trips unicode") {
@@ -143,11 +144,11 @@ object BodySpec extends HttpModelBaseSpec {
       test("length delegates to stream.knownLength — Some for fromChunk") {
         val chunk = Chunk[Byte](1, 2, 3)
         val body  = Body.fromStream(Stream.fromChunk(chunk))
-        assertTrue(body.length == Some(3L))
+        assertTrue(body.length.contains(3L))
       },
       test("length returns None for fromIterable") {
         val body = Body.fromStream(Stream.fromIterable(List[Byte](1, 2, 3)))
-        assertTrue(body.length == None)
+        assertTrue(body.length.isAbsent)
       },
       test("preserves content type") {
         val ct   = ContentType.`application/json`
@@ -183,7 +184,7 @@ object BodySpec extends HttpModelBaseSpec {
         val bytes = "héllo".getBytes(Charset.ISO_8859_1.name)
         val body  = Body.fromArray(
           bytes,
-          ContentType(zio.blocks.mediatype.MediaTypes.text.`plain`, charset = Some(Charset.ISO_8859_1))
+          ContentType(zio.blocks.mediatype.MediaTypes.text.`plain`, charset = Maybe.present(Charset.ISO_8859_1))
         )
         assertTrue(body.asStringFromContentType == "héllo")
       },
@@ -191,7 +192,7 @@ object BodySpec extends HttpModelBaseSpec {
         val bytes = "héllo".getBytes(Charset.ISO_8859_1.name)
         val body  = Body.fromArray(
           bytes,
-          ContentType(zio.blocks.mediatype.MediaTypes.text.`plain`, charset = Some(Charset.ISO_8859_1))
+          ContentType(zio.blocks.mediatype.MediaTypes.text.`plain`, charset = Maybe.present(Charset.ISO_8859_1))
         )
         assertTrue(body.text == "héllo")
       },

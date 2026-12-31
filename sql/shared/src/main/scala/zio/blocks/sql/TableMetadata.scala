@@ -99,15 +99,13 @@ object TableNamingPolicy {
 object TableMetadata {
 
   /**
-   * Returns one [[ColumnMeta]] per primitive leaf of `schema`, named with
+   * Returns one [[ColumnMeta]] per column of the row codec, named with
    * `columnNameMapper` or `@Modifier.rename`. `Option` and `Maybe` fields are
    * nullable, `@Modifier.transient` fields are skipped, an enum of case objects
-   * is a text column, and a nested case class field becomes
-   * `<field>_<subfield>` columns. A collection or a sealed trait with fields
-   * throws `UnsupportedOperationException`.
-   *
-   * The nested and collection cases disagree with the row codec, which stores
-   * such fields as one JSON column, a known bug in 0.0.56.
+   * is a text column, and a nested record field becomes one JSON column unless
+   * it has `sql.inline` or the enclosing record has `sql.inline_fields` (then
+   * it spreads into `<field>_<subfield>` columns). A collection, a map, a
+   * dynamic value and a sealed trait with fields are one JSON column each.
    *
    * {{{
    * import zio.blocks.schema.Schema
@@ -123,38 +121,89 @@ object TableMetadata {
     schema: Schema[A],
     columnNameMapper: SqlNameMapper = SqlNameMapper.SnakeCase
   ): IndexedSeq[ColumnMeta] =
-    fromReflect(schema.reflect, columnNameMapper)
+    fromReflect(schema.reflect, columnNameMapper, forcedNullable = false, prefix = "")
+
+  /**
+   * Returns the columns for `schema`, replacing the type of each column whose
+   * `codec` declares a [[DbCodec#representativeColumns representative]] (a
+   * native array, native JSON, or a driver-specific type) and using the codec's
+   * [[DbCodec#columnNullability nullability]] where it is known.
+   */
+  def columnsFor[A](schema: Schema[A], codec: DbCodec[A]): IndexedSeq[ColumnMeta] =
+    columnsFor(schema, codec, SqlNameMapper.SnakeCase)
+
+  def columnsFor[A](
+    schema: Schema[A],
+    codec: DbCodec[A],
+    columnNameMapper: SqlNameMapper
+  ): IndexedSeq[ColumnMeta] = {
+    val base       = columnsFor(schema, columnNameMapper)
+    val baseByName = base.map(c => c.name -> c).toMap
+    val reps       = codec.representativeColumns
+    val nulls      = codec.columnNullability
+    val overrides  = codec.columns.zipWithIndex.flatMap { case (name, i) =>
+      reps.lift(i).flatten.map { db =>
+        val nullable = nulls.lift(i).contains(true) || baseByName.get(name).exists(_.nullable)
+        name -> ColumnMeta(name, db, nullable)
+      }
+    }.toMap
+    val updated = base.map(c => overrides.getOrElse(c.name, c))
+    updated ++ overrides.collect { case (name, c) if !baseByName.contains(name) => c }
+  }
 
   private def fromReflect[F[_, _]](
     reflect: Reflect[F, ?],
     columnNameMapper: SqlNameMapper,
-    forcedNullable: Boolean = false,
-    prefix: String = ""
+    forcedNullable: Boolean,
+    prefix: String
   ): IndexedSeq[ColumnMeta] =
     if (reflect.isOption || reflect.isMaybe)
       reflect.optionInnerType.toIndexedSeq
         .flatMap(inner => fromReflect(inner, columnNameMapper, forcedNullable = true, prefix = prefix))
-    else {
+    else
       reflect.asRecord match {
-        case Some(record) =>
-          record.fields.flatMap { field =>
-            val isTransient = field.modifiers.exists(_.isInstanceOf[Modifier.transient])
-            if (isTransient) IndexedSeq.empty
-            else {
-              val renamed    = field.modifiers.collectFirst { case m: Modifier.rename => m.name }
-              val fieldName  = renamed.getOrElse(columnNameMapper(field.name))
-              val nextPrefix = if (prefix.isEmpty) fieldName else s"${prefix}_${fieldName}"
-              fromReflect(field.value, columnNameMapper, forcedNullable = forcedNullable, prefix = nextPrefix)
-            }
-          }
+        case Some(_) => fromRecord(reflect, columnNameMapper, forcedNullable, prefix)
+        case None    => IndexedSeq(ColumnMeta(columnName(prefix), dbValueForOrJson(reflect), forcedNullable))
+      }
 
-        case None =>
-          IndexedSeq(ColumnMeta(columnName(prefix), dbValueFor(reflect), forcedNullable))
+  private def fromRecord[F[_, _]](
+    reflect: Reflect[F, ?],
+    columnNameMapper: SqlNameMapper,
+    forcedNullable: Boolean,
+    prefix: String
+  ): IndexedSeq[ColumnMeta] = {
+    val inlineAll = reflect.modifiers.exists {
+      case m: Modifier.config => m.key == "sql.inline_fields" && m.value == "true"
+      case _                  => false
+    }
+    reflect.asRecord.get.fields.flatMap { field =>
+      val isTransient = field.modifiers.exists(_.isInstanceOf[Modifier.transient])
+      if (isTransient) IndexedSeq.empty
+      else {
+        val renamed     = field.modifiers.collectFirst { case m: Modifier.rename => m.name }
+        val fieldName   = renamed.getOrElse(columnNameMapper(field.name))
+        val nextPrefix  = if (prefix.isEmpty) fieldName else s"${prefix}_${fieldName}"
+        val fieldInline = field.modifiers.exists {
+          case m: Modifier.config => m.key == "sql.inline" && m.value == "true"
+          case _                  => false
+        }
+        val nullable = forcedNullable || field.value.isOption || field.value.isMaybe
+        if (field.value.isRecord && !fieldInline && !inlineAll)
+          IndexedSeq(ColumnMeta(nextPrefix, DbValue.DbJsonb(""), nullable))
+        else
+          fromReflect(field.value, columnNameMapper, nullable, nextPrefix)
       }
     }
+  }
 
   private def columnName(prefix: String): String =
     if (prefix.nonEmpty) prefix else "value"
+
+  private def dbValueForOrJson[F[_, _]](reflect: Reflect[F, ?]): DbValue =
+    try dbValueFor(reflect)
+    catch {
+      case _: UnsupportedOperationException => DbValue.DbJsonb("")
+    }
 
   private def dbValueFor[F[_, _]](reflect: Reflect[F, ?]): DbValue =
     reflect.asPrimitive match {

@@ -172,6 +172,30 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
         }
         assertTrue(mapSafe, alternatingSafe)
       },
+      test("flatMap chain whose continuations return new pending wrappers is driven in linear time") {
+        ZIO.attemptBlocking {
+          // Regression for quadratic re-descent: every step's continuation
+          // returns a fresh pending wrapper over `src`. The chain must be
+          // driven in O(n), not O(n^2). 20,000 steps are well under 100 ms
+          // linearly; the former quadratic algorithm took many seconds, so the
+          // 5 s budget is a wide margin against slow-CI noise while still
+          // catching a return to the quadratic restart.
+          val n               = 20000
+          val gate            = new Completer[Int]
+          val src: Async[Int] = gate.peek
+          var fa: Async[Int]  = src
+          var i               = 0
+          while (i < n) {
+            fa = fa.flatMap(_ => src.flatMap(x => Async.succeed(x + 1)))
+            i += 1
+          }
+          gate.succeed(0)
+          val started = System.nanoTime()
+          val result  = fa.block
+          val elapsed = System.nanoTime() - started
+          assertTrue(result == 1, elapsed < 5000000000L)
+        }
+      },
       test("cancelling a deep pending continuation chain is depth-safe") {
         val cancellations = new AtomicInteger(0)
         val leaf          = new Pollable[Int] {
@@ -977,8 +1001,8 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
         }
       ),
       // `.await` inside a `List.map` closure has EAGER semantics on every backend
-      // (dotty-cps-async + native `js.await` on Scala 3, `internal.AsyncMacros` on
-      // Scala 2): strict `List.map` applies the closure to every element first,
+      // (dotty-cps-async, and native `js.await` on Scala.js): strict `List.map`
+      // applies the closure to every element first,
       // producing `List[Async[B]]`, and the awaits are then sequenced
       // left-to-right via `Async.collectAll` (fail-fast on the first failure).
       // This matches how `Array.map(async ...)` composes in real JavaScript.
@@ -1167,7 +1191,8 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
         // NOTE: *multiple* guards (`if ... if ...`, i.e. chained `withFilter`) are
         // supported by the Scala 2 macro but NOT by dotty-cps-async on Scala 3
         // (it has no `AsyncShift[WithFilter]` for a nested `withFilter`), so that
-        // case is a Scala-2-only superset covered in `AsyncAwaitValAscriptionSpec`.
+        // case was a Scala-2-only superset, no longer exercised now that the
+        // Scala 2 backend is gone.
       ),
       // `.await` inside `Option` HOF closures. An `Option` holds at most one
       // element, so the eager/lazy distinction (which separates `List.map` from
@@ -1238,8 +1263,9 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
         // NOTE: an Option for-comprehension *guard* (`for { i <- opt if p }`,
         // desugaring to `opt.withFilter(p)`) is supported by the Scala 2 macro but
         // NOT by dotty-cps-async on Scala 3 (it has no `AsyncShift[Option#WithFilter]`
-        // — unlike `List`, for which a single guard works). It is therefore a
-        // Scala-2-only superset, covered in `AsyncAwaitScala2HofSpec`.
+        // — unlike `List`, for which a single guard works). It was therefore a
+        // Scala-2-only superset, no longer exercised now that the Scala 2 backend
+        // is gone.
       ),
       // `.await` inside `Vector` HOF closures. Unlike `List.map` (eager via DCA's
       // special `ListAsyncShift`), `Vector.map`/`foreach`/`flatMap` are all
@@ -1249,7 +1275,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
       suite("Vector HOFs with .await in the closure")(
         test("Vector.map preserves order and result type") {
           val r = Async.async(Vector(1, 2, 3).map(i => Async.succeed(i * 10).await)).block
-          assertTrue(r == Vector(10, 20, 30), r.isInstanceOf[Vector[_]])
+          assertTrue(r == Vector(10, 20, 30), r.isInstanceOf[Vector[?]])
         },
         test("Vector.map over genuinely-pending awaits") {
           val r = Async.async(Vector(1, 2, 3).map(i => pending(i * 10).await)).block
@@ -1278,7 +1304,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           val r = Async.async {
             Vector(1, 2, 3).flatMap(i => Vector(Async.succeed(i).await, i * 10))
           }.block
-          assertTrue(r == Vector(1, 10, 2, 20, 3, 30), r.isInstanceOf[Vector[_]])
+          assertTrue(r == Vector(1, 10, 2, 20, 3, 30), r.isInstanceOf[Vector[?]])
         },
         test("for-comprehension over Vectors desugars to flatMap/map") {
           val r = Async.async {
@@ -1296,7 +1322,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
       suite("Set HOFs with .await in the closure")(
         test("Set.map deduplicates awaited results, preserving Set") {
           val r = Async.async(Set(1, 2, 3, 4).map(i => Async.succeed(i % 2).await)).block
-          assertTrue(r == Set(0, 1), r.isInstanceOf[Set[_]])
+          assertTrue(r == Set(0, 1), r.isInstanceOf[Set[?]])
         },
         test("Set.map over genuinely-pending awaits") {
           val r = Async.async(Set(1, 2, 3).map(i => pending(i * 10).await)).block
@@ -1314,7 +1340,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           val r = Async.async {
             Set(1, 2).flatMap(i => Set(Async.succeed(i).await, i + 10))
           }.block
-          assertTrue(r == Set(1, 11, 2, 12), r.isInstanceOf[Set[_]])
+          assertTrue(r == Set(1, 11, 2, 12), r.isInstanceOf[Set[?]])
         }
       ),
       // `.await` inside immutable `Map` HOF closures. Entries are `(K, V)` tuples;
@@ -1325,7 +1351,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           val r = Async.async {
             Map(1 -> 1, 2 -> 2, 3 -> 3).map { case (k, v) => (k, Async.succeed(v * 10).await) }
           }.block
-          assertTrue(r == Map(1 -> 10, 2 -> 20, 3 -> 30), r.isInstanceOf[Map[_, _]])
+          assertTrue(r == Map(1 -> 10, 2 -> 20, 3 -> 30), r.isInstanceOf[Map[?, ?]])
         },
         test("Map.map over genuinely-pending awaits") {
           val r = Async.async {
@@ -1342,7 +1368,7 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           val r = Async.async {
             Map(1 -> 1, 2 -> 2).flatMap { case (k, v) => Map(k -> Async.succeed(v).await, (k + 10) -> v) }
           }.block
-          assertTrue(r == Map(1 -> 1, 11 -> 1, 2 -> 2, 12 -> 2), r.isInstanceOf[Map[_, _]])
+          assertTrue(r == Map(1 -> 1, 11 -> 1, 2 -> 2, 12 -> 2), r.isInstanceOf[Map[?, ?]])
         },
         test("Map.foreach runs the await for every entry") {
           var sum = 0
@@ -1549,9 +1575,9 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           }.block
           assertTrue(r == None, !ran)
         }
-        // NOTE: `Map.filter`/`filterNot` with `.await` is a Scala-2-only superset
+        // NOTE: `Map.filter`/`filterNot` with `.await` was a Scala-2-only superset
         // — dotty-cps-async has no working `MapOpsAsyncShift.filter` and crashes —
-        // so it is covered (Scala 2 only) in `AsyncAwaitScala2HofSpec`.
+        // so it is not exercised here now that the Scala 2 backend is gone.
       ),
       // `.await` inside a `takeWhile` / `dropWhile` predicate. These are
       // **prefix-ordered** (only meaningful on ordered `Seq` receivers — `List` /
@@ -1747,8 +1773,8 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           // NOTE: the guard-evaluation COUNT is an implementation detail that
           // differs across backends (the Scala 2 macro evaluates it exactly once
           // per element; dotty-cps-async may evaluate it more than once), so only
-          // the RESULT is asserted here. The "exactly once" guarantee for the
-          // Scala 2 macro is covered in `AsyncAwaitScala2HofSpec`.
+          // the RESULT is asserted here. The "exactly once" guarantee belonged to
+          // the removed Scala 2 macro.
           val r = Async.async {
             List(1, 2, 3, 4).collect { case i if i % 2 == 0 => Async.succeed(i).await }
           }.block
@@ -1818,8 +1844,8 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
         },
         // Only the NON-pair `Map.collect` (result `Iterable[B]`) is cross-version:
         // dotty-cps-async has no Map-specific collect shift, so a pair-yielding
-        // `Map.collect` (result `Map[K2, V2]`) is a compile error on Scala 3 and is
-        // rejected on Scala 2 too (covered in `AsyncAwaitScala2HofSpec`).
+        // `Map.collect` (result `Map[K2, V2]`) is a compile error on Scala 3 and was
+        // rejected on Scala 2 too.
         test("Map.collect with a non-pair body widens to an Iterable") {
           val r = Async.async {
             Map(1 -> 10, 2 -> 20).collect { case (k, v) => Async.succeed(k + v).await }
@@ -2032,8 +2058,8 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
           assertTrue(r)
         }
       )
-      // NOTE: `val`-type-ascription preservation is a Scala-2-macro-specific
-      // behavior and lives in `AsyncAwaitValAscriptionSpec` (scala-2 only). On
+      // NOTE: `val`-type-ascription preservation was a Scala-2-macro-specific
+      // behavior (that backend is gone). On
       // Scala 3, dotty-cps-async pushes the val's expected type INTO `.await`
       // (`val n: Long = intAsync.await` elaborates as `await[Long](intAsync)` and
       // does NOT compile), so the cases cannot be asserted identically here.

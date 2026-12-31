@@ -269,11 +269,11 @@ object CodegenIntegrationSpec extends ZIOSpecDefault {
 
       assertTrue(
         result.contains("sealed trait Event[A]"),
-        result.contains("case class Created("),
+        result.contains("case class Created[A]("),
         result.contains("metadata: Map[String, List[Int]],"),
-        result.contains("case class Deleted("),
+        result.contains("case class Deleted[A]("),
         result.contains("tags: Set[String],"),
-        result.contains("case object Unknown extends Event")
+        result.contains("case object Unknown extends Event[Nothing]")
       )
     },
     test("object with val, def, type alias, and nested case class") {
@@ -486,10 +486,10 @@ object CodegenIntegrationSpec extends ZIOSpecDefault {
         result.contains("case class UserId("),
         result.contains("value: Long"),
         result.contains("extends AnyVal"),
-        result.contains("abstract class Entity"),
-        result.contains("enum Status"),
+        result.contains("sealed abstract class Entity[A]"),
+        result.contains("enum Status[A]"),
         result.contains("case Active(value: A)"),
-        result.contains("case Inactive")
+        result.contains("case Inactive extends Status[Nothing]")
       )
     },
     test("model with opaque types and newtypes together") {
@@ -654,7 +654,7 @@ object CodegenIntegrationSpec extends ZIOSpecDefault {
         result.contains("id: Long"),
         result.contains("payload: A"),
         result.contains("changes: Map[String, A]"),
-        result.contains("case object Deleted extends Event[A]")
+        result.contains("case object Deleted extends Event[Nothing]")
       )
     }
   )
@@ -750,7 +750,7 @@ object CodegenIntegrationSpec extends ZIOSpecDefault {
       val scala2 = ScalaEmitter.emitMethod(method, EmitterConfig.scala2)
 
       assertTrue(
-        scala3.contains("given def encode"),
+        scala3.contains("given encode[A]: String = \"\""),
         scala2.contains("implicit def encode")
       )
     }

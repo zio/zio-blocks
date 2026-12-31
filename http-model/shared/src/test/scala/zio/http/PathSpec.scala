@@ -345,10 +345,10 @@ object PathSpec extends HttpModelBaseSpec {
     ),
     suite("last")(
       test("returns last segment on non-empty") {
-        assertTrue(Path("/foo/bar/baz").last == Some("baz"))
+        assertTrue(Path("/foo/bar/baz").last.contains("baz"))
       },
       test("returns None on empty") {
-        assertTrue(Path.empty.last == None)
+        assertTrue(Path.empty.last.isAbsent)
       }
     )
   )

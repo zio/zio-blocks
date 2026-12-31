@@ -42,19 +42,19 @@ import scala.annotation.{switch, tailrec}
  *   optional field name to use as discriminator for DynamicValue variants
  */
 final class ToonWriter private (
-  private[this] var buf: Array[Byte],
-  private[this] var count: Int,
+  private var buf: Array[Byte],
+  private var count: Int,
   private[toon] val indentSize: Int,
   private[toon] val delimiter: Delimiter,
   private[toon] val keyFolding: KeyFolding,
   private[toon] val flattenDepth: Int,
   private[toon] val discriminatorField: Option[String]
 ) {
-  private[this] var depth: Int                 = 0
-  private[this] var lineStart: Boolean         = true
-  private[this] var activeDelimiter: Delimiter = delimiter
-  private[this] var inlineContext: Boolean     = false
-  private[this] var listItemContext: Boolean   = false
+  private var depth: Int                 = 0
+  private var lineStart: Boolean         = true
+  private var activeDelimiter: Delimiter = delimiter
+  private var inlineContext: Boolean     = false
+  private var listItemContext: Boolean   = false
 
   /**
    * Clears the written output and returns the writer to depth 0, the start of a
@@ -143,7 +143,7 @@ final class ToonWriter private (
     java.util.Arrays.copyOf(buf, end)
   }
 
-  private[this] def encodeError(msg: String): Nothing = throw new ToonCodecError(Nil, msg)
+  private def encodeError(msg: String): Nothing = throw new ToonCodecError(Nil, msg)
 
   /**
    * Writes the bytes written so far to `out`, without trailing newline and
@@ -417,7 +417,7 @@ final class ToonWriter private (
       lineStart = false
     }
 
-  private[this] def writeDecimalString(str: String): Unit = {
+  private def writeDecimalString(str: String): Unit = {
     val eIdx   = str.indexOf('E')
     val result =
       if (eIdx < 0) {
@@ -428,7 +428,7 @@ final class ToonWriter private (
     writeRaw(result.getBytes(UTF_8))
   }
 
-  private[this] def expandScientific(str: String, eIdx: Int): String = stripTrailingZeros {
+  private def expandScientific(str: String, eIdx: Int): String = stripTrailingZeros {
     val mantissa = str.substring(0, eIdx)
     val exp      = str.substring(eIdx + 1).toInt
     val mant     = mantissa.split('.')
@@ -456,14 +456,14 @@ final class ToonWriter private (
     } else digits.substring(0, pointPos) + '.' + digits.substring(pointPos)
   }
 
-  private[this] def writeQuotedString(s: String): Unit = {
+  private def writeQuotedString(s: String): Unit = {
     writeByte('"')
     count = writeEscapedStringAsUtf8Bytes(s, 0, s.length, count, buf.length - 4)
     writeByte('"')
   }
 
   @tailrec
-  private[this] def writeEscapedStringAsUtf8Bytes(s: String, from: Int, to: Int, pos: Int, posLim: Int): Int =
+  private def writeEscapedStringAsUtf8Bytes(s: String, from: Int, to: Int, pos: Int, posLim: Int): Int =
     if (from >= to) pos
     else if (pos >= posLim) {
       buf = java.util.Arrays.copyOf(buf, Math.max(buf.length << 1, count + (to - from) * 3))
@@ -522,11 +522,11 @@ final class ToonWriter private (
       }
     }
 
-  private[this] def writeUnquotedString(s: String): Unit =
+  private def writeUnquotedString(s: String): Unit =
     count = writeStringAsUtf8Bytes(s, 0, s.length, count, buf.length - 4)
 
   @tailrec
-  private[this] def writeStringAsUtf8Bytes(s: String, from: Int, to: Int, pos: Int, posLim: Int): Int =
+  private def writeStringAsUtf8Bytes(s: String, from: Int, to: Int, pos: Int, posLim: Int): Int =
     if (from >= to) pos
     else if (pos >= posLim) {
       buf = java.util.Arrays.copyOf(buf, Math.max(buf.length << 1, count + (to - from) * 3))
@@ -562,13 +562,13 @@ final class ToonWriter private (
       }
     }
 
-  private[this] def writeByte(b: Int): Unit = {
+  private def writeByte(b: Int): Unit = {
     if (count >= buf.length) buf = java.util.Arrays.copyOf(buf, buf.length << 1)
     buf(count) = b.toByte
     count += 1
   }
 
-  private[this] def writeRaw(bs: Array[Byte]): Unit = {
+  private def writeRaw(bs: Array[Byte]): Unit = {
     val len    = bs.length
     val newLen = count + len
     if (newLen > buf.length) buf = java.util.Arrays.copyOf(buf, Math.max(buf.length << 1, newLen))
@@ -576,7 +576,7 @@ final class ToonWriter private (
     count = newLen
   }
 
-  private[this] def isValidUnquotedKey(key: String): Boolean = {
+  private def isValidUnquotedKey(key: String): Boolean = {
     val len = key.length
     var i   = 0
     while (i < len) {
@@ -588,7 +588,7 @@ final class ToonWriter private (
     i != 0
   }
 
-  private[this] def needsQuoting(s: String, delimiter: Delimiter): Boolean = {
+  private def needsQuoting(s: String, delimiter: Delimiter): Boolean = {
     if (s.isEmpty) return true
     var c   = s.charAt(0)
     val len = s.length
@@ -640,7 +640,7 @@ final class ToonWriter private (
     false
   }
 
-  private[this] def stripTrailingZeros(s: String): String = {
+  private def stripTrailingZeros(s: String): String = {
     if (s.indexOf('.') < 0) return s
     var end = s.length
     while (end > 0 && s.charAt(end - 1) == '0') end -= 1
@@ -669,7 +669,7 @@ object ToonWriter {
     i != 0
   }
 
-  private[this] val pool: ThreadLocal[ToonWriter] = new ThreadLocal[ToonWriter] {
+  private val pool: ThreadLocal[ToonWriter] = new ThreadLocal[ToonWriter] {
     override def initialValue(): ToonWriter =
       new ToonWriter(new Array[Byte](1024), 0, 2, Delimiter.Comma, KeyFolding.Off, Int.MaxValue, None)
   }

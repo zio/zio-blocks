@@ -3,21 +3,30 @@ id: codec
 title: "Codec"
 ---
 
-`Codec[DecodeInput, EncodeOutput, Value]` is the base abstraction for encoding and decoding values between a specific input representation and a specific output representation. It forms the foundation of ZIO Blocks' multi-format serialization system, enabling a single `Schema[A]` to derive codecs for JSON, Avro, TOON, MessagePack, Thrift, and other formats integrated through `Codec`/`Format`. BSON's `BsonCodec` is not a subtype of `codec.Codec` because it operates on native `BsonReader`, `BsonWriter`, and `BsonValue` APIs. It nevertheless participates in shared type-class derivation through `Schema[A].derive(BsonCodecDeriver)`; `BsonSchemaCodec` remains a compatibility facade.
+`Codec[A]` is the base abstraction for encoding values of type `A` to bytes and decoding them back. It forms the foundation of ZIO Blocks' multi-format serialization system, enabling a single `Schema[A]` to derive codecs for JSON, Avro, TOON, MessagePack, Thrift, CSV, and other formats integrated through `Codec`/`Format`. BSON's `BsonCodec` is not a subtype of `codec.Codec` because it operates on native `BsonReader`, `BsonWriter`, and `BsonValue` APIs. It nevertheless participates in shared type-class derivation through `Schema[A].derive(BsonCodecDeriver)`; `BsonSchemaCodec` remains a compatibility facade.
 
 ## Overview
 
-`Codec` defines two abstract methods that every concrete codec must implement:
+Every codec is built from two traits with one abstract method each:
 
 ```scala
-abstract class Codec[DecodeInput, EncodeOutput, Value] {
-  def encode(value: Value, output: EncodeOutput): Unit
-  def decode(input: DecodeInput): Either[SchemaError, Value]
+trait Encoder[-A] {
+  def encode(value: A): Array[Byte]
 }
+
+trait Decoder[+A] {
+  def decode(input: Array[Byte]): Either[SchemaError, A]
+}
+
+trait Codec[A] extends Encoder[A] with Decoder[A]
 ```
 
-- **`encode`** writes the encoded form of `value` into `output`. The output parameter is typically a mutable buffer (`ByteBuffer`, `CharBuffer`) that the caller provides.
-- **`decode`** reads from `input` and returns either a `SchemaError` describing the failure or the decoded value.
+- **`encode`** returns the encoded form of `value` as a new byte array.
+- **`decode`** reads a byte array and returns either a `SchemaError` describing the failure or the decoded value.
+
+Both traits provide defaulted overloads for zero-copy work: `Encoder#encodeTo` writes into a caller-provided `ByteSink`, `Encoder#encodeToChunk` returns a `Chunk[Byte]`, `Decoder#decode(input, from, to)` validates the slice bounds — a null array or an invalid range comes back as a `Left` — and then delegates to the protected `Decoder#decodeSlice`, which copies the slice by default, and `Decoder#decodeFrom` reads a `ByteSource`: on the last region it hands the borrowed range to `decodeSlice`, and otherwise the default copies the remaining regions and decodes them. Concrete codecs may override `encodeTo`, `encodeToChunk`, `decodeSlice` and `decodeFrom` to avoid the copy or stream across regions; the abstract contract stays byte-array based.
+
+NIO convenience overloads (`ByteBuffer`, `InputStream`, `String`, and so on) live only on the concrete format codecs such as `JsonCodec` or `CsvCodec`, not on `Encoder`, `Decoder` or `Codec` themselves.
 
 End users rarely interact with `Codec` directly. Instead, they work with format-specific subclasses like `JsonCodec[A]` or `ToonCodec[A]`, which add convenience methods for common input/output types.
 
@@ -48,65 +57,94 @@ val result: Either[SchemaError, Person] = Person.codec.decode(bytes)
 To include the base schema module with JSON support, add the following dependency to your `build.sbt`:
 
 ```scala
+// ZIO Blocks schema module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "@VERSION@"
 ```
 
 Additional format modules are separate artifacts:
 
 ```scala
+// ZIO Blocks schema avro module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-avro"        % "@VERSION@"
+// ZIO Blocks schema bson module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-bson"        % "@VERSION@"
+// ZIO Blocks schema csv module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-csv"         % "@VERSION@"
+// ZIO Blocks schema messagepack module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-messagepack" % "@VERSION@"
+// ZIO Blocks schema thrift module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-thrift"      % "@VERSION@"
+// ZIO Blocks schema toon module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-toon"        % "@VERSION@"
+// ZIO Blocks schema xml module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-xml"         % "@VERSION@"
+// ZIO Blocks schema yaml module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-yaml"        % "@VERSION@"
 ```
 
 For cross-platform projects (Scala.js):
 
 ```scala
+// ZIO Blocks schema module
 libraryDependencies += "dev.zio" %%% "zio-blocks-schema" % "@VERSION@"
 ```
 
 Supported Scala versions: 2.13.x and 3.x.
 
-## BinaryCodec and TextCodec
+## Encoder, Decoder and Codec
 
-The codec system in ZIO Blocks is organized as a layered hierarchy:
+The codec system in ZIO Blocks is organized as a layered hierarchy, and every codec works on bytes:
 
 ```
-Codec[DecodeInput, EncodeOutput, Value]        
-├── BinaryCodec[A] =  Codec[ByteBuffer, ByteBuffer, A]   (ByteBuffer ↔ A)
-│   ├── AvroCodec[A]                   
-│   ├── JsonCodec[A]                    
-│   ├── MessagePackCodec[A]         
-│   ├── ThriftCodec[A]               
-│   ├── ToonCodec[A]                  
-│   ├── XmlCodec[A]         
-│   └── YamlCodec[A]         
-└── TextCodec[A] = Codec[CharBuffer, CharBuffer, A]      (CharBuffer ↔ A)
-    └── CsvCodec[A]                    
+Encoder[-A]  — encode(value): Array[Byte]
+Decoder[+A]  — decode(input: Array[Byte]): Either[SchemaError, A]
+└── Codec[A] extends Encoder[A] with Decoder[A]
+    ├── AvroCodec[A]
+    ├── CsvCodec[A]
+    ├── JsonCodec[A]
+    ├── MessagePackCodec[A]
+    ├── ThriftCodec[A]
+    ├── ToonCodec[A]
+    ├── XmlCodec[A]
+    └── YamlCodec[A]
 ```
 
-1. **`BinaryCodec[A]`** fixes both the input and output to `ByteBuffer` and is the base class for all codecs that operate on binary data:
+`Encoder` is contravariant and `Decoder` covariant, so a `Codec[A]` fits wherever an `Encoder[Supertype]` or `Decoder[Subtype]` is expected. BSON extends none of them: its `BsonCodec` is a pair of a BSON encoder and a BSON decoder.
 
-```scala
-abstract class BinaryCodec[A] extends Codec[ByteBuffer, ByteBuffer, A]
+All built-in codecs, text formats included, encode to and decode from `Array[Byte]`. The JSON, Avro, TOON, MessagePack, Thrift, XML and YAML codecs operate on UTF-8 or binary bytes; the CSV codec, `CsvCodec`, encodes one row to UTF-8 bytes and reads them back. NIO convenience overloads (`ByteBuffer`, streams) are declared on the concrete format codecs where a format offers them, never on the unified traits.
+
+To add a format of your own, extend `Codec[A]`; [How to Write a Codec for a New Wire Format](../../guides/write-a-codec-for-a-new-wire-format.md) builds a `Codec` and its deriver step by step.
+
+Earlier releases exposed `BinaryCodec[A]` over `ByteBuffer` and `TextCodec[A]` over `CharBuffer`, with matching `BinaryFormat` and `TextFormat`. Every codec now extends `Codec[A]` and every format is a `Format[TC]`; NIO overloads remain on the concrete codecs. The standalone `schema-examples` builds are pinned to the released 0.0.58 artifacts and can still use those older types.
+
+## Byte Sinks and Sources
+
+Two small types let callers that already hold a buffer skip the intermediate array:
+
+- **`ByteSink`** — a mutable output buffer that exposes its backing `array`, `position` and `limit`. `Encoder#encodeTo` writes into it: an encoder either copies with `sink.write(bytes, offset, length)`, or writes directly into `sink.array` between `position` and `limit` and calls `commit` with the new absolute position, calling `ensureWritable(n)` first when it needs room. `ByteSink.growing(initialCapacity)` creates a reusable sink that doubles its array as needed: call `reset()` before each value and `toArray` for the bytes written since the reset. See [Bytes](../bytes.md) for the fixed, chunked, and flushing sinks.
+- **`ByteSource`** — a forward-only sequence of borrowed regions; `ByteSource(array, from, to)` is a single-region source over `[from, to)`. `Decoder#decodeFrom` reads the current region in place when it is the last one, or copies the remaining regions by default; codecs such as JSON and Avro stream across regions without materializing the whole input. The decoder must not modify the array or keep the source after the call returns. See [Bytes](../bytes.md) for chunk and stream factories.
+
+```scala mdoc:compile-only
+import zio.blocks.bytes.{ByteSink, ByteSource}
+import zio.blocks.schema._
+import zio.blocks.schema.json._
+
+case class Person(name: String, age: Int)
+object Person {
+  implicit val schema: Schema[Person] = Schema.derived
+}
+
+val codec = Schema[Person].derive(JsonFormat)
+
+// Encode into a reusable growing sink
+val sink = ByteSink.growing(256)
+codec.encodeTo(Person("Alice", 30), sink)
+val written: Array[Byte] = sink.toArray // call sink.reset() before the next value
+
+// Decode from a borrowed range
+val source = ByteSource(written, 0, written.length)
+val person: Either[SchemaError, Person] = codec.decodeFrom(source)
 ```
-
-2. **`TextCodec[A]`** fixes both the input and output to `CharBuffer`:
-
-```scala
-abstract class TextCodec[A] extends Codec[CharBuffer, CharBuffer, A]
-```
-
-Most built-in codecs (JSON, Avro, TOON, MessagePack, Thrift, XML and YAML) extend `BinaryCodec`. Despite JSON being a text format, the JSON codec operates on UTF-8 encoded bytes for performance. BSON extends neither: its `BsonCodec` is a pair of a BSON encoder and a BSON decoder.
-
-`TextCodec` is for formats that operate on character data rather than raw bytes. The built-in CSV codec, `CsvCodec`, extends it, and custom text-based formats can extend it too.
-
-To add a format of your own, extend one of these two classes; [How to Write a Codec for a New Wire Format](../../guides/write-a-codec-for-a-new-wire-format.md) builds a `BinaryCodec` and its deriver step by step.
 
 ## Deriving Codecs
 
@@ -174,25 +212,31 @@ To apply the same override to every codec you derive, register it on the deriver
 
 ### Using Schema#decode and Schema#encode
 
-`Schema` also provides `decode` and `encode` methods that internally call `derive` (with caching) and then delegate to the codec:
+`Schema` also provides `decode` and `encode` methods that internally call `derive` (with caching) and then delegate to the codec. Both work on byte arrays:
 
 ```scala mdoc:compile-only
 import zio.blocks.schema._
 import zio.blocks.schema.json._
-import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
 
 case class Person(name: String, age: Int)
 object Person {
   implicit val schema: Schema[Person] = Schema.derived
 }
 
-// Encode directly from Schema
-val buffer = ByteBuffer.allocate(1024)
-Schema[Person].encode(JsonFormat)(buffer)(Person("Alice", 30))
+// Encode directly from Schema: returns the encoded bytes
+val bytes: Array[Byte] = Schema[Person].encode(JsonFormat)(Person("Alice", 30))
+val json = new String(bytes, StandardCharsets.UTF_8) // {"name":"Alice","age":30}
 
 // Decode directly from Schema
-buffer.flip()
-val result: Either[SchemaError, Person] = Schema[Person].decode(JsonFormat)(buffer)
+val result: Either[SchemaError, Person] = Schema[Person].decode(JsonFormat)(bytes)
+
+// Decode a slice of the array
+val sliced: Either[SchemaError, Person] = Schema[Person].decodeRange(JsonFormat)(bytes, 0, bytes.length)
+
+// Decode a borrowed range without copying
+val source = zio.blocks.bytes.ByteSource(bytes, 0, bytes.length)
+val fromSource: Either[SchemaError, Person] = Schema[Person].decodeFrom(JsonFormat)(source)
 ```
 
 ### Using a Deriver Directly
@@ -287,11 +331,11 @@ See also: [Customizing Derivation with Instance and Modifier Overrides](./type-c
 
 ## Convenience Methods on Format-Specific Codecs
 
-While the base `Codec` class defines only `encode(value, output)` and `decode(input)`, format-specific subclasses like `JsonCodec` and `ToonCodec` add convenience overloads for common I/O types.
+While the base `Encoder` and `Decoder` traits define only `encode(value): Array[Byte]` and `decode(input): Array[Byte]`, format-specific subclasses like `JsonCodec` and `ToonCodec` add convenience overloads for common I/O types.
 
 ### JsonCodec Convenience Methods
 
-`JsonCodec[A]` provides the following overloads beyond the base `ByteBuffer` API:
+`JsonCodec[A]` provides the following overloads beyond the base byte-array API:
 
 ```scala mdoc:compile-only
 import zio.blocks.schema._
@@ -351,13 +395,13 @@ val fromStr: Either[SchemaError, Person] = codec.decode("name: Alice\nage: 30")
 
 ### Summary of Convenience Methods
 
-`BinaryCodec` subclasses (JSON, TOON, MessagePack, Avro, Thrift) expose the following convenience overloads (availability may vary by format):
+Concrete format codecs (JSON, TOON, MessagePack, Avro, Thrift) expose the following methods (availability may vary by format):
 
 | Method                                                                   | Description                                      |
 |--------------------------------------------------------------------------|--------------------------------------------------|
 | `encode(value): Array[Byte]`                                             | Encode to a byte array                           |
 | `decode(input: Array[Byte]): Either[SchemaError, A]`                     | Decode from a byte array                         |
-| `decode(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A]` | Decode from a byte array slice                   |
+| `decode(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A]` | Decode from a byte array slice (validates the range) |
 | `encode(value, output: ByteBuffer): Unit`                                | Encode into a `ByteBuffer`                       |
 | `decode(input: ByteBuffer): Either[SchemaError, A]`                      | Decode from a `ByteBuffer`                       |
 | `encode(value, output: OutputStream): Unit`                              | Encode into an `OutputStream` (JSON, TOON, Avro) |
@@ -365,7 +409,7 @@ val fromStr: Either[SchemaError, Person] = codec.decode("name: Alice\nage: 30")
 | `encodeToString(value): String`                                          | Encode to a `String` (JSON, TOON)                |
 | `decode(input: String): Either[SchemaError, A]`                          | Decode from a `String` (JSON, TOON)              |
 
-The `String`-based methods are available on text-oriented binary codecs (JSON, TOON) but not on purely binary formats like Avro or Thrift.
+The `String`-based methods are available on text-oriented codecs (JSON, TOON) but not on purely binary formats like Avro or Thrift.
 
 ## Configuring Codecs
 

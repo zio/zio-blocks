@@ -204,7 +204,7 @@ class StreamAsyncConcurrentBench {
           index => source(0, innerN).map(offset => work(index * innerN + offset))
         )
     }
-    Await.result(stream.runWith(PekkoSink.fold(0L)(_ + _))(pekkoMat), ScalaDuration.Inf)
+    Await.result(stream.runWith(PekkoSink.fold(0L)(_ + _))(using pekkoMat), ScalaDuration.Inf)
   }
 
 }

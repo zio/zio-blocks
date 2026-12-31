@@ -17,12 +17,13 @@
 package zio.http
 
 import zio.test._
+import zio.blocks.maybe.Maybe
 
 object HeaderSpec extends HttpModelBaseSpec {
   private object RequestIdHeader extends Header.Codec[String] {
-    def name: String                                 = "x-request-id"
-    def parse(value: String): Either[String, String] =
-      if (value.nonEmpty) Right(value) else Left("request id cannot be empty")
+    def name: String                              = "x-request-id"
+    def parse(value: String): String | ParseError =
+      if (value.nonEmpty) value else ParseError("request id cannot be empty")
     def render(value: String): String = value
   }
 
@@ -31,15 +32,15 @@ object HeaderSpec extends HttpModelBaseSpec {
       test("custom headers via rawGet") {
         val headers = Headers("x-request-id" -> "abc-123", "x-trace-id" -> "trace-456")
         assertTrue(
-          headers.rawGet("x-request-id") == Some("abc-123"),
-          headers.rawGet("x-trace-id") == Some("trace-456"),
-          headers.rawGet("x-missing") == None
+          headers.rawGet("x-request-id") == Maybe.present("abc-123"),
+          headers.rawGet("x-trace-id") == Maybe.present("trace-456"),
+          headers.rawGet("x-missing") == Maybe.absent
         )
       },
       test("custom header codec can be defined without extending Header") {
         assertTrue(
           RequestIdHeader.name == "x-request-id",
-          RequestIdHeader.parse("abc-123") == Right("abc-123"),
+          RequestIdHeader.parse("abc-123") == "abc-123",
           RequestIdHeader.render("abc-123") == "abc-123"
         )
       }

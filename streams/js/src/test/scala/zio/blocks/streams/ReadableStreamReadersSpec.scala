@@ -96,7 +96,7 @@ object ReadableStreamReadersSpec extends StreamsBaseSpec {
   }
 
   private def resolved(done: Boolean, bytes: Int*): js.Promise[ReadableStreamReaders.ReadResult] =
-    js.Promise.resolve[ReadableStreamReaders.ReadResult](result(done, bytes: _*))
+    js.Promise.resolve[ReadableStreamReaders.ReadResult](result(done, bytes*))
 
   private def rejected(cause: Throwable): js.Promise[ReadableStreamReaders.ReadResult] =
     new js.Promise[ReadableStreamReaders.ReadResult]((_, reject) => reject(cause))

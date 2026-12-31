@@ -1192,7 +1192,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       val operation                 = interpreter.readInt(-1L)
       val before                    = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop))
       val future                    = operation.toFuture
-      val suspendedBeforeCompletion = before.isInstanceOf[Suspended[_]] && closeDone.polls.get() > 0
+      val suspendedBeforeCompletion = before.isInstanceOf[Suspended[?]] && closeDone.polls.get() > 0
       closeDone.succeed()
       ZIO
         .fromFuture(_ => future)
@@ -1252,7 +1252,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       for {
         _    <- run(cleanup)
         next <- run(interpreter.readInt(-2L))
-      } yield assertTrue(before.isInstanceOf[Suspended[_]], next == 17L, closeDone.cancels.get() == 0)
+      } yield assertTrue(before.isInstanceOf[Suspended[?]], next == 17L, closeDone.cancels.get() == 0)
     },
     test("cancellation synchronously from nested close returns the sentinel and leaves outer resumable") {
       val root                   = new IntReader(List(18L), () => Async.succeed(()))
@@ -1289,7 +1289,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       interpreter.installNestedFrameForTest(inner, JvmType.Int)
       operation = interpreter.readInt(-1L)
       val cancelled = operation.asInstanceOf[Pollable[Long]].poll(Noop)
-      val suspended = fold(cancelled).isInstanceOf[Suspended[_]] && replacement.polls.get() > 0
+      val suspended = fold(cancelled).isInstanceOf[Suspended[?]] && replacement.polls.get() > 0
       replacement.succeed()
       for {
         value <- run(cancelled)
@@ -1687,7 +1687,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       interpreter.addFilter[Int](JvmType.Int) { value => order.append('d'); value == 8 }
       interpreter.addPush[Int](JvmType.Int, JvmType.Int) { value => order.append('e'); Stream(value + 10) }
       val operation = interpreter.readInt(-1L)
-      val suspended = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[_]]
+      val suspended = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[?]]
       val before    = order.toString
       pending.succeed("7")
       run(operation).map(value => assertTrue(suspended, value == 18L, before == "ab", order.toString == "abcde"))
@@ -1706,7 +1706,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       interpreter.addFilter[Int](JvmType.Int) { value => order.append('d'); value == 8 }
       interpreter.addPush[Int](JvmType.Int, JvmType.Int) { value => order.append('e'); Stream(value + 10) }
       val operation = interpreter.readInt(-1L)
-      val suspended = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[_]]
+      val suspended = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[?]]
       val before    = order.toString
       pending.succeed("7")
       run(operation).map(value => assertTrue(suspended, value == 18L, before == "pab", order.toString == "pabcde"))
@@ -1746,7 +1746,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
           val cancelled = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop))
           val next      = fold(interpreter.readInt(-1L).asInstanceOf[Pollable[Long]].poll(Noop))
           assertTrue(
-            beforeCleanup.isInstanceOf[Suspended[_]],
+            beforeCleanup.isInstanceOf[Suspended[?]],
             cancelled == Succeeded(-1L),
             next == Succeeded(8L),
             callback.cancels.get() == 1,
@@ -1784,7 +1784,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
           val cancelled = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop))
           val next      = fold(interpreter.readInt(-1L).asInstanceOf[Pollable[Long]].poll(Noop))
           assertTrue(
-            before.isInstanceOf[Suspended[_]],
+            before.isInstanceOf[Suspended[?]],
             cancelled == Succeeded(-1L),
             next == Succeeded(8L),
             callbacks.get() == 2,
@@ -1825,7 +1825,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       cleanupDone.succeed(())
       assertTrue(
         callback.cancels.get() == 1,
-        before.isInstanceOf[Suspended[_]],
+        before.isInstanceOf[Suspended[?]],
         cleanup.block == (),
         later.get() == 0,
         reader.reads.get() == 1,
@@ -1911,7 +1911,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       interpreter.addMap[Long, Int](JvmType.Long, JvmType.Int) { value => order.append('c'); value.toInt + 1 }
       interpreter.addPush[Int](JvmType.Int, JvmType.Int) { value => order.append('d'); Stream(value + 10) }
       val operation = interpreter.readInt(-1L)
-      val suspended = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[_]]
+      val suspended = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[?]]
       pending.succeed(true)
       run(operation).map(value => assertTrue(suspended, value == 16L, order.toString == "pabcd"))
     },
@@ -2038,7 +2038,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       first.addFilter[String](JvmType.AnyRef) { value => incomingLog.append('c'); value == "7" }
       first.addPush[String](JvmType.AnyRef, JvmType.Int) { value => incomingLog.append('d'); Stream(value.toInt + 10) }
       val firstOp        = first.readInt(-1L)
-      val firstSuspended = fold(firstOp.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[_]]
+      val firstSuspended = fold(firstOp.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[?]]
       val firstBefore    = incomingLog.toString
       incoming.succeed(Some("7"))
 
@@ -2054,7 +2054,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       second.addFilter[String](JvmType.AnyRef) { value => outgoingLog.append('c'); value == "7" }
       second.addPush[String](JvmType.AnyRef, JvmType.Int) { value => outgoingLog.append('d'); Stream(value.toInt + 10) }
       val secondOp        = second.readInt(-1L)
-      val secondSuspended = fold(secondOp.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[_]]
+      val secondSuspended = fold(secondOp.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[?]]
       val secondBefore    = outgoingLog.toString
       outgoing.succeed(Some("7"))
       run(firstOp).zipWith(run(secondOp)) { case (a, b) =>
@@ -2931,7 +2931,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
         first == Succeeded(11L),
         reader.reads.get() == 3,
         calls.get() == 2,
-        second.isInstanceOf[Suspended[_]],
+        second.isInstanceOf[Suspended[?]],
         before == ((1, 1)),
         secondValue == 13L,
         third == 16L,
@@ -3316,7 +3316,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       interpreter.addFilter[Int](JvmType.Int) { value => order.append('d'); value == 4 }
       interpreter.addPush[Int](JvmType.Int, JvmType.Int) { value => order.append('e'); Stream(value + 10) }
       val operation = interpreter.readInt(-1L)
-      val suspended = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[_]]
+      val suspended = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop)).isInstanceOf[Suspended[?]]
       val before    = order.toString
       pending.succeed(true)
       run(operation).map(value => assertTrue(suspended, before == "ab", value == 14L, order.toString == "abcde"))
@@ -3339,7 +3339,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       pending.succeed(true)
       run(operation).map(value =>
         assertTrue(
-          suspended.isInstanceOf[Suspended[_]],
+          suspended.isInstanceOf[Suspended[?]],
           before == "pab",
           value == 14L,
           order.toString == "pabcde"
@@ -3398,7 +3398,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
         b <- run(operations(1))
         c <- run(operations(2))
       } yield assertTrue(
-        sameInitial.isInstanceOf[Suspended[_]],
+        sameInitial.isInstanceOf[Suspended[?]],
         a == -1L,
         b == -1L,
         c == -1L,
@@ -3483,7 +3483,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       }
       val operation = interpreter.readInt(-1L)
       val initial   = fold(operation.asInstanceOf[Pollable[Long]].poll(Noop))
-      run(operation).map(value => assertTrue(initial.isInstanceOf[Suspended[_]], value == 1L, calls.get() == 263))
+      run(operation).map(value => assertTrue(initial.isInstanceOf[Suspended[?]], value == 1L, calls.get() == 263))
     },
     test("async error maps transform trusted failures in graph order and replay the mapped failure") {
       lazy val reader: TestReader = new TestReader(() => reader.typed("source"))
@@ -3844,7 +3844,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
         _         <- ZIO.succeed(second.succeed(2))
         two       <- run(operation)
         after     <- ZIO.succeed(second.polls.get())
-      } yield assertTrue(one == 1, initial.isInstanceOf[Suspended[_]], before == 1, two == 2, after == 1)
+      } yield assertTrue(one == 1, initial.isInstanceOf[Suspended[?]], before == 1, two == 2, after == 1)
     },
     test("only the first of two constructed handles can claim the interpreter") {
       val completion  = new Completer[Any]
@@ -3855,7 +3855,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       val secondPoll  = second.asInstanceOf[Pollable[Any]].poll(Noop)
       completion.succeed(1)
       assertTrue(
-        fold(firstPoll).isInstanceOf[Suspended[_]],
+        fold(firstPoll).isInstanceOf[Suspended[?]],
         fold(secondPoll).asInstanceOf[Failed].cause.getMessage == AsyncInterpreter.ConcurrentOperationMessage
       )
     },
@@ -3884,9 +3884,9 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       val before      = pollable.poll(Noop)
       cleanupDone.succeed(())
       assertTrue(
-        fold(first).isInstanceOf[Suspended[_]],
+        fold(first).isInstanceOf[Suspended[?]],
         pending.cancels.get() == 1,
-        fold(before).isInstanceOf[Suspended[_]],
+        fold(before).isInstanceOf[Suspended[?]],
         cleanup.block == (),
         fold(pollable.poll(Noop)) == Succeeded(-1)
       )
@@ -4031,7 +4031,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
         _      <- run(Async.cancelWithCleanup(operation.asInstanceOf[Pollable[Boolean]]))
         closed <- run(interpreter.isClosed)
       } yield assertTrue(
-        first.isInstanceOf[Pollable[_]],
+        first.isInstanceOf[Pollable[?]],
         pending.polls.get() > 0,
         pending.cancels.get() == 1,
         !closed
@@ -4073,7 +4073,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       )
       operation = new AsyncInterpreter(new TestReader(() => first)).read[Any](-1)
       val result = operation.asInstanceOf[Pollable[Any]].poll(Noop)
-      val before = fold(result).isInstanceOf[Suspended[_]]
+      val before = fold(result).isInstanceOf[Suspended[?]]
       replacementCleanup.succeed(())
       assertTrue(
         before,
@@ -4103,7 +4103,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       val polled = operation.asInstanceOf[Pollable[Any]].poll(Noop)
       val result = cleanup.either.block
       assertTrue(
-        fold(polled).isInstanceOf[Suspended[_]],
+        fold(polled).isInstanceOf[Suspended[?]],
         result.left.exists(_ eq replacementFailure),
         replacementFailure.getSuppressed.toList == List(ownerFailure),
         first.cancels.get() == 1,
@@ -4374,9 +4374,9 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
         override def close(): Async[Unit] = { closed.set(true); Async.succeed(()) }
       }
       val interpreter = new AsyncInterpreter(source)
-      interpreter.addAsyncCatchDefect(new PartialFunction[Throwable, Async[Option[Stream[_, Any]]]] {
+      interpreter.addAsyncCatchDefect(new PartialFunction[Throwable, Async[Option[Stream[?, Any]]]] {
         def isDefinedAt(cause: Throwable): Boolean                 = closed.get() && (cause eq trigger)
-        def apply(cause: Throwable): Async[Option[Stream[_, Any]]] =
+        def apply(cause: Throwable): Async[Option[Stream[?, Any]]] =
           Async.succeed(Some(Stream.succeed("recovered": Any)))
       })
       run(interpreter.read[Any]("eof")).map(result => assertTrue(result == "recovered", closed.get()))
@@ -4388,9 +4388,9 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
       interpreter.addAsyncCatchDefect {
         case cause if cause eq classifierFailure => Async.succeed(Some(Stream.succeed("outer": Any)))
       }
-      interpreter.addAsyncCatchDefect(new PartialFunction[Throwable, Async[Option[Stream[_, Any]]]] {
+      interpreter.addAsyncCatchDefect(new PartialFunction[Throwable, Async[Option[Stream[?, Any]]]] {
         def isDefinedAt(cause: Throwable): Boolean                 = throw classifierFailure
-        def apply(cause: Throwable): Async[Option[Stream[_, Any]]] =
+        def apply(cause: Throwable): Async[Option[Stream[?, Any]]] =
           Async.succeed(Some(Stream.succeed("bad": Any)))
       })
       run(interpreter.read[Any]("eof")).map(result => assertTrue(result == "outer"))
@@ -4425,7 +4425,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
         fiber <- run(cleanup).fork
         _     <- run(closePending.pollEntered.peek)
         before =
-          closePending.polls.get() > 0 && closePending.cancels.get() == 0 && fold(pending).isInstanceOf[Suspended[_]]
+          closePending.polls.get() > 0 && closePending.cancels.get() == 0 && fold(pending).isInstanceOf[Suspended[?]]
         _      = closePending.succeed()
         _     <- fiber.join
         next  <- run(interpreter.read[Any]("eof"))
@@ -4450,7 +4450,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
         def close(): Unit                     = { closes.incrementAndGet(); () }
       })
       val interpreter = new AsyncInterpreter(source)
-      interpreter.addAsyncCatchAll[String](_ => Async.succeed(recovery.asInstanceOf[Stream[_, Any]]))
+      interpreter.addAsyncCatchAll[String](_ => Async.succeed(recovery.asInstanceOf[Stream[?, Any]]))
       for {
         result <- run(interpreter.readInt(Long.MinValue).either)
         _      <- run(interpreter.closeForTest().either)
@@ -4503,7 +4503,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
           }
         }
       )
-      val operation                          = interpreter.closeReadersForTest(readers: _*)
+      val operation                          = interpreter.closeReadersForTest(readers*)
       val pending                            = operation.asInstanceOf[Pollable[Unit]].poll(Noop)
       def awaitGate: ZIO[Any, Nothing, Unit] =
         if (gate.polls.get() > 0) ZIO.unit else ZIO.yieldNow *> ZIO.suspendSucceed(awaitGate)
@@ -4513,7 +4513,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
         before = gate.polls.get() > 0 && closes.get() == 257
         _      = gate.succeed()
         _     <- fiber.join
-      } yield assertTrue(pending.isInstanceOf[Pollable[_]], before, closes.get() == readers.length)
+      } yield assertTrue(pending.isInstanceOf[Pollable[?]], before, closes.get() == readers.length)
     },
     test("owned-close cancellation joins a pending finalizer without cancelling or invoking it twice") {
       val finalizer   = new ClosePending
@@ -4532,7 +4532,7 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
         _     <- fiber.join
         _     <- run(interpreter.closeForTest())
       } yield assertTrue(
-        pending.isInstanceOf[Pollable[_]],
+        pending.isInstanceOf[Pollable[?]],
         before,
         calls.get() == 1,
         finalizer.cancels.get() == 0

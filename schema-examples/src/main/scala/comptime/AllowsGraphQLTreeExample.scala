@@ -47,12 +47,12 @@ object GraphQL {
   }
 
   /** Unwrap Deferred to get the actual Reflect node. */
-  private def resolve(r: Reflect.Bound[_]): Reflect.Bound[_] = r match {
-    case d: Reflect.Deferred[_, _] => resolve(d.value.asInstanceOf[Reflect.Bound[_]])
+  private def resolve(r: Reflect.Bound[?]): Reflect.Bound[?] = r match {
+    case d: Reflect.Deferred[?, ?] => resolve(d.value.asInstanceOf[Reflect.Bound[?]])
     case other                     => other
   }
 
-  private def gqlType(r: Reflect.Bound[_], selfName: String): String = r match {
+  private def gqlType(r: Reflect.Bound[?], selfName: String): String = r match {
     case _: Reflect.Sequence[_, _, _] => s"[$selfName]"
     case p: Reflect.Primitive[_, _]   =>
       p.primitiveType match {

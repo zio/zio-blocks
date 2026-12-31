@@ -427,8 +427,8 @@ abstract class Stream[+E, +A] extends StreamPlatformSpecific[E, A] {
     else {
       jtB.jvmType
       Stream.mergeAll[E1, B](n)(
-        this.asInstanceOf[Stream[E1, A]].map(f)(JvmType.Infer.boxed[Stream[E1, B]])
-      )(jtB)
+        this.asInstanceOf[Stream[E1, A]].map(f)(using JvmType.Infer.boxed[Stream[E1, B]])
+      )(using jtB)
     }
   }
 
@@ -816,7 +816,7 @@ abstract class Stream[+E, +A] extends StreamPlatformSpecific[E, A] {
       case _ => null
     }
     if (direct.asInstanceOf[AnyRef] ne null) direct
-    else runAsync(Sink.foldLeftAsync[A, Double](z)(f)(JvmType.Infer.double))
+    else runAsync(Sink.foldLeftAsync[A, Double](z)(f)(using JvmType.Infer.double))
   }
 
   /**
@@ -834,7 +834,7 @@ abstract class Stream[+E, +A] extends StreamPlatformSpecific[E, A] {
       case _ => null
     }
     if (direct.asInstanceOf[AnyRef] ne null) direct
-    else runAsync(Sink.foldLeftAsync[A, Float](z)(f)(JvmType.Infer.float))
+    else runAsync(Sink.foldLeftAsync[A, Float](z)(f)(using JvmType.Infer.float))
   }
 
   /**
@@ -852,7 +852,7 @@ abstract class Stream[+E, +A] extends StreamPlatformSpecific[E, A] {
       case _ => null
     }
     if (direct.asInstanceOf[AnyRef] ne null) direct
-    else runAsync(Sink.foldLeftAsync[A, Int](z)(f)(JvmType.Infer.int))
+    else runAsync(Sink.foldLeftAsync[A, Int](z)(f)(using JvmType.Infer.int))
   }
 
   /**
@@ -863,7 +863,7 @@ abstract class Stream[+E, +A] extends StreamPlatformSpecific[E, A] {
   def runFoldAsync(z: Long)(f: (Long, A) => Async[Long]): Async[Either[E, Long]] = {
     val direct = dispatchFoldLongDirect(z, f)
     if (direct.asInstanceOf[AnyRef] ne null) direct
-    else runAsync(Sink.foldLeftAsync[A, Long](z)(f)(JvmType.Infer.long))
+    else runAsync(Sink.foldLeftAsync[A, Long](z)(f)(using JvmType.Infer.long))
   }
 
   private def dispatchFoldLongDirect(z: Long, f: (Long, A) => Async[Long]): Async[Either[E, Long]] =
@@ -1203,7 +1203,7 @@ abstract class Stream[+E, +A] extends StreamPlatformSpecific[E, A] {
         }
       }
 
-      override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+      override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
         pipeline.deferAsyncScan(init, jtS.jvmType)((s: S, a: A) => Async.succeed(safeF(s, a)))
         self
       }
@@ -1693,7 +1693,7 @@ abstract class Stream[+E, +A] extends StreamPlatformSpecific[E, A] {
    * enqueue encoding work; callbacks and readers are not acquired while the
    * graph is being validated.
    */
-  private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+  private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
     val outType = elementRepresentation.stableJvmType.getOrElse(JvmType.AnyRef)
     pipeline.deferAsyncReader(() =>
       Reader.closed.toAsync.concatAsyncWithJvmType(
@@ -1867,14 +1867,14 @@ object Stream {
     concat: Concat.WithOut[A, A2, A3],
     jt: JvmType.Infer[A3]
   ): Stream[E, A3] =
-    if (concat.isIdentityLike) stream.asInstanceOf[Stream[E, A3]] else stream.map(concat.left)(jt)
+    if (concat.isIdentityLike) stream.asInstanceOf[Stream[E, A3]] else stream.map(concat.left)(using jt)
 
   private[streams] def widenElemRight[E, A, A2, A3](
     stream: Stream[E, A2],
     concat: Concat.WithOut[A, A2, A3],
     jt: JvmType.Infer[A3]
   ): Stream[E, A3] =
-    if (concat.isIdentityLike) stream.asInstanceOf[Stream[E, A3]] else stream.map(concat.right)(jt)
+    if (concat.isIdentityLike) stream.asInstanceOf[Stream[E, A3]] else stream.map(concat.right)(using jt)
 
   private sealed abstract class SyncScanInput[A, S](
     protected val reader: Reader.SyncReader[A],
@@ -1981,7 +1981,7 @@ object Stream {
     }
   }
 
-  private sealed abstract class SyncIntersperseReader[A](protected val source: Reader.SyncReader[_])
+  private sealed abstract class SyncIntersperseReader[A](protected val source: Reader.SyncReader[?])
       extends Reader.SyncReader[A] {
     protected var first     = true
     protected var hasCached = false
@@ -1989,7 +1989,7 @@ object Stream {
     final def isClosed      = source.isClosed
   }
 
-  private final class SyncBooleanIntersperseReader(source0: Reader.SyncReader[_], sep: Boolean)
+  private final class SyncBooleanIntersperseReader(source0: Reader.SyncReader[?], sep: Boolean)
       extends SyncIntersperseReader[Boolean](source0) {
     private var cached                                                             = false
     override def jvmType                                                           = JvmType.Boolean
@@ -2007,7 +2007,7 @@ object Stream {
     }
   }
 
-  private final class SyncByteIntersperseReader(source0: Reader.SyncReader[_], sep: Byte)
+  private final class SyncByteIntersperseReader(source0: Reader.SyncReader[?], sep: Byte)
       extends SyncIntersperseReader[Byte](source0) {
     private var cached: Byte     = 0
     override def jvmType         = JvmType.Byte
@@ -2031,7 +2031,7 @@ object Stream {
     }
   }
 
-  private final class SyncCharIntersperseReader(source0: Reader.SyncReader[_], sep: Char)
+  private final class SyncCharIntersperseReader(source0: Reader.SyncReader[?], sep: Char)
       extends SyncIntersperseReader[Char](source0) {
     private var cached: Char                                              = 0
     override def jvmType                                                  = JvmType.Char
@@ -2048,7 +2048,7 @@ object Stream {
     }
   }
 
-  private final class SyncShortIntersperseReader(source0: Reader.SyncReader[_], sep: Short)
+  private final class SyncShortIntersperseReader(source0: Reader.SyncReader[?], sep: Short)
       extends SyncIntersperseReader[Short](source0) {
     private var cached: Short                                                = 0
     override def jvmType                                                     = JvmType.Short
@@ -2065,7 +2065,7 @@ object Stream {
     }
   }
 
-  private final class SyncIntIntersperseReader(source0: Reader.SyncReader[_], sep: Int)
+  private final class SyncIntIntersperseReader(source0: Reader.SyncReader[?], sep: Int)
       extends SyncIntersperseReader[Int](source0) {
     private var cached                                                   = 0
     override def jvmType                                                 = JvmType.Int
@@ -2091,7 +2091,7 @@ object Stream {
     }
   }
 
-  private final class SyncLongIntersperseReader(source0: Reader.SyncReader[_], sep: Long)
+  private final class SyncLongIntersperseReader(source0: Reader.SyncReader[?], sep: Long)
       extends SyncIntersperseReader[Long](source0) {
     private var cached                                                      = 0L
     private val sourceValue                                                 = new Array[Long](1)
@@ -2120,7 +2120,7 @@ object Stream {
     }
   }
 
-  private final class SyncFloatIntersperseReader(source0: Reader.SyncReader[_], sep: Float)
+  private final class SyncFloatIntersperseReader(source0: Reader.SyncReader[?], sep: Float)
       extends SyncIntersperseReader[Float](source0) {
     private var cached                                                             = 0.0f
     override def jvmType                                                           = JvmType.Float
@@ -2146,7 +2146,7 @@ object Stream {
     }
   }
 
-  private final class SyncDoubleIntersperseReader(source0: Reader.SyncReader[_], sep: Double)
+  private final class SyncDoubleIntersperseReader(source0: Reader.SyncReader[?], sep: Double)
       extends SyncIntersperseReader[Double](source0) {
     private var cached                                                                = 0.0
     private val sourceValue                                                           = new Array[Double](1)
@@ -2175,7 +2175,7 @@ object Stream {
     }
   }
 
-  private final class BoxedSourcePull(reader: Reader.SyncReader[_]) {
+  private final class BoxedSourcePull(reader: Reader.SyncReader[?]) {
     private val longs              = new Array[Long](1)
     private val doubles            = new Array[Double](1)
     def apply(end: AnyRef): AnyRef = reader.jvmType match {
@@ -2201,7 +2201,7 @@ object Stream {
     }
   }
 
-  private final class SyncBoxedIntersperseReader(source0: Reader.SyncReader[_], sep: AnyRef)
+  private final class SyncBoxedIntersperseReader(source0: Reader.SyncReader[?], sep: AnyRef)
       extends SyncIntersperseReader[AnyRef](source0) {
     private val end                       = new AnyRef
     private val sourcePull                = new BoxedSourcePull(source)
@@ -2225,7 +2225,7 @@ object Stream {
   }
   private trait SyncLanePull[R] { def pull(visitor: SyncLaneVisitor[R]): R }
   private object SyncLanePull   {
-    def apply[R](reader: Reader.SyncReader[_]): SyncLanePull[R] = reader.jvmType match {
+    def apply[R](reader: Reader.SyncReader[?]): SyncLanePull[R] = reader.jvmType match {
       case JvmType.Boolean =>
         new SyncLanePull[R] {
           def pull(v: SyncLaneVisitor[R]) = {
@@ -2291,7 +2291,7 @@ object Stream {
   }
   private trait AsyncLanePull[R] { def pull(visitor: AsyncLaneVisitor[R]): Async[R] }
   private object AsyncLanePull   {
-    def apply[R](reader: Reader.AsyncReader[_]): AsyncLanePull[R] = reader.jvmType match {
+    def apply[R](reader: Reader.AsyncReader[?]): AsyncLanePull[R] = reader.jvmType match {
       case JvmType.Boolean =>
         new AsyncLanePull[R] {
           def pull(v: AsyncLaneVisitor[R]) =
@@ -3099,7 +3099,7 @@ object Stream {
       else if (as.length <= 5) s"Stream(${as.mkString(", ")})"
       else s"Stream(${as.take(5).mkString(", ")}, ...)"
     new FromSyncReader(
-      () => Reader.fromChunk[A](Chunk.fromIterable(as))(jt),
+      () => Reader.fromChunk[A](Chunk.fromIterable(as))(using jt),
       label,
       ElementRepresentation.fromJvmType(jt.jvmType)
     )
@@ -3113,7 +3113,7 @@ object Stream {
   def attempt[A](f: => A)(implicit jtA: JvmType.Infer[A]): Stream[Throwable, A] =
     new FromSyncReader(
       () =>
-        try Reader.single(f)(jtA)
+        try Reader.single(f)(using jtA)
         catch { case scala.util.control.NonFatal(e) => new FailedReader(StreamError.source(e), jtA.jvmType) },
       "Stream.attempt(...)",
       ElementRepresentation.fromJvmType(jtA.jvmType)
@@ -3127,7 +3127,7 @@ object Stream {
   def attemptAsync[A](f: => Async[A])(implicit jtA: JvmType.Infer[A]): Stream[Throwable, A] =
     new GenericAsyncSource[Throwable, A](
       () =>
-        StreamError.callbackAsync(f).map[Reader[A]](value => Reader.single(value)(jtA)).catchAll {
+        StreamError.callbackAsync(f).map[Reader[A]](value => Reader.single(value)(using jtA)).catchAll {
           case scala.util.control.NonFatal(cause) =>
             Async.succeed(new FailedReader(StreamError.source(cause), jtA.jvmType))
           case cause => Async.fail(cause)
@@ -3253,7 +3253,7 @@ object Stream {
    * [[mergeAll]].
    */
   def flattenAll[E, A](streams: Stream[E, Stream[E, A]])(implicit jtA: JvmType.Infer[A]): Stream[E, A] =
-    streams.flatMap(identity)(Concat.derive[E, E].asInstanceOf[Concat.WithOut[E, E, E]], jtA)
+    streams.flatMap(identity)(using Concat.derive[E, E].asInstanceOf[Concat.WithOut[E, E, E]], jtA)
 
   /**
    * Acquires a resource when the stream runs, builds the stream with `use`, and
@@ -3363,7 +3363,7 @@ object Stream {
    */
   def fromIterable[A](it: Iterable[A])(implicit jtA: JvmType.Infer[A]): Stream[Nothing, A] = {
     val size = it.knownSize
-    if (it.isInstanceOf[Vector[_]])
+    if (it.isInstanceOf[Vector[?]])
       new FromVectorStream(it.asInstanceOf[Vector[A]], jtA)
     else if (size >= 0)
       new FromSyncReader(
@@ -3656,7 +3656,7 @@ object Stream {
    */
   def succeed[A](a: A): Stream[Nothing, A] =
     new FromSyncReader(
-      () => Reader.single[A](a)(JvmType.Infer.boxed[A]),
+      () => Reader.single[A](a)(using JvmType.Infer.boxed[A]),
       "Stream.succeed(...)",
       ElementRepresentation.Boxed
     ) with ScalarNode {
@@ -3729,7 +3729,7 @@ object Stream {
   private def asyncFusedStackFrame(start: AsyncFusableNode, bufferSize: Int): CompileFrame = {
     val operators            = new scala.collection.mutable.ArrayBuffer[AsyncFusableNode]
     var current              = start
-    var source: Stream[_, _] = null
+    var source: Stream[?, ?] = null
     var forceAsync           = false
     while (current ne null) {
       operators += current
@@ -3768,7 +3768,7 @@ object Stream {
   private[streams] def compileChildStackSafe[E, A](stream: Stream[E, A], bufferSize: Int): Reader[A] =
     stream match {
       case _: StackCompileNode =>
-        compileStackSafe(stream.asInstanceOf[Stream[_, A]], bufferSize)
+        compileStackSafe(stream.asInstanceOf[Stream[?, A]], bufferSize)
       case _ => stream.compile(0, bufferSize)
     }
 
@@ -3784,7 +3784,7 @@ object Stream {
   private def compileLinear[A](start: LinearOperator, bufferSize: Int): Reader[A] = {
     val operators            = new scala.collection.mutable.ArrayBuffer[LinearOperator]
     var current              = start
-    var source: Stream[_, _] = null
+    var source: Stream[?, ?] = null
     while (current ne null) {
       operators += current
       current.linearSource match {
@@ -3801,7 +3801,7 @@ object Stream {
   }
 
   private def transformSyncChunks[A](
-    source: Reader.SyncReader[_],
+    source: Reader.SyncReader[?],
     operatorCount: Int
   )(append: (SyncInterpreter, Int) => Unit): Reader.SyncReader[A] = {
     var reader = source
@@ -3827,7 +3827,7 @@ object Stream {
   }
 
   private def transformAsyncChunks[A](
-    source: Reader[_],
+    source: Reader[?],
     operatorCount: Int
   )(append: (AsyncInterpreter, Int) => Unit): Reader.AsyncReader[A] = {
     var reader = source
@@ -3863,19 +3863,19 @@ object Stream {
   private[streams] val DefaultBufferSize = 64
 
   private[streams] final class CompileFrame(
-    val source: Stream[_, _],
+    val source: Stream[?, ?],
     val sourceBufferSize: Int,
-    val wrap: Reader[_] => Reader[_],
+    val wrap: Reader[?] => Reader[?],
     val reject: Throwable => Throwable
   )
 
-  private[streams] trait StackCompileNode { self: Stream[_, _] =>
+  private[streams] trait StackCompileNode { self: Stream[?, ?] =>
 
     /** The frame that compiles this node without recursion. */
     def stackFrame(bufferSize: Int): CompileFrame
   }
 
-  private[streams] trait MaterializationBoundary { self: Stream[_, _] => }
+  private[streams] trait MaterializationBoundary { self: Stream[?, ?] => }
 
   /**
    * Operation-neutral, iterative traversal of concatenated stream descriptions.
@@ -3904,7 +3904,7 @@ object Stream {
 
   }
 
-  private[streams] trait AsyncFusableNode extends StackCompileNode { self: Stream[_, _] =>
+  private[streams] trait AsyncFusableNode extends StackCompileNode { self: Stream[?, ?] =>
 
     /** Appends this node's operation to `interpreter`. */
     def appendFused(interpreter: AsyncInterpreter): Unit
@@ -3913,12 +3913,12 @@ object Stream {
     def forcesAsync: Boolean
 
     /** The upstream node this one fuses onto. */
-    def fusableSource: Stream[_, _]
+    def fusableSource: Stream[?, ?]
   }
 
-  private[streams] def compileStackSafe[A](start: Stream[_, A], bufferSize: Int): Reader[A] = {
+  private[streams] def compileStackSafe[A](start: Stream[?, A], bufferSize: Int): Reader[A] = {
     val frames                = new scala.collection.mutable.ArrayBuffer[CompileFrame]
-    var current: Stream[_, _] = start
+    var current: Stream[?, ?] = start
     var currentBufferSize     = bufferSize
     val initialReader         = try {
       var peeling = true
@@ -3941,7 +3941,7 @@ object Stream {
             currentBufferSize = frame.sourceBufferSize
           case _ => peeling = false
         }
-      current.asInstanceOf[Stream[Any, Any]].compile(0, currentBufferSize).asInstanceOf[Reader[_]]
+      current.asInstanceOf[Stream[Any, Any]].compile(0, currentBufferSize).asInstanceOf[Reader[?]]
     } catch {
       case initial: Throwable =>
         var failure = initial
@@ -3981,7 +3981,7 @@ object Stream {
   private def linearStackFrame(start: LinearOperator, bufferSize: Int): CompileFrame = {
     val operators            = new scala.collection.mutable.ArrayBuffer[LinearOperator]
     var current              = start
-    var source: Stream[_, _] = null
+    var source: Stream[?, ?] = null
     while (current ne null) {
       operators += current
       current.linearSource match {
@@ -4030,11 +4030,11 @@ object Stream {
   }
 
   private def rejectReader(
-    reader: Reader[_],
+    reader: Reader[?],
     primary: Throwable,
     frames: scala.collection.mutable.ArrayBuffer[CompileFrame],
     lastFrame: Int
-  ): Reader[_] = reader match {
+  ): Reader[?] = reader match {
     case sync: Reader.SyncReader[_] =>
       var failure = primary
       try sync.close()
@@ -4061,7 +4061,7 @@ object Stream {
         .concatAsyncWithJvmType(() => Async.fail(failure), async.jvmType)
   }
 
-  private def rejectSyncReader(reader: Reader.SyncReader[_], primary: Throwable): Nothing = {
+  private def rejectSyncReader(reader: Reader.SyncReader[?], primary: Throwable): Nothing = {
     try reader.close()
     catch { case cleanup: Throwable => StreamError.attachCleanupReplay(primary, cleanup) }
     throw primary
@@ -4100,7 +4100,7 @@ object Stream {
     configure: AsyncInterpreter => Unit
   ): Reader.AsyncReader[B] = transformSync(source)(configure)
 
-  private[streams] trait LinearOperator extends StackCompileNode { self: Stream[_, _] =>
+  private[streams] trait LinearOperator extends StackCompileNode { self: Stream[?, ?] =>
 
     /** Appends this operator to an asynchronous interpreter. */
     def appendAsync(interpreter: AsyncInterpreter): Unit
@@ -4109,7 +4109,7 @@ object Stream {
     def appendSync(interpreter: SyncInterpreter): Unit
 
     /** The upstream node of this operator. */
-    def linearSource: Stream[_, _]
+    def linearSource: Stream[?, ?]
 
     /** Compiles the chain of linear operators above a source in one frame. */
     final def stackFrame(bufferSize: Int): CompileFrame =
@@ -4128,9 +4128,9 @@ object Stream {
   }
 
   private def unaryFrame(
-    source: Stream[_, _],
+    source: Stream[?, ?],
     bufferSize: Int,
-    wrap: Reader[_] => Reader[_]
+    wrap: Reader[?] => Reader[?]
   ): CompileFrame = new CompileFrame(source, bufferSize, wrap, identity)
 
   /** Recovers from all errors by switching to the stream returned by `f`. */
@@ -4154,7 +4154,7 @@ object Stream {
     private def wrapReader(upstream: Reader[A]): Reader[A] =
       transformAsync(normalizeRecoveryReader(upstream, outType)) { interpreter =>
         interpreter.addAsyncCatchAll[E](
-          e => Async.reschedule(() => Async.succeed(StreamError.callback(f(e)).asInstanceOf[Stream[_, Any]])),
+          e => Async.reschedule(() => Async.succeed(StreamError.callback(f(e)).asInstanceOf[Stream[?, Any]])),
           allowReferenceRecovery = true
         )
       }
@@ -4183,7 +4183,7 @@ object Stream {
         _.addAsyncCatchDefect(
           {
             case cause if StreamError.callback(f.isDefinedAt(cause)) =>
-              Async.reschedule(() => Async.succeed(Some(StreamError.callback(f(cause)).asInstanceOf[Stream[_, Any]])))
+              Async.reschedule(() => Async.succeed(Some(StreamError.callback(f(cause)).asInstanceOf[Stream[?, Any]])))
           },
           allowReferenceRecovery = true
         )
@@ -4216,7 +4216,7 @@ object Stream {
         }
       }
     override private[streams] def compileBlocking(bufferSize: Int): Reader.SyncReader[A] = {
-      var current: Stream[_, _] = this
+      var current: Stream[?, ?] = this
       var depth                 = 0
       while (depth < Stream.DepthCutoff)
         current match {
@@ -4288,7 +4288,7 @@ object Stream {
       Right(acc)
     }
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit = {
-      var owned: Reader.SyncReader[_] = compileToReader(self, pipeline)
+      var owned: Reader.SyncReader[?] = compileToReader(self, pipeline)
       try {
         pipeline.ensureMaterializationCurrent()
         owned = new Reader.ConcatReader[A](
@@ -4306,7 +4306,7 @@ object Stream {
           throw cause
       }
     }
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferAsyncReader(() =>
         Reader.closed.toAsync
           .concatAsyncWithJvmType(
@@ -4331,7 +4331,7 @@ object Stream {
             if first.elementRepresentation.stableJvmType.contains(JvmType.Int) &&
               second.elementRepresentation.stableJvmType.contains(JvmType.Int) =>
           val acquire = first.acquisition.asInstanceOf[() => Async[Reader[Int]]]
-          val next    = second.asInstanceOf[AsyncSource[_, Int]]
+          val next    = second.asInstanceOf[AsyncSource[?, Int]]
           val reduce  = fold.asInstanceOf[(Long, Int) => Async[Long]]
           return (
             if (first.protectAcquisition) new AsyncSourceSequenceIntLongUseProtected[E](acquire, next, zero, reduce)
@@ -4346,7 +4346,7 @@ object Stream {
       nodes(nodes.length - 1) = this
       while (pendingCount > 0) {
         val pendingIndex = nodes.length - pendingCount
-        val current      = nodes(pendingIndex).asInstanceOf[Stream[_, _]]
+        val current      = nodes(pendingIndex).asInstanceOf[Stream[?, ?]]
         nodes(pendingIndex) = null
         pendingCount -= 1
         current match {
@@ -4420,7 +4420,7 @@ object Stream {
       pipeline.ensureMaterializationCurrent()
       stream.compileInterpreter(pipeline)
     }
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferOwnedReaderRoot(StreamError.callback(mkStream()).compile(0, Stream.DefaultBufferSize))
       null
     }
@@ -4434,7 +4434,7 @@ object Stream {
     override private[streams] def elementRepresentation: ElementRepresentation = self.elementRepresentation
     def appendFused(interpreter: AsyncInterpreter): Unit                       = interpreter.deferDrop(n)
     def forcesAsync: Boolean                                                   = false
-    def fusableSource: Stream[_, _]                                            = self
+    def fusableSource: Stream[?, ?]                                            = self
     override def knownLength: Option[Long]                                     = self.knownLength.map(l => math.max(0L, l - math.max(0L, n)))
     def render: String                                                         = s"${self.render}.drop($n)"
     def stackFrame(bufferSize: Int): CompileFrame                              =
@@ -4474,7 +4474,7 @@ object Stream {
       else Platform.createBufferedReaderFromReader(self.compile(depth + 1, bufferSize), n)
 
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit = {
-      var owned: Reader.SyncReader[_] = compileToReader(self, pipeline)
+      var owned: Reader.SyncReader[?] = compileToReader(self, pipeline)
       try {
         pipeline.ensureMaterializationCurrent()
         owned.asInstanceOf[SyncInterpreter].releaseEnclosingGuard()
@@ -4490,7 +4490,7 @@ object Stream {
           throw cause
       }
     }
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferReaderRoot(() =>
         Platform.createBufferedReaderFromReader(self.compile(0, Stream.DefaultBufferSize), n)
       )
@@ -4610,7 +4610,7 @@ object Stream {
       case other                                 => Async.fail(other)
     }
 
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferReaderRoot(() => compile(0, DefaultBufferSize))
       null
     }
@@ -4730,11 +4730,11 @@ object Stream {
       private var terminalFailure: Throwable = null
       private var terminalFailed             = false
       private var generation                 = 0L
-      private var active: Pollable[_]        = null
+      private var active: Pollable[?]        = null
       private val pair                       = AsyncZipPair(left, right, zip)
       private var eofState                   = false
       private val closeOwner                 = {
-        var operation: Pollable[_] = null
+        var operation: Pollable[?] = null
         new Reader.MemoizedClose(
           () => synchronized { closed = true; generation += 1; operation = active },
           () => {
@@ -4847,7 +4847,7 @@ object Stream {
             }
         }
 
-      private def recordFailure[X](cause: Throwable, operation: Pollable[_], token: Long, stale: X): Async[X] = {
+      private def recordFailure[X](cause: Throwable, operation: Pollable[?], token: Long, stale: X): Async[X] = {
         if (closeBeforeAsyncFailure) synchronized {
           closeBeforeAsyncFailure = false
           closed = true
@@ -4881,7 +4881,7 @@ object Stream {
       if (depth >= Stream.DepthCutoff) compileStackSafe(this, bufferSize)
       else inner.compile(depth + 1, n)
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit                 = inner.compileInterpreter(pipeline)
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferReaderRoot(() => inner.compile(0, n))
       null
     }
@@ -4913,7 +4913,7 @@ object Stream {
       else wrapReader(self.compile(depth + 1, bufferSize), bufferSize)
 
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit = {
-      var owned: Reader.SyncReader[_] = compileToReader(self, pipeline)
+      var owned: Reader.SyncReader[?] = compileToReader(self, pipeline)
       try {
         pipeline.ensureMaterializationCurrent()
         owned.asInstanceOf[SyncInterpreter].releaseEnclosingGuard()
@@ -4937,7 +4937,7 @@ object Stream {
           throw cause
       }
     }
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferAsyncReader(() =>
         Reader.closed.toAsync.concatAsyncWithJvmType(
           () =>
@@ -4991,7 +4991,7 @@ object Stream {
       else wrapReader(outerStream.compile(depth + 1, bufferSize), bufferSize)
 
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit = {
-      var owned: Reader.SyncReader[_] = compileToReader(outerStream, pipeline)
+      var owned: Reader.SyncReader[?] = compileToReader(outerStream, pipeline)
       try {
         pipeline.ensureMaterializationCurrent()
         owned.asInstanceOf[SyncInterpreter].releaseEnclosingGuard()
@@ -5012,7 +5012,7 @@ object Stream {
           throw cause
       }
     }
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferAsyncReader(() =>
         Reader.closed.toAsync.concatAsyncWithJvmType(
           () =>
@@ -5140,7 +5140,7 @@ object Stream {
     def appendFused(interpreter: AsyncInterpreter): Unit                       =
       interpreter.addAsyncFinalizer(() => Async.reschedule(() => Async.succeed(StreamError.callback(finalizer))))
     def forcesAsync: Boolean                      = false
-    def fusableSource: Stream[_, _]               = self
+    def fusableSource: Stream[?, ?]               = self
     override def knownLength: Option[Long]        = self.knownLength
     def render: String                            = s"${self.render}.ensuring(...)"
     def stackFrame(bufferSize: Int): CompileFrame =
@@ -5176,7 +5176,7 @@ object Stream {
     def appendFused(interpreter: AsyncInterpreter): Unit                       =
       interpreter.addAsyncErrorMap[E, E2](e => Async.reschedule(() => Async.succeed(StreamError.callback(f(e)))))
     def forcesAsync: Boolean                      = false
-    def fusableSource: Stream[_, _]               = self
+    def fusableSource: Stream[?, ?]               = self
     override def knownLength: Option[Long]        = self.knownLength
     def render: String                            = s"${self.render}.mapError(...)"
     def stackFrame(bufferSize: Int): CompileFrame =
@@ -5282,7 +5282,7 @@ object Stream {
       catch { case error: StreamError => throw StreamError.untrusted(error) }
     def appendAsync(interpreter: AsyncInterpreter): Unit                          = interpreter.deferFilter(safePred)
     def appendSync(interpreter: SyncInterpreter): Unit                            = interpreter.addFilter(interpreter.outputType)(pred)
-    def linearSource: Stream[_, _]                                                = self
+    def linearSource: Stream[?, ?]                                                = self
     def render: String                                                            = s"${self.render}.filter(...)"
     override private[streams] def compile(depth: Int, bufferSize: Int): Reader[A] = {
       if (depth >= Stream.DepthCutoff)
@@ -5315,7 +5315,7 @@ object Stream {
         )
     }
 
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferFilter(safePred)
       self
     }
@@ -5412,7 +5412,7 @@ object Stream {
     final def appendFused(interpreter: AsyncInterpreter): Unit                 = configure(interpreter)
     protected def configure(interpreter: AsyncInterpreter): Unit
     final def forcesAsync: Boolean                      = true
-    final def fusableSource: Stream[_, _]               = self
+    final def fusableSource: Stream[?, ?]               = self
     final def stackFrame(bufferSize: Int): CompileFrame =
       unaryFrame(self, bufferSize, reader => wrapReader(reader.asInstanceOf[Reader[A]]))
     private[streams] final def compile(depth: Int, bufferSize: Int): Reader[B] =
@@ -5420,7 +5420,7 @@ object Stream {
       else wrapReader(self.compile(depth + 1, bufferSize))
     private[streams] final def compileInterpreter(pipeline: SyncInterpreter): Unit =
       throw AsyncBoundaryRequired
-    override private[streams] final def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] final def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       configure(pipeline)
       self
     }
@@ -5467,7 +5467,7 @@ object Stream {
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit =
       throw AsyncBoundaryRequired
 
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferAsyncReader(() => reader())
       null
     }
@@ -5810,7 +5810,7 @@ object Stream {
       if (SyncInterpreter.outLaneOf(jtB.jvmType) != SyncInterpreter.OUT_R)
         interpreter.addMap(JvmType.AnyRef, jtB.jvmType)((b: Any) => b)
     }
-    def linearSource: Stream[_, _]                                                = self
+    def linearSource: Stream[?, ?]                                                = self
     def render: String                                                            = s"${self.render}.collect(...)"
     override private[streams] def compile(depth: Int, bufferSize: Int): Reader[B] = {
       if (depth >= Stream.DepthCutoff)
@@ -5860,7 +5860,7 @@ object Stream {
         pipeline.addMap(JvmType.AnyRef, jtB.jvmType)((b: Any) => b)
       }
     }
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       val sentinel  = Reader.CollectedRef.sentinel
       val fallback  = Reader.CollectedRef.fallback
       val fallbackA = fallback.asInstanceOf[A => B]
@@ -5891,7 +5891,7 @@ object Stream {
     def appendFused(interpreter: AsyncInterpreter): Unit =
       interpreter.deferPush(jtB.jvmType)(safeF)
     def forcesAsync: Boolean                      = true
-    def fusableSource: Stream[_, _]               = self
+    def fusableSource: Stream[?, ?]               = self
     def render: String                            = s"${self.render}.flatMap(...)"
     def stackFrame(bufferSize: Int): CompileFrame =
       unaryFrame(self, bufferSize, reader => wrapReader(reader.asInstanceOf[Reader[A]]))
@@ -5907,7 +5907,7 @@ object Stream {
           () => collapseScalarSpine().compileBlocking(bufferSize)
         )
 
-      var current: Stream[_, _] = this
+      var current: Stream[?, ?] = this
       var depth                 = 0
       while (depth < Stream.DepthCutoff)
         current match {
@@ -5920,10 +5920,10 @@ object Stream {
     }
 
     private def prepareIntCollapse(bufferSize: Int): Reader.SyncReader[B] = {
-      var current: Stream[_, _] = this
+      var current: Stream[?, ?] = this
       var depth                 = 0
-      while (current.isInstanceOf[FlatMapped[_, _, _, _]]) {
-        val nested = current.asInstanceOf[FlatMapped[_, _, _, _]]
+      while (current.isInstanceOf[FlatMapped[?, ?, ?, ?]]) {
+        val nested = current.asInstanceOf[FlatMapped[?, ?, ?, ?]]
         if ((nested.jtB.jvmType ne JvmType.Int) || !nested.inRepresentation.stableJvmType.contains(JvmType.Int))
           return null
         depth += 1
@@ -5978,35 +5978,35 @@ object Stream {
     }
 
     private def hasScalarRoot: Boolean = {
-      var current: Stream[_, _] = this
-      while (current.isInstanceOf[FlatMapped[_, _, _, _]])
-        current = current.asInstanceOf[FlatMapped[_, _, _, _]].fusableSource
+      var current: Stream[?, ?] = this
+      while (current.isInstanceOf[FlatMapped[?, ?, ?, ?]])
+        current = current.asInstanceOf[FlatMapped[?, ?, ?, ?]].fusableSource
       current.isInstanceOf[ScalarNode]
     }
 
     private def collapseScalarSpine(): Stream[E2, B] = {
-      var current: Stream[_, _] = this
+      var current: Stream[?, ?] = this
       var depth                 = 0
-      while (current.isInstanceOf[FlatMapped[_, _, _, _]]) {
+      while (current.isInstanceOf[FlatMapped[?, ?, ?, ?]]) {
         depth += 1
-        current = current.asInstanceOf[FlatMapped[_, _, _, _]].fusableSource
+        current = current.asInstanceOf[FlatMapped[?, ?, ?, ?]].fusableSource
       }
       val root = current match {
         case scalar: ScalarNode => scalar
         case _                  => return null
       }
 
-      val nodes = new Array[FlatMapped[_, _, _, _]](depth)
+      val nodes = new Array[FlatMapped[?, ?, ?, ?]](depth)
       current = this
       var index = 0
       while (index < depth) {
-        val nested = current.asInstanceOf[FlatMapped[_, _, _, _]]
+        val nested = current.asInstanceOf[FlatMapped[?, ?, ?, ?]]
         nodes(index) = nested
         current = nested.fusableSource
         index += 1
       }
 
-      var scalarStream: Stream[_, _] = current
+      var scalarStream: Stream[?, ?] = current
       var scalar: ScalarNode         = root
       var scalarType                 = root.scalarType
       index = depth - 1
@@ -6088,7 +6088,7 @@ object Stream {
       self.compileInterpreter(pipeline)
       pipeline.addPush(pipeline.outputType, jtB.jvmType)(safeF)
     }
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferPush(jtB.jvmType)(safeF)
       self
     }
@@ -6101,7 +6101,7 @@ object Stream {
 
       var depth   = 0
       var current = this.asInstanceOf[Stream[E2, Int]]
-      while (current.isInstanceOf[FlatMapped[_, _, _, _]]) {
+      while (current.isInstanceOf[FlatMapped[?, ?, ?, ?]]) {
         val nested = current.asInstanceOf[FlatMapped[Nothing, E2, Int, Int]]
         if ((nested.jtB.jvmType ne JvmType.Int) || !nested.inRepresentation.stableJvmType.contains(JvmType.Int))
           return super.runFoldLongBlocking(zero, fold)
@@ -6290,7 +6290,7 @@ object Stream {
           throw t
       }
     }
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferOwnedReaderRoot(makeReader(0, Stream.DefaultBufferSize))
       null
     }
@@ -6339,7 +6339,7 @@ object Stream {
       source.compile(depth, bufferSize)
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit                 = source.compileInterpreter(pipeline)
     override private[streams] def elementRepresentation: ElementRepresentation               = source.elementRepresentation
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] =
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] =
       source.materializeAsync(pipeline)
     def render: String = source.render
     private[streams] def runFoldLongDirect(
@@ -6365,13 +6365,13 @@ object Stream {
     override def knownLength: Option[Long]                                                   = Some(chunk.length.toLong)
     def render: String                                                                       = "Stream.fromChunk(...)"
     override private[streams] def compile(depth: Int, bufferSize: Int): Reader.SyncReader[A] =
-      Reader.fromChunk(chunk)(jt)
+      Reader.fromChunk(chunk)(using jt)
     override private[streams] def compileBlocking(bufferSize: Int): Reader.SyncReader[A] =
-      Reader.fromChunk(chunk)(jt)
+      Reader.fromChunk(chunk)(using jt)
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit =
-      pipeline.appendRead(Reader.fromChunk(chunk)(jt), jt.jvmType)
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
-      pipeline.deferReader(() => Reader.fromChunk(chunk)(jt), jt.jvmType)
+      pipeline.appendRead(Reader.fromChunk(chunk)(using jt), jt.jvmType)
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
+      pipeline.deferReader(() => Reader.fromChunk(chunk)(using jt), jt.jvmType)
       null
     }
   }
@@ -6409,7 +6409,7 @@ object Stream {
       }
     }
 
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferReaderRoot(() => materialize(source.compile(0, Stream.DefaultBufferSize)))
       null
     }
@@ -6443,7 +6443,7 @@ object Stream {
       onAsync: Reader.AsyncReader[Int] => Z
     ): Z = onSync(newReader())
 
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferReaderRoot(() => newReader())
       null
     }
@@ -6554,7 +6554,7 @@ object Stream {
       Sink.toSyncReader(mkReader())
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit =
       throw AsyncBoundaryRequired
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferReaderRoot(() => mkReader())
       null
     }
@@ -6587,7 +6587,7 @@ object Stream {
       onSync: Reader.SyncReader[A] => Z,
       onAsync: Reader.AsyncReader[A] => Z
     ): Z                                                                                     = onSync(compileSync())
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferReaderRoot(() => mkSyncReader())
       null
     }
@@ -6620,7 +6620,7 @@ object Stream {
       onSync: Reader.SyncReader[A] => Z,
       onAsync: Reader.AsyncReader[A] => Z
     ): Z                                                                                     = onSync(newReader())
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferReaderRoot(() => newReader())
       null
     }
@@ -6659,7 +6659,7 @@ object Stream {
       acc
     }
 
-    private def newReader(): Reader.SyncReader[A] = Reader.fromIterable(values)(jtA)
+    private def newReader(): Reader.SyncReader[A] = Reader.fromIterable(values)(using jtA)
   }
 
   /**
@@ -6667,7 +6667,7 @@ object Stream {
    * compilation uses it to collapse scalar spines independently of element and
    * terminal types.
    */
-  private[streams] trait ScalarNode { self: Stream[_, _] =>
+  private[streams] trait ScalarNode { self: Stream[?, ?] =>
 
     /** The lane of the single element. */
     def scalarType: JvmType
@@ -6805,7 +6805,7 @@ object Stream {
       z: Long,
       fold: (Long, Int) => Long
     ): Either[Nothing, Long]                                                                 = Right(StreamError.callback(fold(z, value)))
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferReaderRoot(() => Reader.singleInt(value))
       null
     }
@@ -6841,7 +6841,7 @@ object Stream {
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit =
       throw AsyncBoundaryRequired
 
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferAsyncReader(() => boundary(DefaultBufferSize))
       null
     }
@@ -9101,7 +9101,7 @@ object Stream {
     map: Int => Async[Int],
     fold: (Long, Int) => Async[Long],
     private var acc: Long,
-    initial: Pollable[_],
+    initial: Pollable[?],
     private var stage: Int
   ) extends Async.CancellationPropagatingPollable[Either[E, Long]](initial) {
     private var child: Pollable[Any] = initial.asInstanceOf[Pollable[Any]]
@@ -9670,10 +9670,10 @@ object Stream {
     zero: Long,
     fold: (Long, Int) => Async[Long]
   ): Async[Either[E, Long]] = {
-    var current: Stream[_, _]                      = stream
-    var source: AsyncSource[_, _]                  = null
+    var current: Stream[?, ?]                      = stream
+    var source: AsyncSource[?, ?]                  = null
     var protectedAcquire: () => Async[Reader[Int]] = null
-    var flatMapped: FlatMapped[_, _, _, _]         = null
+    var flatMapped: FlatMapped[?, ?, ?, ?]         = null
     var count                                      = 0
     var collecting                                 = true
     while (collecting) current match {
@@ -9762,10 +9762,10 @@ object Stream {
     zero: Long,
     fold: (Long, Int) => Async[Long]
   ): Async[Either[E, Long]] = {
-    var current: Stream[_, _]              = stream
-    var source: AsyncSource[_, _]          = null
-    var asyncMapped: AsyncMapped[_, _, _]  = null
-    var flatMapped: FlatMapped[_, _, _, _] = null
+    var current: Stream[?, ?]              = stream
+    var source: AsyncSource[?, ?]          = null
+    var asyncMapped: AsyncMapped[?, ?, ?]  = null
+    var flatMapped: FlatMapped[?, ?, ?, ?] = null
     var count                              = 0
     var collecting                         = true
     while (collecting) current match {
@@ -10170,7 +10170,7 @@ object Stream {
 
   private abstract class AsyncTakenWhileIntLongUse[E](
     acquire0: () => Async[Reader[Int]],
-    node0: TakenWhile[_, Int],
+    node0: TakenWhile[?, Int],
     zero: Long,
     fold: (Long, Int) => Async[Long]
   ) extends Async.BracketAsyncPollable[Reader[Int], Either[E, Long]](
@@ -10213,7 +10213,7 @@ object Stream {
 
     protected def useResource(rawReader: Reader[Int]): Async[Either[E, Long]] = {
       val reader = toAsyncIntReader(rawReader)
-      val node   = initialUseContext.asInstanceOf[TakenWhile[_, Int]]
+      val node   = initialUseContext.asInstanceOf[TakenWhile[?, Int]]
       var acc    = zero
       var budget = 1024
       while (budget > 0) {
@@ -10259,7 +10259,7 @@ object Stream {
 
     private def continue(
       reader: Reader.AsyncReader[Int],
-      node: TakenWhile[_, Int],
+      node: TakenWhile[?, Int],
       acc: Long
     ): Async[Long] =
       Sink.foldTakenWhileNativeAsyncIntLong(
@@ -10281,7 +10281,7 @@ object Stream {
 
   private final class AsyncTakenWhileIntLongUseProtected[E](
     acquire: () => Async[Reader[Int]],
-    node: TakenWhile[_, Int],
+    node: TakenWhile[?, Int],
     zero: Long,
     fold: (Long, Int) => Async[Long]
   ) extends AsyncTakenWhileIntLongUse[E](acquire, node, zero, fold) {
@@ -10291,7 +10291,7 @@ object Stream {
 
   private final class AsyncTakenWhileIntLongUseUnprotected[E](
     acquire: () => Async[Reader[Int]],
-    node: TakenWhile[_, Int],
+    node: TakenWhile[?, Int],
     zero: Long,
     fold: (Long, Int) => Async[Long]
   ) extends AsyncTakenWhileIntLongUse[E](acquire, node, zero, fold) {
@@ -10347,7 +10347,7 @@ object Stream {
 
     override private[streams] def elementRepresentation: ElementRepresentation = representation
 
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferAsyncReader(() => boundary())
       null
     }
@@ -10449,7 +10449,7 @@ object Stream {
       onSync: Reader.SyncReader[B] => Z,
       onAsync: Reader.AsyncReader[B] => Z
     ): Z                                                                                     = mapped.foldReaderKind(onSync, onAsync)
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] =
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] =
       mapped.materializeAsync(pipeline)
 
     private[streams] def acquireDirect(): Async[Reader[B]] = mapped.acquireDirect()
@@ -10496,7 +10496,7 @@ object Stream {
       onSync: Reader.SyncReader[Int] => Z,
       onAsync: Reader.AsyncReader[Int] => Z
     ): Z                                                                                     = mapped.foldReaderKind(onSync, onAsync)
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] =
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] =
       mapped.materializeAsync(pipeline)
     private[streams] def acquireDirect(): Async[Reader[Int]] = mapped.acquireDirect()
     private[streams] def runFoldDoubleDirect(
@@ -10530,7 +10530,7 @@ object Stream {
     override private[streams] def compile(depth: Int, bufferSize: Int): Reader[A] = make()
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit      =
       throw AsyncBoundaryRequired
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferAsyncReader(() => make())
       null
     }
@@ -10541,7 +10541,7 @@ object Stream {
     map: Int => Async[Int],
     fold: (Long, Int) => Async[Long],
     private var acc: Long,
-    initial: Pollable[_],
+    initial: Pollable[?],
     private var stage: Int
   ) extends Async.CancellationPropagatingPollable[Either[E, Long]](initial) {
     private var child: Pollable[Any] = initial.asInstanceOf[Pollable[Any]]
@@ -10733,7 +10733,7 @@ object Stream {
           throw suppressFinalization(t, StreamError.callback(os.close()))
       }
     }
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferOwnedReaderRoot(makeReader(0, Stream.DefaultBufferSize))
       null
     }
@@ -10800,7 +10800,7 @@ object Stream {
     def appendAsync(interpreter: AsyncInterpreter): Unit                          = interpreter.deferMap(jtB.jvmType)(safeF)
     def appendSync(interpreter: SyncInterpreter): Unit                            = interpreter.addMap(interpreter.outputType, jtB.jvmType)(f)
     override def knownLength: Option[Long]                                        = self.knownLength
-    def linearSource: Stream[_, _]                                                = self
+    def linearSource: Stream[?, ?]                                                = self
     def render: String                                                            = s"${self.render}.map(...)"
     override private[streams] def compile(depth: Int, bufferSize: Int): Reader[B] = {
       if (depth >= Stream.DepthCutoff)
@@ -10833,7 +10833,7 @@ object Stream {
         )
     }
 
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferMap(jtB.jvmType)(safeF)
       self
     }
@@ -10906,7 +10906,7 @@ object Stream {
 
     private def runMapChainFoldLongBlocking(z: Long, fold: (Long, Int) => Long): Either[E, Long] = {
       var count                 = 0
-      var current: Stream[_, _] = this
+      var current: Stream[?, ?] = this
       var collecting            = true
       while (collecting) current match {
         case mapped: Mapped[_, _, _]
@@ -10920,7 +10920,7 @@ object Stream {
       current = this
       var index = count - 1
       while (index >= 0) {
-        val mapped = current.asInstanceOf[Mapped[_, Int, Int]]
+        val mapped = current.asInstanceOf[Mapped[?, Int, Int]]
         maps(index) = mapped.f.asInstanceOf[Int => Int]
         current = mapped.self
         index -= 1
@@ -10997,8 +10997,8 @@ object Stream {
       fold: (Long, Int) => Async[Long]
     ): Async[Either[E, Long]] = {
       var count                     = 0
-      var current: Stream[_, _]     = this
-      var source: AsyncSource[_, _] = null
+      var current: Stream[?, ?]     = this
+      var source: AsyncSource[?, ?] = null
       var collecting                = true
       while (collecting) current match {
         case mapped: Mapped[_, _, _]
@@ -11016,7 +11016,7 @@ object Stream {
       current = this
       var index = count - 1
       while (index >= 0) {
-        val mapped = current.asInstanceOf[Mapped[_, Int, Int]]
+        val mapped = current.asInstanceOf[Mapped[?, Int, Int]]
         maps(index) = mapped.f.asInstanceOf[Int => Int]
         current = mapped.self
         index -= 1
@@ -11205,7 +11205,7 @@ object Stream {
       }
       pipeline.wrapOutput(r => Reader.repeated[A](r.asInstanceOf[Reader.SyncReader[A]], pipeline.operationGuard))
     }
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       def cycle(): Reader[A] = {
         val current = normalizeCycle(Stream.compileToReader(self))
         current match {
@@ -11277,7 +11277,7 @@ object Stream {
       interpreter.deferTake(takeCount)
     }
     def forcesAsync: Boolean               = false
-    def fusableSource: Stream[_, _]        = self
+    def fusableSource: Stream[?, ?]        = self
     override def knownLength: Option[Long] =
       self.knownLength.map(length => math.max(0L, math.min(takeCount, math.max(0L, length - math.max(0L, dropCount)))))
     def render: String                            = s"${self.render}.drop($dropCount).take($takeCount)"
@@ -11376,7 +11376,7 @@ object Stream {
     private[streams] def compileInterpreter(pipeline: SyncInterpreter): Unit =
       throw AsyncBoundaryRequired
 
-    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[_, _] = {
+    override private[streams] def materializeAsync(pipeline: AsyncInterpreter): Stream[?, ?] = {
       pipeline.deferAsyncReader(() => boundary())
       pipeline.deferDrop(dropCount)
       pipeline.deferTake(takeCount)
@@ -11412,7 +11412,7 @@ object Stream {
     override private[streams] def elementRepresentation: ElementRepresentation = self.elementRepresentation
     def appendFused(interpreter: AsyncInterpreter): Unit                       = interpreter.deferTake(n)
     def forcesAsync: Boolean                                                   = false
-    def fusableSource: Stream[_, _]                                            = self
+    def fusableSource: Stream[?, ?]                                            = self
     override def knownLength: Option[Long]                                     = self.knownLength.map(l => math.max(0L, math.min(n, l)))
     def render: String                                                         = s"${self.render}.take($n)"
     def stackFrame(bufferSize: Int): CompileFrame                              =
@@ -11483,7 +11483,7 @@ object Stream {
     override private[streams] def elementRepresentation: ElementRepresentation = self.elementRepresentation
     def appendFused(interpreter: AsyncInterpreter): Unit                       = interpreter.deferTakeWhile(test)
     def forcesAsync: Boolean                                                   = false
-    def fusableSource: Stream[_, _]                                            = self
+    def fusableSource: Stream[?, ?]                                            = self
     def render: String                                                         = s"${self.render}.takeWhile(...)"
     def stackFrame(bufferSize: Int): CompileFrame                              =
       unaryFrame(self, bufferSize, reader => wrapReader(reader.asInstanceOf[Reader[A]]))
@@ -11533,14 +11533,14 @@ object Stream {
     ): Async[Either[E, Long]] = self match {
       case source: AsyncSource[_, _] if elementRepresentation.stableJvmType.contains(JvmType.Int) =>
         val acquire = source.acquisition.asInstanceOf[() => Async[Reader[Int]]]
-        val node    = this.asInstanceOf[TakenWhile[_, Int]]
+        val node    = this.asInstanceOf[TakenWhile[?, Int]]
         val reduce  = fold.asInstanceOf[(Long, Int) => Async[Long]]
         if (source.protectAcquisition)
           new AsyncTakenWhileIntLongUseProtected[E](acquire, node, zero, reduce)
         else new AsyncTakenWhileIntLongUseUnprotected[E](acquire, node, zero, reduce)
       case mapped: AsyncMapped[_, _, _] if elementRepresentation.stableJvmType.contains(JvmType.Int) =>
         val intMapped = mapped.asInstanceOf[AsyncMapped[E, Int, Int]]
-        val node      = this.asInstanceOf[TakenWhile[_, Int]]
+        val node      = this.asInstanceOf[TakenWhile[?, Int]]
         new AsyncMappedTakeWhileIntLongUse[E](
           () => intMapped.self.acquireReader.asInstanceOf[Async[Reader[Int]]],
           intMapped.f.asInstanceOf[Int => Async[Int]],

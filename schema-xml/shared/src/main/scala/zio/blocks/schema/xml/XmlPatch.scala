@@ -325,7 +325,7 @@ object XmlPatch {
    * Navigate to the target location and apply the operation. Uses a recursive
    * approach that rebuilds the structure on the way back.
    */
-  private[this] def navigateAndApply(
+  private def navigateAndApply(
     value: Xml,
     path: IndexedSeq[DynamicOptic.Node],
     pathIdx: Int,
@@ -411,7 +411,7 @@ object XmlPatch {
   /**
    * Apply an operation to a value (at the current location).
    */
-  private[this] def applyOperation(
+  private def applyOperation(
     value: Xml,
     operation: Operation,
     @scala.annotation.unused _trace: List[DynamicOptic.Node]
@@ -427,7 +427,7 @@ object XmlPatch {
   /**
    * Apply an Add operation.
    */
-  private[this] def applyAdd(
+  private def applyAdd(
     value: Xml,
     content: Xml,
     position: Position
@@ -448,7 +448,7 @@ object XmlPatch {
   /**
    * Apply a SetAttribute operation.
    */
-  private[this] def applySetAttribute(
+  private def applySetAttribute(
     value: Xml,
     name: String,
     attrValue: String
@@ -466,7 +466,7 @@ object XmlPatch {
   /**
    * Apply a RemoveAttribute operation.
    */
-  private[this] def applyRemoveAttribute(value: Xml, name: String): Either[SchemaError, Xml] = value match {
+  private def applyRemoveAttribute(value: Xml, name: String): Either[SchemaError, Xml] = value match {
     case elem: Xml.Element =>
       val existingIdx = elem.attributes.indexWhere { case (n, _) => n.localName == name }
       if (existingIdx < 0) new Left(SchemaError(s"Attribute '$name' not found"))

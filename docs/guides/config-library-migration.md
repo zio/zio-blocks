@@ -58,7 +58,7 @@ def load(root: Config): BookstoreConfig = {
 val config = load(ConfigFactory.load()) // throws ConfigException.Missing on the first missing key
 ```
 
-Every field is read by name, a renamed field compiles but fails at startup, and the optional discount needs its own `hasPath` check. ZIO Blocks replaces all of this with one call that walks a case class with a derived `Schema`, runs the same way on Scala 2.13, Scala 3 and Scala.js, and parses HOCON without Typesafe Config.
+Every field is read by name, a renamed field compiles but fails at startup, and the optional discount needs its own `hasPath` check. ZIO Blocks replaces all of this with one call that walks a case class with a derived `Schema`, runs the same way on Scala 3.9, 3.10 and Scala.js, and parses HOCON without Typesafe Config.
 
 ## Prerequisites
 
@@ -68,23 +68,31 @@ Remove the old configuration dependencies:
 
 ```scala
 // Before: pick the lines your project has
-libraryDependencies += "com.github.pureconfig" %% "pureconfig-core"     % "0.17.11" // Scala 3
-libraryDependencies += "com.github.pureconfig" %% "pureconfig"          % "0.17.11" // Scala 2.13
+// Scala 3
+libraryDependencies += "com.github.pureconfig" %% "pureconfig-core"     % "0.17.11"
+// Scala 2.13
+libraryDependencies += "com.github.pureconfig" %% "pureconfig"          % "0.17.11"
+// Typesafe Config library
 libraryDependencies += "com.typesafe"           % "config"              % "1.4.9"
+// ZIO Config core
 libraryDependencies += "dev.zio"               %% "zio-config"          % "4.1.0"
+// Automatic derivation of ZIO Config descriptors
 libraryDependencies += "dev.zio"               %% "zio-config-magnolia" % "4.1.0"
+// HOCON and JSON config sources (ZIO Config)
 libraryDependencies += "dev.zio"               %% "zio-config-typesafe" % "4.1.0"
 ```
 
 Add the ZIO Blocks config module and its HOCON adapter:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-config"       % "@VERSION@"
+// ZIO Blocks config hocon module
 libraryDependencies += "dev.zio" %% "zio-blocks-config-hocon" % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
 libraryDependencies += "dev.zio" %% "zio-blocks-next-config"       % "@VERSION@"
+// ZIO Blocks config hocon for Scala 3.10+ (experimental)
 libraryDependencies += "dev.zio" %% "zio-blocks-next-config-hocon" % "@VERSION@"
 ```
 
@@ -493,7 +501,7 @@ The code above:
 - prints the provenance table. The rows use the case class's key names, each value names its layer, and `db.password` shows `<secret>`.
 - prints the length of the real password from `Secret.unwrap`, a value the program can use without ever logging it.
 
-`ProvenanceMap#dump` hides a value because its **key name** contains a sensitive word such as `password`, `secret` or `token`, not because the field is a `Secret`. Give every secret setting a name that says what it is. The [Secrets](../reference/config/config-source.md#secrets) section of the `ConfigSource` reference lists the words.
+`ProvenanceMap#dump` hides a value when its **key name** contains a sensitive word such as `password`, `secret` or `token`, and also when `Config.loadWithProvenance` decoded that path into a `Secret` field. The [Secrets](../reference/config/config-source.md#secrets) section of the `ConfigSource` reference lists the words.
 
 :::note
 When `EnvSource` is wrapped in a key format, as in `production` above, `ProvenanceMap#dump` lists an environment override under the variable's own words: `BOOKSTORE_FEATURED_TITLE` appears as `featured.title`, and the overridden `featuredTitle` row from the file stays in the table. The loaded value is correct. To check one key, ask `ProvenanceMap#provenanceOf("featuredTitle")`, which names the variable that supplied it.
@@ -505,7 +513,7 @@ A few habits from the old libraries don't carry over:
 
 - **No effect system.** `Config.load` is a plain function call that returns an `Either`. There is no ZIO runtime to set up and no `bootstrap` layer; a ZIO application wraps the call in `ZIO.fromEither` where it needs an effect.
 - **No reload or watch.** A load reads the sources once. To pick up a changed file, load again, as in the example below. Runtime switches that change while the service runs are covered by [Flags](../reference/config/flags.md), not by `Config`.
-- **Every Scala version and Scala.js.** `zio-blocks-config` and `zio-blocks-config-hocon` are built for Scala 2.13, Scala 3.3 LTS and Scala 3.9, on the JVM and Scala.js. `ConfigSource.fromFile` is JVM-only, and on Scala.js `SysPropSource` is always empty; `ConfigSource.fromHocon` and `EnvSource` work on both platforms.
+- **Every Scala version and Scala.js.** `zio-blocks-config` and `zio-blocks-config-hocon` are built for Scala 3.9 LTS, on the JVM and Scala.js. `ConfigSource.fromFile` is JVM-only, and on Scala.js `SysPropSource` is always empty; `ConfigSource.fromHocon` and `EnvSource` work on both platforms.
 - **Nothing is read implicitly.** `ConfigFactory.load()` merges system properties, `application.conf` and `reference.conf` on its own. In ZIO Blocks, each layer is a source we name, and the order of `orElse` calls is the order of precedence. `SysPropSource` reads JVM system properties by their dotted names when a `-D` override layer is wanted.
 
 Loading is an ordinary call, so reloading is a function we call again whenever the service wants fresh values:

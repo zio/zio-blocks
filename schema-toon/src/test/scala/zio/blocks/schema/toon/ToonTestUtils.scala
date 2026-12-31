@@ -226,28 +226,34 @@ object ToonTestUtils {
     assert(Try(codec.encodeToString(value, writerConfig)).toEither)(isLeft(hasError(error)))
   }
 
+  // Reader errors carry a `(line: L, column: C)` suffix; legacy assertions pin
+  // the message and path, and dedicated tests pin the location format.
+  private def withoutLocation(message: String): String =
+    if (message eq null) message
+    else message.replaceFirst(" \\(line: \\d+, column: \\d+\\)", "")
+
   def hasError(message: String): Assertion[Throwable] =
-    hasField[Throwable, String]("getMessage", _.getMessage, equalTo(message))
+    hasField[Throwable, String]("getMessage", (t: Throwable) => withoutLocation(t.getMessage), equalTo(message))
 
-  private[this] def readerConfig = ReaderConfig
+  private def readerConfig = ReaderConfig
 
-  private[this] def writerConfig = WriterConfig
+  private def writerConfig = WriterConfig
 
-  private[this] def getOrDeriveCodec[A](schema: Schema[A]): ToonCodec[A] =
+  private def getOrDeriveCodec[A](schema: Schema[A]): ToonCodec[A] =
     codecs.computeIfAbsent(schema, _.deriving(ToonCodecDeriver).derive).asInstanceOf[ToonCodec[A]]
 
   def deriveCodec[A: Schema](deriverModifier: ToonCodecDeriver => ToonCodecDeriver): ToonCodec[A] =
     Schema[A].derive(deriverModifier(ToonCodecDeriver))
 
-  private[this] def toInputStream(bs: Array[Byte]): java.io.InputStream = new java.io.ByteArrayInputStream(bs)
+  private def toInputStream(bs: Array[Byte]): java.io.InputStream = new java.io.ByteArrayInputStream(bs)
 
-  private[this] def toHeapByteBuffer(bs: Array[Byte]): ByteBuffer = ByteBuffer.wrap(bs)
+  private def toHeapByteBuffer(bs: Array[Byte]): ByteBuffer = ByteBuffer.wrap(bs)
 
-  private[this] def toDirectByteBuffer(bs: Array[Byte]): ByteBuffer =
+  private def toDirectByteBuffer(bs: Array[Byte]): ByteBuffer =
     ByteBuffer.allocateDirect(maxBufSize).put(bs).position(0).limit(bs.length)
 
-  private[this] val codecs     = new ConcurrentHashMap[Schema[?], ToonCodec[?]]()
-  private[this] val maxBufSize = 4096
+  private val codecs     = new ConcurrentHashMap[Schema[?], ToonCodec[?]]()
+  private val maxBufSize = 4096
 
   object ToonDynamicValueGen {
     import DynamicValue._

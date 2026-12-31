@@ -9,7 +9,7 @@ keywords:
   - "Round Trip"
   - "Schema"
   - "Format"
-  - "BinaryCodec"
+  - "Codec"
 ---
 
 Welcome! This tutorial is for Scala developers who have finished [Your First Schema](./your-first-schema.md) and can derive a `Schema` and round-trip a value through JSON. You don't need any prior experience with YAML, XML, CSV, TOON, MessagePack or Avro to follow along.
@@ -39,27 +39,47 @@ We recommend reading from top to bottom — each section builds on the previous 
 Each format lives in its own module. To follow along, add the schema module and the six format modules to your `build.sbt`:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-schema"             % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema-yaml"        % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema-xml"         % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema-toon"        % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema-messagepack" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema-avro"        % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema-csv"         % "@VERSION@"
-)
+// Scala 3.9
+libraryDependencies += "dev.zio" %% "zio-blocks-schema"             % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental"): the same modules with the zio-blocks-next- prefix
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-next-schema"             % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema-yaml"        % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema-xml"         % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema-toon"        % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema-messagepack" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema-avro"        % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema-csv"         % "@VERSION@"
-)
+// ZIO Blocks schema yaml module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema-yaml"        % "@VERSION@"
+
+// ZIO Blocks schema xml module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema-xml"         % "@VERSION@"
+
+// ZIO Blocks schema toon module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema-toon"        % "@VERSION@"
+
+// ZIO Blocks schema messagepack module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema-messagepack" % "@VERSION@"
+
+// ZIO Blocks schema avro module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema-avro"        % "@VERSION@"
+
+// ZIO Blocks schema csv module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema-csv"         % "@VERSION@"
+
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental"): the same modules with the zio-blocks-next- prefix
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema"             % "@VERSION@"
+
+// ZIO Blocks schema yaml for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema-yaml"        % "@VERSION@"
+
+// ZIO Blocks schema xml for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema-xml"         % "@VERSION@"
+
+// ZIO Blocks schema toon for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema-toon"        % "@VERSION@"
+
+// ZIO Blocks schema messagepack for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema-messagepack" % "@VERSION@"
+
+// ZIO Blocks schema avro for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema-avro"        % "@VERSION@"
+
+// ZIO Blocks schema csv for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema-csv"         % "@VERSION@"
 ```
 
 The JSON codec ships inside `zio-blocks-schema` itself, so it needs no extra module. The code in this tutorial is the same for every Scala version.
@@ -334,26 +354,21 @@ val csvCodec = BookRow.schema.derive(CsvFormat)
 
 The code above derives the CSV codec for `BookRow`, which works because every field is a plain value. Notice that we derive the codec for one row, not for the catalog — a CSV codec encodes and decodes one record at a time.
 
-CSV is also the one text format in this tutorial: `CsvFormat` is a `TextFormat`, so its codec writes characters into a `java.nio.CharBuffer` instead of returning bytes. Let's write a small helper that encodes one row into a buffer and returns the line as a `String`:
+CSV is also the one format in this tutorial whose codec returns text as bytes: `CsvFormat` is a `Format` like every other, and `CsvCodec#encode` writes one row as UTF-8 bytes in an `Array[Byte]`. Let's write a small helper that encodes one row and turns it into a line `String`:
 
 ```scala mdoc:silent
-import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets
 
-def toCsvLine(row: BookRow): String = {
-  val buffer = CharBuffer.allocate(256)
-  csvCodec.encode(row, buffer)
-  buffer.flip()
-  buffer.toString
-}
+def toCsvLine(row: BookRow): String =
+  new String(csvCodec.encode(row), StandardCharsets.UTF_8)
 
 val csvLines = rows.map(toCsvLine)
 ```
 
 The code above:
 
-- `CharBuffer.allocate(256)` creates a buffer large enough for one line.
-- `csvCodec.encode(row, buffer)` writes the row's fields, separated by commas and ending with a line break.
-- `buffer.flip()` switches the buffer from writing to reading, so `buffer.toString` returns what was written.
+- `csvCodec.encode(row)` returns the row's fields as bytes, separated by commas and ending with a line break.
+- `new String(bytes, UTF_8)` decodes those UTF-8 bytes into the line `String`.
 
 The codec writes data rows only; the header line comes from `CsvCodec#headerNames`, the list of column names. Let's print the header and the three lines:
 
@@ -368,17 +383,14 @@ The code above prints a small CSV table. Notice the author column: a value that 
 Finally, let's decode each line back into a `BookRow` and check the round trip:
 
 ```scala mdoc
-csvLines.map(line => csvCodec.decode(CharBuffer.wrap(line))) == rows.map(Right(_))
+csvLines.map(line => csvCodec.decode(line.getBytes(StandardCharsets.UTF_8))) == rows.map(Right(_))
 ```
 
 The code above decodes each line with `CsvCodec#decode` and compares the results with the original rows. The tags are not in the CSV, so the round trip holds for `BookRow`, not for `Book` — choosing which fields go into the table is part of designing a CSV export.
 
 ## 11. Putting It Together
 
-This example combines all the concepts we've learned — one `Catalog` schema, a codec derived for each of the six structured formats with the same `Schema#derive` call, a round trip through each, and a flat `BookRow` for CSV:
-
-```scala mdoc:embed:schema-examples/src/main/scala/onetypemanyformats/CompleteExample.scala
-```
+This example combines all the concepts we've learned — one `Catalog` schema, a codec derived for each of the six structured formats with the same `Schema#derive` call, a round trip through each, and a flat `BookRow` for CSV. The source lives at `schema-examples/src/main/scala/onetypemanyformats/CompleteExample.scala`.
 
 ## 12. Running the Examples
 
@@ -501,15 +513,11 @@ sbt "runMain onetypemanyformats.Concept6AvroExample"
 
 ### Flatten the Catalog for CSV
 
-This example shows why a `Book` with tags can't become CSV, derives the codec for the flat `BookRow`, prints the CSV table and checks the round trip.
+This example shows why a `Book` with tags can't become CSV, derives the codec for the flat `BookRow`, prints the CSV table and checks the round trip. The source lives at `schema-examples/src/main/scala/onetypemanyformats/Concept7CsvExample.scala`.
 
-<details>
-  <summary>schema-examples/src/main/scala/onetypemanyformats/Concept7CsvExample.scala</summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/onetypemanyformats/Concept7CsvExample.scala:show-line-numbers
-```
-
-</details>
+:::note
+The standalone examples in `schema-examples` are pinned to the released 0.0.58 CSV API, which encodes and decodes through a `java.nio.CharBuffer`; the inline examples above in this guide demonstrate the current byte-based API.
+:::
 
 Run it from the `schema-examples` directory:
 

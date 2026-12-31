@@ -18,6 +18,11 @@ package zio.blocks.telemetry.otel
 
 import zio.blocks.telemetry._
 
+/**
+ * A `MetricReader` that posts the metrics `collectFn` returns as OTLP JSON to
+ * `<endpoint>/v1/metrics` when `exportMetrics()` is called; it has no schedule
+ * of its own.
+ */
 private[otel] final class OtlpJsonMetricExporter(
   config: ExporterConfig,
   resource: Resource,
@@ -31,12 +36,14 @@ private[otel] final class OtlpJsonMetricExporter(
 
   def exportMetrics(): ExportResult = {
     val metrics = collectFn()
-    if (metrics.isEmpty) ExportResult.Success
-    else {
-      val body     = OtlpJsonEncoder.encodeMetrics(metrics, resource, scope)
-      val response = httpSender.send(url, headers, body)
-      ExportResult.fromHttpResponse(response)
-    }
+    OtlpJsonExporter.send(
+      metrics,
+      config,
+      url,
+      headers,
+      encode = ms => OtlpJsonEncoder.encodeMetrics(ms, resource, scope),
+      httpSender = httpSender
+    )
   }
 
   override def collectAllMetrics(): Seq[MetricData] = {

@@ -42,6 +42,10 @@ Indexed sequences are exactly the shape `ConfigDecoder` probes for, so a YAML li
 
 Null omission means an explicit null is indistinguishable from an absent key. A field of type `Option[A]` becomes `None`, a field with a default takes its default, and a required field reports `ConfigError.MissingKey`. There is no way to express "present but null" through a flattened source.
 
+### Nesting depth limit
+
+All three adapters reject documents nested too deeply — JSON and HOCON at 256 containers, YAML at the 128-level reader limit — with a `ConfigError.ParseError` (the HOCON parser returns a `HoconError` directly). The limit bounds recursion and allocation on hostile or accidentally deep input, at a depth far above any ordinary configuration file. HOCON additionally rejects dotted key paths and substitution chains longer than 256 segments, and caps expanded substitution text at 1 MiB. Each adapter also has an overload taking an explicit `maxNestingDepth`, so a caller can lower the limit (the YAML reader keeps its own 128-level ceiling); a value of 0 or less is a parse error.
+
 :::warning[Nulls disappear]
 Writing `tag: null` to unset a value from a lower-priority layer does not work. `ConfigSource#orElse` sees no key at all, so the fallback still wins. Override with a real value instead.
 :::
@@ -51,6 +55,7 @@ Writing `tag: null` to unset a value from a lower-priority layer does not work. 
 `config-yaml` reads YAML through the `zio-blocks-schema-yaml` reader:
 
 ```scala
+// ZIO Blocks config yaml module
 libraryDependencies += "dev.zio" %% "zio-blocks-config-yaml" % "@VERSION@"
 ```
 
@@ -94,7 +99,7 @@ Re-rooting with `ConfigSource#prefix` reads the `db` section:
 ConfigSource.fromYaml(yamlText, "app.yaml").map(src => Config.load[Db](src.prefix("db")))
 ```
 
-A document that will not parse yields `ConfigError.ParseError` with an empty `path` and `valid YAML` as the expected type, so its message reads `Parse error for key '' (expected valid YAML) in source 'app.yaml'` for a source named `app.yaml`. The error carries no excerpt of the document and no cause, so a secret in a malformed file never reaches a log. `YamlConfigSource.fromString` is the same operation without the syntax import, for code that prefers an explicit call.
+A document that will not parse yields `ConfigError.ParseError` with an empty `path` and `valid YAML` as the expected type, so its message reads `Parse error for key '' (expected valid YAML) in source 'app.yaml'` for a source named `app.yaml`. The error carries no excerpt of the document and no cause, so a secret in a malformed file never reaches a log. A document nested deeper than the reader's 128-level limit also gives a `ParseError`; an explicit `maxNestingDepth` lower than that is checked by the adapter and names the limit in the expected type. `YamlConfigSource.fromString` is the same operation without the syntax import, for code that prefers an explicit call.
 
 Non-scalar mapping keys are skipped rather than rejected, since a dotted key namespace cannot represent them.
 
@@ -103,6 +108,7 @@ Non-scalar mapping keys are skipped rather than rejected, since a dotted key nam
 `config-json` reads JSON through the `zio-blocks-schema-json` parser:
 
 ```scala
+// ZIO Blocks config json module
 libraryDependencies += "dev.zio" %% "zio-blocks-config-json" % "@VERSION@"
 ```
 
@@ -127,13 +133,14 @@ Numbers and booleans are rendered with their `toString`, so every value arrives 
 ConfigSource.fromJson(jsonText, "app.json")
 ```
 
-A malformed document yields `ConfigError.ParseError` with `valid JSON` as the expected type and, as with YAML, no excerpt of the input and no cause.
+A malformed document yields `ConfigError.ParseError` with `valid JSON` as the expected type and, as with YAML, no excerpt of the input and no cause. A document nested deeper than 256 levels yields a `ParseError` whose expected type is `valid JSON within nesting depth 256`.
 
 ## HOCON
 
 `config-hocon` has its own parser with no external dependency, and it is the only adapter that supports substitutions and includes:
 
 ```scala
+// ZIO Blocks config hocon module
 libraryDependencies += "dev.zio" %% "zio-blocks-config-hocon" % "@VERSION@"
 ```
 
@@ -195,7 +202,7 @@ The flattened keys hold expanded strings, and nothing downstream needs to know a
 ConfigSource.fromHocon(withSubstitution, "app.conf")
 ```
 
-The resolution pass detects circular references and reports them as a parse failure rather than looping.
+The resolution pass detects circular references and reports them as a parse failure rather than looping. It also caps substitution chains at 256 links and expanded substitution text at 1 MiB, so a long chain or expanding reference graph fails with a parse error instead of exhausting the stack or memory.
 
 ### Includes
 
@@ -209,7 +216,7 @@ A known bug in 0.0.56: `ConfigSource.fromHocon` passes no callback, so every `in
 
 ### Loading from a File
 
-`ConfigSource.fromFile` is JVM-only and resolves includes relative to the including file's directory:
+`ConfigSource.fromFile` is JVM-only and resolves includes relative to the including file's directory. Absolute include paths are rejected with a parse error:
 
 ```scala mdoc:compile-only
 import zio.blocks.config._

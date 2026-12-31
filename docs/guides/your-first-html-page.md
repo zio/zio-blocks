@@ -37,14 +37,14 @@ At the end, we save the finished page as `book.html` and open it in a browser. W
 To follow along, add the HTML module to your `build.sbt`:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-html" % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
 libraryDependencies += "dev.zio" %% "zio-blocks-next-html" % "@VERSION@"
 ```
 
-Scala 3.9 and newer use the `zio-blocks-next-html` artifact name. The HTML module depends on the schema module, so `Schema` is available without another dependency. The code in this tutorial is the same for every Scala version.
+Scala 3.10 and newer use the `zio-blocks-next-html` artifact name. The HTML module depends on the schema module, so `Schema` is available without another dependency. The code in this tutorial is the same for every Scala version.
 
 Section 7 uses a `Schema`, so you should finish the [Your First Schema](./your-first-schema.md) tutorial first.
 
@@ -177,7 +177,7 @@ The code above does not compile: `p(...)` is not a list item, so the mistake is 
 
 Pages often show text that users wrote, such as reviews and comments. That text can contain anything, including HTML. If it were pasted into the page as-is, a review containing `<script>` would run its code in every reader's browser. This attack is called cross-site scripting (XSS).
 
-With the HTML module, we don't need to remember to escape anything. A `String` passed as a child is always text, never markup, and `Dom#render` escapes it. Attributes that hold a URL, such as `href` and `src`, get an extra check: a `javascript:`, `vbscript:` or `data:text/html` link is prefixed with `unsafe:`, so the browser no longer treats it as code.
+With the HTML module, we don't need to remember to escape anything. A `String` passed as a child is always text, never markup, and `Dom#render` escapes it. Attributes that hold a URL, such as `href`, `src`, `poster` and each candidate of `srcset`, get an extra check: a `javascript:`, `vbscript:`, `data:text/html` or `data:image/svg+xml` link is prefixed with `unsafe:`, so the browser no longer treats it as code.
 
 Let's model a review that a user submitted, with a hostile message and a hostile website link:
 

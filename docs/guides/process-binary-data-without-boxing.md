@@ -63,10 +63,10 @@ In this guide, we read the same bytes as a stream on a primitive *lane*: ZIO Blo
 Add the streams module to your `build.sbt`. With ZIO Blocks @VERSION@, the artifact name depends on the Scala version:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-streams" % "@VERSION@"
 
-// Scala 3.9 and newer, which also needs the -experimental compiler flag
+// Scala 3.10 and newer, which also needs the -experimental compiler flag
 libraryDependencies += "dev.zio" %% "zio-blocks-next-streams" % "@VERSION@"
 scalacOptions += "-experimental"
 ```
@@ -450,7 +450,7 @@ The NIO constructors differ in who closes the channel they wrap, and a channel n
 | `NioWriters.fromChannel`           | Yes, when the writer closes                      |
 | `Stream.fromAcquireRelease`        | Yes, the release function runs when the run ends |
 
-All five NIO channel constructors work with bytes, not with `Long` or `Double` values. A known bug in 0.0.56: after a failed write, closing a `NioWriters.fromChannel` writer, or one from `Writer.fromOutputStream` or `Writer.fromWriter`, does not close the wrapped channel or stream, so close it yourself in that case.
+All five NIO channel constructors work with bytes, not with `Long` or `Double` values. Closing a `NioWriters.fromChannel` writer, or one from `Writer.fromOutputStream` or `Writer.fromWriter`, still flushes and closes the wrapped channel or stream once even after a failed write or flush; close-time `IOException`s are ignored.
 
 ## Measuring Bytes per Element
 

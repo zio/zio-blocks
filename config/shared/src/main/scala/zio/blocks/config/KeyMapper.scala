@@ -70,7 +70,7 @@ object KeyMapper {
       case KeyFormat.KebabCase =>
         camelToKebabCase(key)
       case KeyFormat.UpperSnakeCase =>
-        camelToSnakeCase(key).toUpperCase
+        camelToSnakeCase(key).toUpperCase(java.util.Locale.ROOT)
     }
 
     private def camelToSnakeCase(key: String): String = {

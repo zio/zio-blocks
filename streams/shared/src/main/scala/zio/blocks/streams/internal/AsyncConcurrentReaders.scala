@@ -408,8 +408,8 @@ private[streams] object AsyncConcurrentReaders {
     private var generation                              = 0L
     private var reading                                 = false
     private var activeRead: Completer[Unit]             = null
-    private var activeRun: Async.Running[_]             = null
-    @volatile private var activeOwner: PullOperation[_] = null
+    private var activeRun: Async.Running[?]             = null
+    @volatile private var activeOwner: PullOperation[?] = null
     private var staleCancellationFailure: Throwable     = null
     private var closingRead: Async[Unit]                = Async.succeed(())
     private val cleanup                                 = new Reader.MemoizedClose(() => (), () => closeOwned())
@@ -493,7 +493,7 @@ private[streams] object AsyncConcurrentReaders {
         readRaw[A](EndOfStream.asInstanceOf[A], expected).map(v => if (ended(v)) sentinel else ev(v))
       )
 
-    private def validate(array: Array[_], offset: Int, length: Int): Async[Unit] =
+    private def validate(array: Array[?], offset: Int, length: Int): Async[Unit] =
       try { Reader.validateArrayRange(array, offset, length); Async.succeed(()) }
       catch { case cause: Throwable => Async.fail(cause) }
 
@@ -816,7 +816,7 @@ private[streams] object AsyncConcurrentReaders {
       private var finished                         = false
       private val handoffState                     = new AtomicInteger(0)
       var terminalCommitted                        = false
-      private var running: Async.Running[_]        = null
+      private var running: Async.Running[?]        = null
       private var cancellation: Async.Cancellation = null
       private var cancellationJoin: Async[Unit]    = null
 
@@ -1817,26 +1817,26 @@ private[streams] object AsyncConcurrentReaders {
       }
     }
 
-  private[streams] def invalidateBeforeCommitForTest(reader: Reader.AsyncReader[_]): Unit =
-    reader.asInstanceOf[ConcurrentReader[_]].invalidateBeforeCommitForTest()
+  private[streams] def invalidateBeforeCommitForTest(reader: Reader.AsyncReader[?]): Unit =
+    reader.asInstanceOf[ConcurrentReader[?]].invalidateBeforeCommitForTest()
 
-  private[streams] def invalidateBeforeFinishForTest(reader: Reader.AsyncReader[_]): Unit =
-    reader.asInstanceOf[ConcurrentReader[_]].invalidateBeforeFinishForTest()
+  private[streams] def invalidateBeforeFinishForTest(reader: Reader.AsyncReader[?]): Unit =
+    reader.asInstanceOf[ConcurrentReader[?]].invalidateBeforeFinishForTest()
 
-  private[streams] def afterAcquisitionForTest(reader: Reader.AsyncReader[_])(hook: () => Unit): Unit =
-    reader.asInstanceOf[ConcurrentReader[_]].afterAcquisitionForTest(hook)
+  private[streams] def afterAcquisitionForTest(reader: Reader.AsyncReader[?])(hook: () => Unit): Unit =
+    reader.asInstanceOf[ConcurrentReader[?]].afterAcquisitionForTest(hook)
 
-  private[streams] def afterYieldForTest(reader: Reader.AsyncReader[_])(hook: () => Unit): Unit =
-    reader.asInstanceOf[ConcurrentReader[_]].afterYieldForTest(hook)
+  private[streams] def afterYieldForTest(reader: Reader.AsyncReader[?])(hook: () => Unit): Unit =
+    reader.asInstanceOf[ConcurrentReader[?]].afterYieldForTest(hook)
 
-  private[streams] def afterBeginHandoffForTest(reader: Reader.AsyncReader[_])(hook: () => Unit): Unit =
-    reader.asInstanceOf[ConcurrentReader[_]].afterBeginHandoffForTest(hook)
+  private[streams] def afterBeginHandoffForTest(reader: Reader.AsyncReader[?])(hook: () => Unit): Unit =
+    reader.asInstanceOf[ConcurrentReader[?]].afterBeginHandoffForTest(hook)
 
-  private[streams] def beforeRegistrationForTest(reader: Reader.AsyncReader[_])(hook: () => Unit): Unit =
-    reader.asInstanceOf[ConcurrentReader[_]].beforeRegistrationForTest(hook)
+  private[streams] def beforeRegistrationForTest(reader: Reader.AsyncReader[?])(hook: () => Unit): Unit =
+    reader.asInstanceOf[ConcurrentReader[?]].beforeRegistrationForTest(hook)
 
-  private[streams] def handoffCancellationClaimedForTest(reader: Reader.AsyncReader[_]): Boolean =
-    reader.asInstanceOf[ConcurrentReader[_]].handoffCancellationClaimedForTest()
+  private[streams] def handoffCancellationClaimedForTest(reader: Reader.AsyncReader[?]): Boolean =
+    reader.asInstanceOf[ConcurrentReader[?]].handoffCancellationClaimedForTest()
 
   private def join(left: Async[Unit], right: => Async[Unit]): Async[Unit] =
     left.either.flatMap {

@@ -19,15 +19,55 @@ package zio.blocks.docs
 import zio.blocks.chunk.Chunk
 
 /**
- * Renderer for GitHub Flavored Markdown.
+ * Writes a [[Doc]], or any of its [[Block]] and [[Inline]] elements, as GitHub
+ * Flavored Markdown text.
  *
- * Converts markdown AST elements back to GFM-compliant markdown strings. The
- * rendered output can be re-parsed to produce an equivalent AST.
+ * The output is meant to be read by [[Parser]], but the round trip does not
+ * always give back an equal document. [[Renderer]] writes text, URLs and titles
+ * as they are, without escaping Markdown syntax, so a `Text` node that contains
+ * `*` or `_` can come back with emphasis instead of plain text. Code spans and
+ * code blocks choose a fence long enough that backticks in their content do not
+ * close the span or block early.
+ *
+ * @example
+ *   {{{
+ * import zio.blocks.chunk.Chunk
+ *
+ * val doc = Doc(
+ *   Chunk(
+ *     Heading(HeadingLevel.H1, Chunk(Text("Release notes"))),
+ *     Paragraph(Chunk(Text("Fixed "), Strong(Chunk(Text("two"))), Text(" bugs."))),
+ *     OrderedList(
+ *       3,
+ *       Chunk(
+ *         ListItem(Chunk(Paragraph(Chunk(Text("Upgrade")))), None),
+ *         ListItem(Chunk(Paragraph(Chunk(Text("Restart")))), None)
+ *       ),
+ *       tight = true
+ *     )
+ *   )
+ * )
+ *
+ * val markdown = Renderer.render(doc)
+ * // # Release notes
+ * // Fixed **two** bugs.
+ * //
+ * // 3. Upgrade
+ * // 4. Restart
+ *   }}}
+ *
+ * @see
+ *   [[https://zioblocks.com/reference/docs/ Docs]]
  */
 object Renderer {
 
   /**
    * Render a Doc to a GitHub Flavored Markdown string.
+   *
+   * Writes the blocks one after another with [[Renderer.renderBlock]]. A
+   * paragraph ends with a blank line, and so does each item of a loose list;
+   * headings, tight lists, code blocks, thematic breaks and tables end with a
+   * single newline.
    *
    * @param doc
    *   The document to render
@@ -35,14 +75,25 @@ object Renderer {
    *   GFM markdown string
    *
    * @example
-   *   {{{ val doc = Doc(Chunk( Heading(HeadingLevel.H1, Chunk(Text("Hello")))
-   *   )) val markdown = Renderer.render(doc) // markdown == "# Hello\n" }}}
+   *   {{{
+   * import zio.blocks.chunk.Chunk
+   *
+   * val doc = Doc(Chunk(Heading(HeadingLevel.H1, Chunk(Text("Hello")))))
+   * val markdown = Renderer.render(doc)
+   * // "# Hello\n"
+   *   }}}
    */
   def render(doc: Doc): String =
     doc.blocks.map(renderBlock).mkString
 
   /**
    * Render a Block to its GFM representation.
+   *
+   * A code block is written with a fence of three backticks, a thematic break
+   * as `---`, a block quote with a `> ` prefix on each line (`>` on a blank
+   * line), a bullet list with `- ` markers and an ordered list numbered from
+   * its `start`. A `ListItem` on its own renders as the empty string; it is
+   * only written inside a list.
    *
    * @param block
    *   The block element to render
@@ -59,7 +110,8 @@ object Renderer {
 
     case CodeBlock(info, code) =>
       val infoStr = info.getOrElse("")
-      s"```$infoStr\n$code\n```\n"
+      val fence   = "`" * math.max(3, longestBacktickRun(code) + 1)
+      s"$fence$infoStr\n$code\n$fence\n"
 
     case ThematicBreak =>
       "---\n"
@@ -178,7 +230,7 @@ object Renderer {
       alignment match {
         case Alignment.Left   => ":---"
         case Alignment.Right  => "---:"
-        case Alignment.Center => ":--:"
+        case Alignment.Center => ":---:"
         case Alignment.None   => "---"
       }
     }.mkString("|", "|", "|")
@@ -191,13 +243,22 @@ object Renderer {
    * @param inlines
    *   The inline elements to render
    * @return
-   *   Concatenated GFM markdown string
+   *   The rendered elements, one after another
    */
   def renderInlines(inlines: Chunk[Inline]): String =
     inlines.map(renderInline).mkString
 
   /**
    * Render a single inline element.
+   *
+   * Text is written as it is. Link and image URLs and titles escape
+   * backslashes, closing parentheses and double quotes, and a title is always
+   * wrapped in double quotes. A code span uses a backtick fence one longer than
+   * the longest backtick run in its value, padded with a space on both sides
+   * when the value starts or ends with a backtick, or when it starts and ends
+   * with spaces around non-space content. A soft break is a newline, a hard
+   * break is two spaces and a newline, and an autolink is written as `<url>`
+   * whether or not it is an email address.
    *
    * @param inline
    *   The inline element to render
@@ -211,9 +272,9 @@ object Renderer {
       value
 
     case Code(value) =>
-      s"`$value`"
+      renderCodeSpan(value)
     case Inline.Code(value) =>
-      s"`$value`"
+      renderCodeSpan(value)
 
     case Emphasis(content) =>
       s"*${renderInlines(content)}*"
@@ -231,18 +292,18 @@ object Renderer {
       s"~~${renderInlines(content)}~~"
 
     case Link(text, url, titleOpt) =>
-      val titleStr = titleOpt.map(t => s""" "$t"""").getOrElse("")
-      s"[${renderInlines(text)}]($url$titleStr)"
+      val titleStr = titleOpt.map(t => s""" "${escapeLinkPart(t)}"""").getOrElse("")
+      s"[${renderInlines(text)}](${escapeLinkPart(url)}$titleStr)"
     case Inline.Link(text, url, titleOpt) =>
-      val titleStr = titleOpt.map(t => s""" "$t"""").getOrElse("")
-      s"[${renderInlines(text)}]($url$titleStr)"
+      val titleStr = titleOpt.map(t => s""" "${escapeLinkPart(t)}"""").getOrElse("")
+      s"[${renderInlines(text)}](${escapeLinkPart(url)}$titleStr)"
 
     case Image(alt, url, titleOpt) =>
-      val titleStr = titleOpt.map(t => s""" "$t"""").getOrElse("")
-      s"![${alt}]($url$titleStr)"
+      val titleStr = titleOpt.map(t => s""" "${escapeLinkPart(t)}"""").getOrElse("")
+      s"![$alt](${escapeLinkPart(url)}$titleStr)"
     case Inline.Image(alt, url, titleOpt) =>
-      val titleStr = titleOpt.map(t => s""" "$t"""").getOrElse("")
-      s"![${alt}]($url$titleStr)"
+      val titleStr = titleOpt.map(t => s""" "${escapeLinkPart(t)}"""").getOrElse("")
+      s"![$alt](${escapeLinkPart(url)}$titleStr)"
 
     case HtmlInline(content) =>
       content
@@ -263,5 +324,44 @@ object Renderer {
       s"<$url>"
     case Inline.Autolink(url, _) =>
       s"<$url>"
+  }
+
+  private def escapeLinkPart(value: String): String = {
+    val sb = new StringBuilder(value.length)
+    var i  = 0
+    while (i < value.length) {
+      value.charAt(i) match {
+        case '\\' => sb.append("\\\\")
+        case ')'  => sb.append("\\)")
+        case '"'  => sb.append("\\\"")
+        case c    => sb.append(c)
+      }
+      i += 1
+    }
+    sb.toString
+  }
+
+  private def longestBacktickRun(value: String): Int = {
+    var maxRun = 0
+    var run    = 0
+    var i      = 0
+    while (i < value.length) {
+      if (value.charAt(i) == '`') {
+        run += 1
+        if (run > maxRun) maxRun = run
+      } else {
+        run = 0
+      }
+      i += 1
+    }
+    maxRun
+  }
+
+  private def renderCodeSpan(value: String): String = {
+    val fence    = "`" * (longestBacktickRun(value) + 1)
+    val needsPad = value.startsWith("`") || value.endsWith("`") ||
+      (value.startsWith(" ") && value.endsWith(" ") && value.exists(_ != ' '))
+    if (needsPad) s"$fence $value $fence"
+    else s"$fence$value$fence"
   }
 }

@@ -55,10 +55,11 @@ If you've used `try/finally`, `Using`, or ZIO's `Scope`, this is the same proble
 Add the following dependency to your `build.sbt`:
 
 ```scala
+// ZIO Blocks scope module
 libraryDependencies += "dev.zio" %% "zio-blocks-scope" % "@VERSION@"
 ```
 
-Supported Scala versions: **2.13.x** and **3.x**.
+Supported Scala versions: **3.9.x** and **3.10.x**.
 
 ## Quickstart
 
@@ -1309,7 +1310,7 @@ cd scope-examples && sbt "runMain runThreadOwnershipExample"
 
 ### Detecting and Demonstrating Circular Dependency Scenarios
 
-This example shows a circular dependency between two services, which the Wire macro should reject at compile time. It does not do that in 0.0.56: a cycle makes the `Resource.from` macro crash instead of printing a cycle diagram (a known bug, tracked as #1767). The commented-out code is the shape to avoid, not a working compile-error demo.
+This example shows a circular dependency between two services, which the `Resource.from` macro rejects at compile time with the E10 `Dependency cycle detected` error and a diagram of the cycle path. The cycle is commented out so the runnable example stays green; uncommenting it demonstrates the compile error.
 
 ```scala mdoc:passthrough
 import docs.SourceFile

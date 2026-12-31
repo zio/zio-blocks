@@ -89,8 +89,8 @@ object ConcurrentFullDomainSpec extends StreamsBaseSpec {
           Stream.bufferSize(2)(Stream.mergeAll(2)(Stream(inner))).runCollect.toOption.get.toList
         }
         val booleans = Vector(false, true, false)
-        val bytes    = Vector(Byte.MinValue, -1.toByte, 0.toByte, Byte.MaxValue)
-        val shorts   = Vector(Short.MinValue, -1.toShort, 0.toShort, Short.MaxValue)
+        val bytes    = Vector(Byte.MinValue, (-1).toByte, 0.toByte, Byte.MaxValue)
+        val shorts   = Vector(Short.MinValue, (-1).toShort, 0.toShort, Short.MaxValue)
         val chars    = Vector(Char.MinValue, 'x', Char.MaxValue)
         val ints     = Vector(Int.MinValue, -1, 0, Int.MaxValue)
         val floats   = Vector(Float.NegativeInfinity, -0.0f, Float.MaxValue, Float.PositiveInfinity)

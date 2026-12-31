@@ -1,5 +1,5 @@
 //> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-schema-bson:0.0.56
+//> using dep dev.zio::zio-blocks-schema-bson:0.0.58
 //> using options -experimental
 //> using file Model.scala
 //> using file TicketCodec.scala
@@ -16,8 +16,8 @@ import zio.blocks.schema.bson._
 /**
  * How to Store Case Classes in MongoDB — Store Optional Fields
  *
- * Shows how the derived codec stores an Option, which documents it cannot read,
- * and how the codec from TicketCodec.scala stores null and plain strings.
+ * Shows how the derived codec stores an Option as BSON null or the plain value,
+ * reads missing, null and plain values, and how TicketCodec.scala overrides it.
  */
 object Step4OptionalFieldsExample {
   def main(args: Array[String]): Unit = {

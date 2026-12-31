@@ -218,17 +218,17 @@ object PlatformSpec extends StreamsBaseSpec {
       ZIO.attemptBlocking {
         val errors: Concat.WithOut[String, Boolean, String | Boolean] = implicitly
         val consumingSink                                             = new Sink[Boolean, Int, Unit] {
-          private[streams] def drain(reader: Reader.SyncReader[_]): Unit = {
+          private[streams] def drain(reader: Reader.SyncReader[?]): Unit = {
             val _ = reader.read[Any](new AnyRef)
             ()
           }
-          private[streams] def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+          private[streams] def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
             reader.read[Any](new AnyRef).map(_ => ())
         }
         val streamResult: Either[String | Boolean, Unit] =
-          Stream.fail[String]("stream").asInstanceOf[Stream[String, Int]].run(consumingSink)(errors)
+          Stream.fail[String]("stream").asInstanceOf[Stream[String, Int]].run(consumingSink)(using errors)
         val sinkResult: Either[String | Boolean, Nothing] =
-          Stream.succeed(1).asInstanceOf[Stream[String, Int]].run(Sink.fail(true))(errors)
+          Stream.succeed(1).asInstanceOf[Stream[String, Int]].run(Sink.fail(true))(using errors)
         assertTrue(streamResult == Left(errors.left("stream")), sinkResult == Left(errors.right(true)))
       }
     },
@@ -236,11 +236,11 @@ object PlatformSpec extends StreamsBaseSpec {
       ZIO.attemptBlocking {
         var mapped        = 0
         val consumingSink = new Sink[Boolean, Int, Unit] {
-          private[streams] def drain(reader: Reader.SyncReader[_]): Unit = {
+          private[streams] def drain(reader: Reader.SyncReader[?]): Unit = {
             val _ = reader.read[Any](new AnyRef)
             ()
           }
-          private[streams] def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+          private[streams] def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
             reader.read[Any](new AnyRef).map(_ => ())
         }
         val result = Stream

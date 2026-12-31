@@ -18,6 +18,11 @@ package zio.blocks.telemetry.otel
 
 import zio.blocks.telemetry._
 
+/**
+ * A `LogRecordProcessor` that queues records and posts them as OTLP JSON to
+ * `<endpoint>/v1/logs`, flushing periodically on the `PlatformExecutor`'s
+ * thread.
+ */
 private[otel] final class OtlpJsonLogExporter(
   config: ExporterConfig,
   resource: Resource,
@@ -31,9 +36,14 @@ private[otel] final class OtlpJsonLogExporter(
 
   private val batchProcessor: BatchProcessor[LogRecord] = new BatchProcessor[LogRecord](
     exportFn = { batch =>
-      val body     = OtlpJsonEncoder.encodeLogs(batch, resource, scope)
-      val response = httpSender.send(url, headers, body)
-      ExportResult.fromHttpResponse(response)
+      OtlpJsonExporter.send(
+        batch,
+        config,
+        url,
+        headers,
+        encode = logs => OtlpJsonEncoder.encodeLogs(logs, resource, scope),
+        httpSender = httpSender
+      )
     },
     executor = platformExecutor.executor,
     maxQueueSize = config.maxQueueSize,

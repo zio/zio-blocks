@@ -596,7 +596,7 @@ object AsyncInterpreterReadResidualCoverageSpec extends StreamsBaseSpec {
     },
     test("defect recovery observes cancellation at the materialization handoff") {
       val trigger     = new RuntimeException("recovery-race")
-      val gate        = new Gate[Option[Stream[_, Any]]]
+      val gate        = new Gate[Option[Stream[?, Any]]]
       val interpreter = new AsyncInterpreter(new LaneReader(JvmType.AnyRef, Nil) {
         override def read[A >: Any](sentinel: A): Async[A] = Async.fail(trigger)
       })

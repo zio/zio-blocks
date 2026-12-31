@@ -18,7 +18,7 @@ Add to your `build.sbt`:
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-bson" % "<version>"
 ```
 
-This line is for Scala 2.13 and Scala 3.3 to 3.8. On Scala 3.9 and newer, use `zio-blocks-next-schema-bson` instead and add `scalacOptions += "-experimental"`.
+This line is for Scala 3.9. On Scala 3.10 and newer, use `zio-blocks-next-schema-bson` instead and add `scalacOptions += "-experimental"`.
 
 This module depends on `org.mongodb:bson:5.13.0`, which is included transitively.
 
@@ -80,7 +80,7 @@ val codec = Person.schema.derive(deriver)
 | Option                  | Description                                                                                                                                           | Default                     |
 |-------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------|
 | `withIgnoreExtraFields` | If true, extra fields in BSON are ignored. If false, decoding fails.                                                                                  | `true`                      |
-| `withNativeObjectId`    | Has no effect in 0.0.56: an `ObjectId` is stored as a native BSON ObjectId whenever `ObjectIdSupport.objectIdSchema` is in scope, whatever the value. | `false`                     |
+| `withNativeObjectId`    | When true (the default), an `ObjectId` whose schema is `ObjectIdSupport.objectIdSchema` is stored as a native BSON ObjectId. When false, it is stored as its 24-character hex string. | `true` |
 | `withSumTypeHandling`   | Strategy for encoding Sealed Traits / Enums.                                                                                                          | `WrapperWithClassNameField` |
 | `withClassNameMapping`  | Function to transform class names (e.g. for remapping legacy data).                                                                                   | `identity`                  |
 
@@ -132,7 +132,7 @@ MongoDB `ObjectId` is supported out of the box.
     ```
 
 2.  **Manual Config**:
-    `withNativeObjectId(true)` has no effect in 0.0.56, which is a known bug: an `ObjectId` is stored as a native ObjectId with or without the flag. Import `ObjectIdSupport.objectIdSchema` instead.
+    `withNativeObjectId` controls how an `ObjectId` field whose schema is `ObjectIdSupport.objectIdSchema` is stored. It defaults to `true`, which stores native BSON ObjectIds. Set it to `false` to store and read the 24-character hex string instead. Import `ObjectIdSupport.objectIdSchema` in either case, as it supplies the schema.
 
 ## Modifiers
 
@@ -198,7 +198,7 @@ All 30 ZIO Blocks Schema primitive types are supported; the common ones map as f
 -   `BigInt` (String), `BigDecimal` (Decimal128)
 -   `UUID` (String)
 -   `Instant`, `LocalDate`, `LocalDateTime` (String, in ISO-8601 form)
--   `Option`, stored as a sub-document: `Some("x")` is `{"Some": {"value": "x"}}` and `None` is `{"None": {}}`. A known bug in 0.0.56: a field that holds BSON `null`, a plain value or no value does not decode as an `Option`.
+-   `Option`: `None` is stored as BSON `null` and `Some("x")` as the plain value `"x"`; a missing field, a `null` field and a plain value decode as `None` or `Some` respectively. The sum-type configuration does not apply to `Option`.
 -   `Collections` (BSON Arrays)
 -   `Maps` (BSON Documents)
 -   `zio.blocks.schema.json.Json` (semantic BSON documents, arrays, and scalar values)

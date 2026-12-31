@@ -88,9 +88,18 @@ object QueryParamsSchemaSpec extends ZIOSpecDefault {
         val qp = QueryParams("page" -> "42")
         assertTrue(qp.queryOrElse[Int]("page", 1) == 42)
       },
-      test("returns default when value is malformed") {
-        val qp = QueryParams("page" -> "abc")
-        assertTrue(qp.queryOrElse[Int]("page", 1) == 1)
+      test("throws IllegalArgumentException when value is malformed") {
+        var defaultEvaluated = false
+        val result           = scala.util.Try(
+          QueryParams("page" -> "abc").queryOrElse[Int]("page", { defaultEvaluated = true; 1 })
+        )
+        assertTrue(
+          result.isFailure,
+          result.failed.toOption.exists(_.isInstanceOf[IllegalArgumentException]),
+          result.failed.toOption
+            .exists(_.getMessage == "Malformed query parameter 'page' value 'abc': Cannot parse 'abc' as Int"),
+          !defaultEvaluated
+        )
       }
     )
   ) @@ TestAspect.timeout(zio.Duration.fromSeconds(60))

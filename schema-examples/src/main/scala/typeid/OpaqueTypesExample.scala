@@ -112,7 +112,7 @@ object OpaqueTypesExample extends App {
   println("Validators can enforce different validation rules per type\n")
 
   // Demonstrate validation dispatch
-  def validateString(value: String, typeId: TypeId[_]): Boolean =
+  def validateString(value: String, typeId: TypeId[?]): Boolean =
     validatorRegistry
       .get(typeId.erased)
       .map(_.validate(value))
@@ -121,7 +121,7 @@ object OpaqueTypesExample extends App {
         false
       }
 
-  def getValidationError(typeId: TypeId[_]): String =
+  def getValidationError(typeId: TypeId[?]): String =
     validatorRegistry
       .get(typeId.erased)
       .map(_.errorMessage)

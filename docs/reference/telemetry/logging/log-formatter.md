@@ -14,14 +14,14 @@ sidebar_label: "LogFormatter"
 
 ## Built-in Formatters
 
-Two singletons cover the usual output formats — both safe to share across threads, with `TextLogFormatter` caching its timestamp prefix for the current second:
+Two singletons cover the usual output formats — both can be shared across threads; `TextLogFormatter` caches its timestamp prefix for the current second as one snapshot, so concurrent lines from different seconds never borrow each other's timestamp:
 
 | Formatter          | Output                                                                                                                                       |
 |--------------------|----------------------------------------------------------------------------------------------------------------------------------------------|
 | `TextLogFormatter` | Human-readable — `2026-07-29T10:00:00.000Z INFO  [Svc.doWork:42] message {key=val}`                                                          |
 | `JsonLogFormatter` | OTLP-compatible JSON — `{"timeUnixNano":"...","severityNumber":9,"severityText":"INFO","body":{"stringValue":"message"},"attributes":[...]}` |
 
-Both render the record's timestamp, severity, source location (from the `code.*` attributes), message body, and an attached throwable's stack trace. They differ in what else they carry: `TextLogFormatter` prints the remaining attributes as a compact `{key=value}` list and drops the trace and span IDs, while `JsonLogFormatter` emits every attribute — including the four `code.*` entries — plus `traceId` and `spanId` when the record was written inside a span.
+Both render the record's timestamp, severity, source location (from the `code.*` attributes), message body, and an attached throwable's stack trace. They differ in what else they carry: `TextLogFormatter` prints the remaining attributes as a compact `{key=value}` list and drops the trace and span IDs, while `JsonLogFormatter` emits every attribute — including the four `code.*` entries and the deferred `exception.stacktrace` — plus `traceId` and `spanId` when the record was written inside a span. `JsonLogFormatter` always emits valid JSON: strings escape control characters, and non-finite doubles are written as the JSON strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
 
 ## Example Usage
 

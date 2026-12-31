@@ -167,7 +167,7 @@ class AsyncTrueAsyncBench {
         val p = Promise[Int]()
         completer.execute(() => p.success(acc + 1))
         p.future
-      }(futEc)
+      }(using futEc)
       i += 1
     }
     Await.result(fa, Duration.Inf)

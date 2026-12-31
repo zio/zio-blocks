@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.blocks.maybe.Maybe
+
 /**
  * An immutable HTTP request: a [[Method]], a [[URL]], [[Headers]], a [[Body]]
  * and a [[Version]]. It is plain data that a server adapter fills from the wire
@@ -33,12 +35,15 @@ package zio.http
  * request.method                       // GET
  * request.path                         // /api/orders
  * request.queryParams.getFirst("page") // Some(2)
- * request.header(Header.Authorization) // Some(Bearer(abc123))
- * request.cookies                      // Chunk(RequestCookie(session,abc123),RequestCookie(theme,dark))
+ * request.header(Header.Authorization) // Maybe.present(Bearer(<redacted>))
+ * request.cookies                      // Chunk(RequestCookie(session,<redacted>),RequestCookie(theme,<redacted>))
  * }}}
  *
- * `toString` includes every header value, so it prints credentials such as the
- * `authorization` and `cookie` headers in full; this is a known bug.
+ * `toString` masks the values of `authorization`, `proxy-authorization`,
+ * `cookie` and `set-cookie` as `<redacted>` (see [[Headers#toString]]), so
+ * those header values do not leak into logs. The URL (including its query
+ * parameters), the body and every other header are still printed, so do not log
+ * a request whose other fields may be sensitive.
  *
  * @see
  *   [[https://zioblocks.com/reference/http-model/model/#request Request]]
@@ -55,16 +60,16 @@ final case class Request(
    * Returns the first header the codec parses, as [[Headers#get]] does: entries
    * that fail to parse are skipped.
    */
-  def header[A](headerCodec: Header.Codec[A]): Option[A] = headers.get(headerCodec)
+  def header[A](headerCodec: Header.Codec[A]): Maybe[A] = headers.get(headerCodec)
 
   /**
    * Returns the content type from the first `content-type` header that parses,
-   * or else the body's content type, so the result is never `None`. A request
+   * or else the body's content type. The result is always defined: a request
    * built with `Request.get` and no header gives `application/octet-stream`,
    * the content type of [[Body.empty]].
    */
-  def contentType: Option[ContentType] =
-    header(Header.ContentType).map(_.value).orElse(Some(body.contentType))
+  def contentType: ContentType =
+    header(Header.ContentType).map(_.value).getOrElse(body.contentType)
 
   /** The path of `url`. */
   def path: Path = url.path
@@ -73,13 +78,28 @@ final case class Request(
   def queryParams: QueryParams = url.queryParams
 
   /**
-   * Parses the cookies of the `cookie` header with `Cookie.parseRequest`, or
-   * returns an empty `Chunk` when there is none. Only the first `cookie` header
-   * is read; cookies in a second `cookie` header, which HTTP/2 clients may
-   * send, are missing from the result. This is a known bug.
+   * Parses the cookies of every `cookie` header, in the order they appear, with
+   * `Cookie.parseRequest`, or returns an empty `Chunk` when there is none. A
+   * receiver reads all `cookie` headers, as RFC 9113 §8.2.3 describes for
+   * HTTP/2 clients that split the cookies across several fields, not only the
+   * first.
    */
-  def cookies: zio.blocks.chunk.Chunk[RequestCookie] =
-    header(Header.CookieHeader).map(header => Cookie.parseRequest(header.value)).getOrElse(zio.blocks.chunk.Chunk.empty)
+  def cookies: zio.blocks.chunk.Chunk[RequestCookie] = {
+    val values = headers.rawGetAll("cookie")
+    if (values.isEmpty) return zio.blocks.chunk.Chunk.empty
+    val builder = zio.blocks.chunk.Chunk.newBuilder[RequestCookie]
+    var i       = 0
+    while (i < values.length) {
+      val parsed = Cookie.parseRequest(values(i))
+      var j      = 0
+      while (j < parsed.length) {
+        builder += parsed(j)
+        j += 1
+      }
+      i += 1
+    }
+    builder.result()
+  }
 
   /**
    * Appends a header, keeping existing headers with the same name (see
@@ -93,7 +113,8 @@ final case class Request(
    * }}}
    *
    * @throws java.lang.IllegalArgumentException
-   *   if `name` is not a valid header name or `value` contains CR or LF
+   *   if `name` is not a valid header name or `value` contains a disallowed
+   *   control character
    */
   def addHeader(name: String, value: String): Request = copy(headers = headers.add(name, value))
 
@@ -109,17 +130,16 @@ final case class Request(
   def addHeaders(other: Headers): Request = copy(headers = headers ++ other)
 
   /**
-   * Adds `cookie` to the `cookie` header: the cookies of the first `cookie`
-   * header plus `cookie` are rendered into one header that replaces every
-   * existing `cookie` header. Cookies in a second `cookie` header are dropped;
-   * this is a known bug. Neither the name nor the value is checked here, so a
-   * `;` or `=` in them changes how the header parses.
+   * Adds `cookie` to the `cookie` headers: every existing cookie, from all
+   * `cookie` headers, plus `cookie` are rendered into one header that replaces
+   * every existing `cookie` header. Neither the name nor the value is checked
+   * here, so a `;` or `=` in them changes how the header parses.
    *
    * {{{
    * val url = URL.parse("/api/cart").toOption.get
    *
    * Request.get(url).addCookie(RequestCookie("session", "abc123")).addCookie(RequestCookie("currency", "eur")).cookies
-   * // Chunk(RequestCookie(session,abc123),RequestCookie(currency,eur))
+   * // Chunk(RequestCookie(session,<redacted>),RequestCookie(currency,<redacted>))
    * }}}
    *
    * @throws java.lang.IllegalArgumentException
@@ -143,7 +163,8 @@ final case class Request(
    * `Headers#set`).
    *
    * @throws java.lang.IllegalArgumentException
-   *   if `name` is not a valid header name or `value` contains CR or LF
+   *   if `name` is not a valid header name or `value` contains a disallowed
+   *   control character
    */
   def setHeader(name: String, value: String): Request = copy(headers = headers.set(name, value))
 
@@ -214,7 +235,7 @@ final case class Request(
  *
  * create.method                    // POST
  * create.headers.size              // 0
- * create.contentType.map(_.render) // Some(text/plain; charset=UTF-8)
+ * create.contentType.render        // text/plain; charset=UTF-8
  * }}}
  *
  * @see

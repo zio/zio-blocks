@@ -16,11 +16,13 @@
 
 package zio.blocks.schema.toon
 
+import zio.blocks.bytes.ByteSource
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.toon.ToonTestUtils._
 import zio.blocks.schema.NameMapper._
 import zio.blocks.schema._
 import zio.test._
+import java.nio.charset.StandardCharsets.UTF_8
 import java.time._
 import java.util.{Currency, UUID}
 
@@ -986,6 +988,182 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
           deriveCodec[PersonList](_.withArrayFormat(ArrayFormat.Tabular).withDelimiter(Delimiter.Pipe))
         )
       },
+      test("ArrayFormat.Tabular applies snake_case fieldNameMapper to header names") {
+        val codec = deriveCodec[TableShelf](
+          _.withArrayFormat(ArrayFormat.Tabular).withFieldNameMapper(SnakeCase)
+        )
+        roundTrip(
+          TableShelf(List(TableBook("Zionomicon", "John A. De Goes", 2024))),
+          """books[1]{title,first_author,year}:
+            |  Zionomicon,John A. De Goes,2024""".stripMargin,
+          codec
+        ) &&
+        decode(
+          """books[1]{title,first_author,year}:
+            |  Zionomicon,John A. De Goes,2024""".stripMargin,
+          TableShelf(List(TableBook("Zionomicon", "John A. De Goes", 2024))),
+          codec
+        )
+      },
+      test("ArrayFormat.Tabular applies kebab-case fieldNameMapper to header names") {
+        roundTrip(
+          TableShelf(List(TableBook("Zionomicon", "John A. De Goes", 2024))),
+          """books[1]{title,"first-author",year}:
+            |  Zionomicon,John A. De Goes,2024""".stripMargin,
+          deriveCodec[TableShelf](
+            _.withArrayFormat(ArrayFormat.Tabular).withFieldNameMapper(KebabCase)
+          )
+        )
+      },
+      test("ArrayFormat.Tabular applies custom fieldNameMapper to header names") {
+        roundTrip(
+          TableShelf(List(TableBook("Zionomicon", "John A. De Goes", 2024))),
+          """BOOKS[1]{TITLE,FIRSTAUTHOR,YEAR}:
+            |  Zionomicon,John A. De Goes,2024""".stripMargin,
+          deriveCodec[TableShelf](
+            _.withArrayFormat(ArrayFormat.Tabular).withFieldNameMapper(Custom(_.toUpperCase))
+          )
+        )
+      },
+      test("ArrayFormat.Tabular header uses fieldNameMapper rather than caseNameMapper") {
+        roundTrip(
+          TableShelf(List(TableBook("Zionomicon", "John A. De Goes", 2024))),
+          """books[1]{title,firstAuthor,year}:
+            |  Zionomicon,John A. De Goes,2024""".stripMargin,
+          deriveCodec[TableShelf](
+            _.withArrayFormat(ArrayFormat.Tabular).withCaseNameMapper(SnakeCase)
+          )
+        )
+      },
+      test("ArrayFormat.Tabular header honours Modifier.rename over fieldNameMapper") {
+        roundTrip(
+          RenamedTable(List(RenamedTableRow("alpha", 1))),
+          """rows[1]{first_field,releaseYear}:
+            |  alpha,1""".stripMargin,
+          deriveCodec[RenamedTable](
+            _.withArrayFormat(ArrayFormat.Tabular).withFieldNameMapper(SnakeCase)
+          )
+        )
+      },
+      test("ArrayFormat.Tabular round-trips a top-level record list") {
+        val books = List(
+          Book("Zionomicon", "John A. De Goes", 2024),
+          Book("Programming in Scala", "Martin Odersky", 2008)
+        )
+        roundTrip(
+          books,
+          """[2]{title,firstAuthor,year}:
+            |  Zionomicon,John A. De Goes,2024
+            |  Programming in Scala,Martin Odersky,2008""".stripMargin,
+          deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Tabular))
+        ) &&
+        roundTrip(
+          Shelf(books),
+          """books[2]{title,firstAuthor,year}:
+            |  Zionomicon,John A. De Goes,2024
+            |  Programming in Scala,Martin Odersky,2008""".stripMargin,
+          deriveCodec[Shelf](_.withArrayFormat(ArrayFormat.Tabular))
+        )
+      },
+      test("ArrayFormat.Tabular top-level record list with custom delimiters") {
+        val books = List(
+          Book("Zionomicon", "John A. De Goes", 2024),
+          Book("Programming in Scala", "Martin Odersky", 2008)
+        )
+        roundTrip(
+          books,
+          """[2|]{title|firstAuthor|year}:
+            |  Zionomicon|John A. De Goes|2024
+            |  Programming in Scala|Martin Odersky|2008""".stripMargin,
+          deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Tabular).withDelimiter(Delimiter.Pipe))
+        ) &&
+        roundTrip(
+          books,
+          "[2\t]{title\tfirstAuthor\tyear}:\n  Zionomicon\tJohn A. De Goes\t2024\n  Programming in Scala\tMartin Odersky\t2008",
+          deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Tabular).withDelimiter(Delimiter.Tab))
+        )
+      },
+      test("ArrayFormat.Tabular top-level record list quotes and unescapes row values") {
+        val books = List(Book("Zionomicon, Vol. 1", "John A. De Goes", 2024))
+        roundTrip(
+          books,
+          """[1]{title,firstAuthor,year}:
+            |  "Zionomicon, Vol. 1",John A. De Goes,2024""".stripMargin,
+          deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Tabular))
+        )
+      },
+      test("top-level tabular list decodes whatever the deriver's ArrayFormat") {
+        val books = List(
+          Book("Zionomicon", "John A. De Goes", 2024),
+          Book("Programming in Scala", "Martin Odersky", 2008)
+        )
+        val table =
+          """[2]{title,firstAuthor,year}:
+            |  Zionomicon,John A. De Goes,2024
+            |  Programming in Scala,Martin Odersky,2008""".stripMargin
+        decode(table, books, deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Auto))) &&
+        decode(table, books, deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.Inline))) &&
+        decode(table, books, deriveCodec[List[Book]](_.withArrayFormat(ArrayFormat.List)))
+      },
+      test("top-level primitives decode inline and list forms whatever the ArrayFormat") {
+        val inline = "[2]: 3,7"
+        val list   = "[2]:\n  - 3\n  - 7"
+        val codecs = List(
+          Schema[List[Int]].derive(ToonFormat),
+          Schema[List[Int]].derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.Inline)),
+          Schema[List[Int]].derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.List)),
+          Schema[List[Int]].derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.Tabular))
+        )
+        assertTrue(
+          codecs.forall(codec => codec.decode(inline) == Right(List(3, 7)) && codec.decode(list) == Right(List(3, 7)))
+        ) &&
+        roundTrip(
+          List(1, 2, 3),
+          """[3]:
+            |  - 1
+            |  - 2
+            |  - 3""".stripMargin,
+          deriveCodec[List[Int]](_.withArrayFormat(ArrayFormat.List))
+        ) &&
+        roundTrip(
+          List(3, 7),
+          "[2\t]: 3\t7",
+          deriveCodec[List[Int]](_.withDelimiter(Delimiter.Tab))
+        )
+      },
+      test("ArrayFormat.Tabular quotes optional string cells containing the delimiter") {
+        roundTrip(
+          ItemsOptionalRow(List(OptionalRow(1, Some("a|b")))),
+          """items[1|]{id|value}:
+            |  1|"a|b"""".stripMargin,
+          deriveCodec[ItemsOptionalRow](_.withArrayFormat(ArrayFormat.Tabular).withDelimiter(Delimiter.Pipe))
+        )
+      },
+      test("ArrayFormat.Tabular encodes enum and wrapper fields") {
+        roundTrip(
+          ItemsWithLight(List(LightRow(1, TrafficLight.Green), LightRow(2, TrafficLight.Red))),
+          """items[2]{id,light}:
+            |  1,Green
+            |  2,Red""".stripMargin,
+          deriveCodec[ItemsWithLight](_.withArrayFormat(ArrayFormat.Tabular))
+        ) &&
+        roundTrip(
+          ItemsWithEmail(List(EmailRow(1, Email("a@b.com")), EmailRow(2, Email("c@d.com")))),
+          """items[2]{id,email}:
+            |  1,a@b.com
+            |  2,c@d.com""".stripMargin,
+          deriveCodec[ItemsWithEmail](_.withArrayFormat(ArrayFormat.Tabular))
+        )
+      },
+      test("ArrayFormat.Tabular falls back to list when enum string values are off") {
+        val codec   = deriveCodec[ItemsWithLight](_.withArrayFormat(ArrayFormat.Tabular).withEnumValuesAsStrings(false))
+        val value   = ItemsWithLight(List(LightRow(1, TrafficLight.Green), LightRow(2, TrafficLight.Red)))
+        val encoded = codec.encodeToString(value)
+        assertTrue(
+          !encoded.contains("items[2]{"),
+          codec.decode(encoded) == Right(value)
+        )
+      },
       test("ArrayFormat.List forces list format even for primitives") {
         roundTrip(
           IntList(List(1, 2, 3)),
@@ -1174,6 +1352,21 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
           ReaderConfig.withExpandPaths(PathExpansion.Safe)
         )
       }
+    ),
+    suite("byte ranges")(
+      test("decode and decodeFrom honor a nonzero offset and trimmed suffix") {
+        val codec   = ToonCodec.stringCodec
+        val payload = codec.encode("hello")
+        val prefix  = "pre".getBytes(UTF_8)
+        val suffix  = "post".getBytes(UTF_8)
+        val input   = prefix ++ payload ++ suffix
+        val from    = prefix.length
+        val to      = from + payload.length
+        assertTrue(
+          codec.decode(input, from, to) == Right("hello"),
+          codec.decodeFrom(ByteSource(input, from, to)) == Right("hello")
+        )
+      }
     )
   )
 
@@ -1318,6 +1511,18 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
 
   case class PersonList(people: List[SimplePerson])
 
+  case class Book(title: String, firstAuthor: String, year: Int)
+
+  object Book {
+    implicit val schema: Schema[Book] = Schema.derived
+  }
+
+  case class Shelf(books: List[Book])
+
+  object Shelf {
+    implicit val schema: Schema[Shelf] = Schema.derived
+  }
+
   case class RecordWithOptionalMiddle(first: Int, optMiddle: Option[String], last: Int)
 
   object RecordWithOptionalMiddle {
@@ -1326,6 +1531,30 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
 
   object PersonList {
     implicit val schema: Schema[PersonList] = Schema.derived
+  }
+
+  case class TableBook(title: String, firstAuthor: String, year: Int)
+
+  object TableBook {
+    implicit val schema: Schema[TableBook] = Schema.derived
+  }
+
+  case class TableShelf(books: List[TableBook])
+
+  object TableShelf {
+    implicit val schema: Schema[TableShelf] = Schema.derived
+  }
+
+  case class RenamedTableRow(firstField: String, @Modifier.rename("releaseYear") secondField: Int)
+
+  object RenamedTableRow {
+    implicit val schema: Schema[RenamedTableRow] = Schema.derived
+  }
+
+  case class RenamedTable(rows: List[RenamedTableRow])
+
+  object RenamedTable {
+    implicit val schema: Schema[RenamedTable] = Schema.derived
   }
 
   case class RecordWithMapField(name: String, metadata: Map[String, String], count: Int)
@@ -1359,7 +1588,7 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
   case class Email(value: String)
 
   object Email {
-    private[this] val EmailRegex = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$".r
+    private val EmailRegex = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$".r
 
     implicit lazy val schema: Schema[Email] =
       Schema[String].transform[Email](
@@ -1369,5 +1598,41 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
         },
         _.value
       )
+  }
+
+  case class LightRow(id: Int, light: TrafficLight)
+
+  object LightRow {
+    implicit val schema: Schema[LightRow] = Schema.derived
+  }
+
+  case class ItemsWithLight(items: List[LightRow])
+
+  object ItemsWithLight {
+    implicit val schema: Schema[ItemsWithLight] = Schema.derived
+  }
+
+  case class EmailRow(id: Int, email: Email)
+
+  object EmailRow {
+    implicit val schema: Schema[EmailRow] = Schema.derived
+  }
+
+  case class ItemsWithEmail(items: List[EmailRow])
+
+  object ItemsWithEmail {
+    implicit val schema: Schema[ItemsWithEmail] = Schema.derived
+  }
+
+  case class OptionalRow(id: Int, value: Option[String])
+
+  object OptionalRow {
+    implicit val schema: Schema[OptionalRow] = Schema.derived
+  }
+
+  case class ItemsOptionalRow(items: List[OptionalRow])
+
+  object ItemsOptionalRow {
+    implicit val schema: Schema[ItemsOptionalRow] = Schema.derived
   }
 }

@@ -90,7 +90,7 @@ object Shape {
 
 Under the hood, the derivation process includes deriving schemas for cases of enum (i.e. `Circle` and `Rectangle`) and finally creating a schema for the `Shape` trait itself.
 
-On Scala 3.7 and newer, `Schema.derived` also works for named tuples such as `(name: String, age: Int)` (on Scala 3.9 and newer, through the `zio-blocks-next-schema` artifact with `-experimental`). A named tuple is usually named with a type alias, and an `object` with the same name as the alias is not a companion, so a `given Schema` inside it is not found implicitly. Define the schema as a top-level `given`, or import it where you use it (for a named tuple aliased as `Reading`, `import Reading.given`). Two named-tuple features have known bugs in 0.0.56: a `when[...]` step inside `$(...)` after a named-tuple field compiles but throws `Expected a variant` at runtime, and `Into.derived` and `As.derived` reject named tuples (convert through `NamedTuple#toTuple` instead). See [How to Use Scala 3 Named Tuples with Schema](../../guides/use-named-tuples-with-schema.md) for deriving, encoding, optics and conversion to case classes.
+On Scala 3.7 and newer, `Schema.derived` also works for named tuples such as `(name: String, age: Int)` (on Scala 3.10 and newer, through the `zio-blocks-next-schema` artifact with `-experimental`). A named tuple is usually named with a type alias, and an `object` with the same name as the alias is not a companion, so a `given Schema` inside it is not found implicitly. Define the schema as a top-level `given`, or import it where you use it (for a named tuple aliased as `Reading`, `import Reading.given`). Two named-tuple features have known bugs in 0.0.56: a `when[...]` step inside `$(...)` after a named-tuple field compiles but throws `Expected a variant` at runtime, and `Into.derived` and `As.derived` reject named tuples (convert through `NamedTuple#toTuple` instead). See [How to Use Scala 3 Named Tuples with Schema](../../guides/use-named-tuples-with-schema.md) for deriving, encoding, optics and conversion to case classes.
 
 ## Built-in Schemas
 
@@ -335,23 +335,25 @@ This format makes it easy to inspect complex nested schemas during debugging. Se
 
 ## Encoding and Decoding
 
-The `Schema[A]` provides methods to encode and decode values of type `A` to/from various formats using the `Format` abstraction:
+The `Schema[A]` provides methods to encode and decode values of type `A` to/from various formats using the `Format` abstraction. Both exchange byte arrays:
 
 ```scala
 case class Schema[A](reflect: Reflect.Bound[A]) {
-  def encode[F <: codec.Format](format: F)(output: format.EncodeOutput)(value: A): Unit = ???
-  def decode[F <: codec.Format](format: F)(decodeInput: format.DecodeInput): Either[SchemaError, A] = ???
+  def encode[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(value: A): Array[Byte] = ???
+  def decode[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(input: Array[Byte]): Either[SchemaError, A] = ???
+  def decodeRange[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] = ???
+  def decodeFrom[TC[X] <: codec.Codec[X]](format: codec.Format[TC])(source: zio.blocks.bytes.ByteSource): Either[SchemaError, A] = ???
 }
 ```
 
 The `Format` is the base abstraction for serialization formats in ZIO Blocks, such as Avro, JSON, Protobuf, etc. Each format associates with a specific codec type class which defines the interface for encoding and decoding values and a deriver for deriving codecs for specific types.
 
-ZIO Blocks has built-in support for several popular formats, currently `AvroFormat` and `JsonFormat`. You can also implement your own custom formats by extending the `Format` trait.
+ZIO Blocks ships built-in formats for JSON, Avro, MessagePack, Thrift, TOON, CSV, XML and YAML; see [Built-in Formats and Codecs](./built-in-codecs/index.md) for the full list. You can also implement your own custom formats by extending the `Format` class.
 
 The following example demonstrates encoding and decoding a `Person` case class to/from JSON using the built-in `JsonFormat`:
 
 ```scala mdoc:compile-only
-import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
 
 import zio.blocks.schema._
 import zio.blocks.schema.json.JsonFormat
@@ -362,23 +364,18 @@ object Person {
   implicit val schema: Schema[Person] = Schema.derived
 }
 
-object EncodeDecodeExample extends App {
+object EncodeDecodeExample {
   val person = Person("John", 42)
 
-  // Encode to JSON
-  val encodedBuffer = {
-    val buffer = ByteBuffer.allocate(1024)
-    Schema[Person].encode(JsonFormat)(buffer)(person)
-    buffer.flip()
-    buffer
-  }
+  // Encode to JSON bytes
+  val bytes: Array[Byte] = Schema[Person].encode(JsonFormat)(person)
 
   // Extract JSON string
-  val jsonString = new String(encodedBuffer.duplicate().array())
+  val jsonString = new String(bytes, StandardCharsets.UTF_8)
   println(s"Encoded JSON: $jsonString")
 
   // Decode back to Person
-  val decodedPerson = Schema[Person].decode(JsonFormat)(encodedBuffer.duplicate())
+  val decodedPerson = Schema[Person].decode(JsonFormat)(bytes)
   println(s"Decoded Person: $decodedPerson")
 }
 ```
@@ -692,3 +689,5 @@ When a type does not satisfy the grammar, the user gets a precise compile-time e
 See the [`Allows` reference](./allows.md) for the full grammar node table, union syntax, `Self` for recursive types, newtypes, and error message examples.
 
 See also the [Your First Schema](../../guides/your-first-schema.md) tutorial for a hands-on introduction to deriving a `Schema` and round-tripping a type through JSON.
+
+See also the [Share One Model Between a Scala.js Page and a JVM Server](../../guides/share-one-model-between-scala-js-and-the-jvm.md) tutorial for deriving one `Schema` that a JVM server encodes with and a Scala.js client decodes with.

@@ -52,21 +52,20 @@ libraryDependencies += "dev.zio" %% "zio-blocks-telemetry-otel" % "@VERSION@"
 For Scala.js (telemetry core only):
 
 ```scala
+// ZIO Blocks telemetry module
 libraryDependencies += "dev.zio" %%% "zio-blocks-telemetry" % "@VERSION@"
 ```
 
-On Scala 3.9 and newer, use the `zio-blocks-next-telemetry` artifact and enable experimental features:
+On Scala 3.10 and newer, use the `zio-blocks-next-telemetry` artifact and enable experimental features:
 
 ```scala
+// ZIO Blocks telemetry for Scala 3.10+ (experimental)
 libraryDependencies += "dev.zio" %% "zio-blocks-next-telemetry" % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
-Supports Scala 2.13.x and 3.x. On the JVM, the module needs JDK 21 or newer, and that includes code that only calls `log.*`: the log macros run inside the compiler, so on JDK 17 even compiling a `log.info` call fails with `UnsupportedClassVersionError` (class file version 65.0).
+Supports Scala 3.9.x and 3.10.x. On the JVM, the module needs JDK 21 or newer, and that includes code that only calls `log.*`: the log macros run inside the compiler, so on JDK 17 even compiling a `log.info` call fails with `UnsupportedClassVersionError` (class file version 65.0).
 
-:::warning[Logging on Scala 2.13]
-A known bug in 0.0.56: on Scala 2.13, every `log.*` call fails to compile outside the `zio.blocks.telemetry` package, with `object GlobalLogState in package telemetry cannot be accessed`. Scala 3 is not affected. Tracing and metrics work on Scala 2.13.
-:::
 
 
 ## Overview
@@ -181,7 +180,7 @@ requests.add(1, "method" -> "GET", "status" -> "200")
 
 val snapshots = metric.reader.collectAllMetrics()
 snapshots.foreach {
-  case MetricData.SumData(points)       => points.foreach(p => println(p.value))
+  case MetricData.SumData(points, _, _) => points.foreach(p => println(p.value))
   case MetricData.HistogramData(points) => points.foreach(p => println(p.count))
   case MetricData.GaugeData(points)     => points.foreach(p => println(p.value))
 }
@@ -284,7 +283,7 @@ def handleRequest(requestId: String): Unit =
 
 ### Rate-Limited Logging
 
-The `*Every` family of log methods emits at most once every N invocations per call site. The counter is keyed by the call site's file and line, so sites with the same interval value are normally independent — though the keys index a fixed 4096-slot table, so two sites can collide and share one counter:
+The `*Every` family of log methods emits at most once every N invocations per call site. The counter is keyed by the call site's file, line and column, so each site keeps an independent count:
 
 ```scala mdoc:compile-only
 import zio.blocks.telemetry._

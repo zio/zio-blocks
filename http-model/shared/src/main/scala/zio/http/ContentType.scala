@@ -16,7 +16,10 @@
 
 package zio.http
 
+import java.util.Locale
+
 import zio.blocks.mediatype.{MediaType, MediaTypes}
+import zio.blocks.maybe.Maybe
 
 /**
  * The value of a `Content-Type` header: a media type with an optional boundary
@@ -27,20 +30,25 @@ import zio.blocks.mediatype.{MediaType, MediaTypes}
  */
 final case class ContentType(
   mediaType: MediaType,
-  boundary: Option[Boundary] = None,
-  charset: Option[Charset] = None
+  boundary: Maybe[Boundary] = Maybe.absent,
+  charset: Maybe[Charset] = Maybe.absent
 ) {
 
   /**
    * Renders the content type as a header value: the media type, then
    * `; charset=<name>` if a charset is set, then `; boundary=<value>` if a
-   * boundary is set. For example, a `multipart/form-data` type with both gives
+   * boundary is set. A boundary that is not an HTTP token is written as a
+   * quoted string. For example, a `multipart/form-data` type with both gives
    * `multipart/form-data; charset=UTF-8; boundary=zz`.
    */
   def render: String = {
     val sb = new StringBuilder(mediaType.fullType)
     charset.foreach(c => sb.append("; charset=").append(c.name))
-    boundary.foreach(b => sb.append("; boundary=").append(b.value))
+    boundary.foreach { b =>
+      sb.append("; boundary=")
+      if (ContentType.isToken(b.value)) sb.append(b.value)
+      else sb.append(HeaderParams.quote(b.value))
+    }
     sb.toString
   }
 }
@@ -52,50 +60,58 @@ object ContentType {
    * Parses a content type such as `text/html; charset=utf-8`.
    *
    * The text before the first `;` is parsed as a media type after trimming; a
-   * failure there is returned as `Left`, as is the empty string. The `charset`
-   * and `boundary` parameters are read after trimming, and their names match in
-   * any letter case. A `charset` that [[Charset.fromString]] does not know
-   * (such as `bogus`), a charset value in quotes, and parameters other than
-   * these two are dropped without an error. A boundary keeps its text as given,
-   * quotes included: `boundary="abc 123"` gives `"abc 123"` with the quotes.
+   * failure there is returned as `Left`, as is the empty string. Parameter
+   * values may be tokens or RFC 9110 quoted strings, with `\"` and `\\`
+   * unescaped, so `charset="utf-8"` and `boundary="abc 123"` are equivalent to
+   * their unquoted forms. Parameter names match in any letter case. A `charset`
+   * that [[Charset.fromString]] does not know (such as `bogus`) and parameters
+   * other than `charset` and `boundary` are dropped without an error. A
+   * malformed quoted parameter value returns `Left`.
    */
   def parse(s: String): Either[String, ContentType] = {
     if (s.isEmpty) return Left("Invalid content type: cannot be empty")
 
-    val semiIdx                     = s.indexOf(';')
-    val (mediaTypePart, paramsPart) =
-      if (semiIdx < 0) (s.trim, "")
-      else (s.substring(0, semiIdx).trim, s.substring(semiIdx + 1))
+    val parts         = HeaderParams.splitOutsideQuotes(s, ';')
+    val mediaTypePart = parts.head.trim
+    val params        = parts.tail
 
     MediaType.parse(mediaTypePart) match {
       case Left(err) => Left(err)
       case Right(mt) =>
-        var charset: Option[Charset]   = None
-        var boundary: Option[Boundary] = None
+        var charset: Maybe[Charset]   = Maybe.absent
+        var boundary: Maybe[Boundary] = Maybe.absent
 
-        if (paramsPart.nonEmpty) {
-          val params = paramsPart.split(';')
-          var i      = 0
-          while (i < params.length) {
-            val param = params(i).trim
-            if (param.nonEmpty) {
-              val eqIdx = param.indexOf('=')
-              if (eqIdx >= 0) {
-                val key   = param.substring(0, eqIdx).trim.toLowerCase
-                val value = param.substring(eqIdx + 1).trim
-                if (key == "charset") {
-                  charset = Charset.fromString(value)
-                } else if (key == "boundary") {
-                  boundary = Some(Boundary(value))
+        if (params.nonEmpty) {
+          HeaderParams.parsePairParts(params) match {
+            case Left(err)    => return Left(s"Invalid content type: $err")
+            case Right(pairs) =>
+              pairs.foreach { case (key, value) =>
+                key.toLowerCase(Locale.ROOT) match {
+                  case "charset"  => charset = Charset.fromString(value)
+                  case "boundary" => boundary = Maybe.present(Boundary(value))
+                  case _          => ()
                 }
               }
-            }
-            i += 1
           }
         }
 
         Right(ContentType(mt, boundary = boundary, charset = charset))
     }
+  }
+
+  private def isToken(s: String): Boolean = {
+    if (s.isEmpty) return false
+    var i = 0
+    while (i < s.length) {
+      val c  = s.charAt(i)
+      val ok =
+        (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+          c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' || c == '*' ||
+          c == '+' || c == '-' || c == '.' || c == '^' || c == '_' || c == '`' || c == '|' || c == '~'
+      if (!ok) return false
+      i += 1
+    }
+    true
   }
 
   /** The `application/json` content type, without a charset. */

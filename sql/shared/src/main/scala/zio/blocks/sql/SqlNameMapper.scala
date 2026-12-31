@@ -38,7 +38,7 @@ sealed trait SqlNameMapper extends (String => String)
 /** The predefined [[SqlNameMapper]]s. */
 object SqlNameMapper {
 
-  private[this] def enforceSnakeCase(s: String): String = {
+  private def enforceSnakeCase(s: String): String = {
     val len                      = s.length
     val sb                       = new lang.StringBuilder(len << 1)
     var i                        = 0

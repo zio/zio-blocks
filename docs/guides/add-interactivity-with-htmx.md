@@ -35,10 +35,10 @@ At the end, we run the finished page and try it in a browser. We recommend readi
 The HTMX module is for Scala 3 only. To follow along, add it to your `build.sbt`:
 
 ```scala
-// Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-http-htmx" % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
 libraryDependencies += "dev.zio" %% "zio-blocks-next-http-htmx" % "@VERSION@"
 ```
 
@@ -276,7 +276,7 @@ The code above:
 
 - `name := "q"` is what htmx uses as the parameter name, so typing "zio" sends `GET /search?q=zio`.
 - `input(...)` returns a `Dom.Element.Void`: `<input>` is a void element, which takes attributes but never children.
-- `request.queryParams.getFirst("q")` reads the first value of the `q` parameter, or `None` when the request has none. An empty search shows every book.
+- `request.queryParams.getFirst("q")` reads the first value of the `q` parameter, or `Maybe.absent` when the request has none. An empty search shows every book.
 
 Let's check the rendered search box and send two searches:
 
@@ -371,7 +371,7 @@ def wantsFragment(request: Request): Boolean =
     !request.header(HxHistoryRestoreRequest).exists(_.enabled)
 ```
 
-The code above reads the header in two steps. `request.header(HxRequest)` parses the `HX-Request` header into an `HxRequest` value, or returns `None` when the header is missing, and `exists(_.enabled)` is `true` only for `HX-Request: true`. `HxHistoryRestoreRequest` handles one special case: when the reader goes back to a search that htmx no longer has in its history cache, htmx 2 requests that URL with `HX-Request: true` and `HX-History-Restore-Request: true`, and it puts the answer in place of the whole `<body>`. Answering with a fragment there would replace the heading and the search box with a bare list, so we answer with the full page.
+The code above reads the header in two steps. `request.header(HxRequest)` parses the `HX-Request` header into an `HxRequest` value, or returns `Maybe.absent` when the header is missing, and `exists(_.enabled)` is `true` only for `HX-Request: true`. `HxHistoryRestoreRequest` handles one special case: when the reader goes back to a search that htmx no longer has in its history cache, htmx 2 requests that URL with `HX-Request: true` and `HX-History-Restore-Request: true`, and it puts the answer in place of the whole `<body>`. Answering with a fragment there would replace the heading and the search box with a bare list, so we answer with the full page.
 
 This check is enough for this page because it has no `hxBoost` links; a page that uses `hxBoost` must also check `HxBoosted`, since a boosted link needs the full page too, as [How to Return HTMX Fragments, Full Pages and Response Headers](return-htmx-fragments-and-response-headers.md) shows.
 

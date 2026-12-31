@@ -42,6 +42,21 @@ object TableSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Address] = Schema.derived
   }
 
+  case class WithTags(id: Int, tags: List[String])
+  object WithTags {
+    implicit val schema: Schema[WithTags] = Schema.derived
+  }
+
+  case class WithAddress(id: Int, address: Address)
+  object WithAddress {
+    implicit val schema: Schema[WithAddress] = Schema.derived
+  }
+
+  case class WithEmbedding(id: Int, embedding: Address)
+  object WithEmbedding {
+    implicit val schema: Schema[WithEmbedding] = Schema.derived
+  }
+
   case class Box(width: Int)
   object Box {
     implicit val schema: Schema[Box] = Schema.derived
@@ -124,12 +139,12 @@ object TableSpec extends ZIOSpecDefault {
       test("generates DROP TABLE IF EXISTS") {
         val table = Table.derived[SimpleRecord]
         val frag  = table.dropTable
-        assertTrue(frag.sql(SqlDialect.PostgreSQL) == "DROP TABLE IF EXISTS simple_record")
+        assertTrue(frag.sql(SqlDialect.PostgreSQL) == "DROP TABLE IF EXISTS \"simple_record\"")
       },
       test("works with SQLite dialect") {
         val table = Table.derived[Category]
         val frag  = table.dropTable
-        assertTrue(frag.sql(SqlDialect.SQLite) == "DROP TABLE IF EXISTS category")
+        assertTrue(frag.sql(SqlDialect.SQLite) == "DROP TABLE IF EXISTS \"category\"")
       }
     ),
     suite("Table.createTable")(
@@ -138,7 +153,7 @@ object TableSpec extends ZIOSpecDefault {
         val frag  = table.createTable(SqlDialect.PostgreSQL)
         assertTrue(
           frag.sql(SqlDialect.PostgreSQL) ==
-            "CREATE TABLE IF NOT EXISTS simple_record (\n  name TEXT NOT NULL,\n  age INTEGER NOT NULL\n)"
+            "CREATE TABLE IF NOT EXISTS \"simple_record\" (\n  \"name\" TEXT NOT NULL,\n  \"age\" INTEGER NOT NULL\n)"
         )
       },
       test("works with PostgreSQL dialect") {
@@ -146,7 +161,7 @@ object TableSpec extends ZIOSpecDefault {
         val frag  = table.createTable(SqlDialect.PostgreSQL)
         assertTrue(
           frag.sql(SqlDialect.PostgreSQL) ==
-            "CREATE TABLE IF NOT EXISTS category (\n  name TEXT NOT NULL\n)"
+            "CREATE TABLE IF NOT EXISTS \"category\" (\n  \"name\" TEXT NOT NULL\n)"
         )
       },
       test("works with SQLite dialect") {
@@ -154,14 +169,14 @@ object TableSpec extends ZIOSpecDefault {
         val frag  = table.createTable(SqlDialect.SQLite)
         assertTrue(
           frag.sql(SqlDialect.SQLite) ==
-            "CREATE TABLE IF NOT EXISTS category (\n  name TEXT NOT NULL\n)"
+            "CREATE TABLE IF NOT EXISTS \"category\" (\n  \"name\" TEXT NOT NULL\n)"
         )
       },
       test("Option and Maybe columns are nullable in typed DDL") {
         val table = Table.derived[OptionalRecord]
         assertTrue(
           table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL) ==
-            "CREATE TABLE IF NOT EXISTS optional_record (\n  id INTEGER NOT NULL,\n  nickname TEXT,\n  alias TEXT\n)"
+            "CREATE TABLE IF NOT EXISTS \"optional_record\" (\n  \"id\" INTEGER NOT NULL,\n  \"nickname\" TEXT,\n  \"alias\" TEXT\n)"
         )
       },
       test("manual tables reject invalid column names when constructed") {
@@ -197,9 +212,69 @@ object TableSpec extends ZIOSpecDefault {
         )
         assertTrue(
           table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL) ==
-            "CREATE TABLE IF NOT EXISTS docs (\n  tags TEXT[]\n)",
+            "CREATE TABLE IF NOT EXISTS \"docs\" (\n  \"tags\" TEXT[]\n)",
           table.createTable(SqlDialect.SQLite).sql(SqlDialect.SQLite) ==
-            "CREATE TABLE IF NOT EXISTS docs (\n  tags TEXT\n)"
+            "CREATE TABLE IF NOT EXISTS \"docs\" (\n  \"tags\" TEXT\n)"
+        )
+      },
+      test("List field is one JSON column and does not throw") {
+        val table = Table.derived[WithTags]
+        assertTrue(
+          table.columns == IndexedSeq("id", "tags"),
+          table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL) ==
+            "CREATE TABLE IF NOT EXISTS \"with_tags\" (\n  \"id\" INTEGER NOT NULL,\n  \"tags\" JSONB NOT NULL\n)"
+        )
+      },
+      test("nested record is one JSON column and matches the codec") {
+        val table = Table.derived[WithAddress]
+        assertTrue(
+          table.columns == table.codec.columns,
+          table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL) ==
+            "CREATE TABLE IF NOT EXISTS \"with_address\" (\n  \"id\" INTEGER NOT NULL,\n  \"address\" JSONB NOT NULL\n)"
+        )
+      },
+      test("a codec representative overrides the DDL type") {
+        val embeddingCodec =
+          DbCodec[String]
+            .transform[Address](s => Address(s, ""))(_.street)
+            .withRepresentative(DbValue.Raw("vector", ""))
+        val codec = DbCodec.derivedWith[WithEmbedding](
+          _.instance(zio.blocks.typeid.TypeId.of[WithEmbedding], "embedding", embeddingCodec)
+        )
+        val table = Table.derived[WithEmbedding]("with_embedding", codec)
+        assertTrue(
+          table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL) ==
+            "CREATE TABLE IF NOT EXISTS \"with_embedding\" (\n  \"id\" INTEGER NOT NULL,\n  \"embedding\" vector NOT NULL\n)"
+        )
+      },
+      test("Table.derived uses a given DbCodec override") {
+        given DbCodec[WithEmbedding] = {
+          val embeddingCodec =
+            DbCodec[String]
+              .transform[Address](s => Address(s, ""))(_.street)
+              .withRepresentative(DbValue.Raw("vector", ""))
+          DbCodec.derivedWith[WithEmbedding](
+            _.instance(zio.blocks.typeid.TypeId.of[WithEmbedding], "embedding", embeddingCodec)
+          )
+        }
+        val table = Table.derived[WithEmbedding]("with_embedding_given")
+        assertTrue(
+          table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL).contains("\"embedding\" vector")
+        )
+      },
+      test("Repo.derived uses a given DbCodec override") {
+        given DbCodec[WithEmbedding] = {
+          val embeddingCodec =
+            DbCodec[String]
+              .transform[Address](s => Address(s, ""))(_.street)
+              .withRepresentative(DbValue.Raw("vector", ""))
+          DbCodec.derivedWith[WithEmbedding](
+            _.instance(zio.blocks.typeid.TypeId.of[WithEmbedding], "embedding", embeddingCodec)
+          )
+        }
+        val repo = Repo.derived[WithEmbedding, Int]("with_embedding_repo", "id", _.id)
+        assertTrue(
+          repo.table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQL).contains("\"embedding\" vector")
         )
       }
     )

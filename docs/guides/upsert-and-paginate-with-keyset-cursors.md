@@ -74,10 +74,10 @@ In this guide, we let the database do both jobs in one statement each: `INSERT .
 Add the `sql` module and the SQLite JDBC driver to your `build.sbt`:
 
 ```scala
-// Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "@VERSION@"
 
-// Scala 3.9 and newer
+// Scala 3.10 and newer
 libraryDependencies += "dev.zio" %% "zio-blocks-next-sql" % "@VERSION@"
 scalacOptions += "-experimental"
 
@@ -349,7 +349,7 @@ The trade-off: a keyset reader can only go to the next page, not jump to page 13
 
 ## Page Through Your Own Query with keysetAfter
 
-`pageAfter` always reads the whole table. To page through a filtered query, such as the sales of one book, build the query yourself and append `Frag.keysetAfter(table, orderCol, lastValue, limit)`. It produces `WHERE <orderCol> > ? ORDER BY <orderCol> ASC LIMIT <limit>` with `lastValue` as the one bound parameter:
+`pageAfter` always reads the whole table. To page through a filtered query, such as the sales of one book, build the query yourself and append `Frag.keysetAfter(table, orderCol, lastValue, limit)`. It produces `WHERE "<orderCol>" > ? ORDER BY "<orderCol>" ASC LIMIT <limit>` with `lastValue` as the one bound parameter:
 
 ```scala mdoc
 println(Frag.keysetAfter(sales.table, "id", DbValue.DbLong(0L), 5).sql(SqlDialect.SQLite))
@@ -396,9 +396,7 @@ The fragment below is the SQL `keysetAfter` produces: always `>`, always `ASC`, 
 println(Frag.keysetAfter("id", DbValue.DbLong(50L), 5).sql(SqlDialect.SQLite))
 ```
 
-:::caution
-`Frag.keysetAfter` writes the column name without quotes, unlike `Repo` and `Upsert`, which double-quote every identifier. A column whose name is an SQL keyword, such as `order`, passes validation but produces invalid SQL (`near "order": syntax error` on SQLite). `Repo#pageAfter` quotes its ID column and isn't affected; for `keysetAfter`, use a column name that isn't a keyword.
-:::
+`Frag.keysetAfter` double-quotes the column name, like `Repo` and `Upsert`, so a column whose name is an SQL keyword, such as `order`, or a mixed-case name works.
 
 ## Putting It Together
 
@@ -544,6 +542,7 @@ sbt compile
 
 ## Going Further
 
+- [How to Insert and Update Many Rows in Batches](./insert-and-update-many-rows-in-batches.md) shows how to size batches and write many rows with `insertBatch` and `insertOrUpdateBatch`.
 - [Repo](../reference/sql/repo.md) documents `insertOrUpdate`, `insertOrUpdateBatch` and `pageAfter` alongside the rest of the repository API.
 - [Frag](../reference/sql/frag.md) covers building, combining and running SQL fragments.
 - [Table](../reference/sql/table.md) and [Ddl](../reference/sql/ddl.md) explain what `createTable` generates, and why it has no primary key.

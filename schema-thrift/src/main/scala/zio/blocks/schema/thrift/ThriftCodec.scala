@@ -17,11 +17,11 @@
 package zio.blocks.schema.thrift
 
 import org.apache.thrift.protocol._
-import org.apache.thrift.transport.TMemoryTransport
+import org.apache.thrift.transport.{TMemoryInputTransport, TMemoryTransport}
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{DynamicOptic, SchemaError}
 import zio.blocks.schema.SchemaError.ExpectationMismatch
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.json.Json
 import java.nio.ByteBuffer
 import java.time._
@@ -36,19 +36,19 @@ import java.math.{BigInteger, MathContext, RoundingMode}
  * tools that read Thrift binary data, without writing a `.thrift` file. A
  * record is a Thrift struct whose fields have the ids 1, 2, 3 and so on, in
  * declaration order; the decoder reads the fields in any order and skips field
- * ids that it does not know, so a reader can be older than the writer. A known
- * bug breaks this for a field of type `Unit`, or of a wrapper type (such as one
- * built with `Schema#transform`) over a type that is not a struct: the field's
- * header names the wrong Thrift type, so a reader that does not know the field
- * can fail or misread it.
+ * ids that it does not know, so a reader can be older than the writer. A field
+ * whose Thrift type on the wire differs from this type's field type is skipped
+ * like an unknown field, so a missing field with a default value or an `Option`
+ * field falls back to its default and a missing required field fails with
+ * `Missing field: <name>`. A wrapper field (such as one built with
+ * `Schema#transform`) carries the Thrift type of the wrapped value, and a
+ * `Unit` field is an empty Thrift struct, so a reader that does not know either
+ * can skip it.
  *
  * Decoding returns `Left` with a `SchemaError` whose message ends with the path
  * of the part that failed; errors that come from the Thrift library start with
- * `Thrift protocol error:`. Known bugs: a field missing from the input decodes
- * as `null`, `0` or `false` instead of failing, so a missing `Option` field
- * comes back as `null`, not `None`; the decoder does not check the Thrift type
- * written before a field, so a field of another type can decode without an
- * error as a wrong value; and `decode` ignores any bytes after the first value.
+ * `Thrift protocol error:`. Whole-message decoding rejects bytes after the
+ * first value with `Trailing bytes after the Thrift value`.
  *
  * {{{
  * import java.time.Instant
@@ -70,7 +70,7 @@ import java.math.{BigInteger, MathContext, RoundingMode}
  * @tparam A
  *   The type of values this codec encodes and decodes.
  */
-abstract class ThriftCodec[A] extends BinaryCodec[A] {
+abstract class ThriftCodec[A] extends Codec[A] {
 
   /**
    * Reads one value from `protocol`, and throws when the input is malformed;
@@ -149,22 +149,18 @@ abstract class ThriftCodec[A] extends BinaryCodec[A] {
    * Decodes one value from a copy of the bytes between the buffer's position
    * and limit. The position of a buffer with an accessible backing array
    * (`hasArray`) does not move; the position of any other buffer, such as a
-   * direct or read-only one, moves to its limit. A known bug: for a heap buffer
-   * whose content does not start at index 0 of its backing array, such as one
-   * made by `slice()`, it copies from the wrong offset. Bytes after the first
-   * value are ignored, a known bug shared with the byte-array `decode`.
+   * direct or read-only one, moves to its limit. Bytes after the first value
+   * fail with `Trailing bytes after the Thrift value`.
    */
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = {
-    var pos             = input.position
-    val len             = input.limit - pos
-    var bs: Array[Byte] = null
-    if (input.hasArray) bs = input.array()
+  def decode(input: ByteBuffer): Either[SchemaError, A] = {
+    val pos = input.position()
+    val len = input.limit - pos
+    if (input.hasArray) decode(input.array(), input.arrayOffset() + pos, input.arrayOffset() + pos + len)
     else {
-      pos = 0
-      bs = new Array[Byte](len)
+      val bs = new Array[Byte](len)
       input.get(bs)
+      decode(bs)
     }
-    decode(java.util.Arrays.copyOfRange(bs, pos, pos + len))
   }
 
   /**
@@ -173,13 +169,14 @@ abstract class ThriftCodec[A] extends BinaryCodec[A] {
    * `java.nio.BufferOverflowException` when the buffer has too little room, and
    * then writes nothing.
    */
-  override def encode(value: A, output: ByteBuffer): Unit = output.put(encode(value))
+  def encode(value: A, output: ByteBuffer): Unit = output.put(encode(value))
 
   /**
-   * Decodes one value from `input`. Returns `Left` when the bytes run out or
-   * hold a value that the type does not accept. Known bugs: bytes after the
-   * first value are ignored, and a record field missing from the input decodes
-   * as `null`, `0` or `false`:
+   * Decodes one value from `input`. Returns `Left` when the bytes run out, hold
+   * a value that the type does not accept, leave bytes after the value, or omit
+   * a required field (with `Missing field: <name>`); a missing field with a
+   * default value uses the default, and a missing `Option` field decodes as
+   * `None`:
    *
    * {{{
    * import zio.blocks.schema._
@@ -194,14 +191,28 @@ abstract class ThriftCodec[A] extends BinaryCodec[A] {
    * val decoded   = codec.decode(bytes) // Right(AuditEntry(milad,login))
    * val truncated = codec.decode(bytes.take(8)).left.map(_.getMessage)
    * // Left(Thrift protocol error: There's only 1bytes, but it asks for 5 at: .actor)
-   * val noFields = codec.decode(Array[Byte](0)) // Right(AuditEntry(null,null)), a known bug
+   * val noFields  = codec.decode(Array[Byte](0)).left.map(_.getMessage)
+   * // Left(Missing field: actor at: .actor)
    * }}}
    */
   def decode(input: Array[Byte]): Either[SchemaError, A] =
+    decodeInput(input)
+
+  /**
+   * Decodes one value from the bytes of `input` between `from` (inclusive) and
+   * `to` (exclusive), ignoring bytes outside the range.
+   */
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+    if (from == 0 && to == input.length) decodeInput(input)
+    else decodeInput(java.util.Arrays.copyOfRange(input, from, to))
+
+  private def decodeInput(input: Array[Byte]): Either[SchemaError, A] =
     try {
-      val transport = new TMemoryTransport(input)
+      val transport = new TMemoryInputTransport(input)
       val protocol  = new TBinaryProtocol(transport)
-      new Right(decodeValue(protocol))
+      val value     = decodeValue(protocol)
+      if (transport.getBytesRemainingInBuffer > 0) error("Trailing bytes after the Thrift value")
+      new Right(value)
     } catch {
       case error if NonFatal(error) => new Left(toError(error))
     }
@@ -222,7 +233,7 @@ abstract class ThriftCodec[A] extends BinaryCodec[A] {
     transport.getOutput.toByteArray
   }
 
-  private[this] def toError(error: Throwable): SchemaError = new SchemaError(
+  private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
       error match {
         case e: ThriftCodecError =>
@@ -241,7 +252,7 @@ abstract class ThriftCodec[A] extends BinaryCodec[A] {
     )
   )
 
-  private[this] def getMessage(error: Throwable): String = error match {
+  private def getMessage(error: Throwable): String = error match {
     case _: java.io.EOFException         => "Unexpected end of input"
     case _: org.apache.thrift.TException => s"Thrift protocol error: ${error.getMessage}"
     case _                               =>
@@ -271,14 +282,26 @@ object ThriftCodec {
   val maxCollectionSize: Int = Integer.MAX_VALUE - 8
 
   /**
-   * Writes `Unit` as no bytes. As a struct field its type is Thrift `void`,
-   * which libthrift cannot skip: a known bug makes a reader that does not know
-   * the field fail with `Thrift protocol error: Unrecognized type 1`.
+   * Writes `Unit` as an empty Thrift struct, a single STOP byte, which readers
+   * can skip like any other struct.
    */
   val unitCodec: ThriftCodec[Unit] = new ThriftCodec[Unit] {
-    def decodeValue(protocol: TProtocol): Unit = ()
+    def decodeValue(protocol: TProtocol): Unit = {
+      protocol.readStructBegin()
+      var field = protocol.readFieldBegin()
+      while (field.`type` != TType.STOP) {
+        if (field.`type` != TType.VOID) TProtocolUtil.skip(protocol, field.`type`)
+        protocol.readFieldEnd()
+        field = protocol.readFieldBegin()
+      }
+      protocol.readStructEnd()
+    }
 
-    def encodeValue(value: Unit, protocol: TProtocol): Unit = ()
+    def encodeValue(value: Unit, protocol: TProtocol): Unit = {
+      protocol.writeStructBegin(new TStruct("Unit"))
+      protocol.writeFieldStop()
+      protocol.writeStructEnd()
+    }
   }
 
   /** Writes a `Boolean` as Thrift `bool`, one byte. */
@@ -370,16 +393,16 @@ object ThriftCodec {
    * Writes a `BigDecimal` as a Thrift struct with the fields `mantissa`
    * (`binary`, id 1, the unscaled value), `scale` (`i32`, id 2), `precision`
    * (`i32`, id 3) and `roundingMode` (`byte`, id 4, the ordinal of its
-   * `RoundingMode`); the last two come from its `MathContext`. A known bug:
-   * decoding rounds the value to the precision of that `MathContext`, so a
-   * value with more significant digits than the precision, such as one made
-   * with `BigDecimal(java.math.BigDecimal)`, comes back rounded.
+   * `RoundingMode`); the last two come from its `MathContext`. Decoding keeps
+   * every digit of the unscaled value, so a value with more significant digits
+   * than the precision, such as one made with
+   * `BigDecimal(java.math.BigDecimal)`, round-trips unchanged.
    */
   val bigDecimalCodec: ThriftCodec[BigDecimal] = new ThriftCodec[BigDecimal] {
-    private[this] val mantissaField     = new TField("mantissa", TType.STRING, 1)
-    private[this] val scaleField        = new TField("scale", TType.I32, 2)
-    private[this] val precisionField    = new TField("precision", TType.I32, 3)
-    private[this] val roundingModeField = new TField("roundingMode", TType.BYTE, 4)
+    private val mantissaField     = new TField("mantissa", TType.STRING, 1)
+    private val scaleField        = new TField("scale", TType.I32, 2)
+    private val precisionField    = new TField("precision", TType.I32, 3)
+    private val roundingModeField = new TField("roundingMode", TType.BYTE, 4)
 
     def decodeValue(protocol: TProtocol): BigDecimal = {
       protocol.readFieldBegin()
@@ -395,7 +418,8 @@ object ThriftCodec {
       val roundingMode = protocol.readByte()
       protocol.readFieldBegin() // expected to be STOP; not checked
       new BigDecimal(
-        new java.math.BigDecimal(mantissa, scale, new MathContext(precision, RoundingMode.valueOf(roundingMode)))
+        new java.math.BigDecimal(mantissa, scale),
+        new MathContext(precision, RoundingMode.valueOf(roundingMode))
       )
     }
 

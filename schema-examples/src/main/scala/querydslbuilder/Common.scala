@@ -181,13 +181,13 @@ case class SelectStmt[S](
   orderByList: List[(String, SortOrder)] = Nil,
   limitCount: Option[Int] = None
 ) {
-  def columns(optics: Optic[S, _]*): SelectStmt[S] =
+  def columns(optics: Optic[S, ?]*): SelectStmt[S] =
     copy(columnList = optics.map(columnName).toList)
   def where(cond: Expr[S, Boolean]): SelectStmt[S] =
     copy(whereExpr = Some(cond))
   def where(cond: SchemaExpr[S, Boolean]): SelectStmt[S] =
     copy(whereExpr = Some(Expr.fromSchemaExpr(cond)))
-  def orderBy(optic: Optic[S, _], order: SortOrder = SortOrder.Asc): SelectStmt[S] =
+  def orderBy(optic: Optic[S, ?], order: SortOrder = SortOrder.Asc): SelectStmt[S] =
     copy(orderByList = orderByList :+ (columnName(optic), order))
   def limit(n: Int): SelectStmt[S] =
     copy(limitCount = Some(n))

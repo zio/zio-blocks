@@ -56,14 +56,15 @@ A connection pool solves this. It opens a fixed number of connections up front a
 Add the `sql` module, the PostgreSQL JDBC driver and HikariCP to your `build.sbt`:
 
 ```scala
-// Scala 3.3 LTS
+// Scala 3.9 LTS
 libraryDependencies += "dev.zio" %% "zio-blocks-sql" % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
 libraryDependencies += "dev.zio" %% "zio-blocks-next-sql" % "@VERSION@"
 
 // The PostgreSQL JDBC driver and the HikariCP pool, for every Scala version
 libraryDependencies += "org.postgresql" % "postgresql" % "42.7.14"
+// JDBC connection pool
 libraryDependencies += "com.zaxxer"     % "HikariCP"   % "7.1.0"
 ```
 
@@ -131,9 +132,6 @@ def bookstoreTransactor(pool: DataSource): JdbcTransactor =
   JdbcTransactor.postgres(pool)
 ```
 
-:::note
-The `Schema` and `scope` imports, used later on this page, come before `import zio.blocks.sql.*` on purpose. When the `sql-zio` module is also on the classpath, `zio.blocks.sql.*` brings its subpackage `zio.blocks.sql.zio` into scope under the name `zio`, and every `import zio.blocks...` after it fails to compile. Keeping `import zio.blocks.sql.*` last avoids this.
-:::
 
 `JdbcTransactor.postgres(pool)` is shorthand for `JdbcTransactor.fromDataSource(pool, SqlDialect.PostgreSQL)` and does nothing else: it runs no setup statements on the connections and changes none of their settings. Each `JdbcTransactor#connect` or `JdbcTransactor#transact` call borrows one connection with `DataSource#getConnection` and closes it at the end of the block, which returns it to the pool.
 

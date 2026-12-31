@@ -56,6 +56,41 @@ object WriterFromJavaSpec extends StreamsBaseSpec {
     override def close(): Unit                                      = { closed = true; delegate.close() }
   }
 
+  private final class WriteFailingOutputStream extends OutputStream {
+    @volatile var flushed                                        = false
+    @volatile var closed                                         = false
+    @volatile var closeCount                                     = 0
+    override def write(b: Int): Unit                             = throw new IOException("write failed")
+    override def write(b: Array[Byte], off: Int, len: Int): Unit = throw new IOException("write failed")
+    override def flush(): Unit                                   = flushed = true
+    override def close(): Unit                                   = { closeCount += 1; closed = true }
+  }
+
+  private final class FlushFailingOutputStream extends OutputStream {
+    @volatile var closed             = false
+    @volatile var closeCount         = 0
+    override def write(b: Int): Unit = ()
+    override def flush(): Unit       = throw new IOException("flush failed")
+    override def close(): Unit       = { closeCount += 1; closed = true }
+  }
+
+  private final class WriteFailingWriter extends JWriter {
+    @volatile var flushed                                           = false
+    @volatile var closed                                            = false
+    @volatile var closeCount                                        = 0
+    override def write(cbuf: Array[Char], off: Int, len: Int): Unit = throw new IOException("write failed")
+    override def flush(): Unit                                      = flushed = true
+    override def close(): Unit                                      = { closeCount += 1; closed = true }
+  }
+
+  private final class FlushFailingWriter extends JWriter {
+    @volatile var closed                                            = false
+    @volatile var closeCount                                        = 0
+    override def write(cbuf: Array[Char], off: Int, len: Int): Unit = ()
+    override def flush(): Unit                                      = throw new IOException("flush failed")
+    override def close(): Unit                                      = { closeCount += 1; closed = true }
+  }
+
   def spec: Spec[TestEnvironment, Any] = suite("Writer.fromOutputStream / fromWriter")(
     suite("fromOutputStream")(
       test("isClosed starts false") {
@@ -150,6 +185,28 @@ object WriterFromJavaSpec extends StreamsBaseSpec {
         val n = enq.writeBytes(Array[Byte](1, 2, 3), 0, 3)
         assert(n)(equalTo(0)) &&
         assert(enq.isClosed)(isTrue)
+      },
+      test("close after a failed write still flushes and closes the stream once") {
+        val os          = new WriteFailingOutputStream()
+        val enq         = Writer.fromOutputStream(os)
+        val ok          = enq.write(1.toByte)
+        val beforeClose = enq.isClosed
+        enq.close()
+        enq.close()
+        assert(ok)(isFalse) &&
+        assert(beforeClose)(isTrue) &&
+        assert(os.flushed)(isTrue) &&
+        assert(os.closed)(isTrue) &&
+        assert(os.closeCount)(equalTo(1))
+      },
+      test("close still closes the stream when flush throws") {
+        val os  = new FlushFailingOutputStream()
+        val enq = Writer.fromOutputStream(os)
+        enq.close()
+        enq.close()
+        assert(enq.isClosed)(isTrue) &&
+        assert(os.closed)(isTrue) &&
+        assert(os.closeCount)(equalTo(1))
       }
     ),
 
@@ -210,6 +267,28 @@ object WriterFromJavaSpec extends StreamsBaseSpec {
         assert(tracker.closed)(isTrue) &&
         assert(tracker.flushed)(isTrue) &&
         assert(enq.isClosed)(isTrue)
+      },
+      test("close after a failed write still flushes and closes the writer once") {
+        val w           = new WriteFailingWriter()
+        val enq         = Writer.fromWriter(w)
+        val ok          = enq.write('x')
+        val beforeClose = enq.isClosed
+        enq.close()
+        enq.close()
+        assert(ok)(isFalse) &&
+        assert(beforeClose)(isTrue) &&
+        assert(w.flushed)(isTrue) &&
+        assert(w.closed)(isTrue) &&
+        assert(w.closeCount)(equalTo(1))
+      },
+      test("close still closes the writer when flush throws") {
+        val w   = new FlushFailingWriter()
+        val enq = Writer.fromWriter(w)
+        enq.close()
+        enq.close()
+        assert(enq.isClosed)(isTrue) &&
+        assert(w.closed)(isTrue) &&
+        assert(w.closeCount)(equalTo(1))
       }
     )
   )

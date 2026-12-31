@@ -18,6 +18,7 @@ package zio.http
 
 import zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 object URLSpec extends HttpModelBaseSpec {
   def spec: Spec[TestEnvironment, Any] = suite("URL")(
@@ -27,9 +28,9 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.scheme == Some(Scheme.HTTP),
-          url.host == Some("example.com"),
-          url.port == None,
+          url.scheme.contains(Scheme.HTTP),
+          url.host.contains("example.com"),
+          url.port.isAbsent,
           url.path.segments == Chunk("path"),
           url.path.hasLeadingSlash
         )
@@ -39,8 +40,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.scheme == Some(Scheme.HTTPS),
-          url.host == Some("example.com")
+          url.scheme.contains(Scheme.HTTPS),
+          url.host.contains("example.com")
         )
       },
       test("custom scheme") {
@@ -48,8 +49,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.scheme == Some(Scheme.Custom("ftp")),
-          url.host == Some("files.example.com"),
+          url.scheme.contains(Scheme.Custom("ftp")),
+          url.host.contains("files.example.com"),
           url.path.segments == Chunk("pub")
         )
       },
@@ -58,8 +59,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.scheme == Some(Scheme.WS),
-          url.host == Some("echo.example.com")
+          url.scheme.contains(Scheme.WS),
+          url.host.contains("echo.example.com")
         )
       },
       test("wss scheme") {
@@ -67,8 +68,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.scheme == Some(Scheme.WSS),
-          url.host == Some("secure.example.com")
+          url.scheme.contains(Scheme.WSS),
+          url.host.contains("secure.example.com")
         )
       }
     ),
@@ -78,8 +79,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("localhost"),
-          url.port == Some(8080),
+          url.host.contains("localhost"),
+          url.port.contains(8080),
           url.path.segments == Chunk("api")
         )
       },
@@ -88,7 +89,7 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.port == Some(443)
+          url.port.contains(443)
         )
       }
     ),
@@ -98,7 +99,7 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.queryParams.getFirst("key") == Some("value")
+          url.queryParams.getFirst("key").contains("value")
         )
       },
       test("multiple query params") {
@@ -106,8 +107,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.queryParams.getFirst("a") == Some("1"),
-          url.queryParams.getFirst("b") == Some("2")
+          url.queryParams.getFirst("a").contains("1"),
+          url.queryParams.getFirst("b").contains("2")
         )
       },
       test("encoded query params") {
@@ -115,7 +116,7 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.queryParams.getFirst("q") == Some("hello world")
+          url.queryParams.getFirst("q").contains("hello world")
         )
       }
     ),
@@ -125,7 +126,7 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.fragment == Some("section")
+          url.fragment.contains("section")
         )
       },
       test("fragment after query") {
@@ -133,8 +134,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.queryParams.getFirst("key") == Some("value"),
-          url.fragment == Some("frag")
+          url.queryParams.getFirst("key").contains("value"),
+          url.fragment.contains("frag")
         )
       },
       test("empty fragment") {
@@ -142,7 +143,7 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.fragment == Some("")
+          url.fragment.contains("")
         )
       }
     ),
@@ -152,8 +153,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.scheme == None,
-          url.host == None,
+          url.scheme.isAbsent,
+          url.host.isAbsent,
           url.path.segments == Chunk("path", "to", "resource"),
           url.isRelative
         )
@@ -163,8 +164,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.scheme == None,
-          url.queryParams.getFirst("q") == Some("hello")
+          url.scheme.isAbsent,
+          url.queryParams.getFirst("q").contains("hello")
         )
       },
       test("path with fragment") {
@@ -172,7 +173,7 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.fragment == Some("top")
+          url.fragment.contains("top")
         )
       },
       test("path with query and fragment") {
@@ -180,8 +181,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.queryParams.getFirst("key") == Some("val"),
-          url.fragment == Some("bottom")
+          url.queryParams.getFirst("key").contains("val"),
+          url.fragment.contains("bottom")
         )
       }
     ),
@@ -191,7 +192,7 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("host.com"),
+          url.host.contains("host.com"),
           url.path.segments == Chunk("path")
         )
       }
@@ -202,8 +203,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("[::1]"),
-          url.port == Some(8080),
+          url.host.contains("[::1]"),
+          url.port.contains(8080),
           url.path.segments == Chunk("path")
         )
       },
@@ -212,7 +213,7 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("[2001:db8::1]")
+          url.host.contains("[2001:db8::1]")
         )
       }
     ),
@@ -229,13 +230,13 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.scheme == Some(Scheme.HTTP),
-          url.host == Some("example.com"),
-          url.port == Some(8080),
+          url.scheme.contains(Scheme.HTTP),
+          url.host.contains("example.com"),
+          url.port.contains(8080),
           url.path.segments == Chunk("path", "to", "resource"),
-          url.queryParams.getFirst("key") == Some("value"),
-          url.queryParams.getFirst("a") == Some("b"),
-          url.fragment == Some("frag")
+          url.queryParams.getFirst("key").contains("value"),
+          url.queryParams.getFirst("a").contains("b"),
+          url.fragment.contains("frag")
         )
       },
       test("host without path") {
@@ -251,7 +252,7 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("example.com"),
+          url.host.contains("example.com"),
           url.path == Path.root
         )
       },
@@ -260,64 +261,133 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.queryParams.getFirst("key") == Some("value"),
+          url.queryParams.getFirst("key").contains("value"),
           url.path.isEmpty
+        )
+      }
+    ),
+    suite("parse delimiter and authority edge cases")(
+      test("relative target with :// in the query keeps its path and query") {
+        val url = URL.parse("/login?next=https://shop.example.com/cart").toOption.get
+        assertTrue(
+          url.scheme.isAbsent,
+          url.host.isAbsent,
+          url.path.segments == Chunk("login"),
+          url.queryParams.getFirst("next").contains("https://shop.example.com/cart")
+        )
+      },
+      test("absolute URL with a slash in the query keeps the host intact") {
+        val url = URL.parse("http://shop.example.com?back=/cart").toOption.get
+        assertTrue(
+          url.scheme.contains(Scheme.HTTP),
+          url.host.contains("shop.example.com"),
+          url.path == Path.root,
+          url.queryParams.getFirst("back").contains("/cart")
+        )
+      },
+      test("absolute URL with @ in the query keeps the host intact") {
+        val url = URL.parse("http://shop.example.com?to=a@b.com").toOption.get
+        assertTrue(
+          url.scheme.contains(Scheme.HTTP),
+          url.host.contains("shop.example.com"),
+          url.queryParams.getFirst("to").contains("a@b.com")
+        )
+      },
+      test("unescaped @ inside userinfo does not confuse the host") {
+        val url = URL.parse("http://j@ne:password@google.com/p@th?q=@go").toOption.get
+        assertTrue(
+          url.host.contains("google.com"),
+          url.path.segments == Chunk("p@th"),
+          url.queryParams.getFirst("q").contains("@go")
+        )
+      },
+      test("a scheme must start at the beginning and match RFC 3986 syntax") {
+        val url    = URL.parse("1http://foo.com").toOption.get
+        val spaced = URL.parse("ht tp://foo.com").toOption.get
+        val custom = URL.parse("a+b-c.d://host/path").toOption.get
+        assertTrue(
+          url.scheme.isAbsent,
+          url.host.isAbsent,
+          spaced.scheme.isAbsent,
+          custom.scheme.contains(Scheme.Custom("a+b-c.d")),
+          custom.host.contains("host")
+        )
+      },
+      test("rejects trailing text after an IPv6 literal") {
+        assertTrue(URL.parse("http://[::1]junk/").isLeft)
+      },
+      test("rejects a leading plus in a port and more than one host colon") {
+        assertTrue(
+          URL.parse("http://example.com:+80/").isLeft,
+          URL.parse("http://example.com:80:90/").isLeft,
+          URL.parse("http://example.com: 80/path").isLeft
+        )
+      },
+      test("accepts decimal ports with leading zeros") {
+        assertTrue(URL.parse("http://example.com:00080/").toOption.get.port.contains(80))
+      },
+      test("query plus signs decode as spaces and re-encode as %20") {
+        val url = URL.parse("http://example.com/search?q=a+b+c+d&math=1%2B1").toOption.get
+        assertTrue(
+          url.queryParams.getFirst("q").contains("a b c d"),
+          url.queryParams.getFirst("math").contains("1+1"),
+          url.queryParams.encode == "q=a%20b%20c%20d&math=1%2B1"
         )
       }
     ),
     suite("encode")(
       test("encodes absolute URL") {
         val url = URL(
-          scheme = Some(Scheme.HTTP),
-          host = Some("example.com"),
-          port = Some(8080),
+          scheme = Maybe.present(Scheme.HTTP),
+          host = Maybe.present("example.com"),
+          port = Maybe.present(8080),
           path = Path(Chunk("path", "to"), hasLeadingSlash = true, trailingSlash = false),
           queryParams = QueryParams("key" -> "value"),
-          fragment = Some("frag")
+          fragment = Maybe.present("frag")
         )
         assertTrue(url.encode == "http://example.com:8080/path/to?key=value#frag")
       },
       test("encodes relative URL") {
         val url = URL(
-          scheme = None,
-          host = None,
-          port = None,
+          scheme = Maybe.absent,
+          host = Maybe.absent,
+          port = Maybe.absent,
           path = Path(Chunk("path"), hasLeadingSlash = true, trailingSlash = false),
           queryParams = QueryParams.empty,
-          fragment = None
+          fragment = Maybe.absent
         )
         assertTrue(url.encode == "/path")
       },
       test("encodes URL without port") {
         val url = URL(
-          scheme = Some(Scheme.HTTPS),
-          host = Some("example.com"),
-          port = None,
+          scheme = Maybe.present(Scheme.HTTPS),
+          host = Maybe.present("example.com"),
+          port = Maybe.absent,
           path = Path(Chunk("secure"), hasLeadingSlash = true, trailingSlash = false),
           queryParams = QueryParams.empty,
-          fragment = None
+          fragment = Maybe.absent
         )
         assertTrue(url.encode == "https://example.com/secure")
       },
       test("encodes URL with empty query and no fragment") {
         val url = URL(
-          scheme = Some(Scheme.HTTP),
-          host = Some("example.com"),
-          port = None,
+          scheme = Maybe.present(Scheme.HTTP),
+          host = Maybe.present("example.com"),
+          port = Maybe.absent,
           path = Path.root,
           queryParams = QueryParams.empty,
-          fragment = None
+          fragment = Maybe.absent
         )
         assertTrue(url.encode == "http://example.com/")
       },
       test("encodes fragment with special characters") {
         val url = URL(
-          scheme = Some(Scheme.HTTP),
-          host = Some("example.com"),
-          port = None,
+          scheme = Maybe.present(Scheme.HTTP),
+          host = Maybe.present("example.com"),
+          port = Maybe.absent,
           path = Path.root,
           queryParams = QueryParams.empty,
-          fragment = Some("sec tion")
+          fragment = Maybe.present("sec tion")
         )
         assertTrue(url.encode == "http://example.com/#sec%20tion")
       }
@@ -354,8 +424,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url = URL.parse("http://example.com/api").toOption.get / "users"
         assertTrue(
           url.path.segments == Chunk("api", "users"),
-          url.scheme == Some(Scheme.HTTP),
-          url.host == Some("example.com")
+          url.scheme.contains(Scheme.HTTP),
+          url.host.contains("example.com")
         )
       },
       test("appends segment to relative URL") {
@@ -366,25 +436,25 @@ object URLSpec extends HttpModelBaseSpec {
     suite("?? operator")(
       test("adds query parameter") {
         val url = URL.parse("http://example.com/path").toOption.get ?? ("key", "value")
-        assertTrue(url.queryParams.getFirst("key") == Some("value"))
+        assertTrue(url.queryParams.getFirst("key").contains("value"))
       },
       test("adds multiple query parameters") {
         val url = URL.parse("http://example.com").toOption.get ?? ("a", "1") ?? ("b", "2")
         assertTrue(
-          url.queryParams.getFirst("a") == Some("1"),
-          url.queryParams.getFirst("b") == Some("2")
+          url.queryParams.getFirst("a").contains("1"),
+          url.queryParams.getFirst("b").contains("2")
         )
       }
     ),
     suite("URL.root")(
       test("has HTTP scheme") {
-        assertTrue(URL.root.scheme == Some(Scheme.HTTP))
+        assertTrue(URL.root.scheme.contains(Scheme.HTTP))
       },
       test("has localhost host") {
-        assertTrue(URL.root.host == Some("localhost"))
+        assertTrue(URL.root.host.contains("localhost"))
       },
       test("has no port") {
-        assertTrue(URL.root.port == None)
+        assertTrue(URL.root.port.isAbsent)
       },
       test("has root path") {
         assertTrue(URL.root.path == Path.root)
@@ -393,15 +463,15 @@ object URLSpec extends HttpModelBaseSpec {
         assertTrue(URL.root.queryParams.isEmpty)
       },
       test("has no fragment") {
-        assertTrue(URL.root.fragment == None)
+        assertTrue(URL.root.fragment.isAbsent)
       }
     ),
     suite("URL.fromPath")(
       test("creates relative URL from path") {
         val url = URL.fromPath(Path("/api/users"))
         assertTrue(
-          url.scheme == None,
-          url.host == None,
+          url.scheme.isAbsent,
+          url.host.isAbsent,
           url.path.segments == Chunk("api", "users"),
           url.isRelative
         )
@@ -420,8 +490,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("[::1]"),
-          url.port == None,
+          url.host.contains("[::1]"),
+          url.port.isAbsent,
           url.path.segments == Chunk("path")
         )
       },
@@ -430,7 +500,7 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("[::1")
+          url.host.contains("[::1")
         )
       },
       test("IPv6 with invalid port") {
@@ -446,8 +516,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("[::1]"),
-          url.port == None
+          url.host.contains("[::1]"),
+          url.port.isAbsent
         )
       }
     ),
@@ -469,8 +539,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("example.com"),
-          url.port == None
+          url.host.contains("example.com"),
+          url.port.isAbsent
         )
       }
     ),
@@ -480,8 +550,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("example.com"),
-          url.queryParams.getFirst("key") == Some("val")
+          url.host.contains("example.com"),
+          url.queryParams.getFirst("key").contains("val")
         )
       },
       test("authority ends at fragment when no slash or query") {
@@ -489,8 +559,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("example.com"),
-          url.fragment == Some("frag")
+          url.host.contains("example.com"),
+          url.fragment.contains("frag")
         )
       },
       test("authority ends at earlier of query and fragment") {
@@ -498,9 +568,9 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("example.com"),
-          url.queryParams.getFirst("q") == Some("1"),
-          url.fragment == Some("f")
+          url.host.contains("example.com"),
+          url.queryParams.getFirst("q").contains("1"),
+          url.fragment.contains("f")
         )
       },
       test("authority ends at fragment before query in URL string") {
@@ -508,8 +578,8 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.host == Some("example.com"),
-          url.fragment == Some("f?notquery")
+          url.host.contains("example.com"),
+          url.fragment.contains("f?notquery")
         )
       }
     ),
@@ -520,7 +590,7 @@ object URLSpec extends HttpModelBaseSpec {
         assertTrue(
           result.isRight,
           url.path.segments == Chunk("foo"),
-          url.scheme == None
+          url.scheme.isAbsent
         )
       },
       test("encoded fragment is decoded") {
@@ -528,52 +598,52 @@ object URLSpec extends HttpModelBaseSpec {
         val url    = result.toOption.get
         assertTrue(
           result.isRight,
-          url.fragment == Some("sec tion")
+          url.fragment.contains("sec tion")
         )
       }
     ),
     suite("encode edge cases")(
       test("encode URL with host and empty path appends slash") {
         val url = URL(
-          scheme = Some(Scheme.HTTP),
-          host = Some("example.com"),
-          port = None,
+          scheme = Maybe.present(Scheme.HTTP),
+          host = Maybe.present("example.com"),
+          port = Maybe.absent,
           path = Path.empty,
           queryParams = QueryParams.empty,
-          fragment = None
+          fragment = Maybe.absent
         )
         assertTrue(url.encode == "http://example.com/")
       },
       test("encode URL without host and empty path") {
         val url = URL(
-          scheme = None,
-          host = None,
-          port = None,
+          scheme = Maybe.absent,
+          host = Maybe.absent,
+          port = Maybe.absent,
           path = Path.empty,
           queryParams = QueryParams.empty,
-          fragment = None
+          fragment = Maybe.absent
         )
         assertTrue(url.encode == "")
       },
       test("encode URL with only query params") {
         val url = URL(
-          scheme = None,
-          host = None,
-          port = None,
+          scheme = Maybe.absent,
+          host = Maybe.absent,
+          port = Maybe.absent,
           path = Path.empty,
           queryParams = QueryParams("k" -> "v"),
-          fragment = None
+          fragment = Maybe.absent
         )
         assertTrue(url.encode == "?k=v")
       },
       test("encode URL with only fragment") {
         val url = URL(
-          scheme = None,
-          host = None,
-          port = None,
+          scheme = Maybe.absent,
+          host = Maybe.absent,
+          port = Maybe.absent,
           path = Path.empty,
           queryParams = QueryParams.empty,
-          fragment = Some("top")
+          fragment = Maybe.present("top")
         )
         assertTrue(url.encode == "#top")
       }
@@ -587,19 +657,19 @@ object URLSpec extends HttpModelBaseSpec {
     suite("host")(
       test("sets host") {
         val url = URL.fromPath(Path.root).host("example.com")
-        assertTrue(url.host == Some("example.com"))
+        assertTrue(url.host.contains("example.com"))
       }
     ),
     suite("port")(
       test("sets port") {
         val url = URL.fromPath(Path.root).port(8080)
-        assertTrue(url.port == Some(8080))
+        assertTrue(url.port.contains(8080))
       }
     ),
     suite("scheme")(
       test("sets scheme") {
         val url = URL.fromPath(Path.root).scheme(Scheme.HTTPS)
-        assertTrue(url.scheme == Some(Scheme.HTTPS))
+        assertTrue(url.scheme.contains(Scheme.HTTPS))
       }
     ),
     suite("path (setter)")(
@@ -611,7 +681,7 @@ object URLSpec extends HttpModelBaseSpec {
     suite("fragment (setter)")(
       test("sets fragment") {
         val url = URL.root.fragment("section1")
-        assertTrue(url.fragment == Some("section1"))
+        assertTrue(url.fragment.contains("section1"))
       }
     ),
     suite("addPath")(
@@ -632,8 +702,8 @@ object URLSpec extends HttpModelBaseSpec {
           .get
           .addQueryParams(QueryParams("b" -> "2"))
         assertTrue(
-          url.queryParams.getFirst("a") == Some("1"),
-          url.queryParams.getFirst("b") == Some("2")
+          url.queryParams.getFirst("a").contains("1"),
+          url.queryParams.getFirst("b").contains("2")
         )
       }
     ),
@@ -644,7 +714,7 @@ object URLSpec extends HttpModelBaseSpec {
           .toOption
           .get
           .updateQueryParams(_.add("b", "2"))
-        assertTrue(url.queryParams.getFirst("b") == Some("2"))
+        assertTrue(url.queryParams.getFirst("b").contains("2"))
       }
     ),
     suite("URL addLeadingSlash / dropLeadingSlash")(
@@ -670,26 +740,26 @@ object URLSpec extends HttpModelBaseSpec {
     suite("hostPort")(
       test("returns host:port when port is present") {
         val url = URL.parse("http://example.com:8080/path").toOption.get
-        assertTrue(url.hostPort == Some("example.com:8080"))
+        assertTrue(url.hostPort.contains("example.com:8080"))
       },
       test("returns host only when no port") {
         val url = URL.parse("http://example.com/path").toOption.get
-        assertTrue(url.hostPort == Some("example.com"))
+        assertTrue(url.hostPort.contains("example.com"))
       },
       test("returns None when no host") {
         val url = URL.fromPath(Path("/path"))
-        assertTrue(url.hostPort == None)
+        assertTrue(url.hostPort.isAbsent)
       }
     ),
     suite("relative")(
       test("strips scheme, host, and port") {
         val url = URL.parse("http://example.com:8080/api?key=val").toOption.get.relative
         assertTrue(
-          url.scheme == None,
-          url.host == None,
-          url.port == None,
+          url.scheme.isAbsent,
+          url.host.isAbsent,
+          url.port.isAbsent,
           url.path.segments == Chunk("api"),
-          url.queryParams.getFirst("key") == Some("val")
+          url.queryParams.getFirst("key").contains("val")
         )
       }
     )

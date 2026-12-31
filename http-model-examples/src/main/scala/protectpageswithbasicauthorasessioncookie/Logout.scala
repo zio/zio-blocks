@@ -1,5 +1,6 @@
 package protectpageswithbasicauthorasessioncookie
 
+import zio.blocks.maybe.Maybe
 import zio.http._
 import protectpageswithbasicauthorasessioncookie.SessionCookie._
 import protectpageswithbasicauthorasessioncookie.SessionPages._
@@ -11,7 +12,7 @@ import protectpageswithbasicauthorasessioncookie.SessionPages._
  * complete example.
  */
 object Logout {
-  val expiredSessionCookie: ResponseCookie = sessionCookie("").copy(maxAge = Some(0L))
+  val expiredSessionCookie: ResponseCookie = sessionCookie("").copy(maxAge = Maybe.present(0L))
 
   def logOut(request: Request): Response = {
     sessionId(request).foreach(Sessions.end)

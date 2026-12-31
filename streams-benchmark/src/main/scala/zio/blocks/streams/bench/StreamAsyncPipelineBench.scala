@@ -98,7 +98,7 @@ class StreamAsyncPipelineBench {
       case "fs2"   => buildFs2(operation).compile.fold(0L)(_ + _).unsafeRunSync()
       case "kyo"   => KyoApp.Unsafe.runAndBlock(kyo.Duration.Infinity)(buildKyo(operation).foldPure(0L)(_ + _)).getOrThrow
       case "pekko" =>
-        Await.result(buildPekko(operation).runWith(PekkoSink.fold(0L)(_ + _))(pekkoMat), ScalaDuration.Inf)
+        Await.result(buildPekko(operation).runWith(PekkoSink.fold(0L)(_ + _))(using pekkoMat), ScalaDuration.Inf)
     }
 
   private def drain(): Long = {
@@ -106,7 +106,7 @@ class StreamAsyncPipelineBench {
       case "zb"    => buildZb(operation).runDrainAsync.block.toOption.get
       case "fs2"   => buildFs2(operation).compile.drain.unsafeRunSync()
       case "kyo"   => KyoApp.Unsafe.runAndBlock(kyo.Duration.Infinity)(buildKyo(operation).discard).getOrThrow
-      case "pekko" => Await.result(buildPekko(operation).runWith(PekkoSink.ignore)(pekkoMat), ScalaDuration.Inf)
+      case "pekko" => Await.result(buildPekko(operation).runWith(PekkoSink.ignore)(using pekkoMat), ScalaDuration.Inf)
     }
     0L
   }
@@ -288,7 +288,7 @@ class StreamAsyncPipelineBench {
           count.incrementAndGet()
           Future.successful(value)
         }
-        Await.result(stream.runWith(PekkoSink.ignore)(pekkoMat), ScalaDuration.Inf)
+        Await.result(stream.runWith(PekkoSink.ignore)(using pekkoMat), ScalaDuration.Inf)
     }
     count.get()
   }

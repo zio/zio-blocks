@@ -44,10 +44,10 @@ trait SinkCompanionPlatformSpecific {
    */
   def create[E, A, Z](f: Reader.SyncReader[A] => Z): Sink[E, A, Z] =
     new Sink[E, A, Z] {
-      private[streams] def drain(reader: Reader.SyncReader[_]): Z =
+      private[streams] def drain(reader: Reader.SyncReader[?]): Z =
         Sink.readerCallbackSync(reader.asInstanceOf[Reader.SyncReader[A]])(f)
 
-      private[streams] override def drain(reader: Reader.AsyncReader[_]): Async[Z] =
+      private[streams] override def drain(reader: Reader.AsyncReader[?]): Async[Z] =
         Async
           .deferCancelableWithCleanup(
             () => Sink.readerCallbackSync(reader.toSync.asInstanceOf[Reader.SyncReader[A]])(f),

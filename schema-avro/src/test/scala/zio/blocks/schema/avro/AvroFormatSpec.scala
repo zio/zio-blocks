@@ -483,6 +483,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
         implicit val arrayOfUnitSchema: Schema[Array[Unit]]         = Schema.derived
         implicit val arrayOfBooleanSchema: Schema[Array[Boolean]]   = Schema.derived
         implicit val arrayOfByteSchema: Schema[Array[Byte]]         = Schema.derived
+        implicit val chunkOfByteSchema: Schema[Chunk[Byte]]         = Schema.derived
         implicit val arrayOfShortSchema: Schema[Array[Short]]       = Schema.derived
         implicit val arrayOfCharSchema: Schema[Array[Char]]         = Schema.derived
         implicit val arrayOfFloatSchema: Schema[Array[Float]]       = Schema.derived
@@ -490,13 +491,16 @@ object AvroFormatSpec extends SchemaBaseSpec {
         implicit val arrayOfDoubleSchema: Schema[Array[Double]]     = Schema.derived
         implicit val arrayOfLongSchema: Schema[Array[Long]]         = Schema.derived
         implicit val arraySeqOfFloatSchema: Schema[ArraySeq[Float]] = Schema.derived
+        implicit val arraySeqOfByteSchema: Schema[ArraySeq[Byte]]   = Schema.derived
 
         avroSchema[Array[Unit]]("{\"type\":\"array\",\"items\":\"null\"}") &&
         roundTrip(Array[Unit]((), (), ()), 2) &&
         avroSchema[Array[Boolean]]("{\"type\":\"array\",\"items\":\"boolean\"}") &&
         roundTrip(Array[Boolean](true, false, true), 5) &&
-        avroSchema[Array[Byte]]("{\"type\":\"array\",\"items\":\"int\"}") &&
-        roundTrip(Array[Byte](1: Byte, 2: Byte, 3: Byte), 5) &&
+        avroSchema[Array[Byte]]("\"bytes\"") &&
+        roundTrip(Array[Byte](1: Byte, 2: Byte, 3: Byte), 4) &&
+        avroSchema[Chunk[Byte]]("\"bytes\"") &&
+        roundTrip(Chunk[Byte](1: Byte, 2: Byte, 3: Byte), 4) &&
         avroSchema[Array[Short]]("{\"type\":\"array\",\"items\":\"int\"}") &&
         roundTrip(Array[Short](1: Short, 2: Short, 3: Short), 5) &&
         avroSchema[Array[Char]]("{\"type\":\"array\",\"items\":\"int\"}") &&
@@ -515,6 +519,8 @@ object AvroFormatSpec extends SchemaBaseSpec {
         roundTrip(Set(1L, 2L, 3L), 5) &&
         avroSchema[ArraySeq[Float]]("{\"type\":\"array\",\"items\":\"float\"}") &&
         roundTrip(ArraySeq(1.0f, 2.0f, 3.0f), 14) &&
+        avroSchema[ArraySeq[Byte]]("{\"type\":\"array\",\"items\":\"int\"}") &&
+        roundTrip(ArraySeq[Byte](1: Byte, 2: Byte, 3: Byte), 5) &&
         avroSchema[Vector[Double]]("{\"type\":\"array\",\"items\":\"double\"}") &&
         roundTrip(Vector(1.0, 2.0, 3.0), 26) &&
         avroSchema[List[String]]("{\"type\":\"array\",\"items\":\"string\"}") &&
@@ -535,12 +541,13 @@ object AvroFormatSpec extends SchemaBaseSpec {
         roundTrip((1 to 32).map(x => new java.util.UUID(x, x)).toList, 514) &&
         decodeError[List[Int]](Array.empty[Byte], "Unexpected end of input at: .") &&
         decodeError[List[Int]](Array[Byte](100, 42, 42, 42), "Unexpected end of input at: .at(3)") &&
-        decodeError[List[Int]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
+        decodeError[List[Int]](Array(0x01.toByte), "Unexpected end of input at: .") &&
         decodeError[List[Int]](
           Array(0xfe.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0x0f.toByte),
           "Expected collection size not greater than 2147483639, got 2147483647 at: ."
         ) &&
         roundTrip(List.empty[Boolean], 1) &&
+        roundTrip(List(1: Byte, 2: Byte, 3: Byte), 5) &&
         roundTrip(List.empty[Byte], 1) &&
         roundTrip(List.empty[Short], 1) &&
         roundTrip(List.empty[Char], 1) &&
@@ -548,26 +555,23 @@ object AvroFormatSpec extends SchemaBaseSpec {
         roundTrip(List.empty[Long], 1) &&
         roundTrip(List.empty[Float], 1) &&
         roundTrip(List.empty[Double], 1) &&
-        decodeError[List[Boolean]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[List[Byte]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[List[Short]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[List[Char]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[List[Long]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[List[Float]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[List[Double]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[Array[Boolean]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[Array[Byte]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[Array[Short]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[Array[Char]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[Array[Int]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[Array[Long]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[Array[Float]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
-        decodeError[Array[Double]](Array(0x01.toByte), "Expected positive collection part size, got -1 at: .") &&
+        decodeError[List[Boolean]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[List[Byte]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[List[Short]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[List[Char]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[List[Long]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[List[Float]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[List[Double]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[Array[Boolean]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[Array[Byte]](Array.emptyByteArray, "Unexpected end of input at: .") &&
+        decodeError[Chunk[Byte]](Array(0x06.toByte, 1, 2), "Unexpected end of input at: .") &&
+        decodeError[Array[Short]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[Array[Char]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[Array[Int]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[Array[Long]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[Array[Float]](Array(0x01.toByte), "Unexpected end of input at: .") &&
+        decodeError[Array[Double]](Array(0x01.toByte), "Unexpected end of input at: .") &&
         decodeError[Array[Boolean]](
-          Array(0xfe.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0x0f.toByte),
-          "Expected collection size not greater than 2147483639, got 2147483647 at: ."
-        ) &&
-        decodeError[Array[Byte]](
           Array(0xfe.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0x0f.toByte),
           "Expected collection size not greater than 2147483639, got 2147483647 at: ."
         ) &&
@@ -597,12 +601,30 @@ object AvroFormatSpec extends SchemaBaseSpec {
         ) &&
         roundTrip(Array.empty[Boolean], 1) &&
         roundTrip(Array.empty[Byte], 1) &&
+        assertTrue(Schema[Array[Byte]].derive(AvroFormat).decode(Array[Byte](1)).isLeft) &&
+        roundTrip(Chunk.empty[Byte], 1) &&
         roundTrip(Array.empty[Short], 1) &&
         roundTrip(Array.empty[Char], 1) &&
         roundTrip(Array.empty[Int], 1) &&
         roundTrip(Array.empty[Long], 1) &&
         roundTrip(Array.empty[Float], 1) &&
         roundTrip(Array.empty[Double], 1)
+      },
+      test("byte arrays and chunks use the Avro bytes layout") {
+        implicit val arrayOfByteSchema: Schema[Array[Byte]] = Schema.derived
+        implicit val chunkOfByteSchema: Schema[Chunk[Byte]] = Schema.derived
+        val arrayCodec                                      = Schema[Array[Byte]].derive(AvroFormat)
+        val chunkCodec                                      = Schema[Chunk[Byte]].derive(AvroFormat)
+        val bytes                                           = Array[Byte](1, 2, 3)
+        val avroBytes                                       = Array[Byte](6, 1, 2, 3)
+        assertTrue(
+          arrayCodec.avroSchema.toString == "\"bytes\"",
+          chunkCodec.avroSchema.toString == "\"bytes\"",
+          java.util.Arrays.equals(arrayCodec.encode(bytes), avroBytes),
+          java.util.Arrays.equals(chunkCodec.encode(Chunk.fromArray(bytes)), avroBytes),
+          arrayCodec.decode(avroBytes).exists(_.sameElements(bytes)),
+          chunkCodec.decode(avroBytes) == Right(Chunk.fromArray(bytes))
+        )
       },
       test("complex values") {
         avroSchema[List[Record1]](
@@ -658,7 +680,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
         roundTrip(Map("VVV" -> new java.util.UUID(1L, 1L), "WWW" -> new java.util.UUID(2L, 2L)), 42) &&
         decodeError[Map[String, Int]](Array.empty[Byte], "Unexpected end of input at: .") &&
         decodeError[Map[String, Int]](Array[Byte](100), "Unexpected end of input at: .at(0)") &&
-        decodeError[Map[String, Int]](Array(0x01.toByte), "Expected positive map part size, got -1 at: .") &&
+        decodeError[Map[String, Int]](Array(0x01.toByte), "Unexpected end of input at: .") &&
         decodeError[Map[String, Int]](
           Array(0xfe.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0x0f.toByte),
           "Expected map size not greater than 2147483639, got 2147483647 at: ."
@@ -695,7 +717,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
         roundTrip(Map(1 -> 1L, 2 -> 2L), 6) &&
         decodeError[Map[Int, Long]](Array.empty[Byte], "Unexpected end of input at: .") &&
         decodeError[Map[Int, Long]](Array[Byte](100), "Unexpected end of input at: .at(0)") &&
-        decodeError[Map[Int, Long]](Array(0x01.toByte), "Expected positive map part size, got -1 at: .") &&
+        decodeError[Map[Int, Long]](Array(0x01.toByte), "Unexpected end of input at: .") &&
         decodeError[Map[Int, Long]](
           Array(0xfe.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0x0f.toByte),
           "Expected map size not greater than 2147483639, got 2147483647 at: ."
@@ -732,7 +754,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
         ) &&
         roundTrip[TrafficLight](TrafficLight.Green, 1) &&
         roundTrip[TrafficLight](TrafficLight.Yellow, 1) &&
-        roundTrip[TrafficLight](TrafficLight.Red, 1)
+        roundTrip[TrafficLight](TrafficLight.Red, 1) &&
         decodeError[TrafficLight](Array[Byte](6), "Expected enum index from 0 to 2, got 3 at: .")
       },
       test("option") {
@@ -859,7 +881,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
         decodeError[DynamicValue](Array[Byte](2), "Unexpected end of input at: .when[Record].fields") &&
         decodeError[DynamicValue](
           Array[Byte](2, 1),
-          "Expected positive collection part size, got -1 at: .when[Record].fields"
+          "Unexpected end of input at: .when[Record].fields"
         ) &&
         decodeError[DynamicValue](
           Array[Byte](2, 2, 2),
@@ -880,7 +902,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
         ) &&
         decodeError[DynamicValue](
           Array[Byte](6, 1),
-          "Expected positive collection part size, got -1 at: .when[Sequence].elements"
+          "Unexpected end of input at: .when[Sequence].elements"
         ) &&
         decodeError[DynamicValue](
           Array[Byte](6, 0xfe.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0x0f.toByte),
@@ -892,7 +914,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
         ) &&
         decodeError[DynamicValue](
           Array[Byte](8, 1),
-          "Expected positive collection part size, got -1 at: .when[Map].entries"
+          "Unexpected end of input at: .when[Map].entries"
         ) &&
         decodeError[DynamicValue](
           Array[Byte](8, 0xfe.toByte, 0xff.toByte, 0xff.toByte, 0xff.toByte, 0x0f.toByte),
@@ -1032,7 +1054,7 @@ object AvroFormatSpec extends SchemaBaseSpec {
   case class Email(value: String)
 
   object Email {
-    private[this] val EmailRegex = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$".r
+    private val EmailRegex = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$".r
 
     implicit val schema: Schema[Email] = new Schema(
       new Reflect.Wrapper[Binding, Email, String](

@@ -81,7 +81,7 @@ object BsonTestHelpers {
    */
   def roundTripToBsonValueAs[T](value: T, codec: BsonCodec[T]): Boolean = {
     val bson = codec.encoder.toBsonValue(value)
-    bson.as[T](codec.decoder) match {
+    bson.as[T](using codec.decoder) match {
       case Right(decoded) => decoded == value
       case Left(_)        => false
     }

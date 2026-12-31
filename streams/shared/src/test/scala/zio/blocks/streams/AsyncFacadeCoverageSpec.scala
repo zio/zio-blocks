@@ -214,7 +214,7 @@ object AsyncFacadeCoverageSpec extends StreamsBaseSpec {
       )
     },
     test("every synchronous facade node is exercised on both sides of an async boundary") {
-      def boundary[A: JvmType.Infer](values: A*) = Stream.fromReader[Nothing, A](async(values: _*))
+      def boundary[A: JvmType.Infer](values: A*) = Stream.fromReader[Nothing, A](async(values*))
       var deferred                               = 0
       var ensured                                = 0
       val left                                   = (boundary(1, 2, 3) ++ Stream(4, 5))

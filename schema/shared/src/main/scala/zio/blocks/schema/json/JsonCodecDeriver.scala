@@ -21,12 +21,13 @@ import zio.blocks.docs.Doc
 import zio.blocks.maybe.Maybe
 import zio.blocks.schema.json._
 import zio.blocks.schema.json.JsonCodec._
-import zio.blocks.schema.binding.{Binding, HasBinding, RegisterOffset, Registers}
+import zio.blocks.schema.binding.{Binding, Deconstructor, HasBinding, RegisterOffset, Registers, SeqDeconstructor}
+import zio.blocks.schema.binding.internal.DirectFields
 import zio.blocks.schema._
 import zio.blocks.schema.binding.{Constructor, Discriminator}
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
 import zio.blocks.schema.binding.SeqDeconstructor.SpecializedIndexed
-import zio.blocks.schema.codec.BinaryFormat
+import zio.blocks.schema.codec.Format
 import zio.blocks.schema.derive.{BindingInstance, Deriver, InstanceOverride}
 import zio.blocks.typeid.TypeId
 import scala.annotation.{switch, tailrec}
@@ -35,10 +36,10 @@ import scala.reflect.ClassTag
 import scala.util.control.NonFatal
 
 /**
- * The JSON [[zio.blocks.schema.codec.BinaryFormat]]: MIME type
- * `application/json`, with codecs derived by the default [[JsonCodecDeriver]].
+ * The JSON [[zio.blocks.schema.codec.Format]]: MIME type `application/json`,
+ * with codecs derived by the default [[JsonCodecDeriver]].
  */
-object JsonFormat extends BinaryFormat("application/json", JsonCodecDeriver)
+object JsonFormat extends Format[JsonCodec]("application/json", JsonCodecDeriver)
 
 /**
  * The default deriver, which `Schema#jsonCodec` uses, and the starting point
@@ -243,6 +244,18 @@ class JsonCodecDeriver private[json] (
       transientDefaultValue,
       requireDefaultValueFields
     )
+
+  private[this] def nestedJsonCodec[A](codec: JsonCodec[A]): JsonCodec[A] = new JsonCodec[A] {
+    def decodeValue(in: JsonReader): A                  = in.nested(codec.decodeValue(in))
+    def encodeValue(x: A, out: JsonWriter): Unit        = codec.encodeValue(x, out)
+    override def decodeValue(json: Json): A             = codec.decodeValue(json)
+    override def encodeValue(x: A): Json                = codec.encodeValue(x)
+    override def decodeKey(in: JsonReader): A           = codec.decodeKey(in)
+    override def decodeKey(s: String): A                = codec.decodeKey(s)
+    override def encodeKey(x: A, out: JsonWriter): Unit = codec.encodeKey(x, out)
+    override def encodeKey(x: A): String                = codec.encodeKey(x)
+    override def toJsonSchema: JsonSchema               = codec.toJsonSchema
+  }
 
   override def derivePrimitive[A](
     primitiveType: PrimitiveType[A],
@@ -546,9 +559,19 @@ class JsonCodecDeriver private[json] (
             var offset = 0L
             var idx    = 0
             while (idx < len) {
-              val field                      = fields(idx)
-              val fieldReflect               = field.value
-              val defaultValue               = getDefaultValue(fieldReflect)
+              val field          = fields(idx)
+              val fieldReflect   = field.value
+              val defaultValue   = getDefaultValue(fieldReflect)
+              val isJsonOptional = field.modifiers.exists {
+                case Modifier.config("json.optional", "true") => true
+                case _                                        => false
+              }
+              val optionalJsonSchema =
+                if (isJsonOptional)
+                  field.modifiers.collectFirst { case Modifier.config("json.schema", json) =>
+                    JsonSchema.parse(json).fold(_ => null, identity)
+                  }.filter(_ ne null)
+                else None
               val emptyCollectionConstructor =
                 (if (requireCollectionFields) null
                  else if (fieldReflect.isSequence) {
@@ -577,7 +600,9 @@ class JsonCodecDeriver private[json] (
                 typeTag = Reflect.typeTag(fieldReflect),
                 idx = idx,
                 isOptional = !requireOptionFields && (fieldReflect.isOption || fieldReflect.isMaybe),
-                usesNullSentinel = fieldReflect.isMaybe
+                usesNullSentinel = fieldReflect.isMaybe,
+                isJsonOptional = isJsonOptional,
+                optionalJsonSchema = optionalJsonSchema.orNull
               )
               offset = RegisterOffset.add(Reflect.registerOffset(fieldReflect), offset)
               idx += 1
@@ -620,6 +645,17 @@ class JsonCodecDeriver private[json] (
             private[this] val doReject            = resolvedRejectExtra
 
             require(fieldInfos.length <= 128, "expected up to 128 fields")
+
+            private[this] val directSink: DirectFieldsSink[A] =
+              directFieldsSink(
+                deconstructor,
+                fields,
+                fieldInfos,
+                modifiers,
+                isRecursive,
+                discriminatorField,
+                skipEmptyCollection
+              )
 
             override def decodeValue(in: JsonReader): A = {
               in.nextTokenOrError('{')
@@ -685,8 +721,7 @@ class JsonCodecDeriver private[json] (
               } finally in.pop(usedRegisters)
             }
 
-            override def encodeValue(x: A, out: JsonWriter): Unit = {
-              out.writeObjectStart()
+            private[this] def encodeFields(x: A, out: JsonWriter): Unit = {
               if (discriminatorField ne null) discriminatorField.writeKeyAndValue(out)
               val baseOffset = out.push(usedRegisters)
               try {
@@ -696,7 +731,8 @@ class JsonCodecDeriver private[json] (
                 while (idx < len) {
                   val fieldInfo = fieldInfos(idx)
                   if (fieldInfo.nonEncodeTransient) {
-                    if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(out, baseOffset)
+                    if (fieldInfo.isJsonOptional) fieldInfo.writeJsonOptional(out, baseOffset)
+                    else if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(out, baseOffset)
                     else if (skipNone && fieldInfo.isOptional) fieldInfo.writeOptional(out, baseOffset)
                     else if (skipEmptyCollection && fieldInfo.isCollection) fieldInfo.writeCollection(out, baseOffset)
                     else fieldInfo.writeRequired(out, baseOffset)
@@ -704,6 +740,13 @@ class JsonCodecDeriver private[json] (
                   idx += 1
                 }
               } finally out.pop(usedRegisters)
+            }
+
+            override def encodeValue(x: A, out: JsonWriter): Unit = {
+              out.writeObjectStart()
+              val direct = directSink
+              if (direct ne null) direct.direct.writeFields(x, out, direct)
+              else encodeFields(x, out)
               out.writeObjectEnd()
             }
 
@@ -781,7 +824,8 @@ class JsonCodecDeriver private[json] (
               while (idx < len) {
                 val fieldInfo = fieldInfos(idx)
                 if (fieldInfo.nonEncodeTransient) {
-                  if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(regs, builder)
+                  if (fieldInfo.isJsonOptional) fieldInfo.writeJsonOptional(regs, builder)
+                  else if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(regs, builder)
                   else if (skipNone && fieldInfo.isOptional) fieldInfo.writeOptional(regs, builder)
                   else if (skipEmptyCollection && fieldInfo.isCollection) fieldInfo.writeCollection(regs, builder)
                   else fieldInfo.writeRequired(regs, builder)
@@ -813,11 +857,13 @@ class JsonCodecDeriver private[json] (
                 val field     = fields(idx)
                 if (
                   fieldInfo.nonTransient && {
-                    val schema = fieldInfo.getCodec.toJsonSchema
-                    val name   = fieldInfo.getName
+                    val schema =
+                      if (fieldInfo.optionalJsonSchema ne null) fieldInfo.optionalJsonSchema
+                      else fieldInfo.getCodec.toJsonSchema
+                    val name = fieldInfo.getName
                     properties.add(name, schema)
                     val isRequired =
-                      !(fieldInfo.hasDefault || fieldInfo.isOptional || fieldInfo.isCollection)
+                      !(fieldInfo.hasDefault || fieldInfo.isOptional || fieldInfo.isCollection || fieldInfo.isJsonOptional)
                     var nameWithAliases = Chunk.empty[String]
                     field.modifiers.foreach {
                       case m: Modifier.alias =>
@@ -877,7 +923,7 @@ class JsonCodecDeriver private[json] (
           }
         }
     } else binding.asInstanceOf[BindingInstance[TC, ?, A]].instance
-  }.asInstanceOf[Lazy[JsonCodec[A]]]
+  }.asInstanceOf[Lazy[JsonCodec[A]]].map(codec => nestedJsonCodec(codec))
 
   override def deriveVariant[F[_, _], A](
     cases: IndexedSeq[Term[F, A, ?]],
@@ -1385,6 +1431,7 @@ class JsonCodecDeriver private[json] (
       }
     } else binding.asInstanceOf[BindingInstance[TC, ?, A]].instance
   }.asInstanceOf[Lazy[JsonCodec[A]]]
+    .map(codec => if (typeId == TypeId.of[Json] || typeId.isOption || typeId.isMaybe) codec else nestedJsonCodec(codec))
 
   override def deriveSequence[F[_, _], C[_], A](
     element: Reflect[F, A],
@@ -2661,6 +2708,7 @@ class JsonCodecDeriver private[json] (
               private[this] val constructor   = seqBinding.constructor
               private[this] val elementCodec  = codec.asInstanceOf[JsonCodec[Elem]]
               private[this] val elemClassTag  = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+              private[this] val isList        = deconstructor eq SeqDeconstructor.listDeconstructor
 
               def decodeValue(in: JsonReader): Col[Elem] =
                 if (in.isNextToken('[')) {
@@ -2688,8 +2736,16 @@ class JsonCodecDeriver private[json] (
 
               def encodeValue(x: Col[Elem], out: JsonWriter): Unit = {
                 out.writeArrayStart()
-                val it = deconstructor.deconstruct(x)
-                while (it.hasNext) elementCodec.encodeValue(it.next(), out)
+                if (isList) {
+                  var rest = x.asInstanceOf[List[Elem]]
+                  while (rest.nonEmpty) {
+                    elementCodec.encodeValue(rest.head, out)
+                    rest = rest.tail
+                  }
+                } else {
+                  val it = deconstructor.deconstruct(x)
+                  while (it.hasNext) elementCodec.encodeValue(it.next(), out)
+                }
                 out.writeArrayEnd()
               }
 
@@ -2734,7 +2790,7 @@ class JsonCodecDeriver private[json] (
         }
       }
     } else binding.asInstanceOf[BindingInstance[TC, ?, A]].instance
-  }.asInstanceOf[Lazy[JsonCodec[C[A]]]]
+  }.asInstanceOf[Lazy[JsonCodec[C[A]]]].map(codec => nestedJsonCodec(codec))
 
   override def deriveMap[F[_, _], M[_, _], K, V](
     key: Reflect[F, K],
@@ -2844,7 +2900,7 @@ class JsonCodecDeriver private[json] (
         }
       }
     } else binding.asInstanceOf[BindingInstance[TC, ?, ?]].instance
-  }.asInstanceOf[Lazy[JsonCodec[M[K, V]]]]
+  }.asInstanceOf[Lazy[JsonCodec[M[K, V]]]].map(codec => nestedJsonCodec(codec))
 
   override def deriveDynamic[F[_, _]](
     binding: Binding.Dynamic,
@@ -3009,6 +3065,74 @@ class JsonCodecDeriver private[json] (
     if (requireDefaultValueFields) None
     else fieldReflect.asInstanceOf[Reflect[Binding, A]].getDefaultValue
 
+  private[this] def directFieldTag[F[_, _], A](fieldReflect: Reflect[F, A], codec: JsonCodec[?]): Int =
+    fieldReflect.asPrimitive match {
+      case Some(primitive) =>
+        primitive.primitiveType match {
+          case _: PrimitiveType.Int if (codec eq intCodec)         => 1
+          case _: PrimitiveType.Long if (codec eq longCodec)       => 2
+          case _: PrimitiveType.Float if (codec eq floatCodec)     => 3
+          case _: PrimitiveType.Double if (codec eq doubleCodec)   => 4
+          case _: PrimitiveType.Boolean if (codec eq booleanCodec) => 5
+          case _: PrimitiveType.Byte if (codec eq byteCodec)       => 6
+          case _: PrimitiveType.Char if (codec eq charCodec)       => 7
+          case _: PrimitiveType.Short if (codec eq shortCodec)     => 8
+          case _: PrimitiveType.String if (codec eq stringCodec)   => 9
+          case _                                                   => -1
+        }
+      case None =>
+        if (fieldReflect.isRecord) 0
+        else {
+          val seqOpt = fieldReflect.asSequenceUnknown
+          if (seqOpt.isDefined) {
+            if (TypeId.unapplied(seqOpt.get.sequence.typeId) == TypeId.list) 10
+            else -1
+          } else -1
+        }
+    }
+
+  private[this] def directFieldsSink[F[_, _], A](
+    deconstructor: Deconstructor[A],
+    fields: IndexedSeq[Term[F, A, ?]],
+    fieldInfos: Array[FieldInfo],
+    modifiers: Seq[Modifier.Reflect],
+    isRecursive: Boolean,
+    discriminatorField: DiscriminatorFieldInfo,
+    skipEmptyCollection: Boolean
+  ): DirectFieldsSink[A] = {
+    val direct = deconstructor match {
+      case df: DirectFields[?] => df.asInstanceOf[DirectFields[A]]
+      case _                   => return null
+    }
+    if (isRecursive || (discriminatorField ne null) || modifiers.nonEmpty) return null
+    val len = fieldInfos.length
+    if (
+      !direct.matches(
+        len,
+        (checkIdx: Int, staticName: String, tag: Int) =>
+          checkIdx >= 0 && checkIdx < len && {
+            val field        = fields(checkIdx)
+            val fieldInfo    = fieldInfos(checkIdx)
+            val fieldReflect = field.value
+            val codec        = fieldInfo.getCodec
+            (staticName ne null) && staticName == fieldInfo.getName &&
+            JsonWriter.isNonEscapedAscii(staticName) &&
+            (codec ne null) &&
+            !fieldInfo.hasDefault &&
+            field.modifiers.isEmpty &&
+            fieldReflect.modifiers.isEmpty &&
+            fieldInfo.nonTransient &&
+            fieldInfo.nonEncodeTransient &&
+            !fieldInfo.isOptional &&
+            !fieldInfo.usesNullSentinel &&
+            !fieldInfo.isJsonOptional &&
+            tag == directFieldTag(fieldReflect, codec)
+          }
+      )
+    ) return null
+    new DirectFieldsSink[A](direct, fieldInfos, skipEmptyCollection)
+  }
+
   private[this] def discriminator[F[_, _], A](caseReflect: Reflect[F, A]): Discriminator[?] =
     caseReflect.asVariant.get.variantBinding
       .asInstanceOf[BindingInstance[TC, ?, ?]]
@@ -3025,7 +3149,9 @@ private class FieldInfo(
   typeTag: Int,
   val idx: Int,
   val isOptional: Boolean,
-  val usesNullSentinel: Boolean = false
+  val usesNullSentinel: Boolean = false,
+  val isJsonOptional: Boolean = false,
+  val optionalJsonSchema: JsonSchema = null
 ) {
   var nonTransient: Boolean                        = true
   var nonEncodeTransient: Boolean                  = true
@@ -3136,7 +3262,9 @@ private class FieldInfo(
   def setMissingValueOrError(in: JsonReader, baseOffset: RegisterOffset): Unit = {
     val offset = this.offset + baseOffset
     val regs   = in.registers
-    if (defaultValue ne None) {
+    if (isJsonOptional) {
+      regs.setObject(offset, null)
+    } else if (defaultValue ne None) {
       val dv = defaultValue.get
       (typeTag: @switch) match {
         case 0 => regs.setObject(offset, dv.asInstanceOf[AnyRef])
@@ -3161,7 +3289,9 @@ private class FieldInfo(
   }
 
   def setMissingValueOrError(regs: Registers): Unit =
-    if (defaultValue ne None) {
+    if (isJsonOptional) {
+      regs.setObject(offset, null)
+    } else if (defaultValue ne None) {
       val dv = defaultValue.get
       (typeTag: @switch) match {
         case 0 => regs.setObject(offset, dv.asInstanceOf[AnyRef])
@@ -3307,6 +3437,19 @@ private class FieldInfo(
     }
   }
 
+  def writeJsonOptional(out: JsonWriter, baseOffset: RegisterOffset): Unit = {
+    val value = out.registers.getObject(offset + baseOffset)
+    if (value ne null) {
+      writeKey(out)
+      codec.asInstanceOf[JsonCodec[AnyRef]].encodeValue(value, out)
+    }
+  }
+
+  def writeJsonOptional(regs: Registers, builder: ChunkBuilder[(String, Json)]): Unit = {
+    val value = regs.getObject(offset)
+    if (value ne null) builder.addOne((name, codec.asInstanceOf[JsonCodec[AnyRef]].encodeValue(value)))
+  }
+
   def writeOptional(out: JsonWriter, baseOffset: RegisterOffset): Unit = {
     val value    = out.registers.getObject(offset + baseOffset)
     val isAbsent =
@@ -3327,7 +3470,10 @@ private class FieldInfo(
   }
 
   def writeCollection(out: JsonWriter, baseOffset: RegisterOffset): Unit =
-    out.registers.getObject(offset + baseOffset) match {
+    writeCollectionValue(out, out.registers.getObject(offset + baseOffset))
+
+  def writeCollectionValue(out: JsonWriter, value: AnyRef): Unit =
+    value match {
       case value: Iterable[?] =>
         if (value.nonEmpty) {
           writeKey(out)
@@ -3418,6 +3564,66 @@ private class FieldInfo(
   private[this] def writeKey(out: JsonWriter): Unit =
     if (isNonEscapedAsciiName) out.writeNonEscapedAsciiKey(name)
     else out.writeKey(name)
+}
+
+private final class DirectFieldsSink[A](
+  val direct: DirectFields[A],
+  fieldInfos: Array[FieldInfo],
+  skipEmptyCollection: Boolean
+) extends DirectFields.Sink[JsonWriter] {
+  override def writeInt(out: JsonWriter, name: String, value: Int): Unit = {
+    out.writeNonEscapedAsciiKey(name)
+    out.writeVal(value)
+  }
+
+  override def writeLong(out: JsonWriter, name: String, value: Long): Unit = {
+    out.writeNonEscapedAsciiKey(name)
+    out.writeVal(value)
+  }
+
+  override def writeFloat(out: JsonWriter, name: String, value: Float): Unit = {
+    out.writeNonEscapedAsciiKey(name)
+    out.writeVal(value)
+  }
+
+  override def writeDouble(out: JsonWriter, name: String, value: Double): Unit = {
+    out.writeNonEscapedAsciiKey(name)
+    out.writeVal(value)
+  }
+
+  override def writeBoolean(out: JsonWriter, name: String, value: Boolean): Unit = {
+    out.writeNonEscapedAsciiKey(name)
+    out.writeVal(value)
+  }
+
+  override def writeByte(out: JsonWriter, name: String, value: Byte): Unit = {
+    out.writeNonEscapedAsciiKey(name)
+    out.writeVal(value)
+  }
+
+  override def writeChar(out: JsonWriter, name: String, value: Char): Unit = {
+    out.writeNonEscapedAsciiKey(name)
+    out.writeVal(value)
+  }
+
+  override def writeShort(out: JsonWriter, name: String, value: Short): Unit = {
+    out.writeNonEscapedAsciiKey(name)
+    out.writeVal(value)
+  }
+
+  override def writeString(out: JsonWriter, name: String, value: String): Unit = {
+    out.writeNonEscapedAsciiKey(name)
+    out.writeVal(value)
+  }
+
+  override def writeObject(out: JsonWriter, index: Int, name: String, value: AnyRef): Unit = {
+    val fieldInfo = fieldInfos(index)
+    if (skipEmptyCollection && fieldInfo.isCollection) fieldInfo.writeCollectionValue(out, value)
+    else {
+      out.writeNonEscapedAsciiKey(name)
+      fieldInfo.getCodec.asInstanceOf[JsonCodec[AnyRef]].encodeValue(value, out)
+    }
+  }
 }
 
 private class DiscriminatorFieldInfo(name: String, value: String) {

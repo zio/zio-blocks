@@ -53,10 +53,10 @@ In this guide, we let the schema do this work. `Schema#diff` compares any two va
 This guide builds on [Your First Schema](./your-first-schema.md): you should know how to derive a `Schema` for a case class. Add the schema module to your `build.sbt` (see [How to Add ZIO Blocks to Your Build](../getting-started/installation.md) for the full setup):
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "@VERSION@"
 
-// Scala 3.9 and newer
+// Scala 3.10 and newer
 libraryDependencies += "dev.zio" %% "zio-blocks-next-schema" % "@VERSION@"
 scalacOptions += "-experimental"
 ```
@@ -475,7 +475,7 @@ The result has two `remove` operations at index 1, because the first removal shi
 Rfc6902.fromJsonPatch(retagged, retagged.diff(trimmed)).map(_.print).foreach(println)
 ```
 
-The conversion loses some detail, and it needs the source document. A number delta becomes a `replace` with the new number, which the converter computes from the source, and a string edit becomes a `replace` of the whole string. The result says "set the price to 39.99", not "lower it by 5.00". The converter accepts the patches that `Json#diff` and `JsonPatch.diff` produce, whose operations all sit at the root path, and returns `Left` for a hand-built patch with a deeper path. Going the other way, reading an RFC 6902 patch that another system sends us, is out of scope for this guide.
+The conversion loses some detail, and it needs the source document. A number delta becomes a `replace` with the new number, which the converter computes from the source, and a string edit becomes a `replace` of the whole string. The result says "set the price to 39.99", not "lower it by 5.00". The converter accepts the patches that `Json#diff` and `JsonPatch.diff` produce, whose operations all sit at the root path, and returns `Left` for a hand-built patch with a deeper path. Going the other way, reading an RFC 6902 patch that another system sends us, is out of scope for this guide; use a dedicated JSON Patch library for inbound patches.
 
 ## Putting It Together
 

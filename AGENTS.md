@@ -1,6 +1,7 @@
 # ZIO Blocks Agent Guidelines
 
-Zero-dependency Scala building blocks (2.13 + 3.x; JVM/JS).
+Zero-dependency Scala building blocks (Scala 3; Scala 2.13 only for the `bytes`, `chunk`, `typeid`,
+`maybe`, `markdown` and `schema` foundation modules, JVM only).
 
 ## Setup
 
@@ -50,7 +51,7 @@ Validate any change near these loops against the streams JMH benchmarks (`stream
 ```bash
 # Discover project names and Scala versions
 sbt projects
-sbt 'show crossScalaVersions'              # note the 2.13.x version
+sbt 'show crossScalaVersions'              # 2.13.18 appears only on the six foundation modules
 
 # sbt command template (use for ALL sbt invocations):
 GD="$(git rev-parse --absolute-git-dir)" && mkdir -p "$GD/agent-logs"   # works in worktrees, where .git is a file
@@ -83,15 +84,10 @@ mdoc captures only Scala's `Console.out` (`println`), not `System.out` or `Syste
 A page that starts the JDK HTTP server (`com.sun.net.httpserver`) inside mdoc loses everything the handler threads print: the JDK creates its dispatcher thread without inheriting thread-locals, so `Console.out` on that thread is the terminal, not mdoc's capture. Capture `Console.out` once in an `mdoc:invisible` block at the top of the page and have every thread write to that stream (see `PageOutput` in `docs/guides/small-json-backend-from-blocks.md`); mdoc keeps one console per page, so lines still land under the statement that is running.
 If mdoc reports `skipping file, the compiler produced no classfiles and reported no errors`, the Scala 3 compiler crashed on the page; mdoc hides the stack trace. mdoc compiles a page's blocks as members of a class, so reproduce with `scala-cli compile` on the same code wrapped in `class Outer { ... }` to see the crash. Bisect a page by running mdoc on one truncated copy at a time: with several files in one `--in` directory, mdoc reports only the first failure and leaves the other outputs unevaluated. One known trigger is in `docs/dev/library-issues.md` (a sealed trait whose case classes sit in its companion, inside a class).
 
-`<scala2>` = the 2.13.x version from `show crossScalaVersions`.
+`<scala2>` = `2.13.18`, the version the six foundation modules cross-build; the root `crossScalaVersions` no longer lists 2.13.
 
 Not every project supports every version — check `show <project>/crossScalaVersions` if
-`++3.9.0` doesn't apply. One exception worth knowing: `streamsJVM`/`streamsJS`/
-`asyncJVM`/`asyncJS` don't support `3.8.3` by default (it's deliberately excluded
-so `sbt ci-release` never mixes it with modules that don't — see
-`golemStreamsAsyncVersion`'s doc comment in `build.sbt`), so testing them at
-`3.8.3` (the Scala version the external `golemcloud/golem` Scala SDK is pinned to)
-requires prefixing with the `golemStreamsAsyncVersion` command alias.
+`++3.9.0` doesn't apply.
 
 ## Workflow
 
@@ -119,11 +115,18 @@ Enter only when fast loop is green. Run in order:
     - `typeid*` → `scaladoc-check`, `maybe*`, `context*`, `schema*`, `docs`
     - `async*` → `scaladoc-check`, `streams*`, `async-benchmarks*`, `docs`
     - `html*` → `scaladoc-check`, `datastar*`, `htmx*`, `docs`
+    - `schema-messagepack*` → `scaladoc-check`, `docs`
+    - `http-model-schema*` → `scaladoc-check`, `docs`
     - `http-model*` → `scaladoc-check`, `http-model-schema*`, `endpoint*`, `datastar*`, `htmx*`, `docs`
     - `sql*` → `scaladoc-check-scala3`, `sql-zio`, `dataMigration*`, `projection*`, `sql-benchmarks`, `docs`
     - `sql-zio` → `scaladoc-check-scala3`, `docs`
     - `jwt*` → `scaladoc-check`, `docs`
+    - `markdown*` → `scaladoc-check`, `schema*`, `endpoint*`, `openapi*`, `schema-yaml*`, `docs`
     - `schema-toon*`, `schema-xml*`, `schema-yaml*` → `scaladoc-check`, `docs` (plus `benchmarks` for toon, `config-yaml*` for yaml)
+    - `endpoint*` → `scaladoc-check`, `docs`
+    - `maybe*` → `scaladoc-check`, `schema*`, `config*`, `http-model*`, `dataMigration*`, `docs`
+    - `combinators*` → `scaladoc-check`, `async*`, `streams*`, `endpoint*`, `docs`
+    - `context*` → `scaladoc-check`, `scope*`, `telemetry*`, `docs`
 
     If unsure, check `dependsOn` in `build.sbt` / `project/*.scala`.
 
@@ -178,6 +181,10 @@ PR already open (check!) and think you're done? Push, update PR title/descriptio
 When waiting on PR checks, suppress watch output to avoid context bloat:
 `sleep 30 && gh pr checks <PR> --watch --fail-fast > /dev/null 2>&1 || true && gh pr checks <PR>`
 
+### CI affected-project filtering
+
+On pull requests, `.github/scripts/ci-changes.sh` computes the changed-file list against the base SHA and writes coarse flags to `GITHUB_ENV`; `project/CiWorkflow.scala` gates the landing, docs, and example jobs/steps on them. The `testJVM`, `testJS`, `docJVM`, and `docJS` sbt commands read `ZIO_BLOCKS_CHANGED_FILES_FILE` through `project/CiAffected.scala` and `project/AffectedProjects.scala` and run only affected projects plus their reverse dependency closure (including `test->test` and cross-platform shared paths). Build-global paths (`build.sbt`, `project/**`, `.github/**`), unknown paths, empty/failed diffs, and non-PR events (push, release, `workflow_dispatch`) force a full run; local invocations without those env vars run everything as before. `sbt ciAffectedPlan` prints the selection, flags, and affected examples for a changed-files file; `sbt ciWriteAffectedExamples` writes the affected example directory list used by `testExamples`. Keep the workflow generated via `sbt ciGenerateGithubWorkflow` / verified by `sbt ciCheckGithubWorkflow`, but run those two commands from a git checkout whose origin is `https://github.com/zio/zio-blocks.git` (a temporary clone): in a jj workspace with no `.git`, `ciCheckGithubWorkflow` rewrites the workflows without the upstream repository guards and then fails.
+
 ## Boundaries
 
 ### Always
@@ -186,7 +193,7 @@ When waiting on PR checks, suppress watch output to avoid context bloat:
 - Update AGENTS.md if you find errors or gaps
 - In the middle of executing a skill, if you discover a deviation from the skill's instructions, encounter missing information or unclear guidance, or discover a better approach than what was written, update that skill file to reflect what you learned.
 - Treat docs as part of the change: new data type, new feature, API change, or API removal isn't done until its `docs/` page(s) match
-- Write Scaladoc by [docs/dev/scaladoc-style.md](docs/dev/scaladoc-style.md). Examples in `async`, `chunk`, `schema`, `schema-avro`, `schema-bson`, `schema-csv`, `schema-thrift`, `schema-toon`, `schema-xml`, `schema-yaml`, `scope`, `streams`, `config`, `config-hocon`, `config-json`, `config-yaml`, `typeid`, `http-model`, `html` and `jwt` Scaladoc are compiled by one project, `scaladoc-check`: run `sbt --client "++3.9.0; scaladoc-check/test; ++3.10.0; scaladoc-check/test; ++2.13.18; scaladoc-check/test"` after touching them (its cross versions; `show scaladoc-check/crossScalaVersions` lists them, and 3.3.7 is no longer one, so `++3.3.7` fails at once). To check another module, add it to `scaladocCheckedModules` in `build.sbt`; if its package is not `zio.blocks.<module-dir>` (with `-` read as `.`), first add it to `packageOverrides` in `project/ScaladocSnippets.scala` (as `http-model` -> `zio.http`). `sql` and `sql-zio` are built for Scala 3 only, so their examples are compiled by a second project, `scaladoc-check-scala3`, which builds on 3.x only: run `sbt --client "++3.9.0; scaladoc-check-scala3/test; ++3.10.0; scaladoc-check-scala3/test"` after touching them. A Scala-3-only module joins it through `scaladocCheckedScala3Modules` in `build.sbt`. Its `sql` examples get `import zio.blocks.sql.{zio => _, _}`, so they compile as for a user without `sql-zio` (see the `zio` shadowing note above).
+- Write Scaladoc by [docs/dev/scaladoc-style.md](docs/dev/scaladoc-style.md). Examples in `async`, `bytes`, `chunk`, `schema`, `schema-avro`, `schema-bson`, `schema-csv`, `schema-thrift`, `schema-toon`, `schema-xml`, `schema-yaml`, `scope`, `streams`, `config`, `config-hocon`, `config-json`, `config-yaml`, `typeid`, `http-model`, `http-model-schema`, `schema-messagepack`, `html`, `jwt`, `endpoint`, `maybe`, `combinators`, `context`, `markdown`, `openapi`, `codegen`, `smithy`, `mux` and `ringbuffer` Scaladoc are compiled by one project, `scaladoc-check`: run `sbt --client "++3.9.0; scaladoc-check/test; ++3.10.0; scaladoc-check/test"` after touching them (its cross versions; `show scaladoc-check/crossScalaVersions` lists them — it is Scala 3 only since the 2.13 lane shrank to the foundation modules, so `++2.13.18` fails at once). To check another module, add it to `scaladocCheckedModules` in `build.sbt`; if its package is not `zio.blocks.<module-dir>` (with `-` read as `.`), first add it to `packageOverrides` in `project/ScaladocSnippets.scala` (as `http-model` -> `zio.http`; `dataMigration`, `htmx` and `datastar` are there too). `sql`, `sql-zio`, `projection`, `dataMigration`, `htmx` and `datastar` are built for Scala 3 only, so their examples are compiled by a second project, `scaladoc-check-scala3`, which builds on 3.x only: run `sbt --client "++3.9.0; scaladoc-check-scala3/test; ++3.10.0; scaladoc-check-scala3/test"` after touching them. A Scala-3-only module joins it through `scaladocCheckedScala3Modules` in `build.sbt`. Its `sql` and `sql-zio` examples use a plain `import zio.blocks.sql._` (both live in that package). `telemetry` and `otel` need JDK 21 or newer to compile (the `telemetry` jar is class file 65), and `scaladoc-check` also runs on JDK 17, so their examples are compiled by a third project, `scaladoc-check-jdk21`, which only runs on JDK 21+ (`testJVMScala3Command` adds it on JDK 25 like telemetry's own tests): run `sbt --client --java-home <jdk21+> "++3.9.0; scaladoc-check-jdk21/test; ++3.10.0; scaladoc-check-jdk21/test"` after touching them. A JDK-21 module joins it through `scaladocCheckedJdk21Modules` in `build.sbt`.
 - Use the [documentation skills](#documentation-skills) for every docs change
 - In tutorials and guides, prefer ZIO Blocks APIs over JDK, Scala or third-party ones when a module covers the need.
 - **Report every bug you find while writing docs, but don't edit `docs/dev/library-issues.md` or `docs/dev/docs-issues.md` yourself.** One coordinating session maintains those files, so guide PRs don't conflict on them. Send the coordinator the complete entry, ready to paste, and name its file and section: `library-issues.md` (Library bugs, Usability traps, Test and CI) or `docs-issues.md` (Documentation errors, Docs tooling and examples). If no coordinating session is running, add the entry yourself in a separate `docs(dev)` commit. This includes library bugs and reference pages that contradict the source. Follow the shape of the existing entries: where it was found (page, date, commit, and whether it is the same at the latest release tag), a summary, a complete reproducer, the expected behaviour, the root cause with `file:line`, the impact, the test gap, and a suggested fix. The reproducer must be self-contained: imports, Scala and artifact versions, the file name and run command (`Repro.sc` for a script with top-level statements), and the real output pasted as `// ...` comments. Run it exactly as written before sending it (`scala-cli` against the published artifacts works), and never hand-write the output. Never link `docs/dev/` from a published page: the website excludes that directory, so the link fails the site build (`Build Docs`) even though scoped mdoc only warns. Name the bug in plain text ("a known bug in 0.0.56") or link the GitHub issue.

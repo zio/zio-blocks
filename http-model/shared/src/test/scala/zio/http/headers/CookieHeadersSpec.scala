@@ -16,6 +16,8 @@
 
 package zio.http
 
+import zio.http.HeaderCodecResultOps.*
+
 import _root_.zio.test._
 import Header._
 
@@ -25,8 +27,8 @@ object CookieHeadersSpec extends ZIOSpecDefault {
       test("parse and render") {
         val result = CookieHeader.parse("session=abc123; theme=dark")
         assertTrue(
-          result == Right(CookieHeader("session=abc123; theme=dark")),
-          result.map(_.headerName) == Right("cookie")
+          result == (CookieHeader("session=abc123; theme=dark")),
+          result.map(_.headerName) == ("cookie")
         )
       },
       test("render") {
@@ -37,8 +39,8 @@ object CookieHeadersSpec extends ZIOSpecDefault {
       test("parse and render") {
         val result = SetCookieHeader.parse("session=abc123; Path=/; HttpOnly")
         assertTrue(
-          result == Right(SetCookieHeader("session=abc123; Path=/; HttpOnly")),
-          result.map(_.headerName) == Right("set-cookie")
+          result == (SetCookieHeader("session=abc123; Path=/; HttpOnly")),
+          result.map(_.headerName) == ("set-cookie")
         )
       },
       test("render") {

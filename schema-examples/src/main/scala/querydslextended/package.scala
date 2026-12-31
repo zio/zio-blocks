@@ -38,7 +38,7 @@ package object querydslextended {
   // SQL rendering helpers
   // ---------------------------------------------------------------------------
 
-  def columnName(optic: zio.blocks.schema.Optic[_, _]): String =
+  def columnName(optic: zio.blocks.schema.Optic[?, ?]): String =
     optic.toDynamic.nodes.collect { case f: DynamicOptic.Node.Field => f.name }.mkString("_")
 
   def columnName(optic: DynamicOptic): String =

@@ -3,7 +3,7 @@ id: html
 title: "HTML"
 ---
 
-`zio-blocks-html` is a **type-safe HTML templating library** providing immutable data structures and a fluent DSL for building HTML, CSS, and JavaScript. It offers compile-time safety, automatic XSS protection, and zero-dependency simplicity across Scala 2.13, 3.x, and both JVM and Scala.js platforms.
+`zio-blocks-html` is a **type-safe HTML templating library** providing immutable data structures and a fluent DSL for building HTML, CSS, and JavaScript. It offers compile-time safety, automatic XSS protection, and zero-dependency simplicity across Scala 3.9 and 3.10, on both the JVM and Scala.js.
 
 Core types: `Dom` (HTML tree), `CssSelector` (CSS queries), `DomSelection` (DOM navigation), `Css` (stylesheets), `Js` (JavaScript expressions).
 
@@ -47,7 +47,7 @@ case class CssSelector.Class(name: String) extends CssSelector
 // Css variants
 sealed trait Css
 case class Css.Rule(selector: CssSelector, declarations: Chunk[Css.Declaration]) extends Css
-case class Css.Declaration(property: String, value: String) extends Css
+final case class Css.Declaration private (property: String, value: String) // not a Css; built through Css.Declaration.apply
 ```
 
 ## Motivation
@@ -77,19 +77,21 @@ Template engines with runtime parsing add overhead and complexity:
 Add to `build.sbt`:
 
 ```
+// ZIO Blocks html module
 libraryDependencies += "dev.zio" %% "zio-blocks-html" % "@VERSION@"
 ```
 
 For Scala.js projects, use `%%%`:
 
 ```
+// ZIO Blocks html module
 libraryDependencies += "dev.zio" %%% "zio-blocks-html" % "@VERSION@"
 ```
 
-Supported Scala versions: 2.13.x and 3.x
+Supported Scala versions: 3.9.x and 3.10.x
 
 :::note
-The `html` module depends transitively on `zio-blocks-schema` and `zio-blocks-chunk`. The schema dependency enables `ToJs` auto-derivation via JSON encoding — if your type has a `Schema` instance, it automatically becomes usable in `js"..."` expressions.
+The `html` module depends directly on `zio-blocks-schema` and `zio-blocks-chunk`. The schema dependency enables `ToJs` auto-derivation via JSON encoding — if your type has a `Schema` instance, it automatically becomes usable in `js"..."` expressions.
 :::
 
 ## Overview: How They Work Together
@@ -144,9 +146,9 @@ The module is organized around five core subsystems that compose together:
 
 The `Dom` sealed trait is the core data model. Everything in the module works with or produces `Dom` nodes.
 
-### The Five Node Types
+### The Node Types
 
-A `Dom` tree is composed of five node types:
+A `Dom` tree is composed of seven node types, described below: `Text`, `Generic`, `Script`, `Style`, `Doctype`, `Empty` and `Dom.Element.Void` (a node type of its own, described in [Dom.Element.Void](#domelementvoid)):
 
 #### Dom.Text
 
@@ -237,7 +239,7 @@ val tree = div(p("A"), span("B"), p("C"))
 val paragraphs = tree.collect { case el: Dom.Element if el.tag == "p" => el }
 ```
 
-**`Dom#filter(predicate: Dom => Boolean): Dom`** — Removes any node for which the predicate returns false. Non-matching nodes are replaced with `Dom.Empty`, and their children are lost. Matching elements have their children recursively filtered:
+**`Dom#filter(predicate: Dom => Boolean): Dom`** — Removes any node for which the predicate returns false. A failing child is removed from its parent together with its subtree; when the root itself fails, the result is `Dom.Empty`. Matching elements have their children recursively filtered:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -342,9 +344,9 @@ val link = a(
 
 ### Multi-Valued Attributes: Override vs Accumulate
 
-For attributes that can have multiple values (`class`, `rel`, `accept`), you can override or accumulate:
+For attributes that can have multiple values (`class`, `rel`), you can override or accumulate:
 
-- **`:=` (override)** — Replaces any previous value. Last assignment wins:
+- **`:=` (override)** — Replaces any earlier `:=` value, so the last `:=` wins. Values added with `+=` are always appended, so `className += "sale", className := "card"` renders `class="card sale"`:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -487,6 +489,88 @@ val card = div(
 ))
 ```
 
+### DomModifier and the Conversion Type Classes
+
+Everything passed to an element factory becomes a `DomModifier` — a deferred description of one modification, collected during construction and applied in a batch. The ADT has four cases:
+
+```scala
+sealed trait DomModifier {
+  def applyTo(element: Dom.Element): Dom.Element
+}
+
+object DomModifier {
+  final case class AddAttr(attr: Dom.Attribute)            extends DomModifier
+  final case class AddChild(child: Dom)                    extends DomModifier
+  final case class AddChildren(children: Chunk[Dom])       extends DomModifier
+  final case class AddEffects(effects: Chunk[DomModifier]) extends DomModifier
+}
+```
+
+`AddEffects` is what makes the ADT recursive, so a group of modifications can be passed as one value and applied as a unit.
+
+`DomModifier#applyTo` applies a single effect and returns the modified element. It is the direct path, and the one to avoid in a loop:
+
+```scala mdoc:silent
+import zio.blocks.html._
+
+val withId = DomModifier.AddAttr(id := "main").applyTo(div)
+```
+
+Each call produces a fresh element, so applying effects one at a time allocates an intermediate per effect:
+
+```scala mdoc
+withId.render
+```
+
+:::note[Prefer the factory for multiple effects]
+A factory call such as `div(a, b, c)` applies every effect in one pass. Calling `DomModifier#applyTo` repeatedly rebuilds the element each time. Use `DomModifier#applyTo` for a single effect computed at runtime, and the factory syntax for everything else.
+:::
+
+`DomModifierConversions` supplies the implicit that turns any `A` with a `ToModifier[A]` instance into a `DomModifier`, which is why strings, elements, and collections can be passed to a factory interchangeably.
+
+#### ToDom
+
+`ToDom[A]` converts a value into a `Dom` node. It is contravariant, and the instance set covers `Dom` itself, `Dom.Element`, `Dom.Text`, `String`, `Int`, `Long`, `Double`, `Boolean`, plus derived instances for `Option` and `Iterable`.
+
+The two derived instances have behaviour worth knowing, because both can produce a node you did not write. `None` becomes `Dom.Empty`, which renders as nothing:
+
+```scala mdoc:silent:reset
+import zio.blocks.html._
+
+val absent  = ToDom[Option[String]].toDom(None)
+val present = ToDom[Option[String]].toDom(Some("hello"))
+```
+
+That is what lets an optional value be dropped into a template without a conditional:
+
+```scala mdoc
+absent.render
+present.render
+```
+
+`Iterable` is the surprising one. An empty collection becomes `Dom.Empty` and a single-element collection becomes that element, but **two or more elements are wrapped in a `<span>`**:
+
+```scala mdoc
+ToDom[Iterable[String]].toDom(Nil).render
+ToDom[Iterable[String]].toDom(List("a")).render
+ToDom[Iterable[String]].toDom(List("a", "b")).render
+```
+
+:::warning[Collections of two or more get a wrapper element]
+`ToDom` has to return a single `Dom`, so a multi-element `Iterable` is wrapped in a `<span>`. That inserts an element into your markup which is invalid inside `<ul>`, `<table>`, and `<select>`, and which affects CSS descendant selectors. To splice a collection without a wrapper, pass it to a factory — `ul(items.map(li(_)))` uses the collection overload and adds the children directly.
+:::
+
+#### ToText
+
+`ToText[A]` converts a value to a plain `String` rather than a DOM node. Instances cover `String`, `Int`, `Long`, `Double`, `Float`, `Boolean`, `Char`, `Byte`, `Short`, `BigInt`, and `BigDecimal`:
+
+```scala mdoc
+ToText[Int].toText(42)
+ToText[BigDecimal].toText(BigDecimal("1.50"))
+```
+
+There is deliberately no `ToText[Dom]`: rendering an element to text is `Dom#render`, whereas `ToText` is for values that are already scalar.
+
 ### Dom.Element.Void
 
 Void HTML elements (`br`, `hr`, `img`, `input`, `meta`, `link`, `area`, `base`, `col`, `embed`, `param`, `source`, `track`, `wbr`) are a **separate type** from `Dom.Element` — they extend `Dom.Element.Void` which extends `Dom` directly (not `Dom.Element`). This means they **structurally cannot have children** — passing a modifier like a string or another element to a void element factory is a **compile-time error**:
@@ -573,6 +657,80 @@ factory. Compose those tables with the `html""` interpolator or generic
 elements.
 :::
 
+### How the Constraint Is Encoded
+
+Each constrained factory takes a union type directly:
+
+```scala
+def ul(
+  effect: Dom.Attribute | Dom.Element.Li,
+  effects: (Dom.Attribute | Dom.Element.Li)*
+): Dom.Element
+```
+
+Call sites are simply `ul(id := "menu", li("Home"))`. The encoding only becomes visible when you name the argument type:
+
+| Factory                | Argument type                             |
+| ---------------------- | ------------------------------------------ |
+| `ul(...)`, `ol(...)`   | `Dom.Attribute \| Dom.Element.Li`           |
+| `tr(...)`              | `Dom.Attribute \| Dom.Element.Cell`         |
+| `table(...)`           | `Dom.Attribute \| Dom.Element.Tr`           |
+| `select(...)`          | `Dom.Attribute \| Dom.Element.SelectChild`  |
+| `optgroup(...)`        | `Dom.Attribute \| Dom.Element.Opt`          |
+| `script(...)`          | `Dom.Attribute \| Js`                       |
+| `style(...)`           | `Dom.Attribute \| Css`                      |
+
+Writing a function that forwards to one of these factories means naming the union type:
+
+```scala
+def menu(items: (Dom.Attribute | Dom.Element.Li)*): Dom.Element =
+  ul(items.head, items.tail*)
+```
+
+Taking `Iterable[Dom.Element.Li]` is often simpler, since `ul`, `ol`, `tr`, `table`, `optgroup` and `select` each have a collection overload (`script` and `style` have none).
+
+### Concrete Element Classes
+
+The marker traits are implemented by case classes named after their tag: `LiElement`, `ThElement`, `TdElement`, `TrElement`, `OptElement`, and `OptgroupElement`. Each holds `attributes` and `children` and hard-codes its `tag`, which is what makes a value typed `Dom.Element.Li` guaranteed to render as `<li>`.
+
+You do not normally name them — the factories return the marker trait, not the implementation — but they appear in pattern matches over a DOM tree and in `toString` output. Because equality is structural, matching on `Dom.Element.Generic` will *not* catch a factory-produced `li`, even though the two are equal:
+
+```scala mdoc:silent
+import zio.blocks.html._
+
+val item = li("Home")
+```
+
+The factory returns the marker type, and the runtime class is the implementation behind it:
+
+```scala mdoc
+item.getClass.getSimpleName
+```
+
+Matching against `Generic` at that static type does not merely fail — it does not compile. `Dom.Element.Li` and `Generic` are disjoint, so the compiler reports the case as unreachable:
+
+```scala mdoc:fail
+item match {
+  case _: Dom.Element.Generic => "matched Generic"
+  case _                      => "no match"
+}
+```
+
+Widening to `Dom.Element` makes the match legal, and then `Generic` simply does not match:
+
+```scala mdoc
+val widened: Dom.Element = item
+widened match {
+  case _: Dom.Element.Generic => "matched Generic"
+  case _: Dom.Element.Li      => "matched Li"
+  case _                      => "no match"
+}
+```
+
+:::note[Structural equality, disjoint types]
+`li("Home") == Generic("li", ...)` is `true`, but `LiElement` is not a `Generic` and never matches one. Equality is structural and crosses classes; the types do not. Match on the marker trait, or on `Dom.Element` plus `tag`, rather than on a concrete class.
+:::
+
 ### Equality Across Element Classes
 
 Element equality is structural (tag + attributes + children + text-escaping
@@ -602,11 +760,11 @@ The module provides four string interpolators: `html""`, `css""`, `js""`, and `s
 
 The `html""` interpolator is **position-aware**: it detects whether each interpolated argument is in an attribute-value position or content position, then summons the appropriate typeclass.
 
-The `html""` interpolator determines position based on the preceding string:
+The `html""` interpolator scans the template to find each value's position:
 
 **Position detection:**
-- **Attribute position**: if the preceding string part ends with `=`, `='`, or `="`, the next argument is treated as an attribute value and uses `ToAttrValue[A]`
-- **Content position**: otherwise, the argument is treated as element content and uses `ToElements[A]`
+- **Attribute position**: a value inside a quoted attribute value, or after `=` in an unquoted one, is treated as an attribute value and uses `ToAttrValue[A]`
+- **Content position**: any other value is treated as element content and uses `ToElements[A]`
 
 Position-aware interpolation enables safe attribute values and content:
 
@@ -617,11 +775,11 @@ val name = "Alice"
 val age = 30
 
 // name is in content position → ToElements[String]
-// age is in attribute position → ToAttrValue[Int]
-val elem = html"""<div id="user-$age" class="profile">User: $name</div>"""
+// age is in attribute position (the whole value) → ToAttrValue[Int]
+val elem = html"""<div id=$age class="profile">User: $name</div>"""
 ```
 
-**Single-root requirement**: The `html""` interpolator requires a **single root element**. Multiple top-level nodes cause an exception at runtime (Scala 2) or compile error for static templates (Scala 3):
+**Single-root requirement**: The `html""` interpolator requires a **single root element**. Multiple top-level nodes cause a compile error for static templates and an exception at runtime for dynamic ones. Whitespace around the root counts too: a template that starts or ends with a newline has three top-level nodes, so begin the template with the root tag and end it right after the closing tag. Values can be whole attributes (`id=$age`) or part of a quoted attribute value (`id="user-$age"`), and both render with a single layer of escaping:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -642,7 +800,7 @@ val safe = html"<p>$userInput</p>"
 ```
 
 :::danger
-The `html""` interpolator requires a **single root element**. On Scala 3, pure-static templates with multiple roots fail at compile time. On Scala 2 or for dynamic templates, the error occurs at evaluation time. Always wrap multiple elements in a container (e.g., `<div>`).
+The `html""` interpolator requires a **single root element**. Pure-static templates with multiple roots fail at compile time; for dynamic templates the error occurs at evaluation time. Always wrap multiple elements in a container (e.g., `<div>`).
 :::
 
 ### `css""` Interpolator
@@ -688,17 +846,15 @@ val code = js"console.log($message); alert($count);"
 Never interpolate untrusted user input directly into `js""`. The interpolator escapes string values, but the `Js` value is rendered without additional escaping in script elements. Always use `ToJs[String]` (which automatically quotes and escapes) for any untrusted input.
 :::
 
-The interpolator protects against `</script>` injection by escaping `<` and `>` as Unicode escapes:
+The interpolator renders a `String` value as a quoted JavaScript literal, writing `<` and `>` as Unicode escapes:
 
-```scala mdoc:compile-only
+```scala mdoc:nest
 import zio.blocks.html._
 
 val userInput = "if (x < y) alert('<script>');"
 val code = js"let check = $userInput"
 
 println(code.value)
-// let check = "if (x < y) alert('<script>');"
-// (with < and > characters escaped as < and > in actual output)
 ```
 
 ### `selector""` Interpolator
@@ -776,6 +932,84 @@ val startsWithHref = a.withAttributeStarting("href", "https")      // a[href^="h
 val endsWithPng = img.withAttributeEnding("src", ".png")           // img[src$=".png"]
 ```
 
+### The Selector ADT
+
+The DSL operators are constructors: each one builds a `CssSelector` node, and the result is an ordinary sealed ADT you can pattern match on. That matters when a selector arrives from elsewhere — a stylesheet you are rewriting, a rule you are inspecting — rather than being written inline.
+
+Every operator and its node:
+
+| Expression                              | Node                                    | Renders as        |
+| --------------------------------------- | --------------------------------------- | ----------------- |
+| `CssSelector.Element("div")`            | `Element(tag)`                           | `div`             |
+| `CssSelector.Class("active")`           | `Class(name)`                            | `.active`         |
+| `CssSelector.Id("header")`              | `Id(name)`                               | `#header`         |
+| `CssSelector.Universal`                 | `Universal`                              | `*`               |
+| `div > span`                            | `Child(parent, child)`                   | `div > span`      |
+| `div >> span`                           | `Descendant(parent, descendant)`         | `div span`        |
+| `div + span`                            | `AdjacentSibling(previous, next)`        | `div + span`      |
+| `div ~ span`                            | `GeneralSibling(previous, sibling)`      | `div ~ span`      |
+| `div & CssSelector.Class("active")`     | `And(left, right)`                       | `div.active`      |
+| `div \| span`                           | `Or(left, right)`                        | `div, span`       |
+| `a.hover`                               | `PseudoClass(inner, pseudoClass)`        | `a:hover`         |
+| `div.before`                            | `PseudoElement(inner, pseudoElement)`    | `div::before`     |
+| `input.withAttribute("type")`           | `Attribute(inner, attribute, matcher)`   | `input[type]`     |
+| `div.not(CssSelector.Class("hidden"))`  | `Not(inner, negated)`                    | `div:not(.hidden)`|
+| `CssSelector.Raw("...")`                | `Raw(value)`                             | verbatim          |
+
+Because the nodes are recursive, a selector built with operators nests rather than flattening:
+
+```scala mdoc:silent
+import zio.blocks.html._
+
+val selector = div >> span & CssSelector.Class("active")
+```
+
+Matching on the outermost node tells you which operator produced it:
+
+```scala mdoc
+selector.render
+selector match {
+  case CssSelector.And(left, right) => s"And(${left.render}, ${right.render})"
+  case other                        => other.getClass.getSimpleName
+}
+```
+
+`CssSelector.Raw` is the escape hatch for syntax the ADT does not model. It renders verbatim, and `Dom#select` parses it as CSS selector text: type, universal, class, id and attribute selectors, `:not(...)`, the child, descendant and sibling combinators, and comma-separated lists. Pseudo-classes other than `:not` and pseudo-elements are ignored like their ADT cases, and a Raw selector that cannot be parsed matches nothing:
+
+```scala mdoc
+CssSelector.Raw("div:has(> img)").render
+```
+
+`Dom#select` works with that Raw selector too, as well as with the typed cases. See [DOM Querying with DomSelection](#dom-querying-with-domselection).
+
+#### Attribute Matchers
+
+`CssSelector.Attribute` carries an `Option[AttributeMatch]`. `None` tests for presence alone; the six matchers correspond to the CSS attribute operators:
+
+| Builder                                    | Matcher                        | Renders as              |
+| ------------------------------------------ | ------------------------------ | ----------------------- |
+| `withAttribute(name)`                      | `None`                          | `[name]`                |
+| `withAttribute(name, value)`               | `Exact(value)`                  | `[name="value"]`        |
+| `withAttributeContaining(name, value)`     | `Contains(value)`               | `[name*="value"]`       |
+| `withAttributeStarting(name, value)`       | `StartsWith(value)`             | `[name^="value"]`       |
+| `withAttributeEnding(name, value)`         | `EndsWith(value)`               | `[name$="value"]`       |
+| `withAttributeWord(name, value)`           | `WhitespaceContains(value)`     | `[name~="value"]`       |
+| `withAttributePrefix(name, value)`         | `HyphenPrefix(value)`           | `[name\|="value"]`      |
+
+Every matcher has a builder, and building a `CssSelector.Attribute` node by hand gives the same selector:
+
+```scala mdoc
+div.withAttributeWord("class", "card").render
+div.withAttributePrefix("lang", "en").render
+CssSelector.Attribute(
+  CssSelector.Element("div"),
+  "class",
+  Some(CssSelector.AttributeMatch.WhitespaceContains("card"))
+) == div.withAttributeWord("class", "card")
+```
+
+`WhitespaceContains` matches one word in a space-separated list, which is the correct matcher for a single class among several; `HyphenPrefix` matches a value or that value followed by a hyphen, which is what `lang` attributes need.
+
 ## DOM Querying with DomSelection
 
 The `DomSelection` API lets you query and navigate DOM trees using CSS selectors. It is useful for testing, transforming templates, and extracting information.
@@ -801,6 +1035,14 @@ paragraphs.length
 val intros = page.select(CssSelector.Class("intro"))
 intros.texts
 ```
+
+Matching follows CSS selector semantics for the supported constructs:
+
+- Tag, class, id, universal, attribute, `&`, `|`, `:not(...)`, child (`>`), descendant (`>>` or whitespace), adjacent sibling (`+`) and general sibling (`~`) selectors all work, including nested combinators and comma-separated lists; each matching element is returned once in document order.
+- Void elements built with the DSL, such as `input(...)` and `img(...)`, are element nodes: they match selectors and appear in `elements`, `withTag`, `withClass`, `withId`, `withAttribute` and `attrs`.
+- Attribute reads and selector tests follow the renderer's merge rules: the last `:=` wins, `+=` values are joined after it, and an attribute the renderer leaves out (such as a false boolean attribute) does not match. Substring, prefix, suffix, word and hyphen attribute matchers with an empty expected value match nothing, as in CSS.
+- `CssSelector.Raw` is parsed as CSS selector text and follows the same rules; selector text that cannot be parsed makes the whole selector match nothing.
+- Pseudo-classes other than `:not` — functional ones such as `:has(...)` and `:nth-child(...)` included — and pseudo-elements are ignored. They cannot detect browser interaction state in a static DOM tree, so `div.hover` matches the same elements as `CssSelector.Element("div")`.
 
 ### Navigation
 
@@ -893,7 +1135,7 @@ val removedSelection = page.select(CssSelector.Element("p")).removeAll
 :::note
 Pseudo-class selectors (`:hover`, `:focus`, etc.) match elements structurally by their underlying element selector only — they cannot detect browser interaction state in a static DOM tree. `div.hover` matches the same elements as `CssSelector.Element("div")`.
 
-Adjacent sibling (`+`) and general sibling (`~`) selectors are supported in CSS output but not in DOM querying — `DomSelection.select` with these combinators returns empty results.
+Adjacent sibling (`+`) and general sibling (`~`) selectors work in `DomSelection.select` as in CSS: `+` matches the immediately following element sibling and `~` matches any following element sibling, ignoring non-element nodes between them.
 :::
 
 ## The CSS ADT
@@ -1066,7 +1308,7 @@ println(mediaQuery.render)
 ```
 
 :::tip
-Prefer `Css.Rule` and `Css.Sheet` over `Css.Raw` when possible — structured CSS enables future optimization and prevents CSS injection. Use `Css.Raw` only for trusted, hardcoded CSS.
+Prefer `Css.Rule` and `Css.Sheet` over `Css.Raw` when possible — structured CSS enables future optimization. Declaration values are not checked, so validate values that come from users. Use `Css.Raw` only for trusted, hardcoded CSS.
 :::
 
 ### CSS Comments
@@ -1149,30 +1391,24 @@ safe.render
 
 ### JavaScript String Escaping
 
-The `ToJs[String]` typeclass escapes strings to prevent breaking out of script contexts:
-- `<` → backslash-u-0-0-3-c (the six-character Unicode escape sequence `<`)
-- `>` → backslash-u-0-0-3-e (the six-character Unicode escape sequence `>`)
-- `&` → backslash-u-0-0-2-6 (the six-character Unicode escape sequence `&`)
-- `"` → `\"`, `'` → `\'`, `\` → `\\`
-- Newlines, carriage returns, and Unicode line/paragraph separators are escaped
+`ToJs[String]` renders a string as a quoted JavaScript literal. The characters `<`, `>` and `&` are written as `\u003c`, `\u003e` and `\u0026`, quotes and backslashes get a backslash, and line breaks are written as escapes. For example:
 
-This protects against `</script>` injection:
-
-```scala mdoc:compile-only
+```scala mdoc:nest
 import zio.blocks.html._
 
 val userInput = "</script><script>alert('XSS');</script>"
 val code = js"let payload = $userInput"
 
 println(code.value)
-// let payload = "</script><script>alert('XSS');</script>"
-// (with < and > characters escaped as Unicode in actual output)
 ```
 
 ### URL Sanitization
 
-Attributes named `href`, `src`, `action`, or `formaction` are checked for dangerous schemes at render time:
-- `javascript:`, `vbscript:`, `data:text/html` → prefixed with `unsafe:`
+URL attributes such as `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data` and `xlink:href` are checked for dangerous schemes at render time, and each candidate of `srcset` is checked separately:
+- `javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml` → prefixed with `unsafe:`
+- ASCII tab, LF and CR are stripped before the scheme check, as a browser does, so obfuscated schemes are still caught
+
+Tag and attribute names constructed outside the DSL are validated at render time; an invalid name throws `IllegalArgumentException` instead of producing markup injection.
 
 Dangerous URLs are automatically sanitized in HTML output:
 
@@ -1243,20 +1479,20 @@ val page = userList(List("Alice", "Bob", "Charlie"))
 
 Combine interpolators and DSL for flexibility:
 
-```scala mdoc:compile-only
+```scala mdoc
 import zio.blocks.html._
 
-val title = "My Page"
-val content = "Welcome to my site"
+val pageTitle = "My Page"
+val pageContent = "Welcome to my site"
 
-val page = html"""
-<html>
-  <head><title>$title</title></head>
+val page = html"""<html>
+  <head><title>$pageTitle</title></head>
   <body>
-    ${div(p(content))}
+    ${div(p(pageContent))}
   </body>
-</html>
-"""
+</html>"""
+
+println(page.render)
 ```
 
 ### Querying for Tests

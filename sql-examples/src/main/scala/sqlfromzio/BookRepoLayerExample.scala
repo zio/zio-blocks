@@ -2,7 +2,6 @@ package sqlfromzio
 
 import zio.*
 import zio.blocks.schema.Schema
-import zio.blocks.sql.zio.*
 import zio.blocks.sql.*
 
 trait BookRepo {

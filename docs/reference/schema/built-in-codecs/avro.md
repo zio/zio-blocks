@@ -5,7 +5,7 @@ title: "Avro Codec Module"
 
 `zio-blocks-schema-avro` is a **schema-driven Avro codec module** for serializing and deserializing Scala types to and from Avro binary format. It provides comprehensive encoding and decoding with support for 30 primitive types, records, variants, sequences, maps, and recursive types. Core types: `AvroCodec`, `AvroCodecDeriver`, `AvroFormat`.
 
-The module integrates with Apache Avro to provide native binary serialization with automatic schema generation and support for recursive data structures with cycle detection.
+The module integrates with Apache Avro to provide native binary serialization with automatic schema generation and support for recursive types, such as trees.
 
 See also the [How to Encode and Decode Records with Avro](../../../guides/encode-and-decode-records-with-avro.md) guide, which writes the `.avsc` schema for a sealed trait, streams records, lists how each Scala type maps to Avro, and reads the bytes with Apache Avro.
 
@@ -14,9 +14,9 @@ See also the [How to Encode and Decode Records with Avro](../../../guides/encode
 Avro is a powerful serialization format prevalent in distributed systems, messaging platforms, and data pipelines. Manually writing Avro encoders and decoders is error-prone and repetitive, especially for complex types with records, nested structures, and recursive definitions. `zio-blocks-schema-avro` eliminates this friction by deriving codec instances directly from your Scala types using ZIO Blocks Schema. You describe your data shape once, and the module handles:
 - Full Avro type support (records, unions, arrays, maps, nested structures)
 - Automatic Avro schema generation from Scala types
-- Configurable sum type handling (union fields with discriminators)
+- Sum types as Avro unions, one record per case
 - Precise error reporting with location traces showing the path to errors
-- Recursive type support with automatic cycle detection
+- Recursive type support, such as trees
 - Multiple encoding paths: ByteBuffer, byte arrays, and streams
 - Multiple decoding paths: ByteBuffer, byte arrays, and streams
 - JVM support (not available for Scala.js)
@@ -28,10 +28,11 @@ Rather than writing custom encoders or relying on string-based Avro schema confi
 Add the module to your `build.sbt` (JVM-only, not available for Scala.js):
 
 ```sbt
+// ZIO Blocks schema avro module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-avro" % "@VERSION@"
 ```
 
-This artifact is for Scala 2.13 and Scala 3.3 to 3.8. On Scala 3.9 and newer, use the `zio-blocks-next-schema-avro` module instead and add `scalacOptions += "-experimental"`, as [How to Add ZIO Blocks to Your Build](../../../getting-started/installation.md) explains.
+This artifact is for Scala 3.9. On Scala 3.10 and newer, use the `zio-blocks-next-schema-avro` module instead and add `scalacOptions += "-experimental"`, as [How to Add ZIO Blocks to Your Build](../../../getting-started/installation.md) explains.
 
 ## Introduction
 
@@ -40,7 +41,7 @@ The module provides a complete pipeline for Avro codec derivation and usage:
 1. **Define your type** — Any Scala type with a `Schema` instance
 2. **Derive a codec** — Use `Schema#derive` with `AvroFormat` to obtain an `AvroCodec[A]`
 3. **Encode or decode** — Call `codec.encode(value)` or `codec.decode(bytes)`
-4. **Handle errors** — Catch `SchemaError` with location traces showing where the error occurred
+4. **Handle errors** — `decode` returns the `SchemaError`, with the path to the bad value, in a `Left`
 
 The derivation process is automatic for all supported types (all 30 primitives, records, variants, sequences, maps). The module automatically generates Avro schemas and handles encoding/decoding without manual configuration.
 
@@ -56,7 +57,7 @@ The Avro codec pipeline flows through these layers:
 3. AvroCodecDeriver derives Encoder and Decoder implementations
    - For primitives: type-specific Avro encoders/decoders
    - For records: field-by-field composition with Avro record schema
-   - For variants: union type encoding with discriminator support
+   - For variants: a union of the case records, written as the branch index and the case
    - For sequences: array encoding/decoding
    - For maps: map encoding/decoding
                  ↓
@@ -74,7 +75,7 @@ The Avro codec pipeline flows through these layers:
    Useful for compatibility checks and schema documentation
                  ↓
 7. Errors include location traces
-   Shows path (.field[index].nested) to error location
+   Shows path (.field.at(index).nested) to error location
 ```
 
 **Typical workflow:**
@@ -99,7 +100,7 @@ Handle SchemaError with location trace on failure
 - **`AvroCodec[A]`** — Main public API; contains encoder and decoder for bidirectional serialization
 - **`AvroCodecDeriver`** — Configuration and derivation system; generates codecs from Schema
 - **`AvroFormat`** — Integration with ZIO Blocks Schema format system; enables `Schema[A].derive(AvroFormat)`
-- **`SchemaError`** — Error type with location traces; renders as paths like `.field[0].nested`
+- **`SchemaError`** — Error type with location traces; renders as `DynamicOptic` paths like `.field.at(0).nested`
 
 ## Common Patterns
 
@@ -175,7 +176,7 @@ println(avroSchema.toString)
 
 ### Pattern 4: Handle Recursive Types
 
-Recursive types (types that reference themselves) are fully supported with automatic cycle detection.
+Recursive types (types that reference themselves) are supported: the Avro schema refers to the record by name. The codec does not detect cycles in values, and a case class value cannot be cyclic anyway.
 
 To define and encode a recursive data structure:
 
@@ -291,9 +292,11 @@ buffer.get(bytes)
 val result: Either[zio.blocks.schema.SchemaError, Record] = codec.decode(bytes)
 ```
 
+The array must contain exactly one encoded value; trailing bytes return a `Left` with `Trailing bytes after the Avro value`.
+
 ### Decoding Values from InputStream
 
-Read and decode values from an input stream:
+Read and decode values from an input stream. Unlike the array and buffer overloads, each call reads one value and leaves the remaining bytes unread, so streams of concatenated records decode one record per call:
 
 ```scala mdoc:compile-only
 import zio.blocks.schema._
@@ -320,9 +323,11 @@ val result = codec.decode(input)
 
 ### Decoding Trusts the Reader's Schema
 
-Avro binary carries no field names and no type name, so `AvroCodec#decode` reads the bytes with the schema of the type that you asked for. It does not check that the bytes were written for that type. Bytes written for `Shipped(orderId: Long, carrier: String)` decode without error as `Priority(orderId: Long, priority: Int)` and return wrong values. This is a known bug in 0.0.56, not a choice of the format. Keep the writer and the reader on the same schema version, and check a version field before you decode when the two sides can drift apart.
+Avro binary carries no field names and no type name, so `AvroCodec#decode` reads the bytes with the schema of the type that you asked for. It rejects trailing bytes, but it does not check that the bytes were written for that type: bytes written for `Shipped(orderId: Long, carrier: String)` with an empty carrier can consume the whole input as `Priority(orderId: Long, priority: Int)` and return wrong values. Avro binary has no type information to check, so the codec cannot detect a wrong schema whose layout consumes the same bytes. Keep the writer and the reader on the same schema version, and check a version field before you decode when the two sides can drift apart.
 
-A second known bug in 0.0.56: `AvroCodec#decode` decodes one value and returns `Right` without checking that the input is used up. A message with extra bytes at the end decodes as the first record, and the extra bytes are ignored. Until the bug is fixed, the codec cannot reject such input, so check the message length in your own code when a message must be exact.
+Whole-message decoding (`decode(Array[Byte])`, `decode(input, from, to)`, `decode(ByteBuffer)` and `decodeFrom(ByteSource)`) requires the input to hold exactly one value. Extra bytes after a complete record return a `Left` with a `SchemaError` whose message is `Trailing bytes after the Avro value at: .`. `decode(InputStream)` is the streaming path: it reads one value and leaves any following bytes unread in the stream, so concatenated values can be read one per call. To pass a single record from a larger buffer, use a range or slice that ends at the record boundary.
+
+Collections and maps decode standard Avro block sequences, including negative-count blocks followed by their byte size. The decoder enforces `AvroCodec.maxCollectionSize`, rejects malformed negative block sizes and `Long.MinValue` block counts, and bounds nesting at `AvroCodec.maxNestingDepth` (512 levels), returning a `Left` with `Maximum recursion depth exceeded` for deeper input instead of overflowing the stack.
 
 The how-to guide [Encode and Decode Records with Avro](../../../guides/encode-and-decode-records-with-avro.md) shows the full round trip with another Avro library.
 
@@ -421,7 +426,7 @@ The table below sums up the Avro shape of each type and what a reader in another
 | `Unit`                                | `null`                                                    |                                                                                               |
 | `BigInt`                              | `bytes`                                                   | Two's-complement big-endian bytes                                                             |
 | `BigDecimal`                          | record `scala.BigDecimal`                                 | `mantissa` bytes plus `scale`, `precision` and `roundingMode`; not the `decimal` logical type |
-| `Array[Byte]`, `Chunk[Byte]`          | array of `int`                                            | One number per byte, not `bytes`                                                              |
+| `Array[Byte]`, `Chunk[Byte]`          | `bytes`                                                   | A length then the raw bytes; other byte sequences stay an array of `int`                       |
 | `List[A]`                             | array of `A`                                              |                                                                                               |
 | `Map[String, A]`                      | map of `A`                                                |                                                                                               |
 | `Instant`                             | record `java.time.Instant`                                | `epochSecond` and `nano`; not the `timestamp-millis` logical type                             |
@@ -435,9 +440,7 @@ The table below sums up the Avro shape of each type and what a reader in another
 
 Four rows surprise readers in other languages. `Option` is a union of two records, not the `["null", T]` union that most Avro libraries write for an optional field, so a reader that expects `null` for a missing value does not find one. `Char` is an `int`, so a reader expecting a string gets a number. The temporal types are records and `UUID` is a `fixed` of 16 bytes, not the Avro logical types, so a reader that expects `timestamp-millis` or `uuid` needs a custom mapping.
 
-A known bug in 0.0.56: `Array[Byte]` and `Chunk[Byte]` encode as an Avro array of `int` instead of `bytes`, as the table shows. Each byte becomes its own array item, so the output is larger than the payload, and a reader in another language sees a list of numbers instead of a byte buffer.
-
-The how-to guide [Encode and Decode Records with Avro](../../../guides/encode-and-decode-records-with-avro.md) walks through reading these schemas with another Avro library.
+ [Encode and Decode Records with Avro](../../../guides/encode-and-decode-records-with-avro.md) walks through reading these schemas with another Avro library.
 
 ### Record Type Support
 
@@ -479,7 +482,7 @@ val codec = Status.schema.derive(AvroFormat)
 
 ## AvroFormat
 
-Integration point with ZIO Blocks Schema's format system. Provides `BinaryFormat[AvroCodec]` to enable `Schema[A].derive(AvroFormat)` for any supported type.
+Integration point with ZIO Blocks Schema's format system. Provides `Format[AvroCodec]` to enable `Schema[A].derive(AvroFormat)` for any supported type.
 
 ### Using AvroFormat
 
@@ -498,7 +501,7 @@ object Sensor {
 val codec = Sensor.schema.derive(AvroFormat)
 ```
 
-`AvroFormat` is a singleton object extending `BinaryFormat[AvroCodec]` with the MIME type `"application/avro"` and the `AvroCodecDeriver` as its derivation strategy.
+`AvroFormat` is a singleton object extending `Format[AvroCodec]` with the MIME type `"application/avro"` and the `AvroCodecDeriver` as its derivation strategy.
 
 ---
 
@@ -508,7 +511,7 @@ Avro decoding errors include location traces showing the path through nested str
 
 ### Understanding Error Traces
 
-Errors render as paths like `.field[0].nested.value` showing exactly where decoding failed:
+Errors render as `DynamicOptic` paths such as `.field.at(0).nested.value`: a record field is `.name`, a sequence index is `.at(0)`, a map value is `.atKey(...)` and a variant case is `.when[Case]`. The path shows exactly where decoding failed:
 
 ```scala mdoc:compile-only
 import zio.blocks.schema._

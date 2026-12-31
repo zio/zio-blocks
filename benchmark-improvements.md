@@ -140,7 +140,7 @@ These are valuable but not prerequisites for publishing the corrected current ma
 
 Before admitting new timing data:
 
-1. Compile against the exact pinned dependencies and Scala 3.8.3.
+1. Compile against the exact pinned dependencies and the supported Scala 3.9.0 version.
 2. Run the correctness entry point after updating its capability matrix.
 3. Add untimed counters proving each ready-effect source callback is invoked exactly once per emitted source element.
 4. For concurrent map correctness, verify:

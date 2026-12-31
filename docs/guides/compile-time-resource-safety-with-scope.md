@@ -330,7 +330,7 @@ Scope.global.scoped { scope =>
 }
 ```
 
-On Scala 2, a custom class needs an `Unscoped` instance before you can return it from `scoped`: derive one with `Unscoped.derived` or write it by hand. On Scala 3 you can also say so in the declaration with `derives`:
+A custom class needs an `Unscoped` instance before you can return it from `scoped`: derive one with `Unscoped.derived` or write it by hand, or say so in the declaration with `derives`:
 
 ```scala mdoc:compile-only
 import zio.blocks.scope._
@@ -669,7 +669,7 @@ appResource.use { app =>
 
 The compiler verifies that:
 - Every dependency can be satisfied.
-- No dependency is missing or provided twice. (A circular dependency is not reported yet: in 0.0.56 it crashes the macro, a known bug, #1767.)
+- No dependency is missing, provided twice, or part of a dependency cycle.
 - Types match correctly.
 
 If you violate any of these rules, you get a clear compile error before runtime.

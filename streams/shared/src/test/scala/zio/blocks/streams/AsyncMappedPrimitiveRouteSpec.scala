@@ -514,7 +514,7 @@ object AsyncMappedPrimitiveRouteSpec extends StreamsBaseSpec {
       val foldThrow                                                         = new StreamError("fold-throw")
       val mapFailure                                                        = new StreamError("map-fail")
       val foldTyped                                                         = StreamError.source("fold-typed")
-      def isProtected(result: Either[Throwable, _], value: String): Boolean = result.left.exists {
+      def isProtected(result: Either[Throwable, ?], value: String): Boolean = result.left.exists {
         case error: StreamError => (error.value == value) && !error.isTrusted
         case _                  => false
       }
@@ -583,7 +583,7 @@ object AsyncMappedPrimitiveRouteSpec extends StreamsBaseSpec {
       )
     },
     test("yields after 1024 ready elements and resumes all primitive routes") {
-      def values = ready((0 to 1024): _*)
+      def values = ready((0 to 1024)*)
       for {
         float <- run(
                    source[Nothing](values)
@@ -892,7 +892,7 @@ object AsyncMappedPrimitiveRouteSpec extends StreamsBaseSpec {
     test("unprotected direct take drop and concatenation routes preserve results") {
       def unprotected(values: Int*): Stream[Nothing, Int] =
         new Stream.GenericAsyncSource[Nothing, Int](
-          () => Async.succeed(ready(values: _*): Reader[Int]),
+          () => Async.succeed(ready(values*): Reader[Int]),
           "unprotected",
           ElementRepresentation.fromJvmType(JvmType.Int),
           protectedAcquisition = false

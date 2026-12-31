@@ -56,7 +56,7 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
     },
     test("hxSwap parses and renders all modifier variants") {
       val parsed = HxSwap.parse(
-        "outerHTML swap:2s settle:250ms transition:true scroll:bottom show:top ignoreTitle:true focusScroll:false"
+        "outerHTML swap:2s settle:250ms transition:true scroll:bottom show:top ignoreTitle:true focus-scroll:false"
       )
       assertTrue(
         parsed == Right(
@@ -69,10 +69,15 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
             .ignoreTitle
             .focusScroll(false)
         )
+      ) &&
+      assertTrue(
+        parsed.map(_.render) == Right(
+          "outerHTML swap:2s settle:250ms transition:true scroll:bottom show:top ignoreTitle:true focus-scroll:false"
+        )
       )
     },
     test("hxSwap parses remaining valid modifier branches") {
-      val parsed = HxSwap.parse("beforeend scroll:top show:bottom focusScroll:true")
+      val parsed = HxSwap.parse("beforeend scroll:top show:bottom focus-scroll:true")
       assertTrue(
         parsed == Right(
           HxSwap.BeforeEnd
@@ -80,7 +85,86 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
             .show(HxSwap.ShowPosition.Bottom)
             .focusScroll(true)
         )
+      ) &&
+      assertTrue(HxSwap.parse("innerHTML focusScroll:true") == Right(HxSwap.InnerHTML.focusScroll(true))) &&
+      assertTrue(HxSwap.parse("innerHTML transition:false ignoreTitle:false") == Right(HxSwap.InnerHTML)) &&
+      assertTrue(HxSwap.parse("innerHTML show:none") == Right(HxSwap.InnerHTML.show(HxSwap.ShowPosition.None_)))
+    },
+    test("hxSwap renders and parses targeted scroll and show modifiers") {
+      val swap = HxSwap.InnerHTML
+        .scroll(HxTarget.css("#panel"), HxSwap.ScrollPosition.Bottom)
+        .show(HxTarget.css("window"), HxSwap.ShowPosition.Top)
+      val rendered = swap.render
+      assertTrue(rendered == "innerHTML scroll:#panel:bottom show:window:top") &&
+      assertTrue(HxSwap.parse(rendered) == Right(swap)) &&
+      assertTrue(
+        HxSwap.parse("innerHTML scroll:closest(section):top") == Right(
+          HxSwap.InnerHTML.scroll(HxTarget.css("closest(section)"), HxSwap.ScrollPosition.Top)
+        )
+      ) &&
+      assertTrue(
+        HxSwap.InnerHTML.show(HxSwap.ShowPosition.None_).render == "innerHTML show:none"
       )
+    },
+    test("hxSwap rejects relative this and whitespace-bearing targets for targeted scroll and show") {
+      assertTrue(scala.util.Try(HxSwap.InnerHTML.scroll(HxTarget.This, HxSwap.ScrollPosition.Top)).isFailure) &&
+      assertTrue(scala.util.Try(HxSwap.InnerHTML.show(HxTarget.This, HxSwap.ShowPosition.Top)).isFailure) &&
+      assertTrue(
+        scala.util.Try(HxSwap.InnerHTML.scroll(HxTarget.closest("form"), HxSwap.ScrollPosition.Top)).isFailure
+      ) &&
+      assertTrue(
+        scala.util.Try(HxSwap.InnerHTML.scroll(HxTarget.find(".panel"), HxSwap.ScrollPosition.Top)).isFailure
+      ) &&
+      assertTrue(
+        scala.util.Try(HxSwap.InnerHTML.scroll(HxTarget.next(".item"), HxSwap.ScrollPosition.Top)).isFailure
+      ) &&
+      assertTrue(
+        scala.util.Try(HxSwap.InnerHTML.show(HxTarget.previous(".item"), HxSwap.ShowPosition.Top)).isFailure
+      ) &&
+      assertTrue(
+        scala.util.Try(HxSwap.InnerHTML.scroll(HxTarget.css("#panel tbody"), HxSwap.ScrollPosition.Top)).isFailure
+      ) &&
+      assertTrue(HxSwap.parse("innerHTML scroll:this:top") == Left("Invalid HTMX scroll target: this")) &&
+      assertTrue(HxSwap.parse("innerHTML show:this:bottom") == Left("Invalid HTMX show target: this")) &&
+      assertTrue(
+        HxSwap.InnerHTML.scroll(HxTarget.next, HxSwap.ScrollPosition.Bottom).render == "innerHTML scroll:next:bottom"
+      ) &&
+      assertTrue(
+        HxSwap.InnerHTML.show(HxTarget.previous, HxSwap.ShowPosition.Top).render == "innerHTML show:previous:top"
+      ) &&
+      assertTrue(
+        HxSwap.parse(HxSwap.InnerHTML.scroll(HxTarget.next, HxSwap.ScrollPosition.Bottom).render) ==
+          Right(HxSwap.InnerHTML.scroll(HxTarget.next, HxSwap.ScrollPosition.Bottom))
+      )
+    },
+    test("hxSwap rendered values parse back to the same swap") {
+      val modifiers: List[HxSwap => HxSwap] = List(
+        identity,
+        _.swap(1.second),
+        _.settle(250.millis),
+        _.transition,
+        _.ignoreTitle,
+        _.focusScroll(true),
+        _.focusScroll(false),
+        _.scroll(HxSwap.ScrollPosition.Top),
+        _.scroll(HxSwap.ScrollPosition.Bottom),
+        _.scroll(HxTarget.css("#panel"), HxSwap.ScrollPosition.Bottom),
+        _.scroll(HxTarget.next, HxSwap.ScrollPosition.Bottom),
+        _.show(HxSwap.ShowPosition.Top),
+        _.show(HxSwap.ShowPosition.Bottom),
+        _.show(HxSwap.ShowPosition.None_),
+        _.show(HxTarget.css("window"), HxSwap.ShowPosition.Top),
+        _.show(HxTarget.previous, HxSwap.ShowPosition.Bottom),
+        s => s.swap(1.second).settle(250.millis).transition.scroll(HxSwap.ScrollPosition.Top).focusScroll(false)
+      )
+      val rendered = for {
+        strategy <- HxSwap.Strategy.all
+        modifier <- modifiers
+      } yield {
+        val swap = modifier(HxSwap.Value(strategy))
+        swap.render -> HxSwap.parse(swap.render)
+      }
+      assertTrue(rendered.forall { case (text, parsed) => parsed.map(_.render) == Right(text) })
     },
     test("hxSwap parse failures are descriptive") {
       assertTrue(HxSwap.parse("") == Left("Empty HTMX swap value")) &&
@@ -91,7 +175,9 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
       assertTrue(HxSwap.parse("innerHTML settle:10m") == Left("Unsupported HTMX duration: 10m")) &&
       assertTrue(HxSwap.parse("innerHTML scroll:middle") == Left("Invalid HTMX scroll position: middle")) &&
       assertTrue(HxSwap.parse("innerHTML show:center") == Left("Invalid HTMX show position: center")) &&
-      assertTrue(HxSwap.parse("innerHTML focusScroll:maybe") == Left("Invalid boolean value: maybe")) &&
+      assertTrue(HxSwap.parse("innerHTML scroll::top") == Left("HTMX target selector must be non-empty")) &&
+      assertTrue(HxSwap.parse("innerHTML focus-scroll:maybe") == Left("Invalid boolean value: maybe")) &&
+      assertTrue(HxSwap.parse("innerHTML transition:maybe") == Left("Invalid boolean value: maybe")) &&
       assertTrue(HxSwap.parse("innerHTML morph:true") == Left("Unsupported HTMX swap modifier: morph:true"))
     },
     test("hxSwap accepts bare millisecond durations") {
@@ -110,26 +196,38 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
       val result = div(hxTrigger := HxTrigger(HxTrigger.load, HxTrigger.click.delay(1.second))).render
       assertTrue(result == """<div hx-trigger="load, click delay:1s"></div>""")
     },
-    test("hxTrigger renders all supported modifiers and every") {
+    test("hxTrigger renders all supported modifiers on an event trigger") {
       val result =
         div(
-          hxTrigger := HxTrigger
-            .every(2.seconds)
+          hxTrigger := HxTrigger.click
             .throttle(1.second)
             .from(HxTarget.find("button"))
-            .target("#save")
+            .targetRaw("#save")
             .consume
             .queue(HxTrigger.QueueStrategy.First)
             .threshold(0.5)
-            .root("#viewport")
+            .rootRaw("#viewport")
         ).render
       assertTrue(
-        result == """<div hx-trigger="every 2s throttle:1s from:find button target:#save consume queue:first threshold:0.5 root:#viewport"></div>"""
+        result == """<div hx-trigger="click throttle:1s from:find button target:#save consume queue:first threshold:0.5 root:#viewport"></div>"""
       )
     },
+    test("hxTrigger polling triggers accept only a filter") {
+      val result = div(hxTrigger := HxTrigger.every(2.seconds).filter(js"ctrlKey")).render
+      assertTrue(
+        result == """<div hx-trigger="every 2s[ctrlKey]"></div>"""
+      ) &&
+      assertTrue(scala.util.Try(HxTrigger.every(2.seconds).once).isFailure) &&
+      assertTrue(scala.util.Try(HxTrigger.every(2.seconds).delay(1.second)).isFailure)
+    },
+    test("hxTrigger from rejects HxTarget.This") {
+      assertTrue(scala.util.Try(HxTrigger.click.from(HxTarget.This)).isFailure)
+    },
     test("hxTrigger accepts zero-length finite durations") {
-      val result = div(hxTrigger := HxTrigger.every(0.seconds).delay(0.millis).throttle(0.millis)).render
-      assertTrue(result == """<div hx-trigger="every 0s delay:0s throttle:0s"></div>""")
+      val polling = div(hxTrigger := HxTrigger.every(0.seconds)).render
+      val event   = div(hxTrigger := HxTrigger.click.delay(0.millis).throttle(0.millis)).render
+      assertTrue(polling == """<div hx-trigger="every 0s"></div>""") &&
+      assertTrue(event == """<div hx-trigger="click delay:0s throttle:0s"></div>""")
     },
     test("hxTrigger replaces modifiers from the same group") {
       val result =
@@ -139,7 +237,7 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
             .delay(250.millis)
             .queue(HxTrigger.QueueStrategy.First)
             .queue(HxTrigger.QueueStrategy.All)
-            .from("body")
+            .fromRaw("body")
             .from(HxTarget.closest("form"))
         ).render
       assertTrue(result == """<div hx-trigger="click delay:250ms queue:all from:closest form"></div>""")
@@ -150,12 +248,12 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
           hxTrigger := HxTrigger.click
             .throttle(1.second)
             .throttle(2.seconds)
-            .target("#first")
-            .target("#second")
+            .targetRaw("#first")
+            .targetRaw("#second")
             .threshold(0.25)
             .threshold(0.75)
-            .root("#one")
-            .root("#two")
+            .rootRaw("#one")
+            .rootRaw("#two")
             .once
             .once
             .changed
@@ -224,9 +322,15 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
       assertTrue(HxUrlUpdate.parse(" /next ") == Right(HxUrlUpdate(" /next "))) &&
       assertTrue(HxUrlUpdate.parse("   ") == Left("HTMX URL update must be non-empty"))
     },
-    test("hxSelect and hxIndicator accept CSS selectors") {
-      val result = div(hxSelect := selector"#result", hxIndicator := selector".spinner").render
-      assertTrue(result == """<div hx-select="#result" hx-indicator=".spinner"></div>""")
+    test("hxSelect accepts CSS selectors and hxIndicator accepts HxTarget selectors") {
+      val result = div(
+        hxSelect      := selector"#result",
+        hxIndicator   := HxTarget.css(".spinner"),
+        hxDisabledElt := HxTarget.closest("form")
+      ).render
+      assertTrue(
+        result == """<div hx-select="#result" hx-indicator=".spinner" hx-disabled-elt="closest form"></div>"""
+      )
     },
     test("hxInclude reuses extended selectors") {
       val result = div(hxInclude := HxTarget.find(".extra-fields")).render
@@ -268,15 +372,29 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
         div(
           hxSync := HxSync(HxTarget.previous("form"), HxSyncStrategy.Queue)
         ).render == """<div hx-sync="previous form:queue"></div>"""
+      ) &&
+      assertTrue(
+        div(hxSync := HxSync(HxTarget.closest("form"), HxSyncStrategy.QueueFirst)).render ==
+          """<div hx-sync="closest form:queue first"></div>"""
+      ) &&
+      assertTrue(
+        div(hxSync := HxSync(HxTarget.This, HxSyncStrategy.QueueLast)).render ==
+          """<div hx-sync="this:queue last"></div>"""
+      ) &&
+      assertTrue(
+        div(hxSync := HxSync(HxTarget.This, HxSyncStrategy.QueueAll)).render ==
+          """<div hx-sync="this:queue all"></div>"""
       )
     },
     test("hxSync parses rendered sync values") {
       assertTrue(HxSync.parse("closest form:abort") == Right(HxSync(HxTarget.closest("form"), HxSyncStrategy.Abort))) &&
-      assertTrue(
-        HxSync.parse("input:invalid:queue") == Right(HxSync(HxTarget.css("input:invalid"), HxSyncStrategy.Queue))
-      ) &&
       assertTrue(HxSync.parse("this:replace") == Right(HxSync(HxTarget.This, HxSyncStrategy.Replace))) &&
       assertTrue(HxSync.parse("next:drop") == Right(HxSync(HxTarget.next, HxSyncStrategy.Drop))) &&
+      assertTrue(HxSync.parse("this:queue") == Right(HxSync(HxTarget.This, HxSyncStrategy.Queue))) &&
+      assertTrue(HxSync.parse("this:queue first") == Right(HxSync(HxTarget.This, HxSyncStrategy.QueueFirst))) &&
+      assertTrue(HxSync.parse("this:queue last") == Right(HxSync(HxTarget.This, HxSyncStrategy.QueueLast))) &&
+      assertTrue(HxSync.parse("this:queue all") == Right(HxSync(HxTarget.This, HxSyncStrategy.QueueAll))) &&
+      assertTrue(HxSync.parse("input:invalid:queue") == Left("Invalid HTMX sync value: input:invalid:queue")) &&
       assertTrue(HxSync.parse("oops") == Left("Invalid HTMX sync value: oops")) &&
       assertTrue(HxSync.parse("this:later") == Left("Invalid HTMX sync value: this:later"))
     },
@@ -304,21 +422,66 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
       assertTrue(HxSyncStrategy.parse("later") == Left("Unknown HTMX sync strategy: later"))
     },
     test("hxSwapOob renders swap strategy and selector") {
-      val result = div(hxSwapOob := HxSwapOob.using(HxSwap.AfterEnd, HxTarget.css("#messages"))).render
-      assertTrue(result == """<div hx-swap-oob="afterend:#messages"></div>""")
+      val result  = div(hxSwapOob := HxSwapOob.using(HxSwap.AfterEnd, HxTarget.css("#messages"))).render
+      val fromCss = div(hxSwapOob := HxSwapOob.using(HxSwap.InnerHTML, selector"#badge")).render
+      assertTrue(result == """<div hx-swap-oob="afterend:#messages"></div>""") &&
+      assertTrue(fromCss == """<div hx-swap-oob="innerHTML:#badge"></div>""")
     },
     test("hxSwapOob renders boolean and selector-free forms") {
       assertTrue(div(hxSwapOob := HxSwapOob(true)).render == """<div hx-swap-oob="true"></div>""") &&
-      assertTrue(div(hxSwapOob := HxSwapOob(false)).render == """<div hx-swap-oob="false"></div>""") &&
-      assertTrue(div(hxSwapOob := HxSwapOob.using(HxSwap.Delete)).render == """<div hx-swap-oob="delete"></div>""")
+      assertTrue(div(hxSwapOob := HxSwapOob.False).render == """<div></div>""") &&
+      assertTrue(div(hxSwapOob := HxSwapOob(false)).render == """<div></div>""") &&
+      assertTrue(HxSwapOob(false).rendered == "") &&
+      assertTrue(div(hxSwapOob := HxSwapOob.using(HxSwap.Delete)).render == """<div hx-swap-oob="delete"></div>""") &&
+      assertTrue(
+        div(hxSwapOob := HxSwapOob.True, hxSwapOob := HxSwapOob.False).render == """<div></div>"""
+      ) &&
+      assertTrue(
+        div(hxSwapOob := HxSwapOob.False, hxSwapOob := HxSwapOob.True).render ==
+          """<div hx-swap-oob="true"></div>"""
+      )
     },
-    test("hxExt and hxDisinherit render name lists") {
-      val result = div(hxExt("sse", "morph"), hxDisinherit("hx-target", "hx-swap")).render
-      assertTrue(result == """<div hx-ext="sse,morph" hx-disinherit="hx-target hx-swap"></div>""")
+    test("hxSwapOob.using rejects swap modifiers and relative targets") {
+      assertTrue(scala.util.Try(HxSwapOob.using(HxSwap.InnerHTML.swap(1.second))).isFailure) &&
+      assertTrue(scala.util.Try(HxSwapOob.using(HxSwap.InnerHTML.settle(250.millis))).isFailure) &&
+      assertTrue(scala.util.Try(HxSwapOob.using(HxSwap.InnerHTML.transition, HxTarget.css("#badge"))).isFailure) &&
+      assertTrue(scala.util.Try(HxSwapOob.using(HxSwap.InnerHTML.transition, selector"#badge")).isFailure) &&
+      assertTrue(scala.util.Try(HxSwapOob.using(HxSwap.InnerHTML, CssSelector.raw("  "))).isFailure) &&
+      assertTrue(scala.util.Try(HxSwapOob.using(HxSwap.InnerHTML, HxTarget.css(CssSelector.raw("")))).isFailure) &&
+      assertTrue(scala.util.Try(HxSwapOob.using(HxSwap.InnerHTML, HxTarget.closest("section"))).isFailure) &&
+      assertTrue(scala.util.Try(HxSwapOob.using(HxSwap.InnerHTML, HxTarget.This)).isFailure) &&
+      assertTrue(scala.util.Try(HxSwapOob.using(HxSwap.InnerHTML, HxTarget.next)).isFailure)
     },
-    test("hxExt and hxDisinherit reject blank names") {
+    test("hxSwapOob parse round-trips accepted values and rejects invalid ones") {
+      assertTrue(HxSwapOob.parse("true") == Right(HxSwapOob.True)) &&
+      assertTrue(HxSwapOob.parse(" innerHTML ") == Right(HxSwapOob.using(HxSwap.InnerHTML))) &&
+      assertTrue(
+        HxSwapOob.parse("beforeend:#toasts") == Right(HxSwapOob.using(HxSwap.BeforeEnd, HxTarget.css("#toasts")))
+      ) &&
+      assertTrue(
+        HxSwapOob.parse(HxSwapOob.using(HxSwap.AfterEnd, HxTarget.css("#messages")).rendered) ==
+          Right(HxSwapOob.using(HxSwap.AfterEnd, HxTarget.css("#messages")))
+      ) &&
+      assertTrue(HxSwapOob.parse("") == Left("Empty HTMX swap value")) &&
+      assertTrue(HxSwapOob.parse("false") == Left("Unknown HTMX swap strategy: false")) &&
+      assertTrue(HxSwapOob.parse("innerHTML swap:1s") == Left("Unknown HTMX swap strategy: innerHTML swap")) &&
+      assertTrue(
+        HxSwapOob.parse("innerHTML:closest section") ==
+          Left("HTMX hx-swap-oob selector must be a CSS target: closest section")
+      ) &&
+      assertTrue(HxSwapOob.parse("innerHTML:") == Left("HTMX target selector must be non-empty"))
+    },
+    test("hxExt, hxDisinherit and hxInherit render name lists") {
+      val result =
+        div(hxExt("sse", "morph"), hxDisinherit("hx-target", "hx-swap"), hxInherit("hx-get", "hx-target")).render
+      assertTrue(
+        result == """<div hx-ext="sse,morph" hx-disinherit="hx-target hx-swap" hx-inherit="hx-get hx-target"></div>"""
+      )
+    },
+    test("hxExt, hxDisinherit and hxInherit reject blank names") {
       assertTrue(scala.util.Try(HxExtensions("sse", " ")).isFailure) &&
-      assertTrue(scala.util.Try(HxAttributeNames("hx-target", " ")).isFailure)
+      assertTrue(scala.util.Try(HxAttributeNames("hx-target", " ")).isFailure) &&
+      assertTrue(scala.util.Try(hxInherit("hx-target", " ")).isFailure)
     },
     test("support helpers cover quoting and primitive conversions") {
       assertTrue(HtmxSupport.quoteJson("he said \"hi\"") == "\"he said \\\"hi\\\"\"") &&
@@ -332,12 +495,22 @@ object HtmxAttributesSpec extends ZIOSpecDefault {
       assertTrue(scala.util.Try(HxSwap.InnerHTML.swap((-1).seconds)).isFailure) &&
       assertTrue(scala.util.Try(HxTrigger.click.filter(js"   ")).isFailure)
     },
-    test("boolean-style helpers render explicit HTMX booleans") {
+    test("explicit-value boolean helpers render true and false") {
       val result =
-        div(hxBoost := true, hxValidate := false, hxPreserve := true, hxHistory := false, hxDisable := true).render
+        div(hxBoost := true, hxValidate := false, hxHistory := false).render
       assertTrue(
-        result == """<div hx-boost="true" hx-validate="false" hx-preserve="true" hx-history="false" hx-disable="true"></div>"""
+        result == """<div hx-boost="true" hx-validate="false" hx-history="false"></div>"""
       )
+    },
+    test("hxDisable and hxPreserve are presence-only") {
+      val present =
+        div(hxDisable := true, hxPreserve := true).render
+      val absent =
+        div(hxDisable := false, hxPreserve := false).render
+      assertTrue(present == """<div hx-disable="true" hx-preserve="true"></div>""") &&
+      assertTrue(absent == """<div></div>""") &&
+      assertTrue(div(hxDisable := true, hxDisable := false).render == """<div></div>""") &&
+      assertTrue(div(hxDisable := false, hxDisable := true).render == """<div hx-disable="true"></div>""")
     }
   )
 }

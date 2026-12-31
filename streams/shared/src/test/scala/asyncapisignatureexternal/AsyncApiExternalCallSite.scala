@@ -70,7 +70,7 @@ object AsyncApiExternalCallSite {
   val legacyInferInt: JvmType.Infer[Int]       = JvmType.Infer.int
   val legacyInferLong: JvmType.Infer[Long]     = JvmType.Infer.long
   val explicitLegacyMap: Stream[Nothing, Long] =
-    Stream(1).map(_.toLong)(legacyInferLong)
+    Stream(1).map(_.toLong)(using legacyInferLong)
 
   val failedCharSource: Stream[String, Char] = Stream.fail("failed")
   val primitiveRecovery                      = failedCharSource.catchAll(_ => Stream.succeed(1L))
@@ -88,6 +88,6 @@ object AsyncApiExternalCallSite {
     jtB: JvmType.Infer[B]
   ): Stream[Nothing, B] = {
     val _ = jtA
-    source.map(f)(jtB)
+    source.map(f)(using jtB)
   }
 }

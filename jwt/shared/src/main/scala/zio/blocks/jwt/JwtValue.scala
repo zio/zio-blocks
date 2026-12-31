@@ -23,8 +23,9 @@ import zio.blocks.chunk.Chunk
  *
  * It has one case per JSON kind: string, number, boolean, null, array and
  * object. Numbers keep their JSON text, so no precision or formatting is lost.
- * Objects and arrays nest. Parsing keeps every value, except that when an
- * object repeats a field name the later value replaces the earlier one.
+ * Objects and arrays nest. Parsing rejects an object that repeats a field name
+ * with `InvalidToken`. `JwtValue.Num` accepts any text, but `Jwt.sign` rejects
+ * a `Num` whose text is not a valid JSON number with `InvalidClaim`.
  */
 sealed trait JwtValue extends Product with Serializable
 

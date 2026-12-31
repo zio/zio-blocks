@@ -24,19 +24,20 @@ import java.util.UUID
 import zio.blocks.schema.ByteArrayAccess
 import zio.blocks.schema.binding.{Registers, RegisterOffset}
 import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
+import zio.blocks.bytes.ByteSink
 import zio.blocks.schema.json.JsonWriter._
 import scala.annotation.{nowarn, tailrec}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.lang.Long.compareUnsigned
 
 /**
- * Writes JSON output, to a byte array, a `String`, a `java.io.OutputStream` or
- * a `java.nio.ByteBuffer`. A [[JsonCodec]] gets a writer in
- * `JsonCodec#encodeValue` and calls its methods to write the value: `writeVal`
- * for a JSON value, `writeKey` for an object key, `writeValAsString` for a
- * number or boolean written as a JSON string, [[writeNull]], and
- * [[writeArrayStart]] or [[writeObjectStart]] with their matching ends for
- * nested values.
+ * Writes JSON output, to a byte array, a `String`, a `java.io.OutputStream`, a
+ * `java.nio.ByteBuffer` or a [[zio.blocks.bytes.ByteSink]]. A [[JsonCodec]]
+ * gets a writer in `JsonCodec#encodeValue` and calls its methods to write the
+ * value: `writeVal` for a JSON value, `writeKey` for an object key,
+ * `writeValAsString` for a number or boolean written as a JSON string,
+ * [[writeNull]], and [[writeArrayStart]] or [[writeObjectStart]] with their
+ * matching ends for nested values.
  *
  * The writer adds the separators itself: a `,` between the elements of an array
  * and between the fields of an object, a `:` after each key, and, when
@@ -97,7 +98,8 @@ final class JsonWriter private[json] (
   private[this] var comma: Boolean = false,
   private[this] var disableBufGrowing: Boolean = false,
   private[this] var bbuf: ByteBuffer = null,
-  private[this] var out: OutputStream = null
+  private[this] var out: OutputStream = null,
+  private[this] var sink: ByteSink = null
 ) {
 
   /** Writes `x` as an object key, `"true"` or `"false"`. */
@@ -976,8 +978,7 @@ final class JsonWriter private[json] (
   /**
    * Writes `]` to end an array. With `WriterConfig#indentionStep` greater than
    * 0, it first starts a new line, indented one step less; an empty array then
-   * spans three lines, the middle one only spaces (a known bug, see
-   * `docs/dev/issues.md`).
+   * spans three lines, the middle one only spaces (a known bug in 0.0.56).
    */
   def writeArrayEnd(): Unit = writeNestedEnd(']')
 
@@ -991,8 +992,7 @@ final class JsonWriter private[json] (
   /**
    * Writes `}` to end an object. With `WriterConfig#indentionStep` greater than
    * 0, it first starts a new line, indented one step less; an empty object then
-   * spans three lines, the middle one only spaces (a known bug, see
-   * `docs/dev/issues.md`).
+   * spans three lines, the middle one only spaces (a known bug in 0.0.56).
    */
   def writeObjectEnd(): Unit = writeNestedEnd('}')
 
@@ -1031,7 +1031,7 @@ final class JsonWriter private[json] (
       out.write(buf, 0, count)
     } finally {
       this.out = null // don't close output stream
-      if (limit > config.preferredBufSize) reallocateBufToPreferredSize()
+      if (limit > config.preferredBufSize && limit > MaxRetainedBufSize) reallocateBufToPreferredSize()
       stack.clearObjects(maxTop)
       top = -1
     }
@@ -1060,10 +1060,52 @@ final class JsonWriter private[json] (
       codec.encodeValue(x, this)
       java.util.Arrays.copyOf(buf, count)
     } finally {
-      if (limit > config.preferredBufSize) reallocateBufToPreferredSize()
+      if (limit > config.preferredBufSize && limit > MaxRetainedBufSize) reallocateBufToPreferredSize()
       stack.clearObjects(maxTop)
       top = -1
     }
+
+  /**
+   * Encodes a value of type `A` directly into a `ByteSink`.
+   *
+   * The writer borrows the sink's current array region, writing at its
+   * `position` up to its `limit` and asking the sink to grow only when the next
+   * write does not fit. On success the encoded end position is committed. If
+   * encoding fails, positions already committed to the sink stay committed and
+   * the sink position is never moved back, so the sink may hold a partial JSON
+   * value; the writer itself is reset and ready for another call.
+   *
+   * @param codec
+   *   JSON value codec for type `A`
+   * @param x
+   *   the value to encode
+   * @param sink
+   *   the sink that receives the encoded JSON
+   * @param config
+   *   the writer configuration
+   */
+  private[json] def write[A](codec: JsonCodec[A], x: A, sink: ByteSink, config: WriterConfig): Unit = {
+    val currBuf = this.buf
+    try {
+      top = 0
+      maxTop = 0
+      indention = 0
+      comma = false
+      disableBufGrowing = false
+      this.config = config
+      this.sink = sink
+      this.buf = sink.array
+      count = sink.position
+      limit = sink.limit
+      codec.encodeValue(x, this)
+      sink.commit(count)
+    } finally {
+      this.sink = null
+      setBuf(currBuf)
+      stack.clearObjects(maxTop)
+      top = -1
+    }
+  }
 
   /**
    * Encodes a value of type `A` into a byte buffer.
@@ -1111,7 +1153,7 @@ final class JsonWriter private[json] (
         bbuf.put(buf, 0, count)
       } finally {
         this.bbuf = null
-        if (limit > config.preferredBufSize) reallocateBufToPreferredSize()
+        if (limit > config.preferredBufSize && limit > MaxRetainedBufSize) reallocateBufToPreferredSize()
         stack.clearObjects(maxTop)
         top = -1
       }
@@ -1142,7 +1184,7 @@ final class JsonWriter private[json] (
       codec.encodeValue(x, this)
       new String(buf, 0, count, UTF_8)
     } finally {
-      if (limit > config.preferredBufSize) reallocateBufToPreferredSize()
+      if (limit > config.preferredBufSize && limit > MaxRetainedBufSize) reallocateBufToPreferredSize()
       stack.clearObjects(maxTop)
       top = -1
     }
@@ -2701,7 +2743,13 @@ final class JsonWriter private[json] (
 
   @noinline
   private[this] def flushAndGrowBuf(required: Int, pos: Int): Int =
-    if (bbuf ne null) {
+    if (sink ne null) {
+      sink.commit(pos)
+      sink.ensureWritable(required)
+      buf = sink.array
+      limit = sink.limit
+      sink.position
+    } else if (bbuf ne null) {
       bbuf.put(buf, 0, pos)
       if (required > limit) growBuf(required)
       0
@@ -2735,6 +2783,7 @@ final class JsonWriter private[json] (
  * `Double` to `BigDecimal`.
  */
 object JsonWriter {
+  private final val MaxRetainedBufSize: Int   = 256 * 1024
   private final val escapedChars: Array[Byte] = Array(
     -1, -1, -1, -1, -1, -1, -1, -1, 98, 116, 110, -1, 102, 114, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
     -1, -1, -1, -1, 0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -3520,10 +3569,13 @@ object JsonWriter {
   /**
    * Returns the `BigDecimal` of the shortest decimal form that reads back as
    * `x`, so `0.1f` gives `0.1` and not the binary value
-   * `0.100000001490116119384765625`. The value is exact, but the scale varies:
-   * `100.0f` gives `1E+2`, `0.5f` gives `0.50` (the trailing-zero bug of
-   * `toBigDecimal(x: Double)`, see `docs/dev/issues.md`), and `10.0f` gives
-   * `10.0` on the JVM but `10` on Scala.js. `0.0f` and `-0.0f` give `0`.
+   * `0.100000001490116119384765625`. The value is exact, has no redundant
+   * trailing fractional zeros, and has the same scale on the JVM and Scala.js:
+   * `0.5f` gives `0.5`, while whole values in plain range keep one fractional
+   * digit (`100.0f` gives `100.0`, `10.0f` gives `10.0`). `0.0f` and `-0.0f`
+   * give `0`. Values outside the plain range use `BigDecimal` notation, which
+   * can differ from `writeVal(Float)` for boundary values such as `1.0E-4f`
+   * (`0.0001`); the value and shortest digits are the same.
    *
    * @throws java.lang.IllegalArgumentException
    *   with the message `Infinity or NaN` when `x` is not finite
@@ -3580,12 +3632,8 @@ object JsonWriter {
         e10 += 2
         m10 = q
       }
-      if (e10 == 0) {
-        m10 *= 10
-        e10 -= 1
-      }
       val sign = bits >> 31
-      new BigDecimal(java.math.BigDecimal.valueOf((m10 ^ sign) - sign, -e10))
+      canonicalBigDecimal((m10 ^ sign) - sign, e10)
     }
   }
 
@@ -3593,9 +3641,12 @@ object JsonWriter {
    * Returns the `BigDecimal` of the shortest decimal form that reads back as
    * `x`, so `0.1` gives `0.1` and not the binary value
    * `0.1000000000000000055511151231257827021181583404541015625`. The value is
-   * exact, but the scale varies: `100.0` gives `1E+2`, `49.99` gives `49.990`
-   * (a known bug, see `docs/dev/issues.md`), and `10.0` gives `10.0` on the JVM
-   * but `10` on Scala.js. `0.0` and `-0.0` give `0`.
+   * exact, has no redundant trailing fractional zeros, and has the same scale
+   * on the JVM and Scala.js: `49.99` gives `49.99`, `10.0` gives `10.0`,
+   * `100.0` gives `100.0` and `1.0E7` gives `1.0E7`. `0.0` and `-0.0` give `0`.
+   * Values outside the plain range use `BigDecimal` notation, which can differ
+   * from `writeVal(Double)` for boundary values such as `1.0E-4` (`0.0001`) or
+   * `12345678.0` (`12345678`); the value and shortest digits are the same.
    *
    * @throws java.lang.IllegalArgumentException
    *   with the message `Infinity or NaN` when `x` is not finite
@@ -3687,14 +3738,46 @@ object JsonWriter {
           m10 = q2
         }
       }
-      if (e10 == 0) {
-        m10 *= 10
-        e10 -= 1
-      }
       val sign = bits >> 63
-      new BigDecimal(java.math.BigDecimal.valueOf((m10 ^ sign) - sign, -e10))
+      canonicalBigDecimal((m10 ^ sign) - sign, e10)
     }
   }
+
+  /**
+   * Builds the canonical `BigDecimal` for a finite floating-point value whose
+   * decimal digits are `unscaled * 10^exponent`.
+   */
+  private def canonicalBigDecimal(unscaled0: Long, exponent0: Int): BigDecimal =
+    if (unscaled0 == 0L) BigDecimal(0)
+    else {
+      var unscaled = unscaled0
+      var exponent = exponent0
+      while (unscaled % 10L == 0L) {
+        unscaled /= 10L
+        exponent += 1
+      }
+      var digits = 0
+      var t      = if (unscaled < 0L) -unscaled else unscaled
+      while (t != 0L) {
+        digits += 1
+        t /= 10L
+      }
+      val adjusted = exponent + digits - 1
+      if (adjusted >= -3 && adjusted <= 6) {
+        val scale = if (exponent < 0) -exponent else 1
+        var shift = exponent + scale
+        while (shift > 0) {
+          unscaled *= 10L
+          shift -= 1
+        }
+        new BigDecimal(java.math.BigDecimal.valueOf(unscaled, scale))
+      } else {
+        val scale = -exponent
+        if (digits == 1 && (adjusted >= 7 || adjusted < -6))
+          new BigDecimal(java.math.BigDecimal.valueOf(unscaled * 10L, scale + 1))
+        else new BigDecimal(java.math.BigDecimal.valueOf(unscaled, scale))
+      }
+    }
 
   @inline
   private[this] def unsignedMultiplyHigh1(x: Long, y: Long): Long =

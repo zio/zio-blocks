@@ -52,7 +52,7 @@ object AsyncInterpreterFinalCoverageSpec extends StreamsBaseSpec {
     def close(): Async[Unit]                  = { closes.incrementAndGet(); closeEffect() }
   }
 
-  private def awaitPoll(gate: Gate[_]): ZIO[Any, Nothing, Unit] =
+  private def awaitPoll(gate: Gate[?]): ZIO[Any, Nothing, Unit] =
     if (gate.polls.get() != 0) ZIO.unit else ZIO.yieldNow *> ZIO.suspendSucceed(awaitPoll(gate))
 
   def spec = suite("AsyncInterpreter final critical coverage")(
@@ -103,13 +103,13 @@ object AsyncInterpreterFinalCoverageSpec extends StreamsBaseSpec {
       val cleanGate         = new Gate[Unit]
       val cleanInterpreter  = new AsyncInterpreter(new Source(() => Async.never, () => cleanGate))
       val cleanOwner        = cleanInterpreter.recoveryOwnerCloseForTest(new Source(() => Async.never, () => cleanGate))
-      val cleanCancellation = Async.cancelWithCleanup(cleanOwner.asInstanceOf[Pollable[_]])
+      val cleanCancellation = Async.cancelWithCleanup(cleanOwner.asInstanceOf[Pollable[?]])
       cleanGate.succeed(())
       val failure            = new RuntimeException("close-failure")
       val failureGate        = new Gate[Unit]
       val failureReader      = new Source(() => Async.never, () => failureGate)
       val failureOwner       = new AsyncInterpreter(failureReader).recoveryOwnerCloseForTest(failureReader)
-      val failedCancellation = Async.cancelWithCleanup(failureOwner.asInstanceOf[Pollable[_]])
+      val failedCancellation = Async.cancelWithCleanup(failureOwner.asInstanceOf[Pollable[?]])
       failureGate.fail(failure)
       for {
         constructed <- runAsync(failedInterpreter.recoveryOwnerCloseForTest(failedClose))
@@ -131,7 +131,7 @@ object AsyncInterpreterFinalCoverageSpec extends StreamsBaseSpec {
         }
         val interpreter = new AsyncInterpreter(source)
         interpreter.addAsyncCatchAll[String](_ =>
-          Async.succeed(Stream.fromReader[Nothing, String](replacement).asInstanceOf[Stream[_, Any]])
+          Async.succeed(Stream.fromReader[Nothing, String](replacement).asInstanceOf[Stream[?, Any]])
         )
         interpreter.readInt(-1L).either
       }

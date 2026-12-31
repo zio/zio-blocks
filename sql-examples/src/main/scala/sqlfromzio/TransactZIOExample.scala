@@ -2,7 +2,6 @@ package sqlfromzio
 
 import zio.*
 import zio.blocks.schema.Schema
-import zio.blocks.sql.zio.*
 import zio.blocks.sql.*
 
 final case class PaymentDeclined(customer: String) extends Exception(s"Payment declined for $customer")

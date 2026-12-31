@@ -24,7 +24,7 @@ import zio.blocks.schema.binding.SeqDeconstructor._
 import zio.blocks.schema._
 import zio.blocks.chunk.ChunkBuilder
 import zio.blocks.schema.derive.{BindingInstance, Deriver, InstanceOverride}
-import zio.blocks.typeid.TypeId
+import zio.blocks.typeid.{Owner, TypeId}
 import scala.annotation.switch
 import scala.reflect.ClassTag
 import scala.util.control.NonFatal
@@ -46,8 +46,10 @@ import scala.util.control.NonFatal
  * Avro record, and when a name and namespace come up again in one derivation,
  * the later records get a numeric suffix: `case class Line(a: Point, b: Point)`
  * gives the records `Point` and `Point_1`, and two maps with non-`String` keys
- * give `Tuple2` and `Tuple2_1`. A known bug: `Array[Byte]` and `Chunk[Byte]`
- * become an Avro array of `int`, not Avro `bytes`.
+ * give `Tuple2` and `Tuple2_1`. `Array[Byte]` and `Chunk[Byte]` become Avro
+ * `bytes`, while other byte sequences become an Avro array of `int`. Decoding
+ * bounds nesting depth at 512 levels and reports deeper input as
+ * `Maximum recursion depth exceeded`.
  */
 object AvroCodecDeriver extends Deriver[AvroCodec] {
   override def derivePrimitive[A](
@@ -132,14 +134,14 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         avroSchema.setFields(avroSchemaFields)
       }
       new AvroCodec[A]() {
-        private[this] val deconstructor = recordBinding.deconstructor
-        private[this] val constructor   = recordBinding.constructor
-        private[this] val usedRegisters = constructor.usedRegisters
-        private[this] val fieldInfos    = fieldInfosWithAvroSchema._1
+        private val deconstructor = recordBinding.deconstructor
+        private val constructor   = recordBinding.constructor
+        private val usedRegisters = constructor.usedRegisters
+        private val fieldInfos    = fieldInfosWithAvroSchema._1
 
         val avroSchema: AvroSchema = fieldInfosWithAvroSchema._2
 
-        def decodeValue(decoder: BinaryDecoder): A = {
+        def decodeValue(decoder: BinaryDecoder): A = AvroCodec.nested {
           val regs = Registers(usedRegisters)
           val len  = fieldInfos.length
           var idx  = 0
@@ -216,8 +218,8 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         idx += 1
       }
       new AvroCodec[A]() {
-        private[this] val discriminator = variantBinding.discriminator
-        private[this] val caseCodecs    = codecs
+        private val discriminator = variantBinding.discriminator
+        private val caseCodecs    = codecs
 
         val avroSchema: AvroSchema = {
           val len             = codecs.length
@@ -230,7 +232,7 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
           AvroSchema.createUnion(caseAvroSchemas)
         }
 
-        def decodeValue(decoder: BinaryDecoder): A = {
+        def decodeValue(decoder: BinaryDecoder): A = AvroCodec.nested {
           val idx = decoder.readInt()
           if (idx >= 0 && idx < caseCodecs.length) {
             try caseCodecs(idx).asInstanceOf[AvroCodec[A]].decodeValue(decoder)
@@ -263,27 +265,54 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { codec =>
         Reflect.typeTag(element) match {
+          case 6 if isByteCollection(typeId) =>
+            new AvroCodec[Col[Byte]]() {
+              private val deconstructor = seqBinding.deconstructor
+              private val constructor   = seqBinding.constructor
+
+              val avroSchema: AvroSchema = AvroSchema.create(AvroSchema.Type.BYTES)
+
+              def decodeValue(decoder: BinaryDecoder): Col[Byte] = {
+                val bytes   = decoder.readBytes(null)
+                val size    = bytes.remaining()
+                val builder = constructor.newBuilder[Byte](size)(using ClassTag.Byte)
+                var idx     = 0
+                while (idx < size) {
+                  constructor.addByte(builder, bytes.get())
+                  idx += 1
+                }
+                constructor.result(builder)
+              }
+
+              def encodeValue(value: Col[Byte], encoder: BinaryEncoder): Unit = {
+                val size = deconstructor.size(value)
+                val arr  = new Array[Byte](size)
+                val it   = deconstructor.deconstruct(value)
+                var idx  = 0
+                while (it.hasNext) {
+                  arr(idx) = it.next()
+                  idx += 1
+                }
+                encoder.writeBytes(arr)
+              }
+            }
           case 5 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Boolean]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Boolean]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Boolean]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Boolean] = {
-                val builder = constructor.newBuilder[Boolean]()(ClassTag.Boolean)
+                val builder = constructor.newBuilder[Boolean]()(using ClassTag.Boolean)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addBoolean(builder, elementCodec.decodeValue(decoder))
@@ -294,7 +323,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -310,25 +338,21 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 6 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Byte]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Byte]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Byte]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Byte] = {
-                val builder = constructor.newBuilder[Byte]()(ClassTag.Byte)
+                val builder = constructor.newBuilder[Byte]()(using ClassTag.Byte)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addByte(builder, elementCodec.decodeValue(decoder))
@@ -339,7 +363,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -355,25 +378,21 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 7 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Char]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Char]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Char]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Char] = {
-                val builder = constructor.newBuilder[Char]()(ClassTag.Char)
+                val builder = constructor.newBuilder[Char]()(using ClassTag.Char)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addChar(builder, elementCodec.decodeValue(decoder))
@@ -384,7 +403,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -400,25 +418,21 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 8 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Short]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Short]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Short]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Short] = {
-                val builder = constructor.newBuilder[Short]()(ClassTag.Short)
+                val builder = constructor.newBuilder[Short]()(using ClassTag.Short)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addShort(builder, elementCodec.decodeValue(decoder))
@@ -429,7 +443,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -445,25 +458,21 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 3 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Float]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Float]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Float]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Float] = {
-                val builder = constructor.newBuilder[Float]()(ClassTag.Float)
+                val builder = constructor.newBuilder[Float]()(using ClassTag.Float)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addFloat(builder, elementCodec.decodeValue(decoder))
@@ -474,7 +483,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -490,25 +498,21 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 1 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Int]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Int]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Int]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Int] = {
-                val builder = constructor.newBuilder[Int]()(ClassTag.Int)
+                val builder = constructor.newBuilder[Int]()(using ClassTag.Int)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addInt(builder, elementCodec.decodeValue(decoder))
@@ -519,7 +523,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -535,25 +538,21 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 4 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Double]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Double]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Double]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Double] = {
-                val builder = constructor.newBuilder[Double]()(ClassTag.Double)
+                val builder = constructor.newBuilder[Double]()(using ClassTag.Double)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addDouble(builder, elementCodec.decodeValue(decoder))
@@ -564,7 +563,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -580,25 +578,21 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case 2 if seqBinding.deconstructor.isInstanceOf[SpecializedIndexed[Col]] =>
             new AvroCodec[Col[Long]]() {
-              private[this] val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Long]]
+              private val deconstructor = seqBinding.deconstructor.asInstanceOf[SpecializedIndexed[Col]]
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Long]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
               def decodeValue(decoder: BinaryDecoder): Col[Long] = {
-                val builder = constructor.newBuilder[Long]()(ClassTag.Long)
+                val builder = constructor.newBuilder[Long]()(using ClassTag.Long)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.addLong(builder, elementCodec.decodeValue(decoder))
@@ -609,7 +603,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -625,26 +618,22 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
             }
           case _ =>
             new AvroCodec[Col[Elem]]() {
-              private[this] val deconstructor = seqBinding.deconstructor
-              private[this] val constructor   = seqBinding.constructor
-              private[this] val elementCodec  = codec.asInstanceOf[AvroCodec[Elem]]
-              private[this] val elemClassTag  = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+              private val deconstructor = seqBinding.deconstructor
+              private val constructor   = seqBinding.constructor
+              private val elementCodec  = codec.asInstanceOf[AvroCodec[Elem]]
+              private val elemClassTag  = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
-              def decodeValue(decoder: BinaryDecoder): Col[Elem] = {
-                val builder = constructor.newBuilder[Elem]()(elemClassTag)
+              def decodeValue(decoder: BinaryDecoder): Col[Elem] = AvroCodec.nested {
+                val builder = constructor.newBuilder[Elem]()(using elemClassTag)
                 var count   = 0L
-                var size    = 0
+                var size    = 0L
                 while ({
-                  size = decoder.readInt()
+                  size = AvroCodec.readBlockCount(decoder)
                   size > 0
                 }) {
-                  if (count + size > AvroCodec.maxCollectionSize) {
-                    error(
-                      s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-                    )
-                  }
+                  AvroCodec.checkCollectionSize(count, size, "collection")
                   try {
                     while (size > 0) {
                       constructor.add(builder, elementCodec.decodeValue(decoder))
@@ -655,7 +644,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                     case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
                   }
                 }
-                if (size < 0) error(s"Expected positive collection part size, got $size")
                 constructor.result(builder)
               }
 
@@ -688,11 +676,11 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
       val mapBinding = binding.asInstanceOf[Binding.Map[Map, Key, Value]]
       D.instance(key.metadata).zip(D.instance(value.metadata)).map { case (codec1, codec2) =>
         new AvroCodec[Map[Key, Value]]() {
-          private[this] val deconstructor = mapBinding.deconstructor
-          private[this] val constructor   = mapBinding.constructor
-          private[this] val keyCodec      = codec1.asInstanceOf[AvroCodec[Key]]
-          private[this] val valueCodec    = codec2.asInstanceOf[AvroCodec[Value]]
-          private[this] val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
+          private val deconstructor = mapBinding.deconstructor
+          private val constructor   = mapBinding.constructor
+          private val keyCodec      = codec1.asInstanceOf[AvroCodec[Key]]
+          private val valueCodec    = codec2.asInstanceOf[AvroCodec[Value]]
+          private val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
 
           val avroSchema: AvroSchema = key.asPrimitive match {
             case Some(primitiveKey) if primitiveKey.primitiveType.isInstanceOf[PrimitiveType.String] =>
@@ -704,17 +692,15 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               AvroSchema.createArray(createAvroRecord("scala", "Tuple2", fields))
           }
 
-          def decodeValue(decoder: BinaryDecoder): Map[Key, Value] = {
+          def decodeValue(decoder: BinaryDecoder): Map[Key, Value] = AvroCodec.nested {
             val builder = constructor.newObjectBuilder[Key, Value]()
             var count   = 0L
-            var size    = 0
+            var size    = 0L
             while ({
-              size = decoder.readInt()
+              size = AvroCodec.readBlockCount(decoder)
               size > 0
             }) {
-              if (count + size > AvroCodec.maxCollectionSize) {
-                error(s"Expected map size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}")
-              }
+              AvroCodec.checkCollectionSize(count, size, "map")
               while (size > 0) {
                 val k =
                   try keyCodec.decodeValue(decoder)
@@ -732,7 +718,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                 size -= 1
               }
             }
-            if (size < 0) error(s"Expected positive map part size, got $size")
             constructor.resultObject[Key, Value](builder)
           }
 
@@ -782,9 +767,9 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, Wrapped]]
       D.instance(wrapped.metadata).map { codec =>
         new AvroCodec[A] {
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val unwrap       = wrapperBinding.unwrap
-          private[this] val wrappedCodec = codec.asInstanceOf[AvroCodec[Wrapped]]
+          private val wrap         = wrapperBinding.wrap
+          private val unwrap       = wrapperBinding.unwrap
+          private val wrappedCodec = codec.asInstanceOf[AvroCodec[Wrapped]]
 
           val avroSchema: AvroSchema = wrappedCodec.avroSchema
 
@@ -832,28 +817,28 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
   /** A placeholder type class for the deriver's internal casts. */
   type TC[_]
 
-  private[this] val recursiveRecordCache =
+  private val recursiveRecordCache =
     new ThreadLocal[java.util.HashMap[TypeId[?], (Array[FieldInfo], AvroSchema)]] {
       override def initialValue: java.util.HashMap[TypeId[?], (Array[FieldInfo], AvroSchema)] = new java.util.HashMap
     }
-  private[this] val recordCounters =
+  private val recordCounters =
     new ThreadLocal[java.util.HashMap[(String, String), Int]] {
       override def initialValue: java.util.HashMap[(String, String), Int] = new java.util.HashMap
     }
 
-  private[this] val dynamicValueCodec = new AvroCodec[DynamicValue]() {
-    private[this] val spanPrimitive = new DynamicOptic.Node.Case("Primitive")
-    private[this] val spanRecord    = new DynamicOptic.Node.Case("Record")
-    private[this] val spanVariant   = new DynamicOptic.Node.Case("Variant")
-    private[this] val spanSequence  = new DynamicOptic.Node.Case("Sequence")
-    private[this] val spanMap       = new DynamicOptic.Node.Case("Map")
-    private[this] val spanFields    = new DynamicOptic.Node.Field("fields")
-    private[this] val spanCaseName  = new DynamicOptic.Node.Field("caseName")
-    private[this] val spanValue     = new DynamicOptic.Node.Field("value")
-    private[this] val spanElements  = new DynamicOptic.Node.Field("elements")
-    private[this] val spanEntries   = new DynamicOptic.Node.Field("entries")
-    private[this] val span_1        = new DynamicOptic.Node.Field("_1")
-    private[this] val span_2        = new DynamicOptic.Node.Field("_2")
+  private val dynamicValueCodec = new AvroCodec[DynamicValue]() {
+    private val spanPrimitive = new DynamicOptic.Node.Case("Primitive")
+    private val spanRecord    = new DynamicOptic.Node.Case("Record")
+    private val spanVariant   = new DynamicOptic.Node.Case("Variant")
+    private val spanSequence  = new DynamicOptic.Node.Case("Sequence")
+    private val spanMap       = new DynamicOptic.Node.Case("Map")
+    private val spanFields    = new DynamicOptic.Node.Field("fields")
+    private val spanCaseName  = new DynamicOptic.Node.Field("caseName")
+    private val spanValue     = new DynamicOptic.Node.Field("value")
+    private val spanElements  = new DynamicOptic.Node.Field("elements")
+    private val spanEntries   = new DynamicOptic.Node.Field("entries")
+    private val span_1        = new DynamicOptic.Node.Field("_1")
+    private val span_2        = new DynamicOptic.Node.Field("_2")
 
     val avroSchema: AvroSchema = {
       val dynamicValue       = createAvroRecord("zio.blocks.schema", "DynamicValue")
@@ -956,7 +941,9 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
       dynamicValue
     }
 
-    def decodeValue(decoder: BinaryDecoder): DynamicValue = decoder.readInt() match {
+    def decodeValue(decoder: BinaryDecoder): DynamicValue = AvroCodec.nested(decodeDynamicValue(decoder))
+
+    private def decodeDynamicValue(decoder: BinaryDecoder): DynamicValue = decoder.readInt() match {
       case 0 =>
         try {
           val idx = decoder.readInt()
@@ -1004,16 +991,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         try {
           val builder = ChunkBuilder.make[(String, DynamicValue)]()
           var count   = 0L
-          var size    = 0
+          var size    = 0L
           while ({
-            size = decoder.readInt()
+            size = AvroCodec.readBlockCount(decoder)
             size > 0
           }) {
-            if (count + size > AvroCodec.maxCollectionSize) {
-              error(
-                s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-              )
-            }
+            AvroCodec.checkCollectionSize(count, size, "collection")
             while (size > 0) {
               val k =
                 try decoder.readString()
@@ -1030,7 +1013,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               size -= 1
             }
           }
-          if (size < 0) error(s"Expected positive collection part size, got $size")
           new DynamicValue.Record(builder.result())
         } catch {
           case err if NonFatal(err) => error(spanRecord, spanFields, err)
@@ -1051,16 +1033,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         try {
           val builder = ChunkBuilder.make[DynamicValue]()
           var count   = 0L
-          var size    = 0
+          var size    = 0L
           while ({
-            size = decoder.readInt()
+            size = AvroCodec.readBlockCount(decoder)
             size > 0
           }) {
-            if (count + size > AvroCodec.maxCollectionSize) {
-              error(
-                s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-              )
-            }
+            AvroCodec.checkCollectionSize(count, size, "collection")
             try {
               while (size > 0) {
                 builder.addOne(decodeValue(decoder))
@@ -1071,7 +1049,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(count.toInt), err)
             }
           }
-          if (size < 0) error(s"Expected positive collection part size, got $size")
           new DynamicValue.Sequence(builder.result())
         } catch {
           case err if NonFatal(err) => error(spanSequence, spanElements, err)
@@ -1080,16 +1057,12 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         try {
           val builder = ChunkBuilder.make[(DynamicValue, DynamicValue)]()
           var count   = 0L
-          var size    = 0
+          var size    = 0L
           while ({
-            size = decoder.readInt()
+            size = AvroCodec.readBlockCount(decoder)
             size > 0
           }) {
-            if (count + size > AvroCodec.maxCollectionSize) {
-              error(
-                s"Expected collection size not greater than ${AvroCodec.maxCollectionSize}, got ${count + size}"
-              )
-            }
+            AvroCodec.checkCollectionSize(count, size, "collection")
             while (size > 0) {
               val k =
                 try decodeValue(decoder)
@@ -1106,7 +1079,6 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               size -= 1
             }
           }
-          if (size < 0) error(s"Expected positive collection part size, got $size")
           new DynamicValue.Map(builder.result())
         } catch {
           case err if NonFatal(err) => error(spanMap, spanEntries, err)
@@ -1258,7 +1230,7 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
         encoder.writeInt(5)
     }
 
-    private[this] def createPrimitiveValueAvroRecord(name: String, codec: AvroCodec[?]): AvroSchema = {
+    private def createPrimitiveValueAvroRecord(name: String, codec: AvroCodec[?]): AvroSchema = {
       val avroSchema = codec.avroSchema
       val fields     = new java.util.ArrayList[AvroSchema.Field](1)
       fields.add(new AvroSchema.Field("value", avroSchema))
@@ -1266,7 +1238,11 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
     }
   }
 
-  private[this] def createAvroRecord(
+  private def isByteCollection(typeId: TypeId[?]): Boolean =
+    (typeId.name == "Array" && typeId.owner == Owner.fromPackagePath("scala")) ||
+      (typeId.name == "Chunk" && typeId.owner == Owner.fromPackagePath("zio.blocks.chunk"))
+
+  private def createAvroRecord(
     namespace: String,
     name: String,
     fields: java.util.ArrayList[AvroSchema.Field] = null

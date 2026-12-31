@@ -75,17 +75,17 @@ The ZIO Blocks `openapi` module replaces the string with a typed model of the Op
 Add the `openapi` module, and the `schema-yaml` module for the YAML export, to your `build.sbt`:
 
 ```scala
-// Scala 2.13, and Scala 3.3 to 3.8
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-openapi"     % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema-yaml" % "@VERSION@"
-)
+// Scala 3.9
+libraryDependencies += "dev.zio" %% "zio-blocks-openapi"     % "@VERSION@"
 
-// Scala 3.9 and newer
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-next-openapi"     % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema-yaml" % "@VERSION@"
-)
+// ZIO Blocks schema yaml module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema-yaml" % "@VERSION@"
+
+// Scala 3.10 and newer
+libraryDependencies += "dev.zio" %% "zio-blocks-next-openapi"     % "@VERSION@"
+
+// ZIO Blocks schema yaml for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema-yaml" % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
@@ -324,8 +324,8 @@ This is the file that Swagger UI, Redoc or a client generator reads. Three detai
 - Descriptions are Markdown, and the renderer ends each paragraph with a blank line, so every description ends with `\n\n`. Markdown readers such as Swagger UI ignore the trailing newlines.
 - The empty scope list of `bearerAuth` prints with a line of spaces between its brackets. It is still the empty array `[]` to every JSON reader.
 
-:::warning
-Always encode an `OpenAPI` value through `Json`, as above. In this release, `openAPICodec.encodeToString(api)` and `openAPICodec.encode(api)` throw `NotImplementedError`, and `openAPICodec.decode` on a `String` returns a `Left`, because the codec implements only the conversion to and from `Json`.
+:::note
+`openAPICodec` also implements the `JsonCodec` text and byte methods: `openAPICodec.encodeToString(api)` returns the compact JSON text, `openAPICodec.encode(api)` returns its UTF-8 bytes, and `openAPICodec.decode(text)` reads a document back. Encoding through `Json` as above is still useful when you want to indent the output with `WriterConfig` or convert it to YAML.
 :::
 
 To write the document to a file, print it and save the text with the JDK:
@@ -368,7 +368,7 @@ To print the YAML document:
 println(rawYaml)
 ```
 
-Look at the `$ref` lines. The YAML writer leaves `#/components/schemas/Book` unquoted, and in YAML a `#` after a space starts a comment, so other YAML readers see `$ref:` with no value. Swagger UI and client generators would lose every reference. Until the writer quotes these values, quote them yourself after printing. Every `$ref` value in the output starts with `#`, so one replacement fixes them all:
+Look at the `$ref` lines. The YAML writer quotes `#/components/schemas/Book`, because a `#` starts a comment in YAML, so other YAML readers keep the reference. The helper below is a no-op for the current writer and kept for older versions that left these unquoted:
 
 ```scala mdoc:silent
 def quoteRefs(yaml: String): String =

@@ -17,6 +17,7 @@
 package zio.http
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 import zio.test._
 
 object FormFieldSpec extends HttpModelBaseSpec {
@@ -46,25 +47,26 @@ object FormFieldSpec extends HttpModelBaseSpec {
       },
       test("creation with content type") {
         val ct    = ContentType.`text/plain`
-        val field = FormField.Text("bio", "hello", contentType = Some(ct))
+        val field = FormField.Text("bio", "hello", contentType = Maybe.present(ct))
         assertTrue(
-          field.contentType == Some(ct)
+          field.contentType.contains(ct)
         )
       },
       test("creation with filename") {
-        val field = FormField.Text("notes", "content", filename = Some("notes.txt"))
+        val field = FormField.Text("notes", "content", filename = Maybe.present("notes.txt"))
         assertTrue(
-          field.filename == Some("notes.txt")
+          field.filename.contains("notes.txt")
         )
       },
       test("creation with all options") {
         val ct    = ContentType.`text/html`
-        val field = FormField.Text("doc", "<p>hi</p>", contentType = Some(ct), filename = Some("doc.html"))
+        val field =
+          FormField.Text("doc", "<p>hi</p>", contentType = Maybe.present(ct), filename = Maybe.present("doc.html"))
         assertTrue(
           field.name == "doc",
           field.value == "<p>hi</p>",
-          field.contentType == Some(ct),
-          field.filename == Some("doc.html")
+          field.contentType.contains(ct),
+          field.filename.contains("doc.html")
         )
       }
     ),
@@ -83,9 +85,9 @@ object FormFieldSpec extends HttpModelBaseSpec {
       test("creation with filename") {
         val data  = Chunk[Byte](0x50, 0x4b)
         val ct    = ContentType.`application/octet-stream`
-        val field = FormField.Binary("upload", data, ct, filename = Some("archive.zip"))
+        val field = FormField.Binary("upload", data, ct, filename = Maybe.present("archive.zip"))
         assertTrue(
-          field.filename == Some("archive.zip")
+          field.filename.contains("archive.zip")
         )
       }
     ),

@@ -83,7 +83,8 @@ object StreamSpecializationConformanceSpec extends StreamsBaseSpec {
     test("widened intersperse dispatches by its output lane") {
       val values: Concat.WithOut[Int, Double, Int | Double] = implicitly
       implicit val output: JvmType.Infer[Int | Double]      = JvmType.Infer.boxed[Int | Double]
-      val stream: Stream[Nothing, Int | Double]             = Stream(1, 3).intersperse[Double, Int | Double](2.0)(values, output)
+      val stream: Stream[Nothing, Int | Double]             =
+        Stream(1, 3).intersperse[Double, Int | Double](2.0)(using values, output)
       collect(stream).map(result => assertTrue(result == Chunk(values.left(1), values.right(2.0), values.left(3))))
     },
     test("intersperse preserves Long and Double scalar sentinel collisions") {

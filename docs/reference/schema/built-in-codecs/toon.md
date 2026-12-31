@@ -3,7 +3,7 @@ id: toon
 title: "TOON Codec Module"
 ---
 
-`zio-blocks-schema-toon` is a **schema-driven TOON codec module** for serializing and deserializing Scala types to and from TOON format. It provides comprehensive encoding and decoding with support for 27 primitive types, records, variants, sequences, maps, and recursive types. Core types: `ToonCodec`, `ToonCodecDeriver`, `ToonFormat`, `ToonReader`, `ToonWriter`.
+`zio-blocks-schema-toon` is a **schema-driven TOON codec module** for serializing and deserializing Scala types to and from TOON format. It provides comprehensive encoding and decoding with support for 30 primitive types, records, variants, sequences, maps, and recursive types. Core types: `ToonCodec`, `ToonCodecDeriver`, `ToonFormat`, `ToonReader`, `ToonWriter`.
 
 The module integrates with a pure-Scala TOON parser and writer to provide line-oriented, indentation-based serialization that is 30-60% more compact than JSON. TOON (Token-Oriented Object Notation) appears widely across LLM prompts, configuration files, and data exchange where compactness and human readability matter equally.
 
@@ -30,16 +30,18 @@ Rather than hand-writing TOON parsing logic or relying on external libraries wit
 Add the module to your `build.sbt`:
 
 ```sbt
+// ZIO Blocks schema toon module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-toon" % "@VERSION@"
 ```
 
 For Scala.js, use `%%%` instead of `%%`:
 
 ```sbt
+// ZIO Blocks schema toon module
 libraryDependencies += "dev.zio" %%% "zio-blocks-schema-toon" % "@VERSION@"
 ```
 
-Supported Scala versions: 2.13.x and 3.x
+Supported Scala versions: 3.9.x and 3.10.x
 
 ## Introduction
 
@@ -48,10 +50,10 @@ The module provides a complete pipeline for TOON codec derivation and usage:
 1. **Define your type** — Any Scala type with a `Schema` instance
 2. **Derive a codec** — Use `Schema[A].derive(ToonFormat)` to obtain a `ToonCodec[A]`
 3. **Encode or decode** — Call `codec.encode(value)` or `codec.decode(toonBytes)`
-4. **Handle errors** — Catch `SchemaError` with location traces showing where the error occurred
+4. **Handle errors** — `decode` returns the `SchemaError`, with the path to the bad value, in a `Left`
 5. **Customize output** — Use `WriterConfig` for indentation and formatting, `ReaderConfig` for parsing behavior
 
-The derivation process is automatic for all supported types (all 27 primitives, records, variants, sequences, maps). The module automatically generates TOON-compatible formats and handles encoding/decoding without manual configuration.
+The derivation process is automatic for all supported types (all 30 primitives, records, variants, sequences, maps). The module automatically generates TOON-compatible formats and handles encoding/decoding without manual configuration.
 
 ## How They Work Together
 
@@ -83,18 +85,15 @@ The TOON codec pipeline flows through these layers:
                  ↓
 6. WriterConfig controls output formatting
    - Indentation (default: 2 spaces per level)
-   - Key folding strategy (flatten nested keys or expand)
-   - Discriminator field for variants
-   - Array format selection
+   - Key folding strategy, delimiter and discriminator field (DynamicValue codec only)
                  ↓
 7. ReaderConfig controls parsing behavior
-   - Path expansion (parse dot-separated keys as nested)
-   - Delimiter selection for inline arrays
    - Strict parsing mode (enforce TOON compliance)
-   - Discriminator field recognition
+   - Path expansion and discriminator field recognition (DynamicValue codec only)
+   - Array delimiters come from each array's header, not from ReaderConfig
                  ↓
 8. Errors include location traces
-   Shows path (.field[index].nested) to error location
+   Shows path (.field.at(index).nested) to error location
 ```
 
 A user type flows through the derivation and encoding pipeline as follows:
@@ -117,8 +116,8 @@ Handle SchemaError with location trace on failure
 - **`ToonCodec[A]`** — Main public API; contains encoder and decoder for bidirectional serialization
 - **`ToonCodecDeriver`** — Configuration and derivation system; generates codecs from Schema
 - **`ToonFormat`** — Integration with ZIO Schema format system; enables `Schema[A].derive(ToonFormat)`
-- **`WriterConfig`** — Output formatting configuration (indentation, delimiters, discriminators)
-- **`ReaderConfig`** — Input parsing configuration (path expansion, strict mode, delimiters)
+- **`WriterConfig`** — Output formatting configuration (indentation for every codec; delimiter, key folding and discriminator field for the `DynamicValue` codec)
+- **`ReaderConfig`** — Input parsing configuration (indentation and strict mode for every codec; path expansion and discriminator field for the `DynamicValue` codec)
 - **`ToonReader`, `ToonWriter`** — Low-level TOON parsing and serialization
 - **`NameMapper`** — Field and case name transformation strategies
 - **`ArrayFormat`** — Controls sequence encoding (Inline, Tabular, List, Auto)
@@ -437,7 +436,7 @@ Configuration and derivation system for creating `ToonCodec[A]` instances from `
 
 ### Overview
 
-`ToonCodecDeriver` implements the schema-driven derivation of TOON codecs. It automatically handles 27 primitive types and complex types (records, variants, sequences, maps), generating appropriate TOON encoders and decoders with comprehensive customization options.
+`ToonCodecDeriver` implements the schema-driven derivation of TOON codecs. It automatically handles 30 primitive types and complex types (records, variants, sequences, maps), generating appropriate TOON encoders and decoders with comprehensive customization options.
 
 ### How Derivation Works
 
@@ -458,7 +457,7 @@ val codec = User.schema.derive(ToonFormat)
 
 ### Primitive Type Support
 
-All 27 ZIO Schema primitives are supported:
+All 30 primitives of ZIO Blocks Schema are supported:
 - Numeric: `Byte`, `Short`, `Int`, `Long`, `Float`, `Double`, `BigInt`, `BigDecimal`
 - Logical: `Boolean`, `Char`, `String`
 - Temporal: `Instant`, `LocalDate`, `LocalDateTime`, `LocalTime`, `Duration`, `Period`, `Year`, `YearMonth`, `MonthDay`, `Month`, `DayOfWeek`, `ZonedDateTime`, `OffsetDateTime`, `OffsetTime`, `ZoneId`, `ZoneOffset`
@@ -480,6 +479,10 @@ object Address {
 
 val codec = Address.schema.derive(ToonFormat)
 ```
+
+:::caution[Known bug in 0.0.56]
+With the default deriver (`withTransientEmptyCollection(true)`), a record field of type `Array[...]` is never written, even when the array has elements, so decoding the output gives an empty array and the data is lost silently. `List`, `Vector` and `Map` fields are written as expected, and so is an `Array` field once you set `withTransientEmptyCollection(false)`. Prefer `List` or `Vector` for fields that you encode with this codec.
+:::
 
 ### Variant Type Support
 
@@ -535,7 +538,7 @@ val fieldDeriver = ToonCodecDeriver.withDiscriminatorKind(DiscriminatorKind.Fiel
 
 ## ToonFormat
 
-Integration point with ZIO Schema's format system. Provides `BinaryFormat[ToonCodec]` to enable `Schema[A].derive(ToonFormat)` for any supported type.
+Integration point with ZIO Schema's format system. Provides `Format[ToonCodec]` to enable `Schema[A].derive(ToonFormat)` for any supported type.
 
 ### Using ToonFormat
 
@@ -554,7 +557,7 @@ object Sensor {
 val codec = Sensor.schema.derive(ToonFormat)
 ```
 
-`ToonFormat` is a singleton object extending `BinaryFormat[ToonCodec]` with the MIME type `"text/toon"` and the `ToonCodecDeriver` as its derivation strategy.
+`ToonFormat` is a singleton object extending `Format[ToonCodec]` with the MIME type `"text/toon"` and the `ToonCodecDeriver` as its derivation strategy.
 
 ---
 
@@ -634,6 +637,8 @@ val config = ReaderConfig.withStrict(false)
 // Allows lenient parsing (default: true for strict compliance)
 ```
 
+Strict mode rejects unknown escapes in quoted values everywhere, including inline arrays and table rows. Indentation depth is bounded at 1000 levels; deeper input fails with `Maximum nesting depth 1000 exceeded`.
+
 ---
 
 ## ArrayFormat
@@ -679,15 +684,12 @@ encodeBoth(ArrayFormat.Inline)
 
 ### Tabular Format
 
-`ArrayFormat.Tabular` writes an array of records as a table: a header with the field names, then one row per record. An array of primitive values is written in list form:
+`ArrayFormat.Tabular` writes an array of records as a table: a header with the field names, then one row per record. An array of primitive values is written in list form, and so is a record array with a field that is not tabular-eligible, such as a list or a nested record:
 
 ```scala mdoc
 encodeBoth(ArrayFormat.Tabular)
 ```
 
-:::caution[Known bugs in 0.0.56]
-Three known bugs affect tables in 0.0.56. A record with a non-primitive field, such as `tags: List[String]`, is not written in list form as the `ArrayFormat.Tabular` Scaladoc says; the codec writes a row that it cannot decode ([#1778](https://github.com/zio/zio-blocks/issues/1778)). A top-level `List` of records written as a table cannot be decoded, even when the same codec wrote it ([#1779](https://github.com/zio/zio-blocks/issues/1779)). And `ToonCodecDeriver.withFieldNameMapper` is not applied to the field names in a table header ([#1780](https://github.com/zio/zio-blocks/issues/1780)).
-:::
 
 ### List Format
 
@@ -735,11 +737,11 @@ Tags.schema.derive(ToonFormat).decode("items[3|]: scala|zio|functional")
 
 ## ToonReader
 
-Low-level binary parser implementing TOON format with state management and efficient token scanning.
+Low-level, line-oriented text parser implementing TOON format with state management and efficient token scanning.
 
 ### Overview
 
-`ToonReader` provides stateful reading of TOON-encoded data with automatic token recognition and error reporting at the byte level. It handles indentation tracking, quoted string parsing, and numeric value extraction.
+`ToonReader` provides stateful reading of TOON-encoded data with automatic token recognition and error reporting by path (for example `at: .port`). It handles indentation tracking, quoted string parsing, and numeric value extraction.
 
 ### Reading from Byte Array
 
@@ -781,11 +783,11 @@ val result = codec.decode(toonString)
 
 ## ToonWriter
 
-Low-level binary encoder implementing TOON format with optimization for compact representation.
+Low-level, line-oriented text writer implementing TOON format with optimization for compact representation.
 
 ### Overview
 
-`ToonWriter` provides efficient writing of Scala values into TOON binary format with automatic formatting, indentation, and type-specific encoding.
+`ToonWriter` provides efficient writing of Scala values into TOON text with automatic formatting, indentation, and type-specific encoding.
 
 ### Writing to Byte Array
 
@@ -905,6 +907,10 @@ val deriver = ToonCodecDeriver.withDiscriminatorKind(DiscriminatorKind.None)
 // pid: 42
 ```
 
+:::caution[Known bugs in 0.0.56]
+Two known bugs affect `DiscriminatorKind.Field` and `DiscriminatorKind.None`. With `DiscriminatorKind.Field`, a case object of a sealed trait that also has case classes is written as an empty string, with no `type: Idle` line, so decoding the output fails with `Missing discriminator field: type`. And a variant stored in a record field is written with its first line on the key's line and its other fields at the level of the parent record, so decoding treats every field after it as part of the variant, and a later field fails with `Missing required field`. The default `DiscriminatorKind.Key` round-trips both cases.
+:::
+
 ---
 
 ## KeyFolding
@@ -1000,10 +1006,10 @@ The TOON codec module integrates seamlessly with ZIO Schema and other ZIO Blocks
 **With ZIO Schema:**
 - The module uses `Schema[A]` to derive codecs automatically
 - Supports all schema types: primitives, records, variants, sequences, maps, options
-- Integrates through the standard `BinaryFormat` mechanism
+- Integrates through the standard `Format` mechanism
 
 **Internal Type Relationships:**
-- `ToonCodecDeriver` drives all codec derivation via `ToonCodecDeriver.derive(schema)`
+- `ToonCodecDeriver` drives all codec derivation, through `Schema#derive(ToonCodecDeriver)` or `Schema#derive(ToonFormat)`
 - `WriterConfig` controls `ToonWriter` behavior during encoding
 - `ReaderConfig` controls `ToonReader` behavior during decoding
 - `NameMapper`, `ArrayFormat`, `Delimiter`, `DiscriminatorKind` all flow through `ToonCodecDeriver` configuration
@@ -1018,11 +1024,11 @@ The TOON codec module integrates seamlessly with ZIO Schema and other ZIO Blocks
 
 ## Error Handling
 
-TOON decoding errors include location traces showing the path through nested structures where the error occurred.
+TOON decoding errors include the path through nested structures where the error occurred, and reader errors also carry the input line and column where the error was detected, for example `Expected int, got: invalid (line: 2, column: 7) at: .port`.
 
 ### Understanding Error Traces
 
-Errors render as paths like `.field[0].nested.value` showing exactly where decoding failed. Here a list field holds a plain value instead of an array:
+Errors render as `DynamicOptic` paths such as `.field.at(0).nested.value`: a record field is `.name`, a sequence index is `.at(0)`, a map value is `.atKey(...)` and a variant case is `.when[Case]`. The path shows exactly where decoding failed. Here a list field holds a plain value instead of an array:
 
 ```scala mdoc:reset
 import zio.blocks.schema._

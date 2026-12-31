@@ -51,23 +51,23 @@ object VersionSpec extends HttpModelBaseSpec {
     ),
     suite("fromString")(
       test("returns Some for valid version string") {
-        assertTrue(Version.fromString("HTTP/1.1") == Some(Version.`HTTP/1.1`))
+        assertTrue(Version.fromString("HTTP/1.1").contains(Version.`HTTP/1.1`))
       },
       test("returns Some for shorthand HTTP/2") {
-        assertTrue(Version.fromString("HTTP/2") == Some(Version.`HTTP/2.0`))
+        assertTrue(Version.fromString("HTTP/2").contains(Version.`HTTP/2.0`))
       },
       test("returns Some for shorthand HTTP/3") {
-        assertTrue(Version.fromString("HTTP/3") == Some(Version.`HTTP/3.0`))
+        assertTrue(Version.fromString("HTTP/3").contains(Version.`HTTP/3.0`))
       },
       test("returns None for invalid string") {
-        assertTrue(Version.fromString("INVALID") == None)
+        assertTrue(Version.fromString("INVALID").isAbsent)
       },
       test("resolves all versions") {
         assertTrue(
-          Version.fromString("HTTP/1.0") == Some(Version.`HTTP/1.0`),
-          Version.fromString("HTTP/1.1") == Some(Version.`HTTP/1.1`),
-          Version.fromString("HTTP/2.0") == Some(Version.`HTTP/2.0`),
-          Version.fromString("HTTP/3.0") == Some(Version.`HTTP/3.0`)
+          Version.fromString("HTTP/1.0").contains(Version.`HTTP/1.0`),
+          Version.fromString("HTTP/1.1").contains(Version.`HTTP/1.1`),
+          Version.fromString("HTTP/2.0").contains(Version.`HTTP/2.0`),
+          Version.fromString("HTTP/3.0").contains(Version.`HTTP/3.0`)
         )
       }
     ),

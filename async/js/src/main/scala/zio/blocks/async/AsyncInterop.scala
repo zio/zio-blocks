@@ -59,7 +59,7 @@ private[async] object AsyncInterop {
         future.onComplete {
           case SSuccess(v) => c.succeed(v)
           case SFailure(t) => c.fail(ingressCause(t))
-        }(ExecutionContext.parasitic)
+        }(using ExecutionContext.parasitic)
       }
   }
 
@@ -172,7 +172,7 @@ private[async] object AsyncInterop {
           polling = false
           val nany = next.asInstanceOf[Any]
           if (nany.isInstanceOf[Failure]) { settled = true; failPromise(p, nany.asInstanceOf[Failure].cause) }
-          else if (nany.isInstanceOf[Pollable[_]]) {
+          else if (nany.isInstanceOf[Pollable[?]]) {
             val replacement = nany.asInstanceOf[Pollable[A]]
             if (replacement ne current) {
               current = replacement

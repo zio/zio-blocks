@@ -204,7 +204,7 @@ object SpecializationStaticCompletenessSpec extends StreamsBaseSpec {
   }
 
   private lazy val javapOutput: Either[String, String] = {
-    val location = Paths.get(classOf[Reader[_]].getProtectionDomain.getCodeSource.getLocation.toURI)
+    val location = Paths.get(classOf[Reader[?]].getProtectionDomain.getCodeSource.getLocation.toURI)
     if (!Files.isDirectory(location)) Left(s"production class location is not a directory: $location")
     else {
       val javap   = Paths.get(System.getProperty("java.home"), "bin", "javap").toString
@@ -220,7 +220,7 @@ object SpecializationStaticCompletenessSpec extends StreamsBaseSpec {
           .toVector
           .flatMap { group =>
             val process =
-              new ProcessBuilder((Vector(javap, "-classpath", location.toString, "-c", "-p", "-s") ++ group): _*)
+              new ProcessBuilder((Vector(javap, "-classpath", location.toString, "-c", "-p", "-s") ++ group)*)
                 .redirectErrorStream(true)
                 .start()
             val text              = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8)

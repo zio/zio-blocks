@@ -56,11 +56,11 @@ object AsyncReaderSpec extends StreamsBaseSpec {
       val as: Reader.AsyncReader[Int] = async ++ Reader.singleInt(3)
       val aa: Reader.AsyncReader[Int] = async ++ Reader.singleInt(4).toAsync
       val lazyReader                  = Reader.singleInt(1) ++ { forced += 1; Reader.singleInt(2).toAsync }
-      assertTrue(ss.isInstanceOf[Reader.SyncReader[_]]) &&
-      assertTrue(sa.isInstanceOf[Reader.AsyncReader[_]]) &&
-      assertTrue(as.isInstanceOf[Reader.AsyncReader[_]]) &&
-      assertTrue(aa.isInstanceOf[Reader.AsyncReader[_]]) &&
-      assertTrue(lazyReader.isInstanceOf[Reader.AsyncReader[_]], forced == 0)
+      assertTrue(ss.isInstanceOf[Reader.SyncReader[?]]) &&
+      assertTrue(sa.isInstanceOf[Reader.AsyncReader[?]]) &&
+      assertTrue(as.isInstanceOf[Reader.AsyncReader[?]]) &&
+      assertTrue(aa.isInstanceOf[Reader.AsyncReader[?]]) &&
+      assertTrue(lazyReader.isInstanceOf[Reader.AsyncReader[?]], forced == 0)
     },
     test("all sync and async concat combinations preserve values") {
       def values(reader: Reader.AsyncReader[Int]): Chunk[Int] = reader.readAll[Int]().block

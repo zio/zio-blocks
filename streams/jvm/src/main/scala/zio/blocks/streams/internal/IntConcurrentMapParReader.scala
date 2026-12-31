@@ -42,7 +42,7 @@ import java.util.concurrent.locks.LockSupport
  * and the consumer ends once all `n` workers have.
  */
 private[streams] final class IntConcurrentMapParReader[B](
-  upstream: Reader.SyncReader[_],
+  upstream: Reader.SyncReader[?],
   n: Int,
   f: Int => B,
   bufferSize: Int,

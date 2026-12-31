@@ -30,7 +30,7 @@ object AsyncStreamSinkStateCoverageSpec extends StreamsBaseSpec {
     Reader.fromChunk(Chunk.fromIterable(values)).toAsync
 
   private def asyncStream[A: JvmType.Infer](values: A*): Stream[Nothing, A] =
-    Stream.fromReader[Nothing, A](async(values: _*))
+    Stream.fromReader[Nothing, A](async(values*))
 
   private final class Controlled[A](lane: JvmType, result: Async[A], eof: A) extends Reader.AsyncReader[A] {
     val closes                              = new AtomicInteger
@@ -276,7 +276,7 @@ object AsyncStreamSinkStateCoverageSpec extends StreamsBaseSpec {
     },
     test("AsyncPuller consumes every primitive lane, references including null, and EOF") {
       def head[A: JvmType.Infer](values: A*): zio.ZIO[Any, Throwable, Either[Nothing, Option[A]]] =
-        runAsync(asyncStream(values: _*).runAsync(Sink.head[A]))
+        runAsync(asyncStream(values*).runAsync(Sink.head[A]))
       for {
         z <- head(true); b         <- head[Byte](-128); c    <- head(Char.MaxValue); s <- head[Short](Short.MinValue)
         i <- head(Int.MinValue); l <- head(Long.MinValue); f <- head(Float.NaN); d     <- head(Double.NaN)

@@ -18,7 +18,7 @@ object SingletonTypeTest extends App {
   println("Are they equal? " + (okTypeId == notFoundTypeId))
 
   // Try to dispatch on them
-  def dispatch(typeId: TypeId[_]): String =
+  def dispatch(typeId: TypeId[?]): String =
     if (typeId == okTypeId) "Handling OK"
     else if (typeId == notFoundTypeId) "Handling NotFound"
     else "Unknown"

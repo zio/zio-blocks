@@ -111,7 +111,7 @@ object MergeAllSpec extends StreamsBaseSpec {
     },
     test("maxOpen one retains an asynchronous reader for an asynchronous outer stream") {
       val outer = Stream.fromReader[Nothing, Stream[Nothing, Int]](Reader.single(Stream(1)).toAsync)
-      assertTrue(Stream.compileToReader(Stream.mergeAll(1)(outer)).isInstanceOf[Reader.AsyncReader[_]])
+      assertTrue(Stream.compileToReader(Stream.mergeAll(1)(outer)).isInstanceOf[Reader.AsyncReader[?]])
     },
     test("maxOpen larger than number of inner streams") {
       val streams = Stream(

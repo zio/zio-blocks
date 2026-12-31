@@ -43,40 +43,40 @@ object CharsetSpec extends HttpModelBaseSpec {
     ),
     suite("fromString")(
       test("resolves UTF-8") {
-        assertTrue(Charset.fromString("UTF-8") == Some(Charset.UTF8))
+        assertTrue(Charset.fromString("UTF-8").contains(Charset.UTF8))
       },
       test("resolves UTF-8 case-insensitively") {
-        assertTrue(Charset.fromString("utf-8") == Some(Charset.UTF8))
+        assertTrue(Charset.fromString("utf-8").contains(Charset.UTF8))
       },
       test("resolves UTF8 alias") {
-        assertTrue(Charset.fromString("utf8") == Some(Charset.UTF8))
+        assertTrue(Charset.fromString("utf8").contains(Charset.UTF8))
       },
       test("resolves ASCII alias") {
-        assertTrue(Charset.fromString("ascii") == Some(Charset.ASCII))
+        assertTrue(Charset.fromString("ascii").contains(Charset.ASCII))
       },
       test("resolves US-ASCII") {
-        assertTrue(Charset.fromString("US-ASCII") == Some(Charset.ASCII))
+        assertTrue(Charset.fromString("US-ASCII").contains(Charset.ASCII))
       },
       test("resolves latin1 alias") {
-        assertTrue(Charset.fromString("latin1") == Some(Charset.ISO_8859_1))
+        assertTrue(Charset.fromString("latin1").contains(Charset.ISO_8859_1))
       },
       test("resolves LATIN-1 alias") {
-        assertTrue(Charset.fromString("LATIN-1") == Some(Charset.ISO_8859_1))
+        assertTrue(Charset.fromString("LATIN-1").contains(Charset.ISO_8859_1))
       },
       test("resolves ISO-8859-1") {
-        assertTrue(Charset.fromString("ISO-8859-1") == Some(Charset.ISO_8859_1))
+        assertTrue(Charset.fromString("ISO-8859-1").contains(Charset.ISO_8859_1))
       },
       test("resolves UTF-16") {
-        assertTrue(Charset.fromString("UTF-16") == Some(Charset.UTF16))
+        assertTrue(Charset.fromString("UTF-16").contains(Charset.UTF16))
       },
       test("resolves UTF-16BE") {
-        assertTrue(Charset.fromString("UTF-16BE") == Some(Charset.UTF16BE))
+        assertTrue(Charset.fromString("UTF-16BE").contains(Charset.UTF16BE))
       },
       test("resolves UTF-16LE") {
-        assertTrue(Charset.fromString("UTF-16LE") == Some(Charset.UTF16LE))
+        assertTrue(Charset.fromString("UTF-16LE").contains(Charset.UTF16LE))
       },
       test("returns None for unknown charset") {
-        assertTrue(Charset.fromString("unknown") == None)
+        assertTrue(Charset.fromString("unknown").isAbsent)
       }
     ),
     suite("render")(

@@ -107,7 +107,7 @@ This is the only constructor that takes `Option`. The accessors return `Maybe`, 
 
 ## Setting Metadata
 
-Four methods produce a modified copy. Each returns a new envelope; nothing mutates.
+Five methods produce a modified copy. Each returns a new envelope; nothing mutates.
 
 | Method                        | Effect                                    |
 | ----------------------------- | ----------------------------------------- |
@@ -170,12 +170,30 @@ Validation applies to the metadata only. The **payload** is never validated, bec
 
 ## Rendering
 
-`ServerSentEvent#render` needs an `SseDataEncoder` for the payload type and produces the complete wire representation, terminating blank line included:
+`ServerSentEvent#render` needs an `SseDataEncoder` for the payload type and produces the complete wire representation, terminating blank line included. `ServerSentEvent#renderTo` writes the same UTF-8 bytes directly into a `zio.blocks.bytes.ByteSink` without first building a `String`:
 
 ```scala
 final class ServerSentEvent[+A] {
   def render(implicit encoder: SseDataEncoder[A]): String
+  def renderTo(sink: ByteSink)(implicit encoder: SseDataEncoder[A]): Unit
 }
+```
+
+`renderTo` appends at the sink's current position and works with any `ByteSink`; see [Bytes](../bytes.md).
+
+```scala mdoc:silent:reset
+import java.nio.charset.StandardCharsets
+import zio.blocks.bytes.ByteSink
+import zio.http.ServerSentEvent
+
+val sink = ByteSink.growing(64)
+ServerSentEvent("hello", "greeting").renderTo(sink)
+```
+
+The bytes in the sink are the event's wire format:
+
+```scala mdoc
+new String(sink.toArray, StandardCharsets.UTF_8)
 ```
 
 Fields are emitted in a fixed order — `event:`, then `id:`, then `retry:`, then the `data:` lines — with absent fields omitted entirely. A payload that produces no lines still emits one empty `data:` line, so an event is never rendered without a data field:
@@ -265,15 +283,15 @@ With the instance in implicit scope, the payload type flows through the envelope
 print(ServerSentEvent(Progress(3, 10, "compiling"), "progress").render)
 ```
 
-:::warning[Split lines yourself, or don't produce them]
-`ServerSentEvent#render` prefixes each line the encoder returns with `data: ` and does not inspect it. An encoder that returns a string containing `\n` therefore emits a malformed event. Either split within `SseDataEncoder#lines`, or delegate to `SseDataEncoder.string` for the parts that might contain breaks.
+:::note[Line breaks stay inside data]
+`ServerSentEvent#render` prefixes each line the encoder returns with `data: `. If a custom `SseDataEncoder` returns a string containing `\n`, `\r` or `\r\n`, it is split into separate `data:` lines just like `SseDataEncoder.string`, so it cannot add an `event:`, `id:` or `retry:` field or end the event early.
 :::
 
 For a JSON payload, encode to a `String` with the JSON codec and reuse `SseDataEncoder.string`, which handles any newlines the rendered document contains.
 
 ## Equality and Rendering as Text
 
-`ServerSentEvent#equals` compares the payload and all three metadata fields, so two envelopes are equal when they would render identically. `ServerSentEvent#hashCode` agrees with it.
+`ServerSentEvent#equals` compares the payload and all three metadata fields, so two envelopes are equal when their payloads are equal (`==`) and their metadata is equal. Two envelopes can render the same text and still be unequal, such as `ServerSentEvent("a")` and `ServerSentEvent(Chunk("a"))`. `ServerSentEvent#hashCode` agrees with it.
 
 `ServerSentEvent#toString` is a diagnostic rendering, not the wire format — absent fields appear as `null` and no `data:` prefixes are added:
 

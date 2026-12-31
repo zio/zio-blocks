@@ -45,6 +45,7 @@ Key features:
 To use the schema-xml module, add the following dependency to your `build.sbt`:
 
 ```scala
+// ZIO Blocks schema xml module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-xml" % "@VERSION@"
 ```
 
@@ -190,17 +191,18 @@ import zio.blocks.schema.xml.XmlName
 
 // Local name only
 val simple = XmlName("person")
-simple.localName     // "person"
-simple.namespace     // ""
-simple.prefix        // ""
+val localName = simple.localName     // "person"
+val namespace = simple.namespace     // None
+val prefix = simple.prefix        // None
 
 // With namespace URI
 val ns = XmlName("person", "http://example.com/ns")
 
-// With prefix (for prefixed elements like atom:feed)
-val prefixed = XmlName("feed", Some("atom"), None)
-prefixed.localName              // "feed"
+// With prefix and namespace (for prefixed elements like atom:feed)
+val prefixed = XmlName("feed", Some("atom"), Some("http://www.w3.org/2005/Atom"))
+val prefixedName = prefixed.localName              // "feed"
 prefixed.prefix.contains("atom") // true
+prefixed.namespace.contains("http://www.w3.org/2005/Atom") // true
 ```
 
 ## XmlBuilder
@@ -218,15 +220,12 @@ val doc = XmlBuilder.element("person")
   .child(XmlBuilder.element("age").text("30").build)
   .build
 
-// Result:
-// <person id="123" status="active">
-//   <name>Alice</name>
-//   <age>30</age>
-// </person>
+// Result (compact; nothing pretty-prints it unless you ask):
+// <person id="123" status="active"><name>Alice</name><age>30</age></person>
 
 // Create other node types
 val textNode = XmlBuilder.text("content")
-val cdataNode = XmlBuilder.cdata("<![CDATA[raw content]]>")
+val cdataNode = XmlBuilder.cdata("raw content")
 val commentNode = XmlBuilder.comment("comment text")
 ```
 
@@ -242,7 +241,7 @@ Use `WriterConfig` to control XML output formatting:
 import zio.blocks.schema.xml.WriterConfig
 
 // Compact output (default)
-val compact = WriterConfig
+val compact = WriterConfig.default
 // <Person><name>Alice</name></Person>
 
 // Pretty-printed with 2-space indentation
@@ -293,20 +292,20 @@ val custom = ReaderConfig(
 |--------|---------|-------------|
 | `maxDepth` | `1000` | Maximum element nesting depth |
 | `maxAttributes` | `1000` | Maximum attributes per element |
-| `maxTextLength` | `10000000` | Maximum text content length |
+| `maxTextLength` | `10000000` | Maximum text run length; also bounds attribute values, CDATA, comments and processing instructions |
 | `preserveWhitespace` | `false` | Preserve whitespace in text nodes |
 
 ## Attributes
 
-Encode case class fields as XML attributes using the `@xmlAttribute` annotation:
+A field is encoded as an XML attribute when it carries `Modifier.config("xml.attribute", name)`; an empty name uses the field name:
 
 ```scala mdoc:silent:nest
 import zio.blocks.schema._
 import zio.blocks.schema.xml._
 
 case class Person(
-  @xmlAttribute() id: String,
-  @xmlAttribute("status") active: String,
+  @Modifier.config("xml.attribute", "") id: String,
+  @Modifier.config("xml.attribute", "status") active: String,
   name: String,
   age: Int
 )
@@ -319,26 +318,31 @@ val codec = Schema[Person].derive(XmlFormat)
 val person = Person("123", "active", "Alice", 30)
 ```
 
-Encode the person with attributes:
+Encode the person; `id` and `status` are attributes of `Person`:
 
 ```scala mdoc
 val xml = codec.encodeToString(person)
 ```
 
-The `@xmlAttribute` annotation accepts an optional custom name:
+The value of the modifier is the attribute name:
 
-- `@xmlAttribute()` - Uses the field name as the attribute name
-- `@xmlAttribute("customName")` - Uses the provided name as the attribute name
+- `@Modifier.config("xml.attribute", "")` uses the field name as the attribute name
+- `@Modifier.config("xml.attribute", "customName")` uses the provided name as the attribute name
+
+:::warning[`@xmlAttribute` has no effect in 0.0.56]
+The `@xmlAttribute` and `@xmlNamespace` annotations exist, but `Schema.derived` records only `Modifier` annotations, so it drops them: a field marked `@xmlAttribute()` is still written as a child element. This is a known bug in 0.0.56. Use the `Modifier.config` form shown on this page, which the codec reads. On decoding, a missing attribute becomes `None` for an `Option` field and fails with `Missing required attribute: <name>` otherwise.
+:::
 
 ## Namespaces
 
-Support for XML namespaces with the `@xmlNamespace` annotation:
+A record is written in an XML namespace when it carries the modifiers `Modifier.config("xml.namespace.uri", uri)` and, optionally, `Modifier.config("xml.namespace.prefix", prefix)`:
 
 ```scala mdoc:silent:nest
 import zio.blocks.schema._
 import zio.blocks.schema.xml._
 
-@xmlNamespace(uri = "http://www.w3.org/2005/Atom", prefix = "atom")
+@Modifier.config("xml.namespace.uri", "http://www.w3.org/2005/Atom")
+@Modifier.config("xml.namespace.prefix", "atom")
 case class Feed(
   title: String,
   updated: String
@@ -352,16 +356,16 @@ val codec = Schema[Feed].derive(XmlFormat)
 val feed = Feed("My Blog", "2024-01-01T00:00:00Z")
 ```
 
-Encode the feed with a namespace prefix:
+Encode the feed with a namespace prefix. The element is `atom:Feed` and carries an `xmlns:atom` attribute:
 
 ```scala mdoc
 val xml = codec.encodeToString(feed)
 ```
 
-Without a prefix (default namespace):
+Without a prefix, the record gets a default `xmlns` attribute:
 
 ```scala mdoc:silent:nest
-@xmlNamespace(uri = "http://www.w3.org/2005/Atom")
+@Modifier.config("xml.namespace.uri", "http://www.w3.org/2005/Atom")
 case class Feed(title: String)
 
 object Feed {
@@ -372,15 +376,18 @@ val codec = Schema[Feed].derive(XmlFormat)
 val feed = Feed("My Blog")
 ```
 
-Encode the feed with default namespace:
+Encode the feed with the default namespace:
+
 
 ```scala mdoc
 val xml = codec.encodeToString(feed)
 ```
 
+`XmlReader` resolves local `xmlns` and `xmlns:prefix` declarations into `XmlName#namespace` for elements and prefixed attributes, and drops the declarations from the attribute list. `XmlWriter` emits the declaration for an element's namespace and for each prefixed attribute namespace it uses, so a namespaced element or prefixed attribute round-trips through `print` and `read`. Default namespaces apply to unprefixed elements but not to unprefixed attributes; the `xml` prefix is bound implicitly; an undeclared prefix or two attributes with the same namespace and local name is an error. Derived codecs still ignore namespaces when decoding fields. The reader skips a leading UTF-8 BOM, requires the closing tag to match the opening tag's prefix and local name, decodes decimal and hexadecimal character references, rejects `<!DOCTYPE ...>` (and therefore entity expansion/XXE), and rejects content after the root element.
+
 ## XmlSelection
 
-`XmlSelection` provides a fluent API for navigating and querying XML structures:
+`XmlSelection` provides a fluent API for navigating and querying XML structures. `Xml#select` selects the root element itself, so `get(name)` looks at the root's children: for a `<library>` document, start with `get("books")`, not `get("library")`.
 
 ### Navigation
 
@@ -405,10 +412,10 @@ val xml = XmlReader.read("""
 """)
 
 // Navigate to child elements
-val books = xml.select.get("library").get("books")
+val books = xml.select.get("books")
 
-// Navigate by index
-val firstBook = books.get("book")(0)
+// Pick the first of the selected books
+val firstBook = XmlSelection.succeed(books.get("book").toChunk.head)
 ```
 
 Extract text content from the first book:
@@ -416,6 +423,8 @@ Extract text content from the first book:
 ```scala mdoc
 val title: Either[SchemaError, String] = firstBook.get("title").text
 ```
+
+`XmlSelection#apply(index)` is not "the nth selected value": it returns the child at that index of every selected element. To pick one element of a selection, take it from `toChunk` as above.
 
 You can also navigate descendants recursively:
 
@@ -496,7 +505,7 @@ val withFallback = selection1.orElse(selection2)
 
 ## XmlPatch
 
-`XmlPatch` provides composable XML modification operations:
+`XmlPatch` provides composable XML modification operations. A patch path starts at the children of the root element, as `XmlSelection` does: for `<person>...</person>`, `DynamicOptic.root` is the `<person>` element itself and `p".name"` is its `<name>` child. A path that starts with the root's own name, such as `p".person"`, fails with `Element 'person' not found`.
 
 ### Creating Patches
 
@@ -506,7 +515,8 @@ Create patches for add, remove, replace, and attribute operations:
 import zio.blocks.schema._
 import zio.blocks.schema.xml._
 
-val path = p".library.books.book"
+// Patch paths start at the children of the root element; DynamicOptic.root is the root itself
+val path = p".books.book"
 
 // Add content
 val addPatch = XmlPatch.add(
@@ -538,10 +548,10 @@ Position options control where new content is inserted relative to the target:
 ```scala mdoc:compile-only
 import zio.blocks.schema.xml.XmlPatch.Position
 
-Position.Before         // Insert before the target element
-Position.After          // Insert after the target element
-Position.PrependChild   // Insert as first child of target
-Position.AppendChild    // Insert as last child of target
+val before = Position.Before         // Insert before the target element
+val after = Position.After          // Insert after the target element
+val prepend = Position.PrependChild   // Insert as first child of target
+val append = Position.AppendChild    // Insert as last child of target
 ```
 
 ### Applying Patches
@@ -553,7 +563,7 @@ import zio.blocks.schema._
 import zio.blocks.schema.xml._
 
 val xml = XmlReader.read("<person><name>Alice</name></person>")
-val patch = XmlPatch.setAttribute(p".person", "active", "true")
+val patch = XmlPatch.setAttribute(DynamicOptic.root, "active", "true")
 
 // Apply the patch
 val result: Either[SchemaError, Xml] = patch(xml)
@@ -567,9 +577,9 @@ Combine multiple patches to apply transformations in sequence:
 import zio.blocks.schema._
 import zio.blocks.schema.xml._
 
-val patch1 = XmlPatch.setAttribute(p".person", "id", "123")
+val patch1 = XmlPatch.setAttribute(DynamicOptic.root, "id", "123")
 val patch2 = XmlPatch.add(
-  p".person",
+  DynamicOptic.root,
   XmlBuilder.element("email").text("alice@example.com").build,
   XmlPatch.Position.AppendChild
 )
@@ -684,10 +694,10 @@ All standard ZIO Blocks Schema types are supported:
 
 **Composite Types**:
 - Records (case classes)
-- Variants (sealed traits)
+- Variants (sealed traits), at the top level only: a sealed trait inside a record, sequence or map loses its case name and does not decode back (a known bug in 0.0.56)
 - Sequences (`List`, `Vector`, `Set`, etc.)
 - Maps (`Map[K, V]`)
-- Options (`Option[A]`)
+- Options (`Option[A]`), except inside a sequence or a map, where an `Option` does not decode back (a known bug in 0.0.56)
 - Wrappers (newtypes)
 
 ## XmlCodec
@@ -725,7 +735,7 @@ val decoded: Person = codec.decodeValue(xml)
 
 ## Error Handling
 
-All decoding operations return `Either[SchemaError, A]` or `Either[SchemaError, A]`. The `SchemaError` type provides detailed error information:
+All decoding operations return `Either[SchemaError, A]`. The `SchemaError` type provides detailed error information:
 
 ```scala mdoc:compile-only
 import zio.blocks.schema._
@@ -746,7 +756,7 @@ result match {
   case Right(person) => println(s"Decoded: $person")
   case Left(error) =>
     println(s"Error: ${error.getMessage}")
-    // Error information includes parse location and context
+    // Malformed XML reports (line: L, column: C); a bad value reports a path such as `at: .qty`; a missing field reports `Missing required field: age`
 }
 ```
 
@@ -804,9 +814,10 @@ Define a schema with attributes and namespaces, then encode and decode:
 import zio.blocks.schema._
 import zio.blocks.schema.xml._
 
-@xmlNamespace(uri = "http://www.w3.org/2005/Atom", prefix = "atom")
+@Modifier.config("xml.namespace.uri", "http://www.w3.org/2005/Atom")
+@Modifier.config("xml.namespace.prefix", "atom")
 case class Entry(
-  @xmlAttribute() id: String,
+  @Modifier.config("xml.attribute", "") id: String,
   title: String,
   updated: String,
   author: Author
@@ -835,7 +846,7 @@ Encode the entry with pretty printing:
 val xmlStr = codec.encodeToString(entry, WriterConfig.pretty)
 ```
 
-Decode the XML back to a typed value:
+Decode the XML back to a typed value. Decoding ignores the namespace, so it reads the `atom:Entry` element as an `Entry`:
 
 ```scala mdoc
 val decoded = codec.decode(xmlStr)
@@ -843,9 +854,9 @@ val decoded = codec.decode(xmlStr)
 
 ### Navigation and Transformation
 
-Find elements, extract data, and apply patches to modify XML:
+Find elements, extract data, and apply patches to modify XML. Selections and patch paths start below the root element, so the `<library>` name does not appear in them:
 
-```scala mdoc:compile-only
+```scala mdoc:silent:reset
 import zio.blocks.schema._
 import zio.blocks.schema.xml._
 
@@ -867,7 +878,7 @@ val xmlString = """
 val xml = XmlReader.read(xmlString)
 
 // Find all books
-val books = xml.select.get("library").get("books").get("book")
+val books = xml.select.get("books").get("book")
 
 // Extract all titles
 val titles = books.get("title").toChunk.map { titleElem =>
@@ -876,11 +887,10 @@ val titles = books.get("title").toChunk.map { titleElem =>
     case _ => ""
   }
 }
-// Chunk("Functional Programming", "Advanced Scala")
 
 // Apply a patch to add a new book
 val patch = XmlPatch.add(
-  p".library.books",
+  p".books",
   XmlBuilder.element("book")
     .attr("id", "3")
     .child(XmlBuilder.element("title").text("ZIO Essentials").build)
@@ -892,28 +902,35 @@ val patch = XmlPatch.add(
 val updated = patch(xml)
 ```
 
+The extracted titles and the patched document:
+
+```scala mdoc
+println(titles)
+println(updated.map(_.print))
+```
+
 ## Real-World Examples
 
 Learn by examining practical examples of XML codecs in action:
 
 ### RSS Feed Parsing
 
-Parse RSS feeds by defining a schema and decoding XML:
+Parse an RSS-style feed by defining a schema and decoding XML. The codec writes each element of a list as an `item` element under the field's element, and decoding ignores the `rss:` namespace, so the input below decodes into a `Channel`:
 
-```scala mdoc:compile-only
+```scala mdoc:reset
 import zio.blocks.schema._
 import zio.blocks.schema.xml._
 
-@xmlNamespace(uri = "http://www.rss.org/", prefix = "rss")
 case class Item(
-  @xmlAttribute() guid: String,
+  guid: String,
   title: String,
   link: String,
   pubDate: String,
   description: String
 )
 
-@xmlNamespace(uri = "http://www.rss.org/", prefix = "rss")
+@Modifier.config("xml.namespace.uri", "http://www.rss.org/")
+@Modifier.config("xml.namespace.prefix", "rss")
 case class Channel(
   title: String,
   link: String,
@@ -932,39 +949,44 @@ val feedXml = """<rss:Channel xmlns:rss="http://www.rss.org/">
   <link>https://example.com</link>
   <description>Latest tech articles</description>
   <items>
-    <Item guid="1">
+    <item>
+      <guid>1</guid>
       <title>Functional Programming in Scala</title>
       <link>https://example.com/fp</link>
       <pubDate>2024-01-01</pubDate>
       <description>Deep dive into FP concepts</description>
-    </Item>
+    </item>
   </items>
 </rss:Channel>"""
 
 val codec = Schema[Channel].derive(XmlFormat)
 val result: Either[SchemaError, Channel] = codec.decode(feedXml)
+
+println(result)
 ```
 
 ### Atom Feed with Advanced Features
 
-Work with Atom feeds using attributes, multiple entries, and custom configurations:
+Work with Atom feeds using attributes, multiple entries, and custom configurations. The output below shows that each list element is written as an `item` element, and that the nested record repeats the `xmlns:atom` declaration:
 
-```scala mdoc:compile-only
+```scala mdoc:reset
 import zio.blocks.schema._
 import zio.blocks.schema.xml._
 
-@xmlNamespace(uri = "http://www.w3.org/2005/Atom", prefix = "atom")
+@Modifier.config("xml.namespace.uri", "http://www.w3.org/2005/Atom")
+@Modifier.config("xml.namespace.prefix", "atom")
 case class Entry(
-  @xmlAttribute() id: String,
+  @Modifier.config("xml.attribute", "") id: String,
   title: String,
   author: String,
   updated: String,
-  @xmlAttribute("href") link: String
+  @Modifier.config("xml.attribute", "href") link: String
 )
 
-@xmlNamespace(uri = "http://www.w3.org/2005/Atom", prefix = "atom")
+@Modifier.config("xml.namespace.uri", "http://www.w3.org/2005/Atom")
+@Modifier.config("xml.namespace.prefix", "atom")
 case class Feed(
-  @xmlAttribute() id: String,
+  @Modifier.config("xml.attribute", "") id: String,
   title: String,
   updated: String,
   entries: List[Entry]
@@ -993,6 +1015,8 @@ val feed = Feed(
 
 val codec = Schema[Feed].derive(XmlFormat)
 val xmlOutput = codec.encodeToString(feed, WriterConfig.pretty)
+
+println(xmlOutput)
 ```
 
 ### Sitemap XML

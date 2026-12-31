@@ -6,20 +6,21 @@ Main   : zio.blocks.async.bench.AsyncJsBench
 Purpose: JMH is JVM-only, so this is a hand-rolled Node benchmark for the JS
          hot-path ALLOCATION profile (and order-of-magnitude throughput) of
          `Async`. It depends on `async.js`, so the Scala version selects the
-         cell under test:
-           - `++3.8.3` -> native `js.async` / `js.await` backend (Scala 3.8+)
-           - `++3.3.7` -> dotty-cps-async (DCA) backend (Scala 3.3.x JS)
-         Scala 2 JS uses the shared def-macro; its allocation shape is already
-         gated on the JVM by `async-benchmarks-scala2` (the emitted flatMap
-         chain is platform-neutral), so it is not re-measured here.
+         cell under test. These measurements are a historical record recorded
+         on the retired Scala 3.8.3 native and Scala 3.3.7 DCA lanes:
+           - `++3.8.3` -> native `js.async` / `js.await` backend
+           - `++3.3.7` -> dotty-cps-async (DCA) backend
 
 Host   : Apple M3 Ultra, macOS (Darwin 25.3.0, arm64)
 Runtime: Node v26.0.0, run with `--expose-gc` (supplied by the module `jsEnv`)
 Linker : FullOptStage (Closure), ES2017 (required for native js.async/await)
 
-Command:
-  sbt "++3.8.3; async-benchmarks-js/run"      # native cell
-  sbt "++3.3.7; async-benchmarks-js/run"      # DCA cell
+Command (current supported lane):
+  sbt "++3.9.0; async-benchmarks-js/run"
+
+Historical commands (recorded below):
+  sbt "++3.8.3; async-benchmarks-js/run"      # native lane
+  sbt "++3.3.7; async-benchmarks-js/run"      # DCA lane
 
 Method:
   Throughput is ops/sec via `System.nanoTime` over 1e6 ops after a 2e5-op

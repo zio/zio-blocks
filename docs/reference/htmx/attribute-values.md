@@ -119,7 +119,7 @@ div(
 
 `HxSwapOob` represents the `hx-swap-oob` attribute, enabling out-of-bounds swaps that update content outside the primary request target. This allows a single response to update multiple DOM regions simultaneously.
 
-Use `HxSwapOob(true)` or `HxSwapOob(false)` for boolean flags:
+Use `HxSwapOob(true)` for the boolean flag. `HxSwapOob(false)` and `HxSwapOob.False` leave the attribute out, so the element stays in the main response: htmx 2 has no `false` value for `hx-swap-oob`, and writing `false` would still swap the element out of band:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -132,7 +132,7 @@ div(
 )
 ```
 
-Or use `HxSwapOob.using(swap)` to specify a swap strategy:
+Or use `HxSwapOob.using(swap)` to specify a swap strategy. htmx 2 accepts only a bare strategy or `strategy:CSS-selector` in `hx-swap-oob`, so a modifier-bearing `HxSwap`, such as `HxSwap.InnerHTML.swap(1.second)`, is rejected with an `IllegalArgumentException` instead of rendering a value htmx cannot parse:
 
 ```scala mdoc:compile-only
 import zio.blocks.html._
@@ -159,6 +159,8 @@ div(
   "Updated Status"
 )
 ```
+
+There is also a CSS-only overload taking a `CssSelector`, `HxSwapOob.using(HxSwap.InnerHTML, selector"#status")`. htmx resolves the `hx-swap-oob` selector from the document with no element context, so relative `HxTarget` forms (`closest`, `find`, `next`, `previous`) and `HxTarget.This` are rejected with an `IllegalArgumentException`, as is an empty selector; pass `HxTarget.css("#status")` or a non-empty `CssSelector` instead. `HxSwapOob.parse` reads the accepted forms back and rejects relative selectors, unknown strategies and modifiers.
 
 ### HxExtensions — HTMX Extensions
 
@@ -196,9 +198,9 @@ form(
 )
 ```
 
-### HxAttributeNames — Attribute Disinheritance
+### HxAttributeNames — Attribute Disinheritance and Inheritance
 
-`HxAttributeNames` represents the `hx-disinherit` attribute, preventing child elements from inheriting specific HTMX attributes from their ancestors. Pass attribute names as space-separated values:
+`HxAttributeNames` represents the `hx-disinherit` and `hx-inherit` attributes, preventing child elements from inheriting specific HTMX attributes from their ancestors, or enabling inheritance of specific attributes when `htmx.config.disableInheritance` is on. Pass attribute names as space-separated values, or `*` for all of them:
 
 ```scala
 import zio.http.htmx._
@@ -241,6 +243,37 @@ div(
 )
 ```
 
+`hxInherit` is the complement used when `htmx.config.disableInheritance` is enabled, with the same builder shape:
+
+```scala mdoc:compile-only
+import zio.blocks.html._
+import zio.http.htmx._
+
+div(
+  hxTarget := HxTarget.css("#panel"),
+  hxInherit("hx-target"),
+  button(hxGet := "/panel", "Open")
+)
+```
+
+### Boolean Attribute Keys
+
+htmx 2 reads some boolean attributes by the literal value and others only by presence:
+
+- `hxDisable` and `hxPreserve` are presence-only. `hxDisable := true` renders `hx-disable="true"` and `hxPreserve := true` renders `hx-preserve="true"`; `false` leaves the attribute out, because htmx activates them whenever the attribute is present, including `="false"`.
+- `hxBoost`, `hxValidate` and `hxHistory` compare the value, so `hxBoost := true` renders `hx-boost="true"` (`false` renders `hx-boost="false"`, which overrides an inherited boost), `hxValidate := false` renders `hx-validate="false"` (the same as leaving it out), and `hxHistory := false` renders `hx-history="false"` (which keeps the page out of htmx's history cache).
+
+```scala mdoc:compile-only
+import zio.blocks.html._
+import zio.http.htmx._
+
+div(
+  hxDisable := false,  // no hx-disable attribute
+  hxPreserve := false, // no hx-preserve attribute
+  hxBoost := true
+)
+```
+
 ## Infrastructure Types
 
 These types provide the internal machinery for the HTMX DSL:
@@ -277,40 +310,14 @@ The module provides instances for common types out of the box:
 - **HTMX domain types:** `HxSwap`, `HxTarget`, `HxTrigger`, `HxParams`, etc. render via their `render` methods
 - **Schema-backed types:** `Schema[A]` instances enable `HxVals.from()` to encode any data to JSON
 
-#### Extending with Custom Types
+#### The Closed Set of Keys
 
-Define your own `ToHtmxValue` instance to make custom domain types work in the HTMX DSL:
-
-```scala mdoc:silent
-import zio.http.htmx._
-
-sealed trait Priority
-object Priority {
-  case object Low extends Priority
-  case object Medium extends Priority
-  case object High extends Priority
-  
-  implicit val toHtmxValue: ToHtmxValue[Priority] = new ToHtmxValue[Priority] {
-    def toHtmxValue(value: Priority): String = value match {
-      case Low    => "low"
-      case Medium => "medium"
-      case High   => "high"
-    }
-  }
-}
-```
-
-Use `Priority` values directly in HTMX attributes through the `ToHtmxValue` type class:
+The type class is for rendering the built-in value types. Each HTMX attribute key is created with a fixed value type, and `:=` takes exactly that type, so defining a `ToHtmxValue` instance for your own type does not make it assignable to any key. To render a domain value, convert it to a `String` (or to the key's value type) yourself, or call `ToHtmxValue#toHtmxValue` by hand:
 
 ```scala mdoc:compile-only
-import zio.blocks.html._
 import zio.http.htmx._
 
-button(
-  hxPost := "/api/task",
-  hxOn.click := Js(s"console.log('Priority: ${Priority.High.toString()}')"),
-  "Create High Priority Task"
-)
+val rendered: String = ToHtmxValue[String].toHtmxValue("hello")
 ```
 
 #### Implicit Resolution
@@ -327,8 +334,6 @@ div(hxSwap := HxSwap.InnerHTML)
 // Implicit ToHtmxValue[String] is summoned
 div(hxPost := "/endpoint")
 ```
-
-If you get an error like "No `ToHtmxValue` instance found for type X," implement the type class for your custom type as shown above.
 
 ## Integration
 

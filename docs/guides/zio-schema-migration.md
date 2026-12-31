@@ -33,34 +33,47 @@ Replace the ZIO Schema dependency group with ZIO Blocks Schema.
 **Before (ZIO Schema 1.x):**
 
 ```scala
+// ZIO Schema core
 libraryDependencies += "dev.zio" %% "zio-schema"            % "1.x.x"
+// Automatic derivation of ZIO Schema instances
 libraryDependencies += "dev.zio" %% "zio-schema-derivation" % "1.x.x"
+// JSON codecs derived from a ZIO Schema
 libraryDependencies += "dev.zio" %% "zio-schema-json"       % "1.x.x"
+// Protobuf codecs derived from a ZIO Schema
 libraryDependencies += "dev.zio" %% "zio-schema-protobuf"   % "1.x.x"
+// Avro codecs derived from a ZIO Schema
 libraryDependencies += "dev.zio" %% "zio-schema-avro"       % "1.x.x"
 ```
 
 **After (ZIO Blocks Schema):**
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "@VERSION@"
 
-// Scala 3.9 and newer
+// Scala 3.10 and newer
 libraryDependencies += "dev.zio" %% "zio-blocks-next-schema" % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
-The other codec formats are optional modules. On Scala 3.9 and newer, each of them also takes the `zio-blocks-next-` prefix, for example `zio-blocks-next-schema-avro`:
+The other codec formats are optional modules. On Scala 3.10 and newer, each of them also takes the `zio-blocks-next-` prefix, for example `zio-blocks-next-schema-avro`:
 
 ```scala
+// ZIO Blocks schema avro module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-avro"        % "@VERSION@"
+// ZIO Blocks schema thrift module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-thrift"      % "@VERSION@"
+// ZIO Blocks schema bson module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-bson"        % "@VERSION@"
+// ZIO Blocks schema messagepack module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-messagepack" % "@VERSION@"
+// ZIO Blocks schema toon module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-toon"        % "@VERSION@"
+// ZIO Blocks schema yaml module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-yaml"        % "@VERSION@"
+// ZIO Blocks schema xml module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-xml"         % "@VERSION@"
+// ZIO Blocks schema csv module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-csv"         % "@VERSION@"
 ```
 
@@ -765,24 +778,21 @@ val json: String                       = jsonCodec.encodeJson(Person("Alice", 30
 val fromJson: Either[String, Person]   = jsonCodec.decodeJson(json)
 ```
 
-**After (ZIO Blocks Schema):** `Schema#encode` and `Schema#decode` work with every format. Binary formats, which include JSON, write to and read from a `java.nio.ByteBuffer`; text formats such as CSV use a `java.nio.CharBuffer`:
+**After (ZIO Blocks Schema):** `Schema#encode` and `Schema#decode` work with every format and exchange `Array[Byte]` — text formats such as JSON and CSV included, where the bytes are UTF-8:
 
 ```scala mdoc:silent
-import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 
 val person = Person("Alice", 30)
 
-val buffer = ByteBuffer.allocate(1024)
-Person.schema.encode(JsonFormat)(buffer)(person)
-buffer.flip()
+val bytes: Array[Byte] = Person.schema.encode(JsonFormat)(person)
 ```
 
-The buffer now holds the JSON bytes, and decoding reads them back:
+The array now holds the JSON bytes, and decoding reads them back:
 
 ```scala mdoc
-println(StandardCharsets.UTF_8.decode(buffer.duplicate()).toString)
-println(Person.schema.decode(JsonFormat)(buffer))
+println(new String(bytes, StandardCharsets.UTF_8))
+println(Person.schema.decode(JsonFormat)(bytes))
 ```
 
 The JSON codec also works with strings and byte arrays directly, which is the closest match to zio-json's `JsonEncoder#encodeJson` and `JsonDecoder#decodeJson`:
@@ -802,6 +812,7 @@ JSON support is built into the core `zio-blocks-schema` module — no separate d
 **Before (ZIO Schema 1.x):** a separate `zio-schema-json` module:
 
 ```scala
+// JSON codecs derived from a ZIO Schema
 libraryDependencies += "dev.zio" %% "zio-schema-json" % "1.x.x"
 import zio.schema.codec.JsonCodec
 val codec = JsonCodec.jsonCodec(Person.schema)  // returns zio.json.JsonCodec

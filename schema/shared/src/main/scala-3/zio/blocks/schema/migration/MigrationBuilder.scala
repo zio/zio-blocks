@@ -26,13 +26,19 @@ import zio.blocks.schema.{DynamicOptic, Schema, SchemaExpr}
  */
 object Changeset {
 
-  // Wrapping a name in FieldName[N] keeps its literal type when the macros use
-  // appliedType/appliedTo; a bare ConstantType widens to String.
+  // Wrapping a name in a dedicated marker keeps its literal type when the macros
+  // use appliedType/appliedTo; a bare ConstantType widens to String.
   /**
-   * A field the builder handles and provides, recorded by `migrateField` for
-   * each nested field of the migrated value. The name is a literal string type.
+   * A nested source field that `migrateField` handles. The name is a literal
+   * string type.
    */
-  sealed trait FieldName[N <: String & Singleton]
+  sealed trait SourceFieldName[N <: String & Singleton]
+
+  /**
+   * A nested target field that `migrateField` provides. The name is a literal
+   * string type.
+   */
+  sealed trait TargetFieldName[N <: String & Singleton]
 
   // Field operations (tracked for validation)
   /** Records that `addField` provides the target field `N`. */
@@ -111,17 +117,13 @@ object Changeset {
  * example. Each method returns a new builder.
  *
  * The record methods take selectors made of field accesses only, and record the
- * fields they touch in the `Changeset` type. [[build]] uses it to check at
- * compile time that the migration is complete: every field of `B` is provided
- * and every field of `A` handled, either by an action or because both types
- * have a field of that name whose types are equal or one a subtype of the
- * other. The case and collection methods are not part of that check. The
- * selector syntax of [[MigrationSelectorSyntax]], such as `_.books.each`, does
- * not compile in any method (see `docs/dev/issues.md`).
- *
- * On Scala 2 the macro methods and `build` expand to code that uses
- * package-private members, so they compile only inside
- * `zio.blocks.schema.migration` (see `docs/dev/issues.md`).
+ * fields they touch in the `Changeset` type. [[MigrationComplete]] reads it to
+ * check that the migration is complete: every field of `B` is provided and
+ * every field of `A` handled, either by an action or because both types have a
+ * field of that name whose types are equal or one a subtype of the other. The
+ * case and collection methods are not part of that check. The selector syntax
+ * of [[MigrationSelectorSyntax]], such as `_.books.each`, does not compile in
+ * any method (a known bug).
  *
  * @tparam A
  *   the source type
@@ -183,14 +185,14 @@ final class MigrationBuilder[A, B, Changeset](
   ) = ${ MigrationBuilderMacros.transformFieldImpl[A, B, Changeset]('this, 'from, 'to, 'transform) }
 
   /**
-   * Turns the `Option` field that `source` selects into a required field, using
-   * the value of `default` for a `None`. `source` and `target` must select
-   * fields with the same name, or compilation fails. The migration currently
-   * fails for every `Some`, and so does its reverse, an `OptionalizeField` (see
-   * `docs/dev/issues.md`).
+   * Turns the optional field (`Option` or `Maybe`, according to the selected
+   * source field type) that `source` selects into a required field, using the
+   * value of `default` when the optional is absent. `source` and `target` must
+   * select fields with the same name, or compilation fails. `Maybe` is the
+   * Blocks default optional API; `Option` is also supported.
    */
   transparent inline def mandateField(
-    inline source: A => Option[?],
+    inline source: A => Any,
     inline target: B => Any,
     default: SchemaExpr[_, _]
   ) = ${
@@ -198,13 +200,14 @@ final class MigrationBuilder[A, B, Changeset](
   }
 
   /**
-   * Turns the field that `source` selects into an `Option` field. `source` and
-   * `target` must select fields with the same name, or compilation fails. The
-   * migration currently fails to decode the result (see `docs/dev/issues.md`).
+   * Turns the required field that `source` selects into an optional field, of
+   * `Option` or `Maybe` according to the selected target field type. `source`
+   * and `target` must select fields with the same name, or compilation fails.
+   * `Maybe` is the Blocks default optional API; `Option` is also supported.
    */
   transparent inline def optionalizeField(
     inline source: A => Any,
-    inline target: B => Option[?]
+    inline target: B => Any
   ) = ${ MigrationBuilderMacros.optionalizeFieldImpl[A, B, Changeset]('this, 'source, 'target) }
 
   /**
@@ -269,14 +272,7 @@ final class MigrationBuilder[A, B, Changeset](
   inline def transformElements(
     inline at: A => Iterable[?],
     transform: SchemaExpr[_, _]
-  ): MigrationBuilder[A, B, Changeset] = {
-    val path = SelectorMacros.toPath[A, Iterable[?]](at)
-    new MigrationBuilder(
-      sourceSchema,
-      targetSchema,
-      actions :+ MigrationAction.TransformElements(path, transform.toDynamic)
-    )
-  }
+  ) = ${ MigrationBuilderMacros.transformElementsImpl[A, B, Changeset]('this, 'at, 'transform) }
 
   /**
    * Replaces every key of the map that `at` selects with the value of
@@ -285,14 +281,7 @@ final class MigrationBuilder[A, B, Changeset](
   inline def transformKeys(
     inline at: A => Map[?, ?],
     transform: SchemaExpr[_, _]
-  ): MigrationBuilder[A, B, Changeset] = {
-    val path = SelectorMacros.toPath[A, Map[?, ?]](at)
-    new MigrationBuilder(
-      sourceSchema,
-      targetSchema,
-      actions :+ MigrationAction.TransformKeys(path, transform.toDynamic)
-    )
-  }
+  ) = ${ MigrationBuilderMacros.transformKeysImpl[A, B, Changeset]('this, 'at, 'transform) }
 
   /**
    * Replaces every value of the map that `at` selects with the value of
@@ -301,14 +290,7 @@ final class MigrationBuilder[A, B, Changeset](
   inline def transformValues(
     inline at: A => Map[?, ?],
     transform: SchemaExpr[_, _]
-  ): MigrationBuilder[A, B, Changeset] = {
-    val path = SelectorMacros.toPath[A, Map[?, ?]](at)
-    new MigrationBuilder(
-      sourceSchema,
-      targetSchema,
-      actions :+ MigrationAction.TransformValues(path, transform.toDynamic)
-    )
-  }
+  ) = ${ MigrationBuilderMacros.transformValuesImpl[A, B, Changeset]('this, 'at, 'transform) }
 
   /**
    * Runs `migration` on the field that `selector` selects. The field and all
@@ -342,9 +324,9 @@ final class MigrationBuilder[A, B, Changeset](
   }
 
   /**
-   * Returns the migration. It compiles only when the actions make the migration
-   * complete; otherwise the [[MigrationComplete]] macro fails compilation with
-   * the target fields not provided and the source fields not handled.
+   * Returns the migration. The implicit [[MigrationComplete]] stops an
+   * incomplete migration from compiling: its macro fails compilation with the
+   * target fields not provided and the source fields not handled.
    */
   inline def build(using
     ev: MigrationComplete[A, B, Changeset]

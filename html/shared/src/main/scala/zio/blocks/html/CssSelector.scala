@@ -109,7 +109,9 @@ object CssSelector {
 
   /**
    * The element matching `next` right after one matching `previous`, rendered
-   * as `previous + next`. `Dom#select` never matches it.
+   * as `previous + next`. `Dom#select` matches `next` when it is the element
+   * sibling immediately after one matching `previous` under the same parent;
+   * intervening text nodes are ignored.
    */
   final case class AdjacentSibling(previous: CssSelector, next: CssSelector) extends CssSelector {
 
@@ -189,7 +191,9 @@ object CssSelector {
 
   /**
    * An element matching `sibling` after one matching `previous` with the same
-   * parent, rendered as `previous ~ sibling`. `Dom#select` never matches it.
+   * parent, rendered as `previous ~ sibling`. `Dom#select` matches `sibling`
+   * when any preceding element sibling under the same parent matches
+   * `previous`; text nodes are ignored and void elements count as siblings.
    */
   final case class GeneralSibling(previous: CssSelector, sibling: CssSelector) extends CssSelector {
 
@@ -223,7 +227,8 @@ object CssSelector {
 
   /**
    * `inner` with a pseudo-class such as `hover`, rendered as `inner:hover`.
-   * `Dom#select` ignores the pseudo-class and matches `inner`.
+   * `Dom#select` ignores the pseudo-class and matches `inner` (only `:not`,
+   * which is [[CssSelector.Not]], has selector semantics).
    */
   final case class PseudoClass(inner: CssSelector, pseudoClass: String) extends CssSelector {
 
@@ -244,7 +249,13 @@ object CssSelector {
 
   /**
    * Selector text used as written. `selector"..."` builds one. `Dom#select`
-   * never matches it, which is a known bug.
+   * parses the text as a CSS selector and matches it against the tree. The
+   * syntax the selector ADT models is supported: type, universal, class, id and
+   * attribute selectors, `:not(...)`, the child, descendant and sibling
+   * combinators, and comma-separated lists. Pseudo-classes other than `:not`
+   * (functional ones such as `:has(...)` and `:nth-child(...)` included) and
+   * pseudo-elements are ignored like their ADT cases; selector text that cannot
+   * be parsed matches nothing.
    */
   final case class Raw(value: String) extends CssSelector {
 
@@ -259,7 +270,22 @@ object CssSelector {
     def render: String = "*"
   }
 
-  private def escapeCssSelectorValue(v: String): String =
-    v.replace("\\", "\\\\").replace("\"", "\\\"")
+  private def escapeCssSelectorValue(v: String): String = {
+    val len = v.length
+    val sb  = new java.lang.StringBuilder(len + 8)
+    var i   = 0
+    while (i < len) {
+      val c = v.charAt(i)
+      if (c == '\\') sb.append("\\\\")
+      else if (c == '"') sb.append("\\\"")
+      else if (c < 32 || (c >= 0x7f && c <= 0x9f) || c == '\u2028' || c == '\u2029') {
+        sb.append('\\')
+        sb.append(Integer.toHexString(c.toInt))
+        sb.append(' ')
+      } else sb.append(c)
+      i += 1
+    }
+    sb.toString
+  }
 
 }

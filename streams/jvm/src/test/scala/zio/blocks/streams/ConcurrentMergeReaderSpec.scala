@@ -553,7 +553,7 @@ object ConcurrentMergeReaderSpec extends StreamsBaseSpec {
       override def readInt(sentinel: Long)(implicit ev: A <:< Int): Long                               = { closeHook.read[Any](sentinel); sentinel }
       override def readLong(sentinel: Long)(implicit ev: A <:< Long): Long                             = { closeHook.read[Any](sentinel); sentinel }
       override def readLongs(buf: Array[Long], offset: Int, length: Int)(implicit ev: A <:< Long): Int =
-        closeHook.readLongs(buf, offset, length)(ev)
+        closeHook.readLongs(buf, offset, length)(using ev)
       override def readFloat(sentinel: Double)(implicit ev: A <:< Float): Double = {
         closeHook.read[Any](sentinel); sentinel
       }
@@ -561,7 +561,7 @@ object ConcurrentMergeReaderSpec extends StreamsBaseSpec {
         closeHook.read[Any](sentinel); sentinel
       }
       override def readDoubles(buf: Array[Double], offset: Int, length: Int)(implicit ev: A <:< Double): Int =
-        closeHook.readDoubles(buf, offset, length)(ev)
+        closeHook.readDoubles(buf, offset, length)(using ev)
       def close(): Unit = closeHook.close()
     }
     val inner       = Stream.fromReader[Any, A](innerReader)

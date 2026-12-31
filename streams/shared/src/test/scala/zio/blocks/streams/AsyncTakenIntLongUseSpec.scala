@@ -98,7 +98,7 @@ object AsyncTakenIntLongUseSpec extends StreamsBaseSpec {
     source[E](reader).takeWhile(pred).runFoldAsync(0L)(fold)
   private val sum: (Long, Int) => Async[Long] = (acc, value) => Async.succeed(acc + value)
 
-  private def callbackFailure(result: Either[Throwable, _], value: String): Boolean = result.left.exists {
+  private def callbackFailure(result: Either[Throwable, ?], value: String): Boolean = result.left.exists {
     case error: StreamError => error.value == value && !error.isTrusted
     case _                  => false
   }
@@ -316,8 +316,8 @@ object AsyncTakenIntLongUseSpec extends StreamsBaseSpec {
         _                = whileGate.succeed(1025L)
         a               <- run(te); b              <- run(we)
       } yield assertTrue(
-        t.isInstanceOf[Pending[_]],
-        w.isInstanceOf[Pending[_]],
+        t.isInstanceOf[Pending[?]],
+        w.isInstanceOf[Pending[?]],
         callbacksAtYield == ((1024, 1024)),
         a == Right(525825L),
         b == Right(525825L),

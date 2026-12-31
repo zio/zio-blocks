@@ -19,13 +19,19 @@ package zio.http
 import java.util.Locale
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 /**
  * A cookie as a client sends it in the `cookie` request header: a name and a
  * value, without attributes. Neither field is checked; [[Cookie.renderRequest]]
- * writes them as given.
+ * writes them as given. `toString` masks `value` as `<redacted>`; use `value`
+ * or [[Cookie.renderRequest]] to read or write the real value.
  */
-final case class RequestCookie(name: String, value: String)
+final case class RequestCookie(name: String, value: String) {
+
+  /** Renders `RequestCookie(name,<redacted>)`, hiding the cookie value. */
+  override def toString: String = s"RequestCookie($name,<redacted>)"
+}
 
 /**
  * A cookie that a server sets with a `set-cookie` response header: the name,
@@ -34,23 +40,26 @@ final case class RequestCookie(name: String, value: String)
  * reads it; `Response#addCookie` adds one to a response.
  *
  * {{{
+ * import zio.blocks.maybe.Maybe
+ *
  * val session = ResponseCookie(
  *   name = "session",
  *   value = "abc123",
- *   path = Some(Path("/")),
- *   maxAge = Some(3600L),
+ *   path = Maybe.present(Path("/")),
+ *   maxAge = Maybe.present(3600L),
  *   isSecure = true,
  *   isHttpOnly = true,
- *   sameSite = Some(SameSite.Lax)
+ *   sameSite = Maybe.present(SameSite.Lax)
  * )
  *
  * Cookie.renderResponse(session)
  * // session=abc123; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Lax
  * }}}
  *
- * Rendering checks the name and the value and rejects `SameSite=None` without
- * `Secure` (see [[Cookie.renderResponseEither]]). The other attributes are
- * written as given and not checked.
+ * Rendering checks the name and the value, rejects `SameSite=None` without
+ * `Secure`, and rejects `expires`, `domain` or `path` that contain `;` or a
+ * control character (see [[Cookie.renderResponseEither]]). `priority` is not
+ * checked.
  *
  * @param expires
  *   the `Expires` attribute, written as given, so pass an HTTP date such as
@@ -63,7 +72,7 @@ final case class RequestCookie(name: String, value: String)
  *   the `Max-Age` attribute in seconds; `0` asks the browser to delete the
  *   cookie
  * @param sameSite
- *   the `SameSite` attribute; `None` writes no attribute and leaves the
+ *   the `SameSite` attribute; absent writes no attribute and leaves the
  *   browser's default
  * @param isPartitioned
  *   whether to write the `Partitioned` attribute (CHIPS)
@@ -76,16 +85,36 @@ final case class RequestCookie(name: String, value: String)
 final case class ResponseCookie(
   name: String,
   value: String,
-  expires: Option[String] = scala.None,
-  domain: Option[String] = scala.None,
-  path: Option[Path] = scala.None,
-  maxAge: Option[Long] = scala.None,
+  expires: Maybe[String] = Maybe.absent,
+  domain: Maybe[String] = Maybe.absent,
+  path: Maybe[Path] = Maybe.absent,
+  maxAge: Maybe[Long] = Maybe.absent,
   isSecure: Boolean = false,
   isHttpOnly: Boolean = false,
-  sameSite: Option[SameSite] = scala.None,
+  sameSite: Maybe[SameSite] = Maybe.absent,
   isPartitioned: Boolean = false,
-  priority: Option[CookiePriority] = scala.None
-)
+  priority: Maybe[CookiePriority] = Maybe.absent
+) {
+
+  /**
+   * Renders the cookie with `value` masked as `<redacted>` and every other
+   * field as the case class would print it; use `value` or
+   * [[Cookie.renderResponse]] to read or write the real value.
+   */
+  override def toString: String = {
+    val sb = new StringBuilder("ResponseCookie(")
+    sb.append(name)
+    sb.append(",<redacted>")
+    var i = 2
+    while (i < productArity) {
+      sb.append(',')
+      sb.append(productElement(i))
+      i += 1
+    }
+    sb.append(')')
+    sb.toString
+  }
+}
 
 /**
  * The `SameSite` attribute of a cookie: whether the browser sends it on
@@ -139,10 +168,12 @@ object CookiePriority {
  * `Response#addCookie` use these functions.
  *
  * {{{
- * Cookie.parseRequest("session=abc123; theme=dark")
- * // Chunk(RequestCookie(session,abc123),RequestCookie(theme,dark))
+ * import zio.blocks.maybe.Maybe
  *
- * Cookie.renderResponse(ResponseCookie("theme", "dark", maxAge = Some(0L)))
+ * Cookie.parseRequest("session=abc123; theme=dark")
+ * // Chunk(RequestCookie(session,<redacted>),RequestCookie(theme,<redacted>))
+ *
+ * Cookie.renderResponse(ResponseCookie("theme", "dark", maxAge = Maybe.present(0L)))
  * // theme=dark; Max-Age=0
  * }}}
  *
@@ -160,7 +191,7 @@ object Cookie {
    *
    * {{{
    * Cookie.parseRequest("session=abc123;theme; =x; lang=en")
-   * // Chunk(RequestCookie(session,abc123),RequestCookie(lang,en))
+   * // Chunk(RequestCookie(session,<redacted>),RequestCookie(lang,<redacted>))
    * }}}
    */
   def parseRequest(s: String): Chunk[RequestCookie] = {
@@ -200,7 +231,7 @@ object Cookie {
    * {{{
    * Cookie.parseResponse("session=abc123; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Lax")
    *   .map(c => (c.name, c.value, c.maxAge, c.sameSite))
-   * // Right((session,abc123,Some(3600),Some(Lax)))
+   * // Right((session,abc123,Maybe.present(3600),Maybe.present(Lax)))
    *
    * Cookie.parseResponse("novalue") // Left(Missing cookie name)
    * }}}
@@ -222,15 +253,15 @@ object Cookie {
       case Right(()) => ()
     }
 
-    var expires: Option[String]          = scala.None
-    var domain: Option[String]           = scala.None
-    var path: Option[Path]               = scala.None
-    var maxAge: Option[Long]             = scala.None
-    var isSecure: Boolean                = false
-    var isHttpOnly: Boolean              = false
-    var sameSite: Option[SameSite]       = scala.None
-    var isPartitioned: Boolean           = false
-    var priority: Option[CookiePriority] = scala.None
+    var expires: Maybe[String]          = Maybe.absent
+    var domain: Maybe[String]           = Maybe.absent
+    var path: Maybe[Path]               = Maybe.absent
+    var maxAge: Maybe[Long]             = Maybe.absent
+    var isSecure: Boolean               = false
+    var isHttpOnly: Boolean             = false
+    var sameSite: Maybe[SameSite]       = Maybe.absent
+    var isPartitioned: Boolean          = false
+    var priority: Maybe[CookiePriority] = Maybe.absent
 
     if (firstSemi >= 0) {
       val attrs = s.substring(firstSemi + 1)
@@ -243,27 +274,27 @@ object Cookie {
           if (attrEq < 0) part.toLowerCase(Locale.ROOT) else part.substring(0, attrEq).trim.toLowerCase(Locale.ROOT)
         val attrVal = if (attrEq < 0) "" else part.substring(attrEq + 1).trim
 
-        if (attrKey == "expires") expires = Some(attrVal)
-        else if (attrKey == "domain") domain = Some(attrVal)
-        else if (attrKey == "path") path = Some(Path(attrVal))
+        if (attrKey == "expires") expires = Maybe.present(attrVal)
+        else if (attrKey == "domain") domain = Maybe.present(attrVal)
+        else if (attrKey == "path") path = Maybe.present(Path(attrVal))
         else if (attrKey == "max-age") {
-          try maxAge = Some(attrVal.toLong)
+          try maxAge = Maybe.present(attrVal.toLong)
           catch { case _: NumberFormatException => () }
         } else if (attrKey == "secure") isSecure = true
         else if (attrKey == "httponly") isHttpOnly = true
         else if (attrKey == "partitioned") isPartitioned = true
         else if (attrKey == "samesite") {
           attrVal.toLowerCase(Locale.ROOT) match {
-            case "strict" => sameSite = Some(SameSite.Strict)
-            case "lax"    => sameSite = Some(SameSite.Lax)
-            case "none"   => sameSite = Some(SameSite.None_)
+            case "strict" => sameSite = Maybe.present(SameSite.Strict)
+            case "lax"    => sameSite = Maybe.present(SameSite.Lax)
+            case "none"   => sameSite = Maybe.present(SameSite.None_)
             case _        => ()
           }
         } else if (attrKey == "priority") {
           attrVal.toLowerCase(Locale.ROOT) match {
-            case "low"    => priority = Some(CookiePriority.Low)
-            case "medium" => priority = Some(CookiePriority.Medium)
-            case "high"   => priority = Some(CookiePriority.High)
+            case "low"    => priority = Maybe.present(CookiePriority.Low)
+            case "medium" => priority = Maybe.present(CookiePriority.Medium)
+            case "high"   => priority = Maybe.present(CookiePriority.High)
             case _        => ()
           }
         }
@@ -338,18 +369,21 @@ object Cookie {
    * non-ASCII character, or one of `()<>@,;:\"/[]?={}`; when the value contains
    * a character RFC 6265 does not allow in a cookie value (a space, `"`, `,`,
    * `;`, `\`, a control or non-ASCII character; so a value in double quotes is
-   * rejected too); or when `SameSite=None` is set without `Secure`.
-   *
-   * `expires`, `domain` and `path` are written without any check, so a `;` in
-   * them adds attributes: `domain = Some("shop.example.com; HttpOnly")` writes
-   * an `HttpOnly` attribute. This is a known bug; do not pass untrusted text in
-   * them.
+   * rejected too); when `expires`, `domain` or the rendered `path` contains `;`
+   * or a control character, which would add or split attributes; or when
+   * `SameSite=None` is set without `Secure`.
    *
    * {{{
+   * import zio.blocks.maybe.Maybe
+   *
    * Cookie.renderResponseEither(ResponseCookie("session", "abc 123"))
    * // Left(Invalid cookie value)
-   * Cookie.renderResponseEither(ResponseCookie("session", "abc123", sameSite = Some(SameSite.None_)))
+   * Cookie.renderResponseEither(ResponseCookie("session", "abc123", sameSite = Maybe.present(SameSite.None_)))
    * // Left(SameSite=None cookies must also be Secure)
+   * Cookie.renderResponseEither(
+   *   ResponseCookie("session", "abc123", domain = Maybe.present("shop.example.com; HttpOnly"))
+   * )
+   * // Left(Invalid cookie domain)
    * }}}
    */
   def renderResponseEither(cookie: ResponseCookie): Either[String, String] = {
@@ -358,6 +392,20 @@ object Cookie {
       case Right(()) => ()
     }
     validateCookieValue(cookie.value) match {
+      case Left(err) => return Left(err)
+      case Right(()) => ()
+    }
+    val attributeError =
+      cookie.expires.fold[Either[String, Unit]](Right(()))(e => validateCookieAttribute(e, "expires")) match {
+        case Left(err) => Left(err)
+        case Right(()) =>
+          cookie.domain.fold[Either[String, Unit]](Right(()))(d => validateCookieAttribute(d, "domain")) match {
+            case Left(err) => Left(err)
+            case Right(()) =>
+              cookie.path.fold[Either[String, Unit]](Right(()))(p => validateCookieAttribute(p.render, "path"))
+          }
+      }
+    attributeError match {
       case Left(err) => return Left(err)
       case Right(()) => ()
     }
@@ -423,6 +471,17 @@ object Cookie {
     while (i < value.length) {
       val c = value.charAt(i)
       if (!isCookieOctet(c)) return Left("Invalid cookie value")
+      i += 1
+    }
+    Right(())
+  }
+
+  /** Checks a cookie attribute value for semicolons and control characters. */
+  private def validateCookieAttribute(value: String, attribute: String): Either[String, Unit] = {
+    var i = 0
+    while (i < value.length) {
+      val c = value.charAt(i)
+      if (c == ';' || c < 0x20 || c == 0x7f) return Left(s"Invalid cookie $attribute")
       i += 1
     }
     Right(())

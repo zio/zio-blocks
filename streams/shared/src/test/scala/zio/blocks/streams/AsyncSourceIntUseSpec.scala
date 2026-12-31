@@ -101,7 +101,7 @@ object AsyncSourceIntUseSpec extends StreamsBaseSpec {
   private def foreach[E](reader: IntReader)(f: Int => Async[Unit]) = source[E](reader).runForeachAsync(f)
   private val sum: (Total, Int) => Async[Total]                    = (acc, value) => Async.succeed(Total(acc.value + value))
 
-  private def callbackFailure(result: Either[Throwable, _], value: String): Boolean = result.left.exists {
+  private def callbackFailure(result: Either[Throwable, ?], value: String): Boolean = result.left.exists {
     case error: StreamError => error.value == value && !error.isTrusted
     case _                  => false
   }
@@ -305,10 +305,10 @@ object AsyncSourceIntUseSpec extends StreamsBaseSpec {
     },
     test("yield after exactly 1024 ready reads and resume both owners") {
       def pendingAfterFirstPoll[A](effect: Async[A], onComplete: Runnable): Boolean = step(effect) match {
-        case Pending(operation) => step(operation.poll(onComplete)).isInstanceOf[Pending[_]]
+        case Pending(operation) => step(operation.poll(onComplete)).isInstanceOf[Pending[?]]
         case _                  => false
       }
-      val fr               = ready((1 to 1025): _*); val dr = ready((1 to 1025): _*)
+      val fr               = ready((1 to 1025)*); val dr = ready((1 to 1025)*)
       val callbacks        = new AtomicInteger
       val callbacksAtYield = new AtomicInteger(-1)
       val yieldPermit      = new Completer[Unit]

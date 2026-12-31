@@ -34,15 +34,15 @@ The OpenAPI module bridges the gap by letting you author API specs as Scala code
 ## Installation
 
 ```scala
-// Scala 2.13, and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-openapi" % "@VERSION@"
 
-// Scala 3.9 and newer
+// Scala 3.10 and newer
 libraryDependencies += "dev.zio" %% "zio-blocks-next-openapi" % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
-The module brings in `zio-blocks-schema`, which provides `Schema[A]` integration. For Scala.js, use `%%%` instead of `%%`. To export documents as YAML, also add `zio-blocks-schema-yaml` (`zio-blocks-next-schema-yaml` on Scala 3.9 and newer).
+The module brings in `zio-blocks-schema`, which provides `Schema[A]` integration. For Scala.js, use `%%%` instead of `%%`. To export documents as YAML, also add `zio-blocks-schema-yaml` (`zio-blocks-next-schema-yaml` on Scala 3.10 and newer).
 
 ## How They Work Together
 
@@ -305,7 +305,7 @@ The OpenAPI module integrates tightly with other ZIO Blocks components:
 
 - **Schema Integration**: All OpenAPI types have `Schema.derived` instances, enabling round-trip serialization via `DynamicValue`. Use `Schema[A].toOpenAPISchema` to convert any schema to an OpenAPI component.
 - **Markdown Support**: Description fields use the in-house `Doc` type, which supports CommonMark rendering. The encoder writes each description as Markdown text, which ends with a blank line (`\n\n`).
-- **JSON AST**: All codecs operate on the `Json` AST from `zio-blocks-schema`, not external JSON libraries. Encode with `openAPICodec.encodeValue` and print the `Json`; `openAPICodec.encodeToString` and `encode` throw `NotImplementedError` in this release. To render as YAML, convert the `Json` with `Yaml.fromJson` from `zio-blocks-schema-yaml`, as shown in [How to Write an OpenAPI Document and Export It as JSON or YAML](../guides/write-and-export-openapi.md).
+- **JSON AST**: All codecs operate on the `Json` AST from `zio-blocks-schema`, not external JSON libraries. Encode with `openAPICodec.encodeValue` and print the `Json`, or use the `JsonCodec` text and byte methods such as `openAPICodec.encodeToString` and `openAPICodec.decode`. To render as YAML, convert the `Json` with `Yaml.fromJson` from `zio-blocks-schema-yaml`, as shown in [How to Write an OpenAPI Document and Export It as JSON or YAML](../guides/write-and-export-openapi.md).
 
 ---
 
@@ -436,6 +436,19 @@ val info = Info(
 - **`get`, `post`, `put`, `delete`, `patch`, `head`, `options`, `trace`**: `Operation` instances
 - **`parameters`**: Path-level parameters shared by all methods on this path
 - **`servers`**: Optional server overrides for this path
+- **`$ref`**: An optional OpenAPI 3.1 Path Item reference, such as `#/components/pathItems/Pet`, written and read as `"$ref"` under `paths`; other fields of the `PathItem` are kept alongside it. Inside `ReferenceOr[PathItem]` positions such as `components.pathItems`, a `$ref` with sibling operations decodes as `ReferenceOr.Value(PathItem)` and keeps them, while a pure reference decodes as `ReferenceOr.Ref`.
+
+A top-level path item can be a reference without changing the rest of your document:
+
+```scala mdoc:compile-only
+import zio.blocks.chunk._
+import zio.blocks.openapi._
+
+val paths = Paths(ChunkMap(
+  "/pets" -> PathItem(get = Some(Operation(operationId = Some("listPets")))),
+  "/pets/{petId}" -> PathItem(`$ref` = Some("#/components/pathItems/Pet"))
+))
+```
 
 ### Creating Path Items
 

@@ -33,7 +33,7 @@ object DynamicSchemaRegistryExample extends App {
   // written as JSON, YAML, TOON or MessagePack reads back as one that accepts
   // any value.
 
-  def registerSchema(registry: Map[String, DynamicValue], id: String, schema: Schema[_]): Map[String, DynamicValue] = {
+  def registerSchema(registry: Map[String, DynamicValue], id: String, schema: Schema[?]): Map[String, DynamicValue] = {
     val blob = DynamicSchema.toDynamicValue(schema.toDynamicSchema)
     println(s"[Registry] Registered '$id'")
     registry + (id -> blob)

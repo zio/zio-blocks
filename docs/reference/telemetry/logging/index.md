@@ -75,7 +75,7 @@ object log {
 }
 ```
 
-The `Every` family is count-based — `<level>Every(every, message, enrichments*)` emits on every Nth call at that site. The `AtMost` family is time-based — `<level>AtMost(intervalMillis, message, enrichments*)` emits at most once per interval at that site. Each site gets its own counter and clock, keyed by its file and line into a fixed table of 4096 slots; two distant sites can land in the same slot, in which case they share a counter and one of them logs less often than its `every` suggests.
+The `Every` family is count-based — `<level>Every(every, message, enrichments*)` emits on every Nth call at that site. The `AtMost` family is time-based — `<level>AtMost(intervalMillis, message, enrichments*)` emits at most once per interval at that site. Each site gets its own counter and clock, keyed by its file, line and column, so unrelated call sites keep independent rate limits.
 
 ```scala mdoc:compile-only
 import zio.blocks.telemetry._
@@ -147,7 +147,7 @@ log.setMinSeverity("com.acme.noisy", Severity.Warn)     // quiet a chatty depend
 log.setMinSeverity("com.example.orders", Severity.Debug) // more detail where you're debugging
 ```
 
-These floors stay in effect until you change them. When you only need extra detail around a specific operation, `withMinSeverity(severity) { … }` lowers the floor for just that block and restores it afterward — no cleanup needed.
+These floors stay in effect until you change them. When you only need extra detail around a specific operation, `withMinSeverity(severity) { … }` lowers the floor, for every thread, while the block runs, then puts back the logging set-up from before the block. A known bug in 0.0.56: anything the block itself changes, such as a processor added with `log.addProcessor`, is undone too.
 
 ```scala mdoc:compile-only
 import zio.blocks.telemetry._

@@ -17,6 +17,7 @@
 package zio.http
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 /**
  * The query parameters of a URL: an immutable map from each key to one or more
@@ -29,9 +30,9 @@ import zio.blocks.chunk.Chunk
  * {{{
  * val params = QueryParams.fromEncoded("page=2&sort=price&tag=tea&tag=green")
  *
- * params.getFirst("page") // Some(2)
- * params.get("tag")       // Some(Chunk(tea,green))
- * params.get("Page")      // None
+ * params.getFirst("page") // Maybe.present(2)
+ * params.get("tag")       // Maybe.present(Chunk(tea,green))
+ * params.get("Page")      // Maybe.absent
  * params.add("tag", "new").remove("page").encode // sort=price&tag=tea&tag=green&tag=new
  * }}}
  *
@@ -55,33 +56,33 @@ final class QueryParams private[http] (
   def nonEmpty: Boolean = size > 0
 
   /**
-   * Returns every value of `key`, in order, or `None` when the key is absent.
+   * Returns every value of `key`, in order, or absent when the key is absent.
    * The key must match exactly, including letter case.
    *
    * {{{
    * val params = QueryParams("id" -> "1", "id" -> "2", "id" -> "3")
    *
-   * params.get("id")      // Some(Chunk(1,2,3))
-   * params.getFirst("id") // Some(1)
+   * params.get("id")      // Maybe.present(Chunk(1,2,3))
+   * params.getFirst("id") // Maybe.present(1)
    * }}}
    *
    * @see
    *   [[https://zioblocks.com/reference/http-model/model/#multi-value-parameters Multi-Value Parameters]]
    */
-  def get(key: String): Option[Chunk[String]] = {
+  def get(key: String): Maybe[Chunk[String]] = {
     var i = 0
     while (i < size) {
-      if (keys(i) == key) return Some(vals(i))
+      if (keys(i) == key) return Maybe.present(vals(i))
       i += 1
     }
-    None
+    Maybe.absent
   }
 
   /**
-   * Returns the first value of `key`, or `None` when the key is absent. A key
-   * without a value, as in `?draft`, gives `Some("")`.
+   * Returns the first value of `key`, or absent when the key is absent. A key
+   * without a value, as in `?draft`, gives `Maybe.present("")`.
    */
-  def getFirst(key: String): Option[String] = get(key).flatMap(_.headOption)
+  def getFirst(key: String): Maybe[String] = get(key).flatMap(values => Maybe.fromOption(values.headOption))
 
   /** Whether `key` is present, matching it exactly. */
   def has(key: String): Boolean = {
@@ -92,6 +93,25 @@ final class QueryParams private[http] (
     }
     false
   }
+
+  /**
+   * Returns the key of the entry at `index`, for trusted same-package scans
+   * that must not allocate. The index must be below [[size]].
+   */
+  private[http] def keyAt(index: Int): String = keys(index)
+
+  /**
+   * Returns how many values the entry at `index` holds, for trusted
+   * same-package scans that must not allocate. The index must be below
+   * [[size]].
+   */
+  private[http] def valueCountAt(index: Int): Int = vals(index).length
+
+  /**
+   * Returns the `valueIndex`-th value of the entry at `index`, for trusted
+   * same-package scans that must not allocate. Both indexes must be in range.
+   */
+  private[http] def valueAt(index: Int, valueIndex: Int): String = vals(index)(valueIndex)
 
   /**
    * Adds `value` after the existing values of `key`, or adds the key at the end
@@ -140,9 +160,9 @@ final class QueryParams private[http] (
    * Renders the parameters as a query string without the leading `?`: one
    * `key=value` pair per value, joined with `&`, grouped by key in key order.
    * Keys and values are percent-encoded: a space becomes `%20`, `&` becomes
-   * `%26`, `=` is encoded in keys but not in values, and `+`, `/` and `?` stay
-   * as they are. A key without a value is written `key=`. The empty parameters
-   * give the empty string.
+   * `%26`, `+` becomes `%2B`, `=` is encoded in keys but not in values, and `/`
+   * and `?` stay as they are. A key without a value is written `key=`. The
+   * empty parameters give the empty string.
    *
    * {{{
    * QueryParams("q" -> "tea cups", "filter" -> "a&b=c").encode // q=tea%20cups&filter=a%26b=c
@@ -158,9 +178,9 @@ final class QueryParams private[http] (
       var j      = 0
       while (j < values.length) {
         if (sb.nonEmpty) sb.append('&')
-        sb.append(PercentEncoder.encode(keys(i), PercentEncoder.ComponentType.QueryKey))
+        sb.append(PercentEncoder.encode(keys(i), PercentEncoder.ComponentType.QueryKey).replace("+", "%2B"))
         sb.append('=')
-        sb.append(PercentEncoder.encode(values(j), PercentEncoder.ComponentType.QueryValue))
+        sb.append(PercentEncoder.encode(values(j), PercentEncoder.ComponentType.QueryValue).replace("+", "%2B"))
         j += 1
       }
       i += 1
@@ -278,7 +298,7 @@ object QueryParams {
    * the same key are collected under that key.
    *
    * {{{
-   * QueryParams("page" -> "2", "tag" -> "tea", "tag" -> "green").get("tag") // Some(Chunk(tea,green))
+   * QueryParams("page" -> "2", "tag" -> "tea", "tag" -> "green").get("tag") // Maybe.present(Chunk(tea,green))
    * }}}
    */
   def apply(pairs: (String, String)*): QueryParams = {
@@ -289,20 +309,17 @@ object QueryParams {
 
   /**
    * Parses a query string without the leading `?` (a leading `?` becomes part
-   * of the first key). It splits at `&`, takes the text before the first `=` as
-   * the key and the rest as the value, and percent-decodes both; a part without
-   * `=` is a key with the empty value. An empty part between two `&` becomes an
-   * empty key with an empty value, while empty parts at the end are dropped.
-   * Nothing is trimmed.
-   *
-   * A `+` stays a plus sign rather than becoming a space, so a query from an
-   * HTML form sent with `GET` (`q=tea+cups`) reads as `tea+cups`; this is a
-   * known bug.
+   * of the first key). It splits at `&`, skips empty parts, takes the text
+   * before the first `=` as the key and the rest as the value, and decodes both
+   * as `application/x-www-form-urlencoded` data: `+` becomes a space and
+   * percent-encoded bytes are decoded as UTF-8. A part without `=` is a key
+   * with the empty value. Nothing is trimmed.
    *
    * {{{
-   * QueryParams.fromEncoded("q=tea%20cups&page=2").getFirst("q") // Some(tea cups)
+   * QueryParams.fromEncoded("q=tea%20cups&page=2").getFirst("q") // Maybe.present(tea cups)
    * QueryParams.fromEncoded("draft&page=").toList               // List((draft,), (page,))
-   * QueryParams.fromEncoded("q=tea+cups").getFirst("q")         // Some(tea+cups)
+   * QueryParams.fromEncoded("q=tea+cups").getFirst("q")         // Maybe.present(tea cups)
+   * QueryParams.fromEncoded("a=1&&b=2&").toList                 // List((a,1), (b,2))
    * }}}
    */
   def fromEncoded(s: String): QueryParams = {
@@ -311,19 +328,24 @@ object QueryParams {
     val pairs   = s.split('&')
     var i       = 0
     while (i < pairs.length) {
-      val pair  = pairs(i)
-      val eqIdx = pair.indexOf('=')
-      if (eqIdx >= 0) {
-        val key   = PercentEncoder.decode(pair.substring(0, eqIdx))
-        val value = PercentEncoder.decode(pair.substring(eqIdx + 1))
-        builder.add(key, value)
-      } else {
-        builder.add(PercentEncoder.decode(pair), "")
+      val pair = pairs(i)
+      if (pair.nonEmpty) {
+        val eqIdx = pair.indexOf('=')
+        if (eqIdx >= 0) {
+          val key   = decodeComponent(pair.substring(0, eqIdx))
+          val value = decodeComponent(pair.substring(eqIdx + 1))
+          builder.add(key, value)
+        } else {
+          builder.add(decodeComponent(pair), "")
+        }
       }
       i += 1
     }
     builder.build()
   }
+
+  private def decodeComponent(value: String): String =
+    PercentEncoder.decode(value.replace('+', ' '))
 }
 
 /**

@@ -14,111 +14,7 @@ Contents:
 
 ## Documentation errors
 
-Pages that contradict the source. None of these were copied into the new guides.
-
-### `config-source.md` gives the wrong reason why `SysPropSource` is empty on Scala.js
-
-Found 2026-11-03 while unifying the JVM and Scala.js Scaladoc of `SysPropSource` (config Scaladoc rollout, task 1), on `scaladoc-config` at `593c7f344`. Same at tag `v0.0.56`. Verified by running on Scala.js 1.22.0 under Node.js.
-
-**Summary.** The "Scala.js behavior" note in `docs/reference/config/config-source.md:76-78` says "`SysPropSource` always returns empty results, since JS has no system properties." The first half is true; the reason is not. Scala.js emulates `java.lang.System.setProperty` and `getProperty`, and `SysPropSource` ignores them: it is hard-coded to return nothing on Scala.js. A reader who sets a property with `System.setProperty` would reasonably expect the source to see it.
-
-**Reproduction** (`SysProp.scala`, run with `scala-cli run --server=false --js-cli-on-jvm SysProp.scala`):
-
-```scala
-//> using scala 2.13.18
-//> using platform scala-js
-//> using jsVersion 1.22.0
-//> using dep dev.zio::zio-blocks-config::0.0.56
-
-import zio.blocks.config._
-
-object SysProp {
-  def main(args: Array[String]): Unit = {
-    System.setProperty("app.port", "9090")
-    println(System.getProperty("app.port"))
-    println(SysPropSource.get("app.port").toOption)
-  }
-}
-// 9090
-// None
-```
-
-**Expected.** "`SysPropSource` always returns empty results on Scala.js, even for properties set with `System.setProperty`."
-
-**Root cause.** `config/js/src/main/scala/zio/blocks/config/PlatformConfigSource.scala:85-87` returns `Maybe.absent` and `Map.empty` unconditionally. The Scaladoc of the JS copy carried the same false reason and is corrected in the config Scaladoc PR.
-
-Flags read `System.getProperty` and do see such properties on Scala.js (a `StaticFlag` resolves from one, source `SystemProperty`); only `SysPropSource` ignores them.
-
-**Impact.** Small: a wrong explanation, but it hides the fact that the emulated properties are not read.
-
-**Suggested fix.** Replace the sentence with the expected text above. (If the library should read the emulated properties instead, that is a one-line change to the JS `SysPropSource`.)
-
-### `reference/http-model/model.md`, `headers.md` and `server-sent-event.md`: eleven statements that contradict http-model 0.0.56
-
-Found 2026-11-04 while fact-checking the reference pages against the source for the http-model Scaladoc (branch `http-model-scaladoc`, base `main` `5eb809c8f`; the http-model sources are identical at tag `v0.0.56`). Each item was checked with the reproduction below or by compiling the snippet.
-
-**Items** (page:line on `5eb809c8f`, then the correct statement):
-
-1. `model.md:505`: "Returns: Either[ParseError, URL]". There is no `ParseError`; `URL.parse` returns `Either[String, URL]`.
-2. `model.md:567`: `Path.fromEncoded("%2Fapi%2Fv1%2Fusers") // Parse from percent-encoded string` suggests the path `/api/v1/users`. `fromEncoded` splits at `/` before decoding, so this gives one segment `/api/v1/users` and no leading slash. Use `Path.fromEncoded("/api/v1/caf%C3%A9")` to show decoding.
-3. `model.md:590`: "`QueryParams` is an immutable, case-insensitive multi-map". Keys are compared exactly: `QueryParams("Page" -> "1").get("page")` is `None`.
-4. `model.md:293-297`: "`Status` is an opaque type alias for `Int`". Only on Scala 3. On Scala 2.13 it is `final case class Status(code: Int) extends AnyVal`, and `toString` gives `Status(200)` instead of `200`. Say both.
-5. `model.md:1349-1379` ("Lazy Header Parsing"): `request.headers.get("authorization")` and `headers.get("content-type")` do not compile; `Headers#get` takes a `Header.Codec[A]`, not a name (compile error below). Use `headers.get(Header.Authorization)` and `headers.get(Header.ContentType)`, or `rawGet` for the strings. The comment "parsed and cached as: ContentType(mediaType=ApplicationJson, charset=UTF8)" names no real value either.
-6. `headers.md:569`: the catalog row for `Header.Trailer` says `value: String`; the field is `headers: Chunk[String]` (`Header.scala:768`).
-7. `headers.md:314`: "the class is immutable and the arrays are never mutated in place". A typed read stores the parsed value in the entry's cache slot in place (the page's own "The Parse Cache" section, `:262-272`, says so). Say that the names and values are never changed in place.
-8. `server-sent-event.md:110`: "Four methods produce a modified copy", followed by a table of five (`event`, `clearEvent`, `id`, `retry`, `clearRetry`).
-9. `server-sent-event.md:276`: "two envelopes are equal when they would render identically". Equality compares the payloads with `==`, so `ServerSentEvent("a")` and `ServerSentEvent(Chunk("a"))` render the same text but are not equal. Say "equal payloads and equal metadata".
-10. `model.md:293`: "predefined constants for all standard codes (1xx–5xx)". There is no constant for 208, 226, 423, 424, 506, 508 and 510, and `Status(c).text` gives `Unknown` for each (run on 3.9.0 and 2.13.18). Say "constants for the common codes".
-11. `model.md:285`: `m.ordinal // ordinal position for sorting`. `Method.ANY` and every `Method.Methods` have ordinal -1. Say "0 to 8 for the standard methods, -1 for `ANY` and `Methods`".
-
-**Reproduction** (Scala 3.9.0, `zio-blocks-http-model` 0.0.56), `DocsRepro.scala`, run with `scala-cli run --server=false DocsRepro.scala`:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-http-model:0.0.56
-import zio.http._
-import zio.blocks.chunk.Chunk
-
-object DocsRepro {
-  def main(args: Array[String]): Unit = {
-    val parsed: Either[String, URL] = URL.parse("https://example.com/api/users") // compiles: the error type is String
-    println(parsed.isRight)
-    println(Path.fromEncoded("%2Fapi%2Fv1%2Fusers").segments)
-    println(Path.fromEncoded("%2Fapi%2Fv1%2Fusers").hasLeadingSlash)
-    println(QueryParams("Page" -> "1").get("page"))
-    println(Header.Trailer(Chunk("expires", "digest")).renderedValue)
-    println(ServerSentEvent("a") == ServerSentEvent(Chunk("a")))
-    println(ServerSentEvent("a").render == ServerSentEvent(Chunk("a")).render)
-    println(Status.Ok.toString)
-  }
-}
-// true
-// Chunk(/api/v1/users)
-// false
-// None
-// expires, digest
-// false
-// true
-// 200
-```
-
-With `//> using scala 2.13.18` the last line prints `Status(200)`.
-
-Item 5, `GetString.scala`, run with `scala-cli compile --server=false GetString.scala`:
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-http-model:0.0.56
-import zio.http._
-object GetString { val headers = Headers("authorization" -> "Bearer abc123"); val t = headers.get("authorization") }
-// -- [E007] Type Mismatch Error: GetString.scala:4:98
-// Found:    ("authorization" : String)
-// Required: zio.http.Header.Codec[A]
-```
-
-**Impact.** Items 2, 3 and 5 mislead readers about behaviour they rely on (case-insensitive query keys, decoding of `%2F`, a header read by name); item 5's block is a plain fence, so mdoc never compiled it. The others are small inaccuracies.
-
-**Suggested fix.** Apply the corrections above; turn the "Lazy Header Parsing" block into `mdoc:compile-only` so it is compiled.
+Pages that contradict the source. None of these were copied into the new guides. None are open as of 2026-11-07 (all fixed by #1964, #1965 and #1967; see Resolved).
 
 ## Docs tooling and examples
 
@@ -163,25 +59,9 @@ Changing the second fence to `scala mdoc:silent:reset` makes the run pass.
 
 **Workaround.** Start any fix block that redefines a name with `mdoc:silent:reset`, not `compile-only`. Always read the rendered `// error:` lines of every `mdoc:fail` block.
 
-### `schema-examples` has no scalafmt setup
-
-Found 2026-10-20 while writing H-03. The standalone `schema-examples/` build has no scalafmt plugin or config, so `sbt scalafmtAll` in the root build does not format it. Sessions format example files by hand or with `cs launch scalafmt -- --config .scalafmt.conf`. Add the plugin (or a `.scalafmt.conf` symlink) to the example builds, or document the command in AGENTS.md.
-
-### Example projects' tests never run in CI
-
-Found 2026-10-20 while writing H-47. CI's "Compile example projects" step (`project/CiWorkflow.scala:360`, generated into `.github/workflows/ci.yml`) runs `sbt compile` in each `*-examples/` build, so `src/test` sources are never compiled or run. `sql-examples` is the first examples build with tests (H-47's `BookshopSpec`, 4 tests, passing locally against 0.0.56). Switching the step to `sbt test` (and regenerating `ci.yml`) would cover them. This is a CI change for the maintainer to decide; H-47's attempt to make it was blocked by a permission check, so it was left alone.
-
-### Three example builds are not registered in the root build
-
-Found 2026-10-20 while recording H-37. `config-examples` (T-05), `sql-examples` (T-07) and `html-examples` (T-09) are standalone builds with their own `build.sbt` but no `lazy val ... = RootProject(file("..."))` line or root `aggregate(...)` entry in `build.sbt`, unlike the other standalone `*-examples/` builds. (`projection-examples` is deliberately a root subproject, `lazy val \`projection-examples\` = project` at `build.sbt:560`, with no `build.sbt` of its own, so it is not affected.) CI's examples loop still compiles them (it looks for a `build.sbt`), so the gap shows up in the root aggregate and IDE import. AGENTS.md (updated on the `jwt` branch, H-37) now says a new examples build needs both. Add the three missing entries.
-
 ### Docs build memory with many sbt servers
 
 Seen 2026-10-20: a full `sbt check` was OOM-killed while several worktrees each ran an sbt server (about 4 GB free). Shut down idle servers in finished worktrees with `sbt --client shutdown`.
-
-### `schema-examples` and `streams-examples` have no scalafmt setup
-
-Found 2026-10-20 while writing H-03. The standalone `schema-examples/` build has no scalafmt plugin or config, so `sbt scalafmtAll` in the root build does not format it. Sessions format example files by hand or with `cs launch scalafmt -- --config .scalafmt.conf`. The same gap exists in `streams-examples` (seen while writing M-04). Add the plugin (or a `.scalafmt.conf` symlink) to the example builds, or document the command in AGENTS.md.
 
 ### A subagent killed every sbt server on the machine
 
@@ -207,21 +87,7 @@ Found 2026-10-23 while writing T-10 (`docs/guides/add-interactivity-with-htmx.md
 
 **Update (2026-10-29, H-57).** The comparison no longer holds: on `main` `9d8bb9d70`, `http-model-examples/build.sbt:23` also reads `minor >= 10`, the same rule as htmx. On Scala 3.9.0 both resolve the plain `zio-blocks-*_3:0.0.56` artifacts, which compile and run (the H-57 examples do), so nothing is broken today. The real gap is the docs-wide install-rule pass planned for the next release (see backlog, "Install-rule pass after the next release").
 
-### streams-examples does not compile on Scala 2.13: `NioBinaryTelemetryWalkthrough.scala` uses `import zio.blocks.streams.*`
-
-**Status (2026-10-29).** Fixed in #1897 (merged 2026-10-29). The scope was 18 files with `import x.*`, plus 12 Scala 3-only files that `build.sbt` now skips on Scala 2.x: 11 call zio-sbt-source 0.8.6 `ExprEval.show`, whose macro expands on 2.13 to the `private[sbt]` `SourceReader.commentsAbove` ("cannot be accessed"); `MixedFeedAuditWalkthrough` uses union types. The files stay in place because docs embed them by path.
-
-Found 2026-10-26 while writing H-26 (`docs/guides/run-streams-without-blocking.md`), on `main` at `7f551627c`.
-
-**Summary.** The AGENTS.md recipe for checking an example on Scala 2.13 (`sbt "++2.13.18!" compile` inside the examples build) fails for `streams-examples`. `streams-examples/src/main/scala/nio/NioBinaryTelemetryWalkthrough.scala` has the Scala 3-only `import zio.blocks.streams.*`, which 2.13 reads as "object * is not a member of package zio.blocks.streams", and every use after it fails too (`Stream.fromChunk`, `NioSinks`, `NioStreams`, `NioWriters`, `NioReaders`).
-
-**Reproduction.** `cd streams-examples && sbt "++2.13.18!; compile"`.
-
-**Expected.** The build compiles on 2.13, or Scala 3-only files are excluded on 2.13.
-
-**Impact.** No example package in `streams-examples` can be checked on 2.13 without hiding that file first (H-26 used a local, uncommitted `Compile / unmanagedSources / excludeFilter` to compile its own package, which passed). CI doesn't compile the examples on 2.13, so nothing catches it. Only this file was confirmed; others may fail too.
-
-**Suggested fix.** Change `.*` to `._` in that file (or add a Scala 3-only source filter), then compile the whole build on 2.13 once.
+**Update (2026-11-07, docs-tooling-fixes).** The two builds differ again, the other way round: on `main` `21001d014`, `zio-blocks-htmx-examples/build.sbt:23` reads `minor >= 9` and `http-model-examples/build.sbt:23` reads `minor >= 10`. Align them in the install-rule pass.
 
 ### docs build: `docs/mdoc` ran out of heap and still reported success, leaving `website/docs` incomplete
 
@@ -241,6 +107,14 @@ Found 2026-10-28 in one local run by the `remove-stale-datastar` session (worktr
 
 ## Resolved
 
+- Example projects' tests now run in CI, fixed in #1980 (merge `d639bff4e`, 2026-11-09): the step is now "Compile and test example projects" and runs `sbt test` in each `*-examples` build on the 3.9.x job. `sql-examples` got the same JDK 21 test-source guard that `telemetry-examples` and `capstone-examples` already had (the published `streams` jar is class file 65), so all three builds' tests run on the JDK 25 job only and skip with a warning on JDK 17. First CI run: sql-examples 8, telemetry-examples 11, capstone-examples 5 tests passed.
+- `scaladoc-coverage.py` fixed in #1974 (merge `66b1f66eb`, 2026-11-09): `_doc_before` now walks back over a balanced multi-line annotation, so `ContextHas` and `ToDatastarExpr` count as documented (context 36/37 → 37/37, datastar 251/252 → 252/252; streams-benchmark 11 → 19 of 373, JMH classes under a multi-line `@Fork(...)`; no module lost a doc), and `--drift` keys members by enclosing type, so `maybe` no longer reports `def apply` and no other module's drift output changed. Known limitation, left open: a triple-quoted string inside an annotation's arguments is not parsed.
+- `scaladoc-check` wrapper unused-import warnings fixed in #1977 (merge `bd2d13ea9`, 2026-11-09): the wrapper's module import is now written only when the example uses a name from the module's package that it does not import or declare itself. Wrapper-line warnings went from 84 to 0 on 2.13.18, 36 to 0 on 3.9.0 and 105 to 0 on 3.10.0 (the Scala 3 counts include both checker projects, which overlap); no unused-import warning of any kind is left, and nothing is suppressed. Eleven examples that compiled only through the wrapper import got their own import (config-hocon, config-json, config-yaml, http-model-schema, sql-zio, openapi).
+- Docs tooling entries closed on 2026-11-07: the schema-xml `syntax` examples' 18 unused-import warnings in `scaladoc-check` and the three example builds missing from the root build (`config-examples`, `sql-examples`, `html-examples`) fixed in #1969 (merge `97744f3c0`); `streams-examples` not compiling on Scala 2.13 fixed in #1897 (`be371b36f`); the two "no scalafmt setup" entries for `schema-examples` and `streams-examples` closed by Milad's decision to keep the documented `scala-cli fmt --scalafmt-conf` workflow (AGENTS.md "Example Projects"), with no plugin added.
+- Scaladoc cleanup in #1966 (merge `3b7f32159`, 2026-11-07), comments only: every `docs/dev/issues.md` pointer removed from the schema Scaladoc (83 mentions in 35 files, not eight; replaced with plain text such as "a known bug in 0.0.56"), and the jwt `Jwt` example's bare `decoded.sub` now prints it, so `scaladoc-check` no longer warns. The third cleanup, the schema-xml unused-import warnings, comes from the snippet wrapper and stays open under Docs tooling.
+- Schema-format reference-page errors fixed in #1965 (merge `14e38e012`, 2026-11-07), each re-checked against the codecs, the reviewed Scaladoc and 0.0.56 probes: `xml.md` (the `@xmlAttribute`/`@xmlNamespace` examples, now named as a known bug; `XmlSelection`/`XmlPatch` paths one level too high; smaller errors); `toon.md` (config scope, primitive count, reader/writer, plus three known-bug notes); `yaml.md` (error paths render indexes as `.at(0)`); `avro.md` (no configurable sum-type encoding); `thrift.md` (primitive count, invented features, missing fields); `bson.md` (timestamps, absent values, error reporting); `csv.md` (`CsvError` is never thrown); `messagepack.md` (ext support, variant layout, primitive count, error-path format). 10 entries. While verifying the `xml.md` RSS example it found a new library bug, filed under Library bugs (an `xml.attribute` field in a `List` element does not decode back).
+- Reference-page errors in eleven modules fixed in #1967 (merge `e4827f867`, 2026-11-07), each re-checked against the code, the reviewed Scaladoc and 0.0.56 probes: config `config-source.md` (why `SysPropSource` is empty on Scala.js); sql `db-codec.md` (`derivedOpaque`/`dbCodecFromAs`), `db-value.md` (`DbArray`, `DbNull`), `repo.md` (`insertReturning` with a placeholder ID), `table.md` (`Table#columns`), `transactor.md`/`sql-logger.md`/`transactor-zio.md` (three statements); async "Direct Style", "Depth Limits on Waiting Values" and "Completer"; `jwt.md` (values dropped during parsing, the tested curve-check cases); `combinators.md` (nine items); `maybe.md` (five items); `projection/testing.md`; telemetry `common/index.md`, `metrics/metric-data.md` and `metrics/index.md`, `otel/index.md` and `custom-exporter.md`, `logging/` and `tracing/index.md`; ringbuffer `spsc.mdx` (`NaN`); mux `mux.mdx` (`MuxError`). 20 entries.
+- Web reference-page errors fixed in #1964 (merge `21bcc6ee7`, 2026-11-07), each re-checked against the code and the reviewed Scaladoc: http-model `model.md`, `headers.md` and `server-sent-event.md` (eleven statements); http-model `schema-codecs.md` and `schema.md` (overrides on record fields, non-standard UUIDs); `html.md` (the `id="user-$age"` example, the throwing "Template Composition" example, `Dom#filter`, multi-valued attributes/override/`accept`, the JavaScript escape descriptions, smaller errors); htmx `attribute-values.md` "Extending with Custom Types" and smaller errors in `hx-swap.md`, `hx-target.md`, `index.md`; datastar `attributes.md` (`DatastarAttrKey` constructor), `events.md` (`threshold` percentage), `sse.md` (`Outer`/`Inner` morph); endpoint `endpoint.md` (first `out`/`outError`), `bulk-creation.md` (auto-names, Scala/artifact rule), `auth-type.md` and `http-codec.md`. 16 entries.
 - Nine standalone example builds that didn't compile on Scala 2.13 (found 2026-10-29 by #1897): fixed in #1936 (merge `0c0021d61`, 2026-11-04), one commit per build. endpoint, http-model, mux, smithy, scope, schema, async, openapi and telemetry now pass `sbt "++2.13.18!" compile` (config, html, jwt and streams already did). Milad's decision: no example code was rewritten; each `build.sbt` skips Scala 3-only files on 2.x (the #1897 mechanism: a content regex plus per-file and per-package sets), so endpoint and scope compile almost nothing on 2.13 (nearly every file uses `@main`), and the generated smithy/openapi apps compile nothing on 2.x. Correction to the entry: "expected start of definition" came from `@main def`, not `import x.*`. The real 0.0.56 API gaps behind the other failures were already filed (telemetry `log.*` and `GlobalLogState`, `json"..."`, `yaml"..."`, `MigrationBuilder`); the async `Async.promise` difference is a new Usability traps entry (the Scala 2 body must bind the completer). Not done: a 2.13 compile step for the examples in CI (needs Milad's OK); trying the codegen's `EmitterConfig.scala2` to make the generated smithy/openapi apps 2.13-compatible. Opus review 8 findings, 3 applied, the rewrite-`@main` finding declined per Milad's decision.
 - `wire.md` had no mdoc-checked code blocks (found 2026-10-30 by #1917): fixed in #1934 (merge `5eb809c8f`, 2026-11-04) for all six resource-management pages. Plain ```` ```scala ```` fences 63 → 48 (wire 17 → 8, resource 19 → 18, scope 18 → 13); the rest are signatures, sbt lines, pseudocode and 5 deliberate-error fences that stay plain because `mdoc:fail` on this page also compiles the earlier blocks and reports "Conflicting definitions" (the known mdoc entry above); their error messages were confirmed in an isolated probe page. Compiling them found three `wire.md` errors, fixed in the same PR: the `Wire#isShared`/`Wire#shared` examples used `Wire.shared[String]` ("Cannot derive Wire for scala.Predef.String: not a class"); the `Wire#toResource` example passed a `Context[Config]` where `Context[String]` was needed; the motivation's manual-wiring example passed a scoped value to a constructor, which the scope checker rejects. Also fixed a Scala 3.9 pattern-narrowing warning at `scope.md:914`. Review: 0 blocking, 7 minor, 6 nits, all applied. Merged while GitHub Actions was backed up, so its PR CI never ran.
 - `typeid.md`: four claims that contradicted the library (found 2026-11-04 by the typeid Scaladoc rollout, #1924) fixed in #1933 (merge `6ee89c6b8`, 2026-11-04): (1) derived `TypeParam`s record name, index and variance only, always `Kind.Type` and unbounded (a known bug in 0.0.56), with a `TypeParam.higherKinded` example and the Kind table fixed; (2) `normalize` follows aliases only and leaves opaque types as they are, with an example; (3) `construct` builds `List`, `Vector`, `Set`, `Seq`, `IndexedSeq` and `Map`, while `Chunk`, `Array` and `ArraySeq` give `Left`, with an example; (4) `unapplied(TypeId.of[List[Int]])` equals `TypeId.list` on Scala 3. Probed against 0.0.56; Opus review 6 findings, 6 applied. Merged while GitHub Actions was down, so its PR CI never ran.
@@ -273,13 +147,13 @@ Found 2026-10-28 in one local run by the `remove-stale-datastar` session (worktr
 - `json-patch.md:608` said that converting a `JsonPatch` to RFC 6902 is a matter of encoding it with its `Schema` and reformatting. The encoded patch holds number deltas and string edits that RFC 6902 cannot express, so the conversion needs the source document to compute `replace` values and must track list indices as earlier operations shift them. No other page or Scaladoc claims RFC 6902 compatibility. The sentence now says this and links the H-07 guide's converter. Fixed in #1815 (H-07).
 - `transactor-zio.md` mentioned `JdbcTransactor.postgresLayer` without saying it is an extension that needs `import zio.blocks.sql.zio.*` (found while writing H-17). Fixed on the H-21 branch `docs/h21-sql-from-zio`.
 - `type-class-derivation.md` "Customizing Derivation with Instance and Modifier Overrides": all four examples were uncompiled plain blocks, one with a `// ... AST overrides ...` placeholder and undefined types. Each is now a self-contained `mdoc:compile-only` block with the real JSON AST overrides. Fixed in #1787.
-- `jwt.md`: audience mismatch documented as `InvalidToken` (it is `InvalidClaim("aud", ...)`), missing `InvalidClaim`/`InvalidKey` rows, no key-format guidance, no frontmatter. Fixed in #1789 (H-37). The `JwtDecodeOptions` Scaladoc (`Jwt.scala:131-132`) still says `InvalidToken`; see the jwt entry above.
+- `jwt.md`: audience mismatch documented as `InvalidToken` (it is `InvalidClaim("aud", ...)`), missing `InvalidClaim`/`InvalidKey` rows, no key-format guidance, no frontmatter. Fixed in #1789 (H-37).
 - `sql-transactions.md`: the Hikari recipe, "JDK 25+" virtual-thread claim and "pool size equals database max connections" advice were replaced by a link to H-17's guide (virtual threads are final in JDK 21, JEP 444; JEP 491 shipped in JDK 24; pool sizing must keep the sum of all pools under `max_connections`). Also fixed: `.query[Int].toOne` (no such method; `queryOne[Long]`) and the unsupported "read-only avoids WAL writes" claim. Fixed in #1790 (H-17).
 - `codec.md` never mentioned `Deriver#withInstance`/`withModifier`, and its BinaryCodec/TextCodec paragraph was wrong (`CsvCodec` extends `TextCodec`; XML and YAML extend `BinaryCodec`; `BsonCodec` extends neither). New "Overriding a Type on a Deriver" subsection and fix in #1784 (merged).
 - Stale example: `schema-examples/src/main/scala/deriveroverrides/CompleteExample.scala` predated #1348 and showed no codec override. Rewritten in #1781 to demonstrate type, term-name and optic overrides with a round trip and the current run command.
 - Docs build: a broken relative link in `docs/reference/schema/modifier.md:395` (`../guides/` instead of `../../guides/`), added by #1775, failed Build Docs on main. Fixed in #1772.
 - Config: `formats.md:97` (YAML parse error type) and `config-source.md` (`EnvSource` and `keyFormat`). Fixed in #1771.
 - sql: `sql-transactions.md` default isolation and PostgreSQL facts; `repo.md`/`table.md`/`ddl.md` upserts, `pageAfter` and the missing `PRIMARY KEY` caveat; `:memory:` warnings in `transactor.md` and `transactor-zio.md`; `db-con.md` `DbTx` members; the backlog's "sql has no JS backend" note. Fixed in #1760.
-- Codecs: `format.md` (`sealed trait`, real `BinaryFormat`/`TextFormat` signatures, which formats are binary); TOON `ArrayFormat.Auto` Scaladoc and `toon.md:706`; `csv.md` (`CsvConfig` ignored by derived codecs, runtime rejection, `Option` rejected); `xml.md` stale version; `built-in-codecs/index.md` artifact prefix. In PR #1773 (open).
+- Codecs: `format.md` (`sealed trait`, real `BinaryFormat`/`TextFormat` signatures, which formats are binary); TOON `ArrayFormat.Auto` Scaladoc and `toon.md:706`; `csv.md` (`CsvConfig` ignored by derived codecs, runtime rejection, `Option` rejected); `xml.md` stale version; `built-in-codecs/index.md` artifact prefix. Fixed in #1773.
 - `patch.md`: every snippet was a plain uncompiled fence; five sections did not compile (`editString` with `Vector`, `modifyKey` with a forward-referenced implicit, `Patch[Data] ++ Patch[Counter]`, `val new`, a non-existent `JsonEncoder`), and the Strict, Clobber, `Patch#apply`, Prism-`set`, LazyList and string-delta claims contradicted the source. The snippets are now mdoc blocks and the claims are corrected; see the H-07 entry "docs: `patch.md` has six snippets that don't compile and several claims the source contradicts". Fixed in #1828.
 - `into.md` said that the numeric widening instances "cannot lose information" (`Int` and `Long` to `Float`, and `Long` to `Double`, round large values) and that `Into.derived` matches coproduct cases by name only (it falls back to field signature and then to position; see the entry on `Into.derived` and case positions). Both sentences are corrected. Fixed on the wave 7 schema Scaladoc branch `scaladoc-wave-7`.

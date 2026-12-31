@@ -1151,14 +1151,14 @@ final class SyncInterpreter private[internal] () extends Reader.SyncReader[Any] 
     }
   }
 
-  private[streams] def appendRead(reader: Reader.SyncReader[_]): Unit = {
+  private[streams] def appendRead(reader: Reader.SyncReader[?]): Unit = {
     ensureMaterializationCurrent()
     val logicalType = reader.jvmType
     ensureMaterializationCurrent()
     appendRead(reader, logicalType)
   }
 
-  private[streams] def appendRead(reader: Reader.SyncReader[_], logicalType: JvmType): Unit = {
+  private[streams] def appendRead(reader: Reader.SyncReader[?], logicalType: JvmType): Unit = {
     ensureMaterializationCurrent()
     val lane = laneOf(logicalType)
     val idx  = ensureIncoming()
@@ -1484,7 +1484,7 @@ final class SyncInterpreter private[internal] () extends Reader.SyncReader[Any] 
 
   private[streams] val operationGuard: Reader.InterpreterGuard = new Reader.InterpreterGuard {
     def check(): Unit                                                 = ensureReadCurrent(activeOperationOwner)
-    def reject(owner: Reader.SyncReader[_], primary: Throwable): Unit = closeRejectedOwner(owner, primary)
+    def reject(owner: Reader.SyncReader[?], primary: Throwable): Unit = closeRejectedOwner(owner, primary)
     def cleanupFailed(primary: Throwable, cleanup: Throwable): Unit   = recordCleanupFailure(primary, cleanup)
   }
 
@@ -1517,7 +1517,7 @@ final class SyncInterpreter private[internal] () extends Reader.SyncReader[Any] 
    * stale-operation cleanup channel. Callback failures and their suppressed
    * exceptions are deliberately never inspected here.
    */
-  private[streams] def closeRejectedOwner(owner: Reader.SyncReader[_], primary: Throwable): Unit =
+  private[streams] def closeRejectedOwner(owner: Reader.SyncReader[?], primary: Throwable): Unit =
     try owner.close()
     catch {
       case cleanup: Throwable => recordCleanupFailure(primary, cleanup)
@@ -1536,7 +1536,7 @@ final class SyncInterpreter private[internal] () extends Reader.SyncReader[Any] 
     val end = incomingLen
     while (i < end) {
       if (OpTag.isRead((incomingPrim(i) & 0xff).toInt)) {
-        val owner = incomingRef(i).asInstanceOf[Reader.SyncReader[_]]
+        val owner = incomingRef(i).asInstanceOf[Reader.SyncReader[?]]
         incomingRef(i) = null
         if (owner ne null) closeRejectedOwner(owner, primary)
       } else incomingRef(i) = null
@@ -1681,7 +1681,7 @@ private[streams] object SyncInterpreter {
 
   private[streams] final val OUT_R = 4
 
-  private[streams] def apply(source: Reader.SyncReader[_]): SyncInterpreter = {
+  private[streams] def apply(source: Reader.SyncReader[?]): SyncInterpreter = {
     val p = new SyncInterpreter()
     p.appendRead(source)
     p.seal()
@@ -2057,7 +2057,7 @@ private[streams] object SyncInterpreter {
     case _      => JvmType.AnyRef
   }
 
-  private[streams] def fromStream(stream: zio.blocks.streams.Stream[_, _]): SyncInterpreter = {
+  private[streams] def fromStream(stream: zio.blocks.streams.Stream[?, ?]): SyncInterpreter = {
     val p = new SyncInterpreter()
     try {
       stream.asInstanceOf[zio.blocks.streams.Stream[Any, Any]].compileInterpreter(p)
@@ -2072,7 +2072,7 @@ private[streams] object SyncInterpreter {
   }
 
   private[streams] def fromStreamGuarded(
-    stream: zio.blocks.streams.Stream[_, _],
+    stream: zio.blocks.streams.Stream[?, ?],
     parent: SyncInterpreter
   ): SyncInterpreter = {
     val p = new SyncInterpreter()
@@ -2115,7 +2115,7 @@ private[streams] object SyncInterpreter {
     case _                                                                           => OUT_R
   }
 
-  private[streams] def unsealed(source: Reader.SyncReader[_]): SyncInterpreter = {
+  private[streams] def unsealed(source: Reader.SyncReader[?]): SyncInterpreter = {
     val p = new SyncInterpreter()
     p.appendRead(source)
     p

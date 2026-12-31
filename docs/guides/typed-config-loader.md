@@ -37,16 +37,18 @@ We recommend reading from top to bottom — each section builds on the previous 
 To follow along, add the config module and its YAML adapter to your `build.sbt`:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-config"      % "@VERSION@"
+// ZIO Blocks config yaml module
 libraryDependencies += "dev.zio" %% "zio-blocks-config-yaml" % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
 libraryDependencies += "dev.zio" %% "zio-blocks-next-config"      % "@VERSION@"
+// ZIO Blocks config yaml for Scala 3.10+ (experimental)
 libraryDependencies += "dev.zio" %% "zio-blocks-next-config-yaml" % "@VERSION@"
 ```
 
-Scala 3.9 and newer use the `zio-blocks-next-*` artifact names; the code in this tutorial is the same for every Scala version.
+Scala 3.10 and newer use the `zio-blocks-next-*` artifact names; the code in this tutorial is the same for every Scala version.
 
 ## 2. Background: Configuration Is Just Typed Data
 
@@ -280,7 +282,7 @@ The code above:
 - `Config.loadWithProvenance[BookstoreConfig](layered)` returns `Either[::[ConfigError], ProvenanceMap[BookstoreConfig]]`. On success, `provenance.value` holds the loaded configuration.
 - `provenance.dump()` builds the table as a `String`, sorted by key.
 
-Notice two things in the table. First, each key names the layer that supplied it: `env`, `bookstore.yaml` or `defaults`. Second, the value of `db.password` is shown as `<secret>`. `ProvenanceMap#dump` hides the value of every key whose name looks sensitive — names containing words such as `password`, `secret` or `token`. Redaction goes by the key name, not by the field's type, so give every secret setting a name that says what it is.
+Notice two things in the table. First, each key names the layer that supplied it: `env`, `bookstore.yaml` or `defaults`. Second, the value of `db.password` is shown as `<secret>`. `ProvenanceMap#dump` hides values for keys whose names look sensitive — names containing words such as `password`, `secret` or `token` — and for fields that `Config.loadWithProvenance` decoded into `Secret`, so a secret under a neutral key is hidden too.
 
 The table lists keys that a source supplied. The database port came from the case-class default, not from a source, so it has no row.
 

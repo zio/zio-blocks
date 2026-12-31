@@ -127,7 +127,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val executor     = Executors.newSingleThreadExecutor()
         val singleThread = ExecutionContext.fromExecutor(executor)
         val completion   = new Completer[Int]
-        val future       = AsyncInterop.toFuture(completion)(singleThread)
+        val future       = AsyncInterop.toFuture(completion)(using singleThread)
         executor.execute(new Runnable { def run(): Unit = completion.succeed(42) })
         ZIO
           .fromFuture(_ => future)
@@ -141,7 +141,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
           def reportFailure(cause: Throwable): Unit = ()
         }
         ZIO
-          .fromFuture(_ => AsyncInterop.toFuture(new Completer[Int])(rejecting))
+          .fromFuture(_ => AsyncInterop.toFuture(new Completer[Int])(using rejecting))
           .either
           .map(result => assertTrue(result == Left(rejected)))
       }
@@ -159,6 +159,38 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
         assertTrue(thrown.contains(boom))
       },
+      test("fromCompletionStage: already-failed ExecutionException is unwrapped to its cause") {
+        val down = new IllegalStateException("already down")
+        val cf   = new CompletableFuture[Int]()
+        cf.completeExceptionally(new ExecutionException(down))
+        val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
+        assertTrue(thrown.contains(down))
+      },
+      test("fromCompletionStage: pending ExecutionException is unwrapped to its cause") {
+        val down = new IllegalStateException("later down")
+        val cf   = new CompletableFuture[Int]()
+        val fa   = AsyncInterop.fromCompletionStage(cf)
+        cf.completeExceptionally(new ExecutionException(down))
+        val thrown = scala.util.Try(fa.block).failed.toOption
+        assertTrue(thrown.contains(down))
+      },
+      test(
+        "fromCompletionStage: already-done stage completed with CompletionException(ExecutionException) matches pending unwrapping"
+      ) {
+        val down    = new IllegalStateException("nested down")
+        val already = new CompletableFuture[Int]()
+        already.completeExceptionally(new CompletionException(new ExecutionException(down)))
+        val pending  = new CompletableFuture[Int]()
+        val pendingA = AsyncInterop.fromCompletionStage(pending)
+        pending.completeExceptionally(new CompletionException(new ExecutionException(down)))
+        val alreadyCause                                         = AsyncInterop.fromCompletionStage(already).either.block.left.toOption
+        val pendingCause                                         = pendingA.either.block.left.toOption
+        def isNestedExecution(cause: Option[Throwable]): Boolean = cause.exists {
+          case ee: ExecutionException => ee.getCause eq down
+          case _                      => false
+        }
+        assertTrue(isNestedExecution(alreadyCause), isNestedExecution(pendingCause))
+      },
       test("fromCompletionStage: cancelled stage surfaces the CancellationException") {
         // A cancelled future is done; `get()` throws a CancellationException,
         // which is neither a CompletionException nor an ExecutionException, so
@@ -167,6 +199,28 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         cf.cancel(true)
         val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
         assertTrue(thrown.exists(_.isInstanceOf[CancellationException]))
+      },
+      test("fromCompletionStage: cancelling a pending run cancels the CompletableFuture") {
+        val cf      = new CompletableFuture[Int]()
+        val running = AsyncInterop.fromCompletionStage(cf).start
+        running.cancel()
+        assertTrue(
+          cf.isCancelled,
+          AsyncTestSupport.isPending(running.poll(AsyncTestSupport.noopRunnable))
+        )
+      },
+      test("fromCompletionStage: cancellation propagates through map") {
+        val cf      = new CompletableFuture[Int]()
+        val running = AsyncInterop.fromCompletionStage(cf).map(_ + 1).start
+        running.cancel()
+        assertTrue(cf.isCancelled)
+      },
+      test("fromCompletionStage: an already-completed stage stays completed when cancelled") {
+        val cf      = CompletableFuture.completedFuture(5)
+        val fa      = AsyncInterop.fromCompletionStage(cf)
+        val running = fa.start
+        running.cancel()
+        assertTrue(!cf.isCancelled, !AsyncTestSupport.isPending(fa), fa.block == 5)
       },
       test("fromCompletionStage: pending stage completes asynchronously") {
         ZIO.attemptBlocking {
@@ -311,7 +365,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val fa  = AsyncInterop.fromFuture(p.future)
         val any = fa.asInstanceOf[Any]
         assertTrue(
-          any.isInstanceOf[Failure] || !any.isInstanceOf[Pollable[_]],
+          any.isInstanceOf[Failure] || !any.isInstanceOf[Pollable[?]],
           fa.either.block == Left(null)
         )
       },
@@ -521,7 +575,7 @@ object AsyncInteropSpec extends ZIOSpecDefault {
           // first callback win and silently drops the second.
           val cf = new CompletableFuture[Int]() {
             override def whenComplete(
-              action: java.util.function.BiConsumer[_ >: Int, _ >: Throwable]
+              action: java.util.function.BiConsumer[? >: Int, ? >: Throwable]
             ): CompletableFuture[Int] = {
               action.accept(5, null)
               action.accept(null.asInstanceOf[Integer], boom)
@@ -630,13 +684,21 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         },
         test("unsafeRunAsync_pending_completeBeforeCancel_invokesCallback") {
           ZIO.attemptBlocking {
-            val c       = new Completer[Int]
-            val invoked = new AtomicInteger(0)
-            val running = AsyncTestSupport.startTap(c.peek)(_ => invoked.incrementAndGet())
+            val c        = new Completer[Int]
+            val invoked  = new AtomicInteger(0)
+            val observed = new CountDownLatch(1)
+            val running  = AsyncTestSupport.startTap(c.peek) { _ =>
+              invoked.incrementAndGet()
+              observed.countDown()
+            }
             c.succeed(99)
-            Thread.sleep(100)
+            // Wait for the driver to publish the callback before cancelling.
+            // A fixed sleep makes this depend on ForkJoinPool scheduling: if
+            // the driver task has not run yet, cancel wins the terminal CAS and
+            // suppresses the callback (see AsyncRunner's cancel semantics).
+            val completed = observed.await(5, TimeUnit.SECONDS)
             running.cancel()
-            assertTrue(invoked.get() == 1)
+            assertTrue(completed, invoked.get() == 1)
           }
         }
       ),

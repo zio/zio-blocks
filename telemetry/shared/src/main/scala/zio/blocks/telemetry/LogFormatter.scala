@@ -17,11 +17,24 @@
 package zio.blocks.telemetry
 
 /**
- * Stateless log formatter. Appends formatted output to a StringBuilder.
- * Formatters are singletons — no per-instance state, zero allocation. The
- * StringBuilder is owned and pooled by the emitter.
+ * Renders one log record as text, appended to a `StringBuilder`; `log.writer`
+ * pairs a formatter with a [[LogWriter]]. The built-in ones are
+ * [[TextLogFormatter]] and [[JsonLogFormatter]].
+ *
+ * Each call receives a new, empty `StringBuilder`, which the caller writes out
+ * afterwards. An output added with `log.writer` calls only `formatRecord`.
+ *
+ * @see
+ *   [[https://zioblocks.com/reference/telemetry/logging/log-formatter/ LogFormatter]]
  */
 trait LogFormatter {
+
+  /**
+   * Renders a log call from its raw values, without a [[LogRecord]]. Only the
+   * library's default console output calls it, always with
+   * [[TextLogFormatter]], so a custom formatter can mirror `formatRecord` for
+   * the scalar fields here.
+   */
   def format(
     sb: StringBuilder,
     timestampNanos: Long,
@@ -36,18 +49,47 @@ trait LogFormatter {
     throwable: Option[Throwable]
   ): Unit
 
-  /** Format from a LogRecord (used by FormattedLogRecordProcessor). */
+  /**
+   * Appends `record`, rendered, to `sb`; outputs added with `log.writer` call
+   * it.
+   */
   def formatRecord(sb: StringBuilder, record: LogRecord): Unit
 }
 
 /**
- * Human-readable text format: "2026-03-31T17:30:00.123Z INFO
- * [MyClass.method:42] message {key=val}"
+ * Renders a record as one human-readable line: the UTC timestamp, the severity
+ * text padded to five characters, the source location, the message and the
+ * other attributes, as in
+ * `2026-11-06T18:43:36.815Z WARN  [Checkout.reserve:42] stock low {sku="sku-42", left=3}`.
+ * A record with an exception adds its stack trace on the following lines.
+ *
+ * The location is the part of `code.namespace` after the last dot, then
+ * `code.function` and `code.lineno`. A known bug: for a class in a package it
+ * prints the full name and two numbers instead, as in
+ * `[(shop.Checkout,5,13).reserve:42]`. Trace and span ids are not printed.
+ *
+ * The date and time up to the second are cached between calls as one immutable
+ * snapshot, so a line never carries the date and time of another record.
  */
 object TextLogFormatter extends LogFormatter {
 
   @volatile private var cachedSecond: Long   = 0L
   @volatile private var cachedPrefix: String = ""
+  private final class PrefixCache(val second: Long, val prefix: String)
+  @volatile private var prefixCache: PrefixCache = new PrefixCache(0L, "")
+
+  private def prefixFor(epochSecond: Long): String = {
+    val cache = prefixCache
+    if (cache.second == epochSecond && cachedSecond == cache.second && cachedPrefix == cache.prefix) cache.prefix
+    else {
+      val prefix  = formatDateTimePrefix(epochSecond)
+      val updated = new PrefixCache(epochSecond, prefix)
+      prefixCache = updated
+      cachedSecond = epochSecond
+      cachedPrefix = prefix
+      prefix
+    }
+  }
 
   override def format(
     sb: StringBuilder,
@@ -67,11 +109,7 @@ object TextLogFormatter extends LogFormatter {
     val epochSecond = epochMillis / 1000L
     val millis      = (epochMillis % 1000L).toInt
 
-    if (epochSecond != cachedSecond) {
-      cachedSecond = epochSecond
-      cachedPrefix = formatDateTimePrefix(epochSecond)
-    }
-    sb.append(cachedPrefix)
+    sb.append(prefixFor(epochSecond))
     appendPadded(sb, millis, 3)
     sb.append("Z ")
 
@@ -152,11 +190,7 @@ object TextLogFormatter extends LogFormatter {
     val epochSecond = epochMillis / 1000L
     val millis      = (epochMillis % 1000L).toInt
 
-    if (epochSecond != cachedSecond) {
-      cachedSecond = epochSecond
-      cachedPrefix = formatDateTimePrefix(epochSecond)
-    }
-    sb.append(cachedPrefix)
+    sb.append(prefixFor(epochSecond))
     appendPadded(sb, millis, 3)
     sb.append("Z ")
 
@@ -343,8 +377,16 @@ object TextLogFormatter extends LogFormatter {
 }
 
 /**
- * JSON format compatible with OTLP log data model:
- * {"timeUnixNano":...,"severityNumber":...,"severityText":"INFO","body":{"stringValue":"message"},"attributes":[...]}
+ * Renders a record as one JSON object in the shape of the OTLP log data model,
+ * such as
+ * `{"timeUnixNano":"1793990790777118658","severityNumber":9,"severityText":"INFO","body":{"stringValue":"order placed"},"attributes":[...]}`.
+ *
+ * Every attribute is listed, the `code.*` source location included, followed by
+ * `traceId` and `spanId` when the record has them. An exception becomes an
+ * `exception.stacktrace` attribute in the attributes array. A `Double`
+ * attribute that is `NaN` or infinite is written as the JSON string `"NaN"`,
+ * `"Infinity"` or `"-Infinity"`, as protobuf JSON mapping specifies, so the
+ * output is always valid JSON.
  */
 object JsonLogFormatter extends LogFormatter {
   private sealed trait JsonAttrValue
@@ -383,17 +425,14 @@ object JsonLogFormatter extends LogFormatter {
     writeJsonStringContent(sb, body)
     sb.append("\"}")
 
-    var hasAttrs = false
-
-    // Attributes
+    // Attributes, including the deferred exception.stacktrace entry
     val keys    = builder.builderKeys
     val types   = builder.builderTypes
     val longs   = builder.builderLongs
     val strings = builder.builderStrings
     val seqs    = builder.builderSeqs
     val len     = builder.builderLen
-    if (len > 0) {
-      hasAttrs = true
+    if (len > 0 || throwable.isDefined) {
       sb.append(",\"attributes\":[")
       var i = 0
       while (i < len) {
@@ -412,6 +451,12 @@ object JsonLogFormatter extends LogFormatter {
         appendJsonAttribute(sb, keys(i), value)
         i += 1
       }
+      throwable.foreach { t =>
+        if (len > 0) sb.append(',')
+        sb.append("{\"key\":\"exception.stacktrace\",\"value\":{\"stringValue\":\"")
+        writeJsonStringContent(sb, stackTraceOf(t))
+        sb.append("\"}}")
+      }
       sb.append(']')
     }
 
@@ -425,21 +470,6 @@ object JsonLogFormatter extends LogFormatter {
       sb.append(",\"spanId\":\"")
       sb.append(String.format("%016x", spanId: java.lang.Long))
       sb.append('"')
-    }
-
-    // Throwable as exception.stacktrace attribute
-    throwable.foreach { t =>
-      val sw = new java.io.StringWriter()
-      t.printStackTrace(new java.io.PrintWriter(sw))
-      if (!hasAttrs) {
-        sb.append(",\"attributes\":[")
-        hasAttrs = true
-      } else {
-        sb.setLength(sb.length - 1)
-        sb.append(',')
-      }
-      appendJsonAttribute(sb, "exception.stacktrace", JsonAttrValue.StringValue(sw.toString))
-      sb.append(']')
     }
 
     sb.append('}')
@@ -460,9 +490,8 @@ object JsonLogFormatter extends LogFormatter {
     writeJsonStringContent(sb, record.body.value)
     sb.append("\"}")
 
-    // Attributes from record
-    var hasAttrs = record.attributes.size > 0
-    if (hasAttrs) {
+    // Attributes from record, including the deferred exception.stacktrace entry
+    if (record.attributes.size > 0 || record.throwable.isDefined) {
       sb.append(",\"attributes\":[")
       var first = true
       record.attributes.accept(new AttributeVisitor {
@@ -514,6 +543,13 @@ object JsonLogFormatter extends LogFormatter {
           appendJsonAttribute(sb, key, jsonBooleanSeq(value))
         }
       })
+      record.throwable.foreach { t =>
+        if (!first) sb.append(',')
+        first = false
+        sb.append("{\"key\":\"exception.stacktrace\",\"value\":{\"stringValue\":\"")
+        writeJsonStringContent(sb, stackTraceOf(t))
+        sb.append("\"}}")
+      }
       sb.append(']')
     }
 
@@ -529,22 +565,13 @@ object JsonLogFormatter extends LogFormatter {
       sb.append('"')
     }
 
-    // Throwable as exception.stacktrace attribute
-    record.throwable.foreach { t =>
-      val sw = new java.io.StringWriter()
-      t.printStackTrace(new java.io.PrintWriter(sw))
-      if (!hasAttrs) {
-        sb.append(",\"attributes\":[")
-        hasAttrs = true
-      } else {
-        sb.setLength(sb.length - 1)
-        sb.append(',')
-      }
-      appendJsonAttribute(sb, "exception.stacktrace", JsonAttrValue.StringValue(sw.toString))
-      sb.append(']')
-    }
-
     sb.append('}')
+  }
+
+  private def stackTraceOf(t: Throwable): String = {
+    val sw = new java.io.StringWriter()
+    t.printStackTrace(new java.io.PrintWriter(sw))
+    sw.toString
   }
 
   private def appendJsonAttribute(sb: StringBuilder, key: String, value: JsonAttrValue): Unit = {
@@ -562,7 +589,7 @@ object JsonLogFormatter extends LogFormatter {
         sb.append('"')
       case JsonAttrValue.DoubleValue(doubleValue) =>
         sb.append("\"doubleValue\":")
-        sb.append(doubleValue)
+        appendJsonDouble(sb, doubleValue)
       case JsonAttrValue.BoolValue(boolValue) =>
         sb.append("\"boolValue\":")
         sb.append(boolValue)
@@ -593,12 +620,18 @@ object JsonLogFormatter extends LogFormatter {
         sb.append('"')
       case JsonAttrValue.DoubleValue(doubleValue) =>
         sb.append("\"doubleValue\":")
-        sb.append(doubleValue)
+        appendJsonDouble(sb, doubleValue)
       case JsonAttrValue.BoolValue(boolValue) =>
         sb.append("\"boolValue\":")
         sb.append(boolValue)
       case JsonAttrValue.ArrayValue(_) => ()
     }
+
+  private def appendJsonDouble(sb: StringBuilder, value: Double): Unit =
+    if (value.isNaN) sb.append("\"NaN\"")
+    else if (value == Double.PositiveInfinity) sb.append("\"Infinity\"")
+    else if (value == Double.NegativeInfinity) sb.append("\"-Infinity\"")
+    else sb.append(value)
 
   private def jsonStringSeq(value: Seq[Any]): JsonAttrValue =
     JsonAttrValue.ArrayValue(value.map(v => JsonAttrValue.StringValue(v.toString)))

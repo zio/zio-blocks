@@ -5,9 +5,9 @@ title: "Schema-Based Typed Access"
 
 `zio-blocks-http-model-schema` adds **type-safe, validated extraction** of query parameters and headers to the core HTTP model. It provides extension methods on `QueryParams`, `Headers`, `Request`, and `Response` that automatically decode string values to typed objects using schema-based decoding with comprehensive error reporting.
 
-Core features are built on **extension methods** — `QueryParamsSchemaOps`, `HeadersSchemaOps`, `RequestSchemaOps`, `ResponseSchemaOps` — which add typed, schema-based extraction to query parameters and headers. Complemented by error types `QueryParamError` and `HeaderError`, the module provides automatic decoding for 12 primitive types (see [Supported Types](#supported-types)).
+Core features are built on **extension methods** — `QueryParamsSchemaOps`, `HeadersSchemaOps`, `RequestSchemaOps`, `ResponseSchemaOps` — which add typed, schema-based extraction to query parameters and headers. Complemented by error types `QueryParamError` and `HeaderError`, the module provides automatic decoding for all 30 primitive types, including `java.time`, `Currency` and `Unit`, and checks a primitive schema's `Validation` (see [Supported Types](#supported-types)).
 
-This page covers extraction one field at a time. The module also derives whole-value codecs — a `QueryCodec[A]` or `HeaderCodec[A]` that encodes and decodes an entire case class in one call — which are documented in [Codecs](./schema-codecs.md). A known bug in 0.0.56: a derived codec ignores field default values, so a field such as `limit: Int = 20` is still required. Model optional parameters with `Option` instead.
+This page covers extraction one field at a time. The module also derives whole-value codecs — a `QueryCodec[A]` or `HeaderCodec[A]` that encodes and decodes an entire case class in one call — which are documented in [Codecs](./schema-codecs.md). An absent field with a declared default, such as `limit: Int = 20`, takes that default when decoding.
 
 ## Motivation
 
@@ -19,11 +19,9 @@ import zio.http.QueryParams
 // Manual extraction (error-prone, repetitive)
 val params = QueryParams("userId" -> "550e8400-e29b-41d4-a716-446655440000")
 val userIdStr = params.getFirst("userId")
-val userId = userIdStr match {
-  case None => Left("Missing userId")
-  case Some(s) =>
-    try Right(java.util.UUID.fromString(s))
-    catch { case e: IllegalArgumentException => Left(s"Invalid UUID format: ${e.getMessage}") }
+val userId = userIdStr.fold[Either[String, java.util.UUID]](Left("Missing userId")) { s =>
+  try Right(java.util.UUID.fromString(s))
+  catch { case e: IllegalArgumentException => Left(s"Invalid UUID format: ${e.getMessage}") }
 }
 ```
 
@@ -41,7 +39,7 @@ val userId = params.query[java.util.UUID]("userId")  // 1 line, automatic UUID p
 
 `zio-blocks-http-model-schema` separates **extraction logic from business logic**. The module achieves this through:
 
-- **Automatic decoding** — Pass a `Schema[T]`, get `Either[Error, T]` back. Works for 12 primitive types out of the box. Other types compile but do not decode in 0.0.56; see [Supported Types](#supported-types).
+- **Automatic decoding** — Pass a `Schema[T]`, get `Either[Error, T]` back. Works for all 30 primitive types out of the box, including `java.time`, `Currency` and `Unit`, and checks `Validation`. Other shapes compile but do not decode; see [Supported Types](#supported-types).
 - **Explicit error handling** — `Either` forces error handling. `QueryParamError` and `HeaderError` distinguish "missing" from "malformed" cases.
 - **Composable** — Works directly on `QueryParams`, `Headers`, `Request`, `Response` with zero configuration.
 - **Zero-dependency** — Pure extraction layer; doesn't pull in ZIO, async runtimes, or HTTP client libraries.
@@ -56,16 +54,18 @@ This keeps HTTP request handling clean, testable, and portable across different 
 Add the following to your `build.sbt`:
 
 ```
+// ZIO Blocks http model schema module
 libraryDependencies += "dev.zio" %% "zio-blocks-http-model-schema" % "@VERSION@"
 ```
 
 For cross-platform projects (Scala.js):
 
 ```
+// ZIO Blocks http model schema module
 libraryDependencies += "dev.zio" %%% "zio-blocks-http-model-schema" % "@VERSION@"
 ```
 
-Supported Scala versions: Scala 2.13 and Scala 3.x. Scala 2.13 and Scala 3.3 to 3.8 use `zio-blocks-http-model-schema`. On Scala 3.9 and newer, use `zio-blocks-next-http-model-schema` and add `scalacOptions += "-experimental"`, because the `zio-blocks-next-*` artifacts are compiled with `-experimental` (see [How to Add ZIO Blocks to Your Build](../../getting-started/installation.md)). It brings in `zio-blocks-http-model` and `zio-blocks-schema` transitively.
+Supported Scala versions: Scala 3.9 and 3.10. Scala 3.9 use `zio-blocks-http-model-schema`. On Scala 3.10 and newer, use `zio-blocks-next-http-model-schema` and add `scalacOptions += "-experimental"`, because the `zio-blocks-next-*` artifacts are compiled with `-experimental` (see [How to Add ZIO Blocks to Your Build](../../getting-started/installation.md)). It brings in `zio-blocks-http-model` and `zio-blocks-schema` transitively.
 
 ## How They Work Together
 
@@ -80,7 +80,7 @@ HTTP Model Types (from zio-blocks-http-model)
 
 Schema-Based Extraction (this module)
     ├─ QueryParamsSchemaOps.query[T](key) ─────┐
-    ├─ HeadersSchemaOps.header[T](name) ───────┼──> StringDecoder.decode(raw, Schema[T])
+    ├─ HeadersSchemaOps.header[T](name) ───────┼──> primitive string codec + Validation
     ├─ RequestSchemaOps.query[T](key) ─────────┤   ├─> Right(typedValue)
     ├─ request.headers.header[T](name) ────────┤   └─> Left(error)
     └─ response.headers.header[T](name) ───────┘
@@ -139,7 +139,7 @@ Extract a single query parameter value and decode it to type `T`.
 
 **Signature:** `query[T](key: String): Either[QueryParamError, T]`
 
-Returns `Right(value)` if parameter exists and decoding succeeds. Returns `Left(QueryParamError.Missing(key))` if parameter is missing. Returns `Left(QueryParamError.Malformed(...))` if parameter exists but decoding fails. Decoding works for primitive schemas only; see [Supported Types](#supported-types).
+Returns `Right(value)` if the parameter exists and decoding succeeds. Returns `Left(QueryParamError.Missing(key))` if the parameter is missing. Returns `Left(QueryParamError.Malformed(...))` if the parameter exists but decoding fails, including when the primitive schema's `Validation` rejects the value. Decoding works for primitive schemas only; see [Supported Types](#supported-types).
 
 When a query parameter is required, use `query[T]` and handle the error:
 
@@ -201,7 +201,7 @@ Extract a query parameter with a default fallback.
 
 **Signature:** `queryOrElse[T](key: String, default: => T): T`
 
-Returns the decoded value if parameter exists and decodes successfully. Returns `default` if parameter is missing or decoding fails. A malformed value is ignored silently, so `queryOrElse[Int]("limit", 20)` returns `20` for `?limit=abc` and the client's mistake is never reported. Use `query[T]` and fall back only on `QueryParamError.Missing` when a malformed value must be an error.
+Returns the decoded value if the parameter exists and decodes successfully. Returns `default` if the parameter is missing. If the parameter exists but decoding fails, including a value rejected by the schema's `Validation`, `queryOrElse` throws `IllegalArgumentException` carrying the `QueryParamError.Malformed` message, so `?limit=abc` is not silently ignored; use `query[T]` when you want to handle the error as a value.
 
 **Pattern: Extract with Default Fallback**
 
@@ -269,13 +269,13 @@ headers.header[Int]("x-missing")
 You can also decode with a custom `Header.Codec[A]` when the header type belongs to your domain instead of the core HTTP model:
 
 ```scala mdoc
-import zio.http.{Header, Headers}
+import zio.http.{Header, Headers, ParseError}
 import zio.http.schema._
 
 object TraceIdHeader extends Header.Codec[String] {
   def name: String = "x-trace-id"
-  def parse(value: String): Either[String, String] =
-    if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+  def parse(value: String): String | ParseError =
+    if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
   def render(value: String): String = value
 }
 
@@ -319,13 +319,13 @@ headers.headerAll[String]("x-missing")
 The codec-based overload works for repeated headers as well and reports the first malformed value as `HeaderError.Malformed`:
 
 ```scala mdoc
-import zio.http.{Header, Headers}
+import zio.http.{Header, Headers, ParseError}
 import zio.http.schema._
 
 object TraceIdHeader extends Header.Codec[String] {
   def name: String = "x-trace-id"
-  def parse(value: String): Either[String, String] =
-    if (value.startsWith("trace-")) Right(value) else Left("trace id must start with trace-")
+  def parse(value: String): String | ParseError =
+    if (value.startsWith("trace-")) value else ParseError("trace id must start with trace-")
   def render(value: String): String = value
 }
 
@@ -339,7 +339,7 @@ repeatedHeaders.headerAll(TraceIdHeader)
 
 #### `Headers#headerOrElse[T]`
 
-Extract a header with a default fallback. Like `queryOrElse`, it returns `default` for a malformed value as well as a missing one, without reporting the malformed value.
+Extract a header with a default fallback. Like `queryOrElse`, it returns `default` only when the header is missing; a value that does not decode, including one rejected by `Validation`, throws `IllegalArgumentException` carrying the `HeaderError.Malformed` message.
 
 **Signature:** `headerOrElse[T](name: String, default: => T): T`
 
@@ -561,9 +561,9 @@ request.headers.header[Int]("x-token") match {
 
 ## Supported Types
 
-The decoders in this module handle primitive schemas. `query[T]` and `header[T]` accept any `Schema[T]` at compile time, but in 0.0.56 a type that is not a primitive, such as `Option[T]`, a `List[T]` or a wrapper built with `Schema#transform`, always returns `Malformed` with the message "Unsupported schema type for string decoding", even for a valid value such as `?limit=5`. This is a known bug. Decode the primitive and convert it yourself, or derive a [`QueryCodec` or `HeaderCodec`](./schema-codecs.md), which handles `Option` fields and wrappers.
+The decoders in this module handle primitive schemas. `query[T]` and `header[T]` accept any `Schema[T]` at compile time, but a type that is not a primitive, such as `Option[T]`, a `List[T]` or a wrapper built with `Schema#transform`, still returns `Malformed` with the message "Unsupported schema type for string decoding", even for a valid value such as `?limit=5`. Decode the primitive and convert it yourself, or derive a [`QueryCodec` or `HeaderCodec`](./schema-codecs.md), which handles `Option` fields and wrappers.
 
-The decoders also parse only. They do not check the `Validation` a schema can carry, so a `Schema[Int]` with a range of 1 to 100 still decodes `?limit=500` to `500`. Check ranges after decoding. This is a known bug in 0.0.56, and the same applies to `queryOrElse` and `headerOrElse`.
+The decoders check the `Validation` a primitive schema can carry after parsing. A `Schema[Int]` with a range of 1 to 100 rejects `?limit=500` with `Malformed(limit,500,Validation failed: value 500 not in range)`, and the same applies to `queryAll`, `header`, `headerAll` and the derived codecs. `queryOrElse` and `headerOrElse` throw for such a value rather than returning the default. The `Validation` string constraints (`NonEmpty`, `Empty`, `Blank`, `NonBlank`, `Length`, `Pattern`) and numeric constraints (`Positive`, `Negative`, `NonPositive`, `NonNegative`, `Range`, `Set`) are all checked.
 
 Built-in primitive support includes:
 
@@ -584,9 +584,27 @@ Built-in primitive support includes:
 - **`BigInt`** — Parsed via `scala.BigInt(string)`, error on invalid format
 - **`BigDecimal`** — Parsed via `scala.BigDecimal(string)`, error on invalid format
 
-### UUID
+### UUID and Currency
 
-- **`java.util.UUID`** — Parsed via `java.util.UUID.fromString(string)`, error on invalid format (must be standard UUID format: `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`)
+- **`java.util.UUID`** — Parsed via `java.util.UUID.fromString(string)`, error on invalid format. On the JVM, `java.util.UUID.fromString` also accepts shortened groups such as `1-2-3-4-5`
+- **`java.util.Currency`** — Parsed via `Currency.getInstance(code)` from its ISO 4217 code such as `EUR`, rendered with `toString`. On Scala.js, add the `locales-full-currencies-db` artifact to the classpath so valid ISO codes resolve, as with the `schema` module's JSON codec; otherwise every code (and even `getInstance`) fails.
+
+### Unit
+
+- **`Unit`** — The canonical string form `()`
+
+### java.time
+
+Each `java.time` type uses its canonical ISO-8601 (or enum name) string form on both decode and encode:
+
+- **`DayOfWeek`**, **`Month`** — the enum name, such as `THURSDAY` and `NOVEMBER`
+- **`Duration`** — `PT1H30M`, **`Period`** — `P1Y2M3D`
+- **`Instant`** — `2026-11-05T09:15:30Z`
+- **`LocalDate`** — `2026-11-05`, **`LocalTime`** — `10:15:30`, **`LocalDateTime`** — `2026-11-05T10:15:30`
+- **`OffsetTime`** — `10:15:30+01:00`, **`OffsetDateTime`** — `2026-11-05T10:15:30+01:00`
+- **`ZonedDateTime`** — `2026-11-05T10:15:30+01:00[Europe/Paris]`
+- **`MonthDay`** — `--11-05`, **`Year`** — `2026`, **`YearMonth`** — `2026-11`
+- **`ZoneId`** — `Europe/Paris`, **`ZoneOffset`** — `+01:00`
 
 ### Error Messages
 
@@ -599,6 +617,9 @@ Cannot parse 'abc' as Int
 Cannot parse 'notaboolean' as Boolean
 Cannot parse 'not-a-uuid' as UUID
 Cannot parse '12.34.56' as BigDecimal
+Cannot parse 'not-a-date' as LocalDate
+Validation failed: value 500 not in range
+Validation failed: string does not match pattern '^[a-z]+$'
 ```
 
 **Exception:** `Char` parsing uses a different error message format:

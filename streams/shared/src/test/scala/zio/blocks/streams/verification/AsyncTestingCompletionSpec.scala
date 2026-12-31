@@ -133,7 +133,7 @@ object AsyncTestingCompletionSpec extends StreamsBaseSpec {
       ZIO.foreachDiscard(ScenarioGen.all)(verify).as(assertTrue(true))
     } @@ TestAspect.timeout(zio.Duration.fromSeconds(300)),
     suite("the frozen generated campaign agrees through the configured depth and sample floor")(
-      generatedScenarios.map(scenario => test(scenario.id)(verify(scenario).as(assertTrue(true)))): _*
+      generatedScenarios.map(scenario => test(scenario.id)(verify(scenario).as(assertTrue(true))))*
     ),
     test("reference constructors observe provenance, suppression, ownership, epoch, demand, and trace") {
       val left     = Graph.Input(Source.ReaderValues(Vector(1, 2, 3), ValueType.Int, asynchronous = true))
@@ -250,7 +250,7 @@ object AsyncTestingCompletionSpec extends StreamsBaseSpec {
         )
       ).map { case (name, history, expected) =>
         test(name)(assertTrue(Linearizability.accepts(history) == expected))
-      }: _*
+      }*
     )
   )
 }

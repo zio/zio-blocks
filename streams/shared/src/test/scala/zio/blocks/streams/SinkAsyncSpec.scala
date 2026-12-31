@@ -241,7 +241,7 @@ object SinkAsyncSpec extends StreamsBaseSpec {
     test("pending reader resumes and normal drain does not close it") {
       val pending = new PendingReader
       val effect  = Sink.head[Any].drain(pending)
-      val before  = fold(effect).isInstanceOf[Suspended[_]]
+      val before  = fold(effect).isInstanceOf[Suspended[?]]
       pending.complete("done")
       run(effect).map(value => assertTrue(before, value.contains("done"), pending.closes.get() == 0))
     },
@@ -280,7 +280,7 @@ object SinkAsyncSpec extends StreamsBaseSpec {
       for {
         result <- run(sink.drain(Reader.fromChunk(values).toAsync))
       } yield assertTrue(
-        firstPoll.isInstanceOf[Suspended[_]],
+        firstPoll.isInstanceOf[Suspended[?]],
         callbacks.get >= 1024,
         result == 4999950000L
       )
@@ -380,7 +380,7 @@ object SinkAsyncSpec extends StreamsBaseSpec {
           if (value == 2) pending else Async.succeed(acc + value)
         }
       val initial = fold(effect).asInstanceOf[Suspended[Either[Nothing, Long]]].pollable
-      val waiting = fold(initial.poll(() => ())).isInstanceOf[Suspended[_]]
+      val waiting = fold(initial.poll(() => ())).isInstanceOf[Suspended[?]]
       val before  = callbacks.get
       pending.succeed(3L)
       run(effect).map(result => assertTrue(waiting, before == 2, callbacks.get == 3, result == Right(6L)))
@@ -458,13 +458,13 @@ object SinkAsyncSpec extends StreamsBaseSpec {
       val operation = Sink.count.drain(new CancelReader(read))
       val pending   = fold(operation).asInstanceOf[Suspended[Long]].pollable
       val cleanup   = Async.cancelWithCleanup(pending)
-      val waiting   = fold(cleanup).isInstanceOf[Suspended[_]]
+      val waiting   = fold(cleanup).isInstanceOf[Suspended[?]]
       read.cleanup.succeed(())
       run(cleanup).map(_ => assertTrue(waiting, read.cancelled.get == 1))
     },
     test("100k all-ready elements are stack safe and yield on the bounded ready loop") {
-      val effect  = Sink.count.drain(reader((1 to 100000): _*))
-      val yielded = fold(effect).isInstanceOf[Suspended[_]]
+      val effect  = Sink.count.drain(reader((1 to 100000)*))
+      val yielded = fold(effect).isInstanceOf[Suspended[?]]
       run(effect).map(total => assertTrue(yielded, total == 100000L))
     },
     test("100k primitive bulk elements stay bounded through synchronous and asynchronous contramap") {
@@ -476,8 +476,8 @@ object SinkAsyncSpec extends StreamsBaseSpec {
       val syncEffect  = sink.contramap[Int, Int](identity).drain(Reader.fromChunk(values).toAsync)
       val asyncEffect =
         sink.contramapAsync[Int, Int](value => Async.succeed(value)).drain(Reader.fromChunk(values).toAsync)
-      val syncYielded  = fold(syncEffect).isInstanceOf[Suspended[_]]
-      val asyncYielded = fold(asyncEffect).isInstanceOf[Suspended[_]]
+      val syncYielded  = fold(syncEffect).isInstanceOf[Suspended[?]]
+      val asyncYielded = fold(asyncEffect).isInstanceOf[Suspended[?]]
       for {
         sync  <- run(syncEffect)
         async <- run(asyncEffect)
@@ -947,7 +947,7 @@ object SinkAsyncSpec extends StreamsBaseSpec {
       )
     },
     test("every native Int sink machine crosses its cooperative fairness boundary") {
-      def ints    = intLane((1 to 1025): _*)
+      def ints    = intLane((1 to 1025)*)
       val effects = List[Async[Any]](
         Sink.collectNativeAsyncInt(ints),
         Sink.collectTakenFilteredNativeAsyncInt(ints, 1025L, _ => Async.succeed(true)),

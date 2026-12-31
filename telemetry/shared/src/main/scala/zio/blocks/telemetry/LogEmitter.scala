@@ -19,16 +19,12 @@ package zio.blocks.telemetry
 import scala.util.control.NonFatal
 
 /**
- * Strategy for emitting log records. The Logger dispatches to the emitter
- * chosen at construction time based on processor capabilities.
- *
- * The macro generates code that passes raw field values to Logger.emitRaw(),
- * which delegates to the emitter. The emitter decides the representation:
- *   - StandardLogEmitter builds an immutable LogRecord and passes to processors
- *   - Future emitters (e.g., ZeroCopyLogEmitter) can read the builder's raw
- *     arrays directly for zero-allocation export
+ * Turns the raw values of a `log.*` call into output; each [[Logger]] picks one
+ * when it is created, from its processors.
  */
 private[telemetry] trait LogEmitter {
+
+  /** Emits one log call's values and clears `builder`. */
   def emit(
     timestampNanos: Long,
     severity: Severity,
@@ -46,13 +42,30 @@ private[telemetry] trait LogEmitter {
 }
 
 /**
- * Standard emitter: builds an immutable LogRecord from raw values, then
- * dispatches to all processors via onEmit.
+ * Builds a [[LogRecord]] from the raw values and passes it to every processor
+ * whose `minimumLevel` the record meets; builds nothing unless its severity is
+ * at least `processorMinLevel`.
  */
 private[telemetry] final class StandardLogEmitter(
   processors: Array[LogRecordProcessor],
-  processorMinLevel: Int
+  processorMinLevel: Int,
+  providedMinLevels: Array[Int]
 ) extends LogEmitter {
+
+  def this(processors: Array[LogRecordProcessor], processorMinLevel: Int) =
+    this(processors, processorMinLevel, null)
+
+  private[this] val processorMinLevels: Array[Int] =
+    if (providedMinLevels ne null) providedMinLevels
+    else {
+      val levels = new Array[Int](processors.length)
+      var i      = 0
+      while (i < processors.length) {
+        levels(i) = processors(i).minimumLevel
+        i += 1
+      }
+      levels
+    }
 
   def emit(
     timestampNanos: Long,
@@ -67,8 +80,9 @@ private[telemetry] final class StandardLogEmitter(
     resource: Resource,
     instrumentationScope: InstrumentationScope,
     throwable: Option[Throwable]
-  ): Unit =
-    if (severity.number >= processorMinLevel) {
+  ): Unit = {
+    val severityNumber = severity.number
+    if (severityNumber >= processorMinLevel) {
       val record = LogRecord(
         timestampNanos = timestampNanos,
         observedTimestampNanos = timestampNanos,
@@ -87,15 +101,18 @@ private[telemetry] final class StandardLogEmitter(
       builder.clear()
       var i = 0
       while (i < processors.length) {
-        try {
-          processors(i).onEmit(record)
-        } catch {
-          case NonFatal(e) =>
-            System.err.println("[zio-blocks-telemetry] logging error: " + e.getMessage)
+        if (severityNumber >= processorMinLevels(i)) {
+          try {
+            processors(i).onEmit(record)
+          } catch {
+            case NonFatal(e) =>
+              System.err.println("[zio-blocks-telemetry] logging error: " + e.getMessage)
+          }
         }
         i += 1
       }
     } else {
       builder.clear()
     }
+  }
 }

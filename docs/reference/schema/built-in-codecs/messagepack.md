@@ -3,14 +3,14 @@ id: messagepack
 title: "MessagePack Codec Module"
 ---
 
-`zio-blocks-schema-messagepack` is a **schema-driven MessagePack codec module** for serializing and deserializing Scala types to and from MessagePack binary format. It provides comprehensive encoding and decoding with support for 27 primitive types, records, variants, sequences, maps, and recursive types. Core types: `MessagePackCodec`, `MessagePackCodecDeriver`, `MessagePackFormat`.
+`zio-blocks-schema-messagepack` is a **schema-driven MessagePack codec module** for serializing and deserializing Scala types to and from MessagePack binary format. It provides comprehensive encoding and decoding with support for 30 primitive types, records, variants, sequences, maps, and recursive types. Core types: `MessagePackCodec`, `MessagePackCodecDeriver`, `MessagePackFormat`.
 
 The module integrates with MessagePack specification to provide compact binary serialization with automatic schema generation and optimized reader/writer pools for high-performance streaming.
 
 ## Motivation
 
-MessagePack is a compact binary serialization format that achieves smaller payload sizes than JSON while maintaining compatibility and flexibility. It appears widely across distributed systems, real-time streaming, and space-constrained environments. Manually writing MessagePack encoders and decoders is error-prone and repetitive, especially for complex types with records, nested structures, and recursive definitions. `zio-blocks-schema-messagepack` eliminates this friction by deriving codec instances directly from your Scala types using ZIO Schema. You describe your data shape once, and the module handles:
-- Full MessagePack type support (all fixint, fixarray, fixmap, ext types, strings, numbers)
+MessagePack is a compact binary serialization format that achieves smaller payload sizes than JSON while maintaining compatibility and flexibility. It appears widely across distributed systems, real-time streaming, and space-constrained environments. Manually writing MessagePack encoders and decoders is error-prone and repetitive, especially for complex types with records, nested structures, and recursive definitions. `zio-blocks-schema-messagepack` eliminates this friction by deriving codec instances directly from your Scala types using ZIO Blocks Schema. You describe your data shape once, and the module handles:
+- Support for the MessagePack types that Scala values map to (fixint, fixarray, fixmap, strings, binary, floats, integers); the extension (`ext`) types are not supported
 - Automatic schema generation from Scala types
 - Highly optimized encoding with minimal overhead
 - Reader/writer pool management for efficient coding
@@ -27,16 +27,18 @@ Rather than writing custom encoders or relying on string-based schema configurat
 Add the module to your `build.sbt`:
 
 ```sbt
+// ZIO Blocks schema messagepack module
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-messagepack" % "@VERSION@"
 ```
 
 For Scala.js, use `%%%` instead of `%%`:
 
 ```sbt
+// ZIO Blocks schema messagepack module
 libraryDependencies += "dev.zio" %%% "zio-blocks-schema-messagepack" % "@VERSION@"
 ```
 
-Supported Scala versions: 2.13.x and 3.x
+Supported Scala versions: 3.9.x and 3.10.x
 
 ## Introduction
 
@@ -45,9 +47,9 @@ The module provides a complete pipeline for MessagePack codec derivation and usa
 1. **Define your type** — Any Scala type with a `Schema` instance
 2. **Derive a codec** — Use `Schema.derive(MessagePackFormat)` to obtain a `MessagePackCodec[A]`
 3. **Encode or decode** — Call `codec.encode(value)` or `codec.decode(bytes)`
-4. **Handle errors** — Catch `SchemaError` with location traces showing where the error occurred
+4. **Handle errors** — `decode` returns the `SchemaError`, with a path to the bad value, in a `Left`
 
-The derivation process is automatic for all supported types (all 27 primitives, records, variants, sequences, maps). The module automatically generates MessagePack-compatible formats and handles encoding/decoding without manual configuration.
+The derivation process is automatic for all supported types (all 30 primitives, records, variants, sequences, maps). The module automatically generates MessagePack-compatible formats and handles encoding/decoding without manual configuration.
 
 ## How They Work Together
 
@@ -79,7 +81,7 @@ The MessagePack codec pipeline flows through these layers:
    - Automatic format detection and type-specific optimization
                  ↓
 7. Errors include location traces
-   Shows path (.field[index].nested) to error location
+   Shows path (.field.at(index).nested) to error location
 ```
 
 **Typical workflow:**
@@ -103,10 +105,10 @@ Handle SchemaError with location trace on failure
 
 - **`MessagePackCodec[A]`** — Main public API; contains encoder and decoder for bidirectional serialization
 - **`MessagePackCodecDeriver`** — Configuration and derivation system; generates codecs from Schema
-- **`MessagePackFormat`** — Integration with ZIO Schema format system; enables `Schema[A].derive(MessagePackFormat)`
+- **`MessagePackFormat`** — Integration with the ZIO Blocks Schema format system; enables `Schema[A].derive(MessagePackFormat)`
 - **`MessagePackReader`** — Low-level binary parsing; stateful format-aware decoder
 - **`MessagePackWriter`** — Low-level binary encoding; optimized format-aware encoder
-- **`SchemaError`** — Error type with location traces; renders as paths like `.field[0].nested`
+- **`SchemaError`** — Error type with location traces; renders as `DynamicOptic` paths like `.field.at(0).nested`
 
 ## Common Patterns
 
@@ -321,7 +323,7 @@ Configuration and derivation system for creating `MessagePackCodec[A]` instances
 
 ### Overview
 
-`MessagePackCodecDeriver` implements the schema-driven derivation of MessagePack codecs. It automatically handles 27 primitive types and complex types (records, variants, sequences, maps), generating appropriate MessagePack encoders and decoders.
+`MessagePackCodecDeriver` implements the schema-driven derivation of MessagePack codecs. It automatically handles 30 primitive types and complex types (records, variants, sequences, maps), generating appropriate MessagePack encoders and decoders.
 
 ### How Derivation Works
 
@@ -342,7 +344,7 @@ val codec = Person.schema.derive(MessagePackFormat)
 
 ### Primitive Type Support
 
-All 27 ZIO Schema primitives are supported:
+All 30 primitives of ZIO Blocks Schema are supported:
 - Numeric: `Byte`, `Short`, `Int`, `Long`, `Float`, `Double`, `BigInt`, `BigDecimal`
 - Logical: `Boolean`, `Char`, `String`
 - Temporal: `Instant`, `LocalDate`, `LocalDateTime`, `LocalTime`, `Duration`, `Period`, `Year`, `YearMonth`, `MonthDay`, `Month`, `DayOfWeek`, `ZonedDateTime`, `OffsetDateTime`, `OffsetTime`, `ZoneId`, `ZoneOffset`
@@ -350,7 +352,7 @@ All 27 ZIO Schema primitives are supported:
 
 ### Record Type Support
 
-Case classes (records) are fully supported. Each field becomes a named key in the MessagePack map encoding:
+Case classes (records) are fully supported. Each field becomes a named key in the MessagePack map encoding. On decode, a missing field uses its schema default value, a missing `Option` field decodes as `None`, and any other missing field fails with `Missing field: <name>`:
 
 ```scala
 import zio.blocks.schema._
@@ -367,7 +369,7 @@ val codec = Address.schema.derive(MessagePackFormat)
 
 ### Variant Type Support
 
-Sealed traits and sum types are encoded as MessagePack maps with discriminator fields:
+A sealed trait is encoded as one two-element MessagePack array: the index of the case (an integer, in declaration order) followed by the case's own encoding. The case name is not written. Only `Either` is a map (`{"left": ...}` or `{"right": ...}`), and `Option` is an array of zero or one element. Each variant is one MessagePack value, so a record or sequence that contains a variant keeps its counts and boundaries aligned for other MessagePack readers.
 
 ```scala
 import zio.blocks.schema._
@@ -388,7 +390,7 @@ val codec = Status.schema.derive(MessagePackFormat)
 
 ## MessagePackFormat
 
-Integration point with ZIO Schema's format system. Provides `BinaryFormat[MessagePackCodec]` to enable `Schema[A].derive(MessagePackFormat)` for any supported type.
+Integration point with the ZIO Blocks Schema format system. Provides `Format[MessagePackCodec]` to enable `Schema[A].derive(MessagePackFormat)` for any supported type.
 
 ### Using MessagePackFormat
 
@@ -407,7 +409,7 @@ object Sensor {
 val codec = Sensor.schema.derive(MessagePackFormat)
 ```
 
-`MessagePackFormat` is a singleton object extending `BinaryFormat[MessagePackCodec]` with the MIME type `"application/msgpack"` and the `MessagePackCodecDeriver` as its derivation strategy.
+`MessagePackFormat` is a singleton object extending `Format[MessagePackCodec]` with the MIME type `"application/msgpack"` and the `MessagePackCodecDeriver` as its derivation strategy.
 
 ---
 
@@ -417,7 +419,7 @@ Low-level binary parser implementing MessagePack format with type-specific optim
 
 ### Overview
 
-`MessagePackReader` provides stateful reading of MessagePack-encoded data with automatic format detection and efficient handling of all MessagePack types (fixint, fixarray, fixmap, ext, string, binary, float, etc.).
+`MessagePackReader` provides stateful reading of MessagePack-encoded data with automatic format detection and efficient handling of the MessagePack types that Scala values map to (fixint, fixarray, fixmap, string, binary, float, etc.). It does not accept extension types: the typed readers fail with `Expected ... value, got: 212`, `MessagePackReader#skipValue` with `Unknown MessagePack type: ...`, and the `DynamicValue` codec expects its `[typeTag, value]` array and fails with `Expected array header, got: 212` for an extension type.
 
 ### Reading Primitives
 
@@ -477,7 +479,7 @@ MessagePack decoding errors include location traces showing the path through nes
 
 ### Understanding Error Traces
 
-Errors render as paths like `.field[0].nested.value` showing exactly where decoding failed:
+Errors render as `DynamicOptic` paths such as `.emails.at(1)`: a record field is `.name`, a sequence index is `.at(1)`, a map value is `.atKey(...)` and a variant case is `.when[Case]`. The path shows exactly where decoding failed:
 
 ```scala mdoc:compile-only
 import zio.blocks.schema._
@@ -501,6 +503,10 @@ result match {
     println(s"Error: ${error.getMessage}")
 }
 ```
+
+### Malformed Input and Resource Limits
+
+The decoder checks string and binary lengths against the bytes that remain, rejects negative `array32`/`map32` counts, and rejects duplicate record keys instead of decoding them into zero values. Whole-message decoding rejects bytes after the value with `Trailing bytes after the MessagePack value`. A record may omit a field that has a default value, and a missing `Option` field decodes as `None`; other missing fields, extra fields and unknown fields fail with a `Left`. Strings are validated strictly as UTF-8: truncated sequences, overlong encodings, surrogates and code points above U+10FFFF fail with `Invalid UTF-8 in string` rather than being replaced with U+FFFD. `DynamicValue` is encoded as a lossless `[typeTag, value]` pair so every primitive type, record, variant, sequence and map round-trips with its kind intact. Derived codecs, `DynamicValue` and `skipValue` bound container decoding to 512 nested containers, matching msgpack-java's default; heavier nesting, malformed UTF-8 in a `Char` (except the three-byte form of a lone surrogate, which `Char` round-trips), and out-of-range `uint8` values for `Byte` fail with a `Left`. Hand-written codecs are responsible for their own nesting bounds. Collection builders pre-allocate at most 16 elements, as msgpack-java does, and grow as values are actually read.
 
 ### Zero-Overhead Error Handling
 

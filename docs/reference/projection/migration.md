@@ -101,9 +101,7 @@ Build the migration with `Migration.newBuilder[Old, New]`, one `addField` for ea
 
 The old rows get no value in the new columns: the default given to `addField` is not written. They read back as `null` for a `String`, `None` for an `Option` and `0` for an `Int`, whatever the default was. So use the shortcut for fields that old rows can do without, such as an `Option`, and let the engine rebuild otherwise.
 
-:::caution
-The engine does not check that a registered migration describes the change it finds. While a migration made only of `addField` steps is registered, the engine uses it for any change of the fingerprint: it adds the migration's columns, saves the new fingerprint and does not rebuild, even when other fields changed too. The table is then left with missing columns. Register a migration only in the version of the application that makes that change, and remove it afterwards.
-:::
+The engine checks that the migration describes the change it finds before taking the shortcut: the migration's source schema must match the schema hash saved with the rows, and its target schema must match the current row type. If either does not match, for example when another field changed or no schema hash was saved, the engine rebuilds the rows from the events instead. Register a migration only in the version of the application that makes that change, and remove it afterwards.
 
 The example below runs the two versions of the full rebuild example again, with a migration registered for the second version. The old users come back with an empty email:
 
@@ -342,7 +340,7 @@ object SchemaEvolution {
 - `needsRebuild` is `true` when a fingerprint is stored and differs from the current one. It is `false` for a new store.
 - `rebuild` does the [full rebuild](#full-rebuild) and saves the fingerprint you pass; `rebuildWithHash` computes the fingerprint from `A`.
 - `isSimpleAddFieldMigration` says whether a migration qualifies for the shortcut: it is not empty, and every step adds a top-level field. It is useful in a test.
-- `tryMigrationShortcut` runs the shortcut and returns `true`, or returns `false` when there is no migration or it does not qualify.
+- `tryMigrationShortcut` runs the shortcut and returns `true`, or returns `false` when there is no migration, it does not qualify, the store has no saved schema hash, or the migration's source or target schema does not match the stored and current hashes.
 - `checkAndRebuild` compares the fingerprints, then runs the shortcut or a rebuild, like the engine does on `start`. It returns `true` when it changed the store.
 
 `SchemaEvolutionConfig` configures these helpers, not the engine:

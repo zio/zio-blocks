@@ -18,10 +18,11 @@ package zio.blocks.schema.avro
 
 import org.apache.avro.io.{BinaryDecoder, BinaryEncoder, DecoderFactory, DirectBinaryEncoder}
 import org.apache.avro.{Schema => AvroSchema}
+import zio.blocks.bytes.{ByteSink, ByteSource}
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.SchemaError.ExpectationMismatch
 import zio.blocks.schema.{DynamicOptic, SchemaError}
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import java.io.OutputStream
 import java.math.{BigInteger, MathContext}
 import java.nio.ByteBuffer
@@ -39,11 +40,13 @@ import scala.util.control.NonFatal
  * The bytes carry no field names, type name or schema, so the reader needs the
  * writer's schema. Decoding returns `Left` with a `SchemaError` whose message
  * ends with the path of the part that failed, as in
- * `Unexpected end of input at: .celsius`. A known bug: `decode` returns the
- * first value and ignores any bytes after it. Because the bytes carry no type
- * information, bytes written for one type can also decode without an error as a
- * different type whose fields have a similar layout; this is a limitation of
- * Avro binary, which the codec cannot detect.
+ * `Unexpected end of input at: .celsius`. Whole-message decoding from an
+ * `Array[Byte]`, a range or a `ByteBuffer` requires the input to hold exactly
+ * one value and rejects trailing bytes; `decode(InputStream)` is the streaming
+ * path that reads one value and leaves any following bytes in the stream.
+ * Because the bytes carry no type information, bytes written for one type can
+ * also decode without an error as a different type whose fields have a similar
+ * layout; this is a limitation of Avro binary, which the codec cannot detect.
  *
  * {{{
  * import zio.blocks.schema._
@@ -64,7 +67,7 @@ import scala.util.control.NonFatal
  * @tparam A
  *   The type of values this codec encodes and decodes.
  */
-abstract class AvroCodec[A] extends BinaryCodec[A] {
+abstract class AvroCodec[A] extends Codec[A] {
 
   /**
    * The Avro schema that this codec writes and reads. Its `toString` gives the
@@ -148,26 +151,23 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
    * Decodes one value from the bytes between the buffer's position and limit. A
    * buffer with an accessible backing array (`hasArray`) is read in place and
    * its position does not move; any other buffer, such as a direct or read-only
-   * one, is copied first, which moves its position to its limit. A known bug:
-   * for a heap buffer whose content does not start at index 0 of its backing
-   * array, such as one made by `slice()`, it reads from the wrong offset. Bytes
-   * after the first value are ignored, a known bug shared with the byte-array
-   * `decode`.
+   * one, is copied first, which moves its position to its limit. The buffer's
+   * remaining bytes must hold exactly one value: trailing bytes fail with
+   * `Trailing bytes after the Avro value`.
    */
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = {
+  def decode(input: ByteBuffer): Either[SchemaError, A] = {
     var pos             = input.position
     val len             = input.limit - pos
     var bs: Array[Byte] = null
-    if (input.hasArray) bs = input.array()
-    else {
+    if (input.hasArray) {
+      bs = input.array()
+      pos += input.arrayOffset()
+    } else {
       pos = 0
       bs = new Array[Byte](len)
       input.get(bs)
     }
-    try new Right(decodeValue(DecoderFactory.get().binaryDecoder(bs, pos, len, null)))
-    catch {
-      case error if NonFatal(error) => new Left(toError(error))
-    }
+    decode(bs, pos, pos + len)
   }
 
   /**
@@ -176,7 +176,7 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
    * room; the parts of the value written before the one that did not fit stay
    * in the buffer, so a string's length can be written without its bytes.
    */
-  override def encode(value: A, output: ByteBuffer): Unit = encode(
+  def encode(value: A, output: ByteBuffer): Unit = encode(
     value,
     new OutputStream {
       override def write(b: Int): Unit = output.put(b.toByte)
@@ -187,9 +187,10 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
 
   /**
    * Decodes one value from `input`. Returns `Left` when the bytes run out, with
-   * the message `Unexpected end of input` and the path, or when they hold a
-   * value that the type does not accept. A known bug: bytes after the first
-   * value are ignored, so input that is too long still decodes to `Right`.
+   * the message `Unexpected end of input` and the path, when they hold a value
+   * that the type does not accept, or when bytes remain after the value, with
+   * `Trailing bytes after the Avro value`. Use `decode(InputStream)` to read
+   * several concatenated values.
    *
    * {{{
    * import zio.blocks.schema._
@@ -206,10 +207,23 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
    * // Left(Unexpected end of input at: .speed)
    * }}}
    */
-  def decode(input: Array[Byte]): Either[SchemaError, A] =
-    try new Right(decodeValue(DecoderFactory.get().binaryDecoder(input, 0, input.length, null)))
-    catch {
+  def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, 0, input.length)
+
+  /**
+   * Decodes one value from the bytes of `input` between `from` (inclusive) and
+   * `to` (exclusive), ignoring bytes outside the range. The slice must contain
+   * exactly one value; trailing bytes inside the slice fail with
+   * `Trailing bytes after the Avro value`.
+   */
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+    try {
+      val decoder = DecoderFactory.get().binaryDecoder(input, from, to - from, null)
+      val value   = decodeValue(decoder)
+      if (decoder.isEnd()) new Right(value)
+      else new Left(trailingBytesError)
+    } catch {
       case error if NonFatal(error) => new Left(toError(error))
+      case _: StackOverflowError    => new Left(recursionError)
     }
 
   /**
@@ -223,16 +237,52 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
    * }}}
    */
   def encode(value: A): Array[Byte] = {
-    val output = new ByteArrayOutputStream
-    encode(value, output)
-    output.toByteArray
+    val output = OutputBufferPool.borrow()
+    try {
+      encode(value, output)
+      output.toByteArray
+    } finally OutputBufferPool.release(output)
   }
 
   /**
+   * Writes the Avro encoding to `sink` without first allocating a result array.
+   * If encoding fails after bytes have been committed to the sink (because the
+   * sink grew, rotated, or flushed earlier bytes), those committed positions
+   * stay in the sink and the sink position is never moved back, so the sink may
+   * hold a partial Avro value. Callers that need all-or-nothing encoding must
+   * discard or restore the sink's contents themselves.
+   */
+  override def encodeTo(value: A, sink: ByteSink): Unit = {
+    val out = new SinkOutputStream(sink)
+    encodeValue(value, new DirectBinaryEncoder(out) {})
+    out.commit()
+  }
+
+  /**
+   * Decodes one value from the current region of `source`, or from the source's
+   * stream adapter when it spans multiple regions. A single-region source is
+   * decoded in place and its position is not advanced. A multi-region source is
+   * read through `source.asInputStream`, which advances the source as bytes are
+   * consumed. In both cases the remaining input must hold exactly one value:
+   * trailing bytes fail with `Trailing bytes after the Avro value`. When a
+   * multi-region source has trailing bytes, checking for them may advance the
+   * source into the first non-empty trailing region before returning the error.
+   * To read several concatenated values from one source, use
+   * `decode(InputStream)`.
+   */
+  override def decodeFrom(source: ByteSource): Either[SchemaError, A] =
+    if (source.isLast) decode(source.unsafeArray, source.position, source.limit)
+    else
+      decode(source.asInputStream).flatMap { value =>
+        if (hasRemaining(source)) new Left(trailingBytesError) else new Right(value)
+      }
+
+  /**
    * Reads one value from `input` and leaves the stream after its last byte, so
-   * values written one after another come back one per call. Returns `Left`
-   * with the message `Unexpected end of input` and the path when the stream
-   * ends first. It does not close the stream.
+   * values written one after another come back one per call. This is the
+   * streaming path: bytes after the value remain unread in `input` and are not
+   * an error. Returns `Left` with the message `Unexpected end of input` and the
+   * path when the stream ends first. It does not close the stream.
    *
    * {{{
    * import java.io.{ByteArrayInputStream, ByteArrayOutputStream}
@@ -259,6 +309,7 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
     try new Right(decodeValue(DecoderFactory.get().directBinaryDecoder(input, null)))
     catch {
       case error if NonFatal(error) => new Left(toError(error))
+      case _: StackOverflowError    => new Left(recursionError)
     }
 
   /**
@@ -267,7 +318,18 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
    */
   def encode(value: A, output: java.io.OutputStream): Unit = encodeValue(value, new DirectBinaryEncoder(output) {})
 
-  private[this] def toError(error: Throwable): SchemaError = new SchemaError(
+  private def recursionError: SchemaError = new SchemaError(
+    new ::(ExpectationMismatch(DynamicOptic.root, "Maximum recursion depth exceeded"): SchemaError.Single, Nil)
+  )
+
+  private def trailingBytesError: SchemaError =
+    SchemaError.expectationMismatch(Nil, "Trailing bytes after the Avro value")
+
+  private def hasRemaining(source: ByteSource): Boolean =
+    if (source.position < source.limit) true
+    else !source.isLast && source.advance()
+
+  private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
       error match {
         case e: AvroCodecError =>
@@ -286,7 +348,7 @@ abstract class AvroCodec[A] extends BinaryCodec[A] {
     )
   )
 
-  private[this] def getMessage(error: Throwable): String = error match {
+  private def getMessage(error: Throwable): String = error match {
     case _: java.io.EOFException => "Unexpected end of input"
     case _                       =>
       var msg = error.getMessage
@@ -311,6 +373,50 @@ object AvroCodec {
    * `Expected map size ...` for a map.
    */
   val maxCollectionSize: Int = Integer.MAX_VALUE - 8
+
+  /**
+   * Reads one Avro collection or map block count. A non-negative count is
+   * returned as is; a negative count is followed by the block's byte size (a
+   * long), which is consumed and validated, and the count is normalized to a
+   * positive value. `Long.MinValue` cannot be negated and is rejected.
+   */
+  private[avro] def readBlockCount(decoder: BinaryDecoder): Long = {
+    val raw = decoder.readLong()
+    if (raw == Long.MinValue) throw new AvroCodecError(Nil, "Invalid collection block count: " + raw)
+    if (raw < 0) {
+      val blockBytes = decoder.readLong()
+      if (blockBytes < 0) throw new AvroCodecError(Nil, "Invalid collection block byte size: " + blockBytes)
+      -raw
+    } else raw
+  }
+
+  private[avro] def checkCollectionSize(count: Long, size: Long, kind: String): Unit =
+    if (size > maxCollectionSize.toLong - count) {
+      val got = if (size > Long.MaxValue - count) Long.MaxValue else count + size
+      throw new AvroCodecError(
+        Nil,
+        s"Expected $kind size not greater than $maxCollectionSize, got $got"
+      )
+    }
+
+  /**
+   * The maximum number of nested records, variants, sequences, maps and dynamic
+   * values that decoding enters. The next level fails with
+   * `Maximum recursion depth exceeded`.
+   */
+  val maxNestingDepth: Int = 512
+
+  private val nestingDepth = new ThreadLocal[Integer] {
+    override def initialValue(): Integer = Integer.valueOf(0)
+  }
+
+  private[avro] def nested[A](body: => A): A = {
+    val depth = nestingDepth.get.intValue()
+    if (depth >= maxNestingDepth) throw new AvroCodecError(Nil, "Maximum recursion depth exceeded")
+    nestingDepth.set(Integer.valueOf(depth + 1))
+    try body
+    finally nestingDepth.set(Integer.valueOf(depth))
+  }
 
   /** Writes `Unit` as Avro `null`, which takes no bytes. */
   val unitCodec: AvroCodec[Unit] = new AvroCodec[Unit] {
@@ -924,11 +1030,55 @@ object AvroCodec {
     }
   }
 
-  private[this] def createAvroRecord(
+  private def createAvroRecord(
     namespace: String,
     name: String,
     fields: java.util.ArrayList[AvroSchema.Field]
   ): AvroSchema = AvroSchema.createRecord(name, null, namespace, false, fields)
+}
+
+/**
+ * An output stream adapter that writes directly into a
+ * [[zio.blocks.bytes.ByteSink]].
+ */
+private final class SinkOutputStream(sink: ByteSink) extends OutputStream {
+  private[this] var buf = sink.array
+  private[this] var pos = sink.position
+  private[this] var lim = sink.limit
+
+  private[this] def ensure(n: Int): Unit =
+    if (lim - pos < n) {
+      sink.commit(pos)
+      sink.ensureWritable(n)
+      buf = sink.array
+      pos = sink.position
+      lim = sink.limit
+    }
+
+  override def write(b: Int): Unit = {
+    ensure(1)
+    buf(pos) = b.toByte
+    pos += 1
+  }
+
+  override def write(bytes: Array[Byte], offset: Int, length: Int): Unit = {
+    if (bytes eq null) throw new NullPointerException("bytes")
+    if (offset < 0 || length < 0 || offset > bytes.length - length) {
+      throw new IndexOutOfBoundsException("invalid byte range")
+    }
+    var off = offset
+    var rem = length
+    while (rem > 0) {
+      ensure(1)
+      val n = Math.min(rem, lim - pos)
+      System.arraycopy(bytes, off, buf, pos, n)
+      off += n
+      pos += n
+      rem -= n
+    }
+  }
+
+  def commit(): Unit = sink.commit(pos)
 }
 
 /** A decode error with the path of the failing part; it has no stack trace. */
@@ -942,8 +1092,8 @@ private class AvroCodecError(var spans: List[DynamicOptic.Node], message: String
  * length, whichever is larger.
  */
 private class ByteArrayOutputStream extends java.io.OutputStream {
-  private[this] var buf   = new Array[Byte](64)
-  private[this] var count = 0
+  private var buf   = new Array[Byte](64)
+  private var count = 0
 
   override def write(b: Int): Unit = {
     if (count >= buf.length) buf = java.util.Arrays.copyOf(buf, buf.length << 1)
@@ -958,5 +1108,56 @@ private class ByteArrayOutputStream extends java.io.OutputStream {
     count = newLen
   }
 
+  def reset(): Unit =
+    count = 0
+
+  def capacity: Int = buf.length
+
   def toByteArray: Array[Byte] = java.util.Arrays.copyOf(buf, count)
+}
+
+/**
+ * Per-thread pool of [[ByteArrayOutputStream]] instances for
+ * `AvroCodec#encode(value)`. A nested encode on the same thread gets a fresh
+ * unpooled stream so it cannot overwrite the outer encode's bytes. Buffers
+ * larger than 128 KiB are dropped on release so they are not pinned.
+ */
+private object OutputBufferPool {
+  private final val MaxRetainedCapacity = 128 * 1024
+
+  private final class Slot {
+    var stream: ByteArrayOutputStream = null
+    var depth: Int                    = 0
+  }
+
+  private val threadLocal = new ThreadLocal[Slot] {
+    override def initialValue(): Slot = new Slot
+  }
+
+  def borrow(): ByteArrayOutputStream = {
+    val slot = threadLocal.get()
+    if (slot.depth != 0) new ByteArrayOutputStream
+    else {
+      var stream = slot.stream
+      if (stream eq null) {
+        stream = new ByteArrayOutputStream
+        slot.stream = stream
+      }
+      stream.reset()
+      slot.depth = 1
+      stream
+    }
+  }
+
+  def release(stream: ByteArrayOutputStream): Unit = {
+    val slot = threadLocal.get()
+    if (slot.stream eq stream) {
+      slot.depth = 0
+      stream.reset()
+      if (stream.capacity > MaxRetainedCapacity) {
+        slot.stream = null
+        threadLocal.remove()
+      }
+    }
+  }
 }

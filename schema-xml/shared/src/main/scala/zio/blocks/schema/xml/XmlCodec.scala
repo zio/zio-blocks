@@ -19,9 +19,10 @@ package zio.blocks.schema.xml
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{DynamicOptic, SchemaError}
 import zio.blocks.schema.SchemaError.ExpectationMismatch
-import zio.blocks.schema.codec.BinaryCodec
+import zio.blocks.schema.codec.Codec
 import zio.blocks.schema.json.{Json, JsonCodec}
 import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 import java.time._
 import java.util.{Currency, UUID}
 import scala.util.control.NonFatal
@@ -55,7 +56,7 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/xml/ XML]]
  */
-abstract class XmlCodec[A] extends BinaryCodec[A] {
+abstract class XmlCodec[A] extends Codec[A] {
 
   /**
    * Decodes a value from an XML tree. Unlike `decode`, it throws on a mismatch,
@@ -144,9 +145,9 @@ abstract class XmlCodec[A] extends BinaryCodec[A] {
    */
   def error(message: String): Nothing = throw new XmlCodecError(Nil, message)
 
-  override def decode(input: ByteBuffer): Either[SchemaError, A] = decode(input, ReaderConfig.default)
+  def decode(input: ByteBuffer): Either[SchemaError, A] = decode(input, ReaderConfig.default)
 
-  override def encode(value: A, output: ByteBuffer): Unit = encode(value, output, WriterConfig.default)
+  def encode(value: A, output: ByteBuffer): Unit = encode(value, output, WriterConfig.default)
 
   /**
    * Decodes a value from the remaining bytes of `input`, read as UTF-8, and
@@ -173,6 +174,18 @@ abstract class XmlCodec[A] extends BinaryCodec[A] {
 
   /** Decodes a value from UTF-8 bytes with the default [[ReaderConfig]]. */
   def decode(input: Array[Byte]): Either[SchemaError, A] = decode(input, ReaderConfig.default)
+
+  /**
+   * Decodes a value from the UTF-8 bytes of `input` between `from` (inclusive)
+   * and `to` (exclusive), with the default [[ReaderConfig]].
+   */
+  protected override def decodeSlice(input: Array[Byte], from: Int, to: Int): Either[SchemaError, A] =
+    try {
+      val content = new String(input, from, to - from, UTF_8)
+      new Right(decodeValue(XmlReader.read(content, ReaderConfig.default.copy(preserveWhitespace = true))))
+    } catch {
+      case err if NonFatal(err) => new Left(toError(err))
+    }
 
   /** Encodes a value as compact UTF-8 bytes without an XML declaration. */
   def encode(value: A): Array[Byte] = encode(value, WriterConfig.default)
@@ -255,7 +268,7 @@ abstract class XmlCodec[A] extends BinaryCodec[A] {
    */
   def encodeToString(value: A, config: WriterConfig): String = XmlWriter.write(encodeValue(value), config)
 
-  private[this] def toError(error: Throwable): SchemaError = new SchemaError(
+  private def toError(error: Throwable): SchemaError = new SchemaError(
     new ::(
       new ExpectationMismatch(
         error match {

@@ -85,13 +85,13 @@ Add a field or a new status, and both functions must change in step. A missing f
 
 ## Prerequisites
 
-Add the BSON module and the MongoDB Java driver to your build. The module runs on the JVM only, and the code in this guide compiles on Scala 2.13 and Scala 3:
+Add the BSON module and the MongoDB Java driver to your build. The module runs on the JVM only, and the code in this guide compiles on Scala 3.9 and 3.10:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-bson" % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
 libraryDependencies += "dev.zio" %% "zio-blocks-next-schema-bson" % "@VERSION@"
 
 // The synchronous MongoDB Java driver
@@ -179,7 +179,7 @@ val document: BsonDocument = ticketCodec.encoder.toBsonValue(loginBug).asDocumen
 println(document.toJson)
 ```
 
-Each case class field becomes a document field with the same name, `List` becomes an array, and nested case classes become nested documents. The `status` and `customerEmail` shapes are the module's defaults for sealed traits and for `Option`; the next sections change both.
+Each case class field becomes a document field with the same name, `List` becomes an array, and nested case classes become nested documents. The `status` and `customerEmail` shapes are the module's defaults for sealed traits and for `Option`; the next sections customize sealed traits and show an explicit `Option` override.
 
 To read the document back, `BsonDecoder#fromBsonValue` returns `Either[BsonDecoder.Error, Ticket]`:
 
@@ -218,10 +218,10 @@ println(ticketCodec.decoder.fromBsonValue(BsonDocument.parse(
 We create the id in the application with `new ObjectId()` before inserting the ticket, so the `Ticket` value and the stored document carry the same id from the start. The Java driver adds a generated `_id` to a document that has none, but a `Ticket` always has an id, so the codec always writes one.
 
 :::warning
-Don't make the id an `Option[ObjectId]` so the driver can fill it in. In 0.0.56 an `Option` is stored as a sub-document (see [Store Optional Fields](#store-optional-fields)), so `None` becomes the id `{"None": {}}`, and the second such insert fails with `E11000 duplicate key error ... dup key: { _id: { None: {} } }`.
+Don't make the id an `Option[ObjectId]` so the driver can fill it in. `None` is stored as BSON `null`, so the `_id` field is present as `null` rather than absent, and a second document with a `null` `_id` fails the unique index (`E11000 duplicate key error`).
 :::
 
-You don't need `BsonSchemaCodec.Config#withNativeObjectId` for this: the `ObjectIdSupport` import already selects the native type, and in 0.0.56 the setting changes nothing.
+You don't need `BsonSchemaCodec.Config#withNativeObjectId` for this: the `ObjectIdSupport` import already selects the native type, which is the default. Call `withNativeObjectId(false)` only if you want ObjectIds stored as their hex strings.
 
 <details>
   <summary>Runnable version, with setup from the previous section: <code>Step2ObjectIdExample.scala</code></summary>
@@ -268,7 +268,7 @@ statuses.foreach(status => println("  " + storedAs(Config.withClassNameMapping(_
 
 `NoDiscriminator` stores no case name, so the decoder tries the cases in order and keeps the first one that decodes; two cases with the same fields can't be told apart.
 
-A `Config` applies to every sealed trait in the codec, and in 0.0.56 that includes `Option`, so a whole-codec `DiscriminatorField` setting also changes how `customerEmail` is stored:
+A `Config` applies to sealed traits, not to `Option`: `Option` is always stored as its value or `null`, so a whole-codec `DiscriminatorField` setting leaves `customerEmail` unchanged:
 
 ```scala mdoc
 println(
@@ -327,7 +327,7 @@ A modifier on a type wins over the `Config` for that type. The same modifiers al
 
 ## Store Optional Fields
 
-In 0.0.56 the codec stores an `Option` like any other sealed trait: `Some` and `None` are its cases, so `customerEmail` becomes a small document:
+The codec stores an `Option` the way other MongoDB programs do: `None` is BSON `null` and `Some(x)` is the plain encoded `x`:
 
 ```scala mdoc
 def storedEmail(codec: BsonCodec[Ticket], ticket: Ticket): String =
@@ -337,7 +337,7 @@ println(storedEmail(ticketCodec, loginBug))
 println(storedEmail(ticketCodec, loginBug.copy(customerEmail = None)))
 ```
 
-The codec reads its own documents back, and the `= None` default on `customerEmail` lets it read a document that has no `customerEmail` field. A document written by another program, which stores a missing email as `null` and a present one as a plain string, fails to decode:
+A document with a missing field, a `null` field or a plain string decodes to `None`, `None` and `Some` respectively, and the `= None` default on `customerEmail` agrees with the missing-field rule:
 
 ```scala mdoc
 def decodeEmail(json: String) = ticketCodec.decoder.fromBsonValue(BsonDocument.parse(json)).map(_.customerEmail)
@@ -347,11 +347,7 @@ println(decodeEmail("""{"_id": {"$oid": "6720f1a2b3c4d5e6f7a8b9c0"}, "title": "L
 println(decodeEmail("""{"_id": {"$oid": "6720f1a2b3c4d5e6f7a8b9c0"}, "title": "Login fails on Safari", "status": {"Open": {}}, "customerEmail": "kim@example.com"}"""))
 ```
 
-:::warning
-Storing `Option` as `{"Some": {"value": ...}}` and `{"None": {}}` is a known bug in 0.0.56. It also means a query for tickets without an email must match `{"None": {}}` instead of `null`. Without the `= None` default, a document that lacks the field fails with `Missing required field: customerEmail`.
-:::
-
-Until that is fixed, we give `Option[String]` a codec of our own that stores `None` as BSON `null` and `Some` as the plain string. A `BsonCodec` is a pair of an encoder and a decoder; each has a method for the streaming `BsonWriter`/`BsonReader` path and one for whole `BsonValue`s:
+You can still give `Option[String]` a codec of your own when you want a custom policy, for example a different representation or validation. A `BsonCodec` is a pair of an encoder and a decoder; each has a method for the streaming `BsonWriter`/`BsonReader` path and one for whole `BsonValue`s:
 
 ```scala mdoc:silent
 import org.bson.{BsonNull, BsonReader, BsonString, BsonType, BsonValue, BsonWriter}
@@ -414,7 +410,7 @@ println(decodeEmailNullable("""{"_id": {"$oid": "6720f1a2b3c4d5e6f7a8b9c0"}, "ti
 println(decodeEmailNullable("""{"_id": {"$oid": "6720f1a2b3c4d5e6f7a8b9c0"}, "title": "Login fails on Safari", "status": {"Open": {}}, "customerEmail": "kim@example.com"}"""))
 ```
 
-The override covers `Option[String]` only; another optional type, such as `Option[Int]`, needs a codec of its own. A missing field still decodes through the `= None` default, because the codec reads a missing field from the field's default value. The rest of this guide stores tickets with `nullableTicketCodec`. [How to Override the Codec for One Type](./override-codec-for-one-type.md) shows more ways to replace part of a derived codec.
+The override covers `Option[String]` only; another optional type, such as `Option[Int]`, needs a codec of its own. A missing `Option` field decodes as `None` (or its schema default), because the built-in codec treats absent and `null` fields that way. The rest of this guide stores tickets with `nullableTicketCodec`. [How to Override the Codec for One Type](./override-codec-for-one-type.md) shows more ways to replace part of a derived codec.
 
 <details>
   <summary>Runnable version, with the codec in a shared file: <code>Step4OptionalFieldsExample.scala</code></summary>

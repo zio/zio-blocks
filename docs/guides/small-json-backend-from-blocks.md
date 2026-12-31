@@ -68,36 +68,66 @@ We build the backend in nine steps:
 
 We recommend reading from top to bottom — each section builds on the previous one.
 
-To follow along, add the modules the backend uses, plus the SQLite JDBC driver, to your `build.sbt`. Scala 3.3 to 3.8 use the `zio-blocks-*` artifacts:
+To follow along, add the modules the backend uses, plus the SQLite JDBC driver, to your `build.sbt`. Scala 3.9 use the `zio-blocks-*` artifacts:
 
 ```scala
-libraryDependencies ++= Seq(
-  "dev.zio"   %% "zio-blocks-schema"            % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-config"            % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-config-yaml"       % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-scope"             % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-sql"               % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-http-model"        % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-http-model-schema" % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-telemetry"         % "@VERSION@",
-  "org.xerial" % "sqlite-jdbc"                  % "3.53.4.0"
-)
+// ZIO Blocks schema module
+libraryDependencies += "dev.zio"   %% "zio-blocks-schema"            % "@VERSION@"
+
+// ZIO Blocks config module
+libraryDependencies += "dev.zio"   %% "zio-blocks-config"            % "@VERSION@"
+
+// ZIO Blocks config yaml module
+libraryDependencies += "dev.zio"   %% "zio-blocks-config-yaml"       % "@VERSION@"
+
+// ZIO Blocks scope module
+libraryDependencies += "dev.zio"   %% "zio-blocks-scope"             % "@VERSION@"
+
+// ZIO Blocks sql module
+libraryDependencies += "dev.zio"   %% "zio-blocks-sql"               % "@VERSION@"
+
+// ZIO Blocks http model module
+libraryDependencies += "dev.zio"   %% "zio-blocks-http-model"        % "@VERSION@"
+
+// ZIO Blocks http model schema module
+libraryDependencies += "dev.zio"   %% "zio-blocks-http-model-schema" % "@VERSION@"
+
+// ZIO Blocks telemetry module
+libraryDependencies += "dev.zio"   %% "zio-blocks-telemetry"         % "@VERSION@"
+
+// SQLite JDBC driver (used by the database examples)
+libraryDependencies += "org.xerial" % "sqlite-jdbc"                  % "3.53.4.0"
 ```
 
-Scala 3.9 and newer use the `zio-blocks-next-*` artifacts instead, and need the `-experimental` compiler flag:
+Scala 3.10 and newer use the `zio-blocks-next-*` artifacts instead, and need the `-experimental` compiler flag:
 
 ```scala
-libraryDependencies ++= Seq(
-  "dev.zio"   %% "zio-blocks-next-schema"            % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-config"            % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-config-yaml"       % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-scope"             % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-sql"               % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-http-model"        % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-http-model-schema" % "@VERSION@",
-  "dev.zio"   %% "zio-blocks-next-telemetry"         % "@VERSION@",
-  "org.xerial" % "sqlite-jdbc"                       % "3.53.4.0"
-)
+// ZIO Blocks schema for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-schema"            % "@VERSION@"
+
+// ZIO Blocks config for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-config"            % "@VERSION@"
+
+// ZIO Blocks config yaml for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-config-yaml"       % "@VERSION@"
+
+// ZIO Blocks scope for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-scope"             % "@VERSION@"
+
+// ZIO Blocks sql for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-sql"               % "@VERSION@"
+
+// ZIO Blocks http model for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-http-model"        % "@VERSION@"
+
+// ZIO Blocks http model schema for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-http-model-schema" % "@VERSION@"
+
+// ZIO Blocks telemetry for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio"   %% "zio-blocks-next-telemetry"         % "@VERSION@"
+
+// SQLite JDBC driver (used by the database examples)
+libraryDependencies += "org.xerial" % "sqlite-jdbc"                       % "3.53.4.0"
 scalacOptions += "-experimental"
 ```
 
@@ -438,7 +468,7 @@ object Demo {
 The code above:
 
 - `Paging.intParam` turns `QueryParamError.Missing` into the default and every other error into an `ApiError` with the error's own message.
-- `Paging.check` adds the range checks. No decoder checks ranges for us, so `Paging.from` does it after decoding.
+- `Paging.check` adds the range checks. `Schema` `Validation` constraints are checked by the decoders, but the plain `Int` schema used here carries none, so `Paging.from` checks the configured maximum after decoding.
 - `Paging.from` chains the steps in a `for` comprehension: the first `Left` stops it, and that error is what the client sees.
 - `Demo` builds requests from strings and prints responses, so we can try code that takes a `Request` without starting a server. A JSON body needs `Body.fromArray` with the `application/json` content type; `Body.fromString` is always `text/plain`.
 
@@ -452,7 +482,7 @@ List("/books", "/books?limit=1&offset=2", "/books?limit=abc", "/books?limit=500"
 A plain `/books` gets the default page, and every bad value gets its own message.
 
 :::caution
-`request.queryOrElse("limit", 20)` looks like a shorter way to write `Paging.intParam`, but it also falls back to the default when the value is malformed, so `?limit=abc` would quietly return the first page. Match on `request.query` when bad input must be rejected.
+`request.queryOrElse("limit", 20)` looks like a shorter way to write `Paging.intParam`, but it throws `IllegalArgumentException` for a malformed value such as `?limit=abc`, so it does not produce a 400 JSON error the way `Paging.intParam` does. Match on `request.query` when bad input must be rejected with an `ApiError`.
 :::
 
 [How to Validate Query Parameters and Headers and Answer 400](./validate-query-parameters-and-headers.md) goes further: optional parameters that still reject malformed values, range checks, typed headers, and one JSON 400 that names every bad parameter. The [Schema-Based Typed Access](../reference/http-model/schema.md) reference covers `RequestSchemaOps#query`, `RequestSchemaOps#queryAll` and `RequestSchemaOps#queryOrElse`.
@@ -556,7 +586,7 @@ class RequestTelemetry {
 
   def countsByStatus(): List[(Long, Long)] =
     requests.collect() match {
-      case MetricData.SumData(points) =>
+      case MetricData.SumData(points, _, _) =>
         points.map(p => p.attributes.get(RequestTelemetry.status).getOrElse(0L) -> p.value).sorted
       case _ => Nil
     }
@@ -1096,4 +1126,5 @@ You now have a small backend built entirely from ZIO Blocks, and you know where 
 - **Go deeper on settings.** [How to Feed Configuration into a Wire Dependency Graph](./feed-config-into-a-wire-graph.md) and [Build a Typed Configuration Loader](./typed-config-loader.md) cover secrets, formats and testing settings.
 - **Go deeper on resources.** [Compile-Time Resource Safety with Scope](./compile-time-resource-safety-with-scope.md) explains how scopes keep services from escaping.
 - **Protect the endpoints.** [How to Issue and Verify JWTs](./issue-and-verify-jwts.md) shows how to sign and check tokens; [How to Protect an Endpoint with JWT Bearer Tokens](./protect-endpoints-with-jwt.md) shows how to check them on each request.
+- **Share the model with a browser.** [Share One Model Between a Scala.js Page and a JVM Server](./share-one-model-between-scala-js-and-the-jvm.md) decodes the same JSON in Scala.js with the same `Schema`.
 - **Look up the APIs.** The reference pages for [the HTTP model](../reference/http-model/index.md), [config](../reference/config/index.md), [sql](../reference/sql/index.md), [Resource](../reference/resource-management/resource.md) and [telemetry](../reference/telemetry/index.md) list every operation.

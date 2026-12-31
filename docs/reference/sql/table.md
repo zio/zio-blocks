@@ -181,7 +181,7 @@ The Element Access category exposes `columns`, which returns the SQL column name
 
 #### `columns` — Column names in codec order
 
-`Table#columns` returns an `IndexedSeq[String]` of the SQL column names for this table, in the same order as the underlying `DbCodec[A]`. The names are drawn from the validated `columnsMeta` and have already been checked to be legal SQL identifiers at construction time. Access is O(1) since the sequence is built once during construction.
+`Table#columns` returns an `IndexedSeq[String]` of the SQL column names for this table, in the order of `columnsMeta`. The names come from `columnsMeta`, not from the `DbCodec[A]`, so they can differ from the codec's columns for nested and collection fields, and they have already been checked to be legal SQL identifiers at construction time. Each call maps the validated metadata to names, so the cost grows with the number of columns.
 
 ```scala
 final case class Table[A](...) {
@@ -210,7 +210,7 @@ The DDL Generation category provides `createTable` and `dropTable`, which produc
 
 #### `createTable` — Generate a CREATE TABLE statement
 
-`Table#createTable` accepts a `SqlDialect` and returns a `Frag` whose SQL text is a `CREATE TABLE IF NOT EXISTS` statement. Each column definition uses the dialect's `typeName` method to convert the column's `DbValue` representative to the appropriate SQL type string (for example, `DbValue.DbString` becomes `TEXT` in PostgreSQL and `TEXT` in SQLite; `DbValue.DbInt` becomes `INTEGER` in both). Non-nullable columns carry a `NOT NULL` constraint; nullable columns do not. The statement declares no `PRIMARY KEY` or `UNIQUE` constraint, not even on the column that a `Repo` uses as its ID, so in 0.0.56 `Repo#insertOrUpdate` fails on a table made by `createTable`, a known bug; create the table yourself for it (see [Repo](./repo.md)).
+`Table#createTable` accepts a `SqlDialect` and returns a `Frag` whose SQL text is a `CREATE TABLE IF NOT EXISTS` statement, with the table and column names double-quoted. Each column definition uses the dialect's `typeName` method to convert the column's `DbValue` representative to the appropriate SQL type string (for example, `DbValue.DbString` becomes `TEXT` in PostgreSQL and `TEXT` in SQLite; `DbValue.DbInt` becomes `INTEGER` in both). Non-nullable columns carry a `NOT NULL` constraint; nullable columns do not. The statement declares no `PRIMARY KEY` or `UNIQUE` constraint, not even on the column that a `Repo` uses as its ID, so in 0.0.56 `Repo#insertOrUpdate` fails on a table made by `createTable`, a known bug; create the table yourself for it (see [Repo](./repo.md)).
 
 ```scala
 final case class Table[A](...) {
@@ -234,15 +234,13 @@ val createPg = table.createTable(SqlDialect.PostgreSQL).sql(SqlDialect.PostgreSQ
 val createSq = table.createTable(SqlDialect.SQLite).sql(SqlDialect.SQLite)
 ```
 
-:::caution[Nested Records and Collections]
-`Table.derived` computes its column list from the `Schema` on its own, not from the row codec, and in 0.0.56 the two disagree for some field types, a known bug. A nested case class field becomes `<field>_<subfield>` columns, but the codec stores it as one JSON column unless the field is annotated with `@Modifier.config("sql.inline", "true")`, so without the annotation the table and the codec have different columns and `Repo#insert` fails. A `List`, `Set`, `Map` or other collection field, and a sealed trait whose cases have fields, make `Table.derived` and `Repo.derived` throw `UnsupportedOperationException` before any SQL runs. An enumeration of case objects becomes a `TEXT` column.
-
-So `Table.derived`, `Repo.derived` and `Table#createTable` work only for records whose nested record fields carry `sql.inline`. To keep a field as a JSON column, build the `Table` with `Table.apply` from the codec's own `DbCodec#columns`, pass it to `Repo.apply`, and write the `CREATE TABLE` statement by hand. No dialect emits `JSONB`, so a JSON column on PostgreSQL must be declared `JSONB` yourself. [How to Map Custom Column Types](../../guides/map-custom-column-types.md#store-a-nested-case-class-as-json) shows both.
+:::note[Nested Records and Collections]
+`Table.derived` reads its columns from the row codec. A nested record field becomes one JSON column unless it has `@Modifier.config("sql.inline", "true")` (or the enclosing record has `sql.inline_fields`), in which case it spreads into `<field>_<subfield>` columns. A `List`, `Set`, `Map`, a dynamic value, or a sealed trait with fields is one JSON column; it no longer throws. An enumeration of case objects is a `TEXT` column. A `given DbCodec[A]` in scope shapes the columns (for example a row codec built with `DbCodec.derivedWith` and `DbCodec#withRepresentative`); `Table.derived(name, codec)` is the explicit escape hatch for a one-off codec.
 :::
 
 #### `dropTable` — Generate a DROP TABLE statement
 
-`Table#dropTable` returns a `Frag` whose SQL text is `DROP TABLE IF EXISTS <name>`, with no parameters and no dialect argument. Because `DROP TABLE` syntax is uniform across the supported dialects, a single `Frag` is correct for any `SqlDialect`. Render the fragment with `Frag#sql` to obtain the final SQL string.
+`Table#dropTable` returns a `Frag` whose SQL text is `DROP TABLE IF EXISTS "<name>"`, with no parameters and no dialect argument and the table name double-quoted. Because `DROP TABLE` syntax is uniform across the supported dialects, a single `Frag` is correct for any `SqlDialect`. Render the fragment with `Frag#sql` to obtain the final SQL string.
 
 ```scala
 final case class Table[A](...) {

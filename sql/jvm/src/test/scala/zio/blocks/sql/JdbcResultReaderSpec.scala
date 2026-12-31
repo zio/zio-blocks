@@ -68,7 +68,7 @@ object JdbcResultReaderSpec extends ZIOSpecDefault {
         utcCals(0).getTimeZone.getID == "UTC"
       )
     },
-    test("isNull(index) records wasNull per column and resets per row") {
+    test("isNull(index) answers for unread and read columns and resets per row") {
       withSqlite { conn =>
         val stmt = conn.createStatement()
         stmt.executeUpdate("CREATE TABLE null_bitmap_rt (a INTEGER, b TEXT)")
@@ -76,31 +76,31 @@ object JdbcResultReaderSpec extends ZIOSpecDefault {
         stmt.executeUpdate("INSERT INTO null_bitmap_rt (a, b) VALUES (7, NULL)")
         val rs = new JdbcResultSet(stmt.executeQuery("SELECT a, b FROM null_bitmap_rt ORDER BY rowid"))
         try {
-          val hasRow1   = rs.next()
-          val reader    = rs.reader
-          val unread1_1 = reader.isNull(1)
-          val unread1_2 = reader.isNull(2)
-          val int1      = reader.getInt(1)
-          val null1     = reader.isNull(1)
-          val str1      = reader.getString(2)
-          val nonNull2  = reader.isNull(2)
-          val hasRow2   = rs.next()
-          val reset1_1  = reader.isNull(1)
-          val reset1_2  = reader.isNull(2)
-          val int2      = reader.getInt(1)
-          val null2     = reader.isNull(1)
-          val str2      = reader.getString(2)
-          val null22    = reader.isNull(2)
+          val hasRow1  = rs.next()
+          val reader   = rs.reader
+          val unread11 = reader.isNull(1)
+          val unread12 = reader.isNull(2)
+          val int1     = reader.getInt(1)
+          val null1    = reader.isNull(1)
+          val str1     = reader.getString(2)
+          val nonNull2 = reader.isNull(2)
+          val hasRow2  = rs.next()
+          val reset11  = reader.isNull(1)
+          val reset12  = reader.isNull(2)
+          val int2     = reader.getInt(1)
+          val null2    = reader.isNull(1)
+          val str2     = reader.getString(2)
+          val null22   = reader.isNull(2)
           assertTrue(
             hasRow1 && hasRow2,
-            !unread1_1,
-            !unread1_2,
+            unread11,
+            !unread12,
             int1 == 0,
             null1,
             str1 == "x",
             !nonNull2,
-            !reset1_1,
-            !reset1_2,
+            !reset11,
+            reset12,
             int2 == 7,
             !null2,
             str2 == null,
@@ -112,7 +112,7 @@ object JdbcResultReaderSpec extends ZIOSpecDefault {
         }
       }
     },
-    test("isNull(label) records wasNull for label-based reads") {
+    test("isNull(label) answers for unread and read columns") {
       withSqlite { conn =>
         val stmt = conn.createStatement()
         stmt.executeUpdate("CREATE TABLE null_bitmap_label_rt (a INTEGER, b TEXT)")
@@ -129,7 +129,7 @@ object JdbcResultReaderSpec extends ZIOSpecDefault {
           val nonNullB = reader.isNull("b")
           assertTrue(
             hasRow,
-            !unreadA,
+            unreadA,
             !unreadB,
             intA == 0,
             nullA,
@@ -141,6 +141,61 @@ object JdbcResultReaderSpec extends ZIOSpecDefault {
           stmt.close()
         }
       }
+    },
+    test("getBigDecimal records NULL for the first column read without failing on sqlite") {
+      withSqlite { conn =>
+        val stmt = conn.createStatement()
+        stmt.executeUpdate("CREATE TABLE dec_null_rt (price NUMERIC)")
+        stmt.executeUpdate("INSERT INTO dec_null_rt (price) VALUES (NULL)")
+        val rs = new JdbcResultSet(stmt.executeQuery("SELECT price FROM dec_null_rt"))
+        try {
+          val hasRow  = rs.next()
+          val reader  = rs.reader
+          val value   = reader.getBigDecimal(1)
+          val isNull  = reader.isNull(1)
+          val rsLabel = new JdbcResultSet(stmt.executeQuery("SELECT price AS value FROM dec_null_rt"))
+          try {
+            val hasRowLabel = rsLabel.next()
+            val labelReader = rsLabel.reader
+            val labelValue  = labelReader.getBigDecimal("value")
+            val labelIsNull = labelReader.isNull("value")
+            assertTrue(hasRow, value == null, isNull, hasRowLabel, labelValue == null, labelIsNull)
+          } finally rsLabel.close()
+        } finally {
+          rs.close()
+          stmt.close()
+        }
+      }
+    },
+    test("getArrayObjects(index) boxes primitive array elements and frees the SQL array") {
+      val calls  = ArrayBuffer.empty[String]
+      val reader = new JdbcResultReader(resultSetWithArray(calls, Array(1, 2, 3)))
+
+      val elements = reader.getArrayObjects(2)
+
+      assertTrue(
+        elements.toList == List(Int.box(1), Int.box(2), Int.box(3)),
+        calls.contains("free")
+      )
+    },
+    test("getArrayObjects(label) returns object array elements and frees the SQL array") {
+      val calls  = ArrayBuffer.empty[String]
+      val reader = new JdbcResultReader(resultSetWithArray(calls, Array("a", "b")))
+
+      val elements = reader.getArrayObjects("tags")
+
+      assertTrue(
+        elements.toList == List("a", "b"),
+        calls.contains("free")
+      )
+    },
+    test("getArrayObjects returns null for a SQL NULL array") {
+      val calls  = ArrayBuffer.empty[String]
+      val reader = new JdbcResultReader(resultSetWithArray(calls, null))
+
+      val elements = reader.getArrayObjects(1)
+
+      assertTrue(elements == null, !calls.contains("free"))
     }
   )
 
@@ -163,6 +218,38 @@ object JdbcResultReaderSpec extends ZIOSpecDefault {
           case other      => throw new UnsupportedOperationException(s"Unexpected ResultSet method: $other")
         }
       }
+    }
+
+    Proxy
+      .newProxyInstance(getClass.getClassLoader, Array(classOf[ResultSet]), handler)
+      .asInstanceOf[ResultSet]
+  }
+
+  private def resultSetWithArray(calls: ArrayBuffer[String], raw: AnyRef): ResultSet = {
+    val array = Proxy
+      .newProxyInstance(
+        getClass.getClassLoader,
+        Array(classOf[java.sql.Array]),
+        new InvocationHandler {
+          override def invoke(proxy: Any, method: Method, args: Array[AnyRef] | Null): AnyRef =
+            method.getName match {
+              case "getArray" => raw
+              case "free"     => calls += "free"; null
+              case "toString" => "JdbcResultReaderSpec.ArrayProxy"
+              case other      => throw new UnsupportedOperationException(s"Unexpected Array method: $other")
+            }
+        }
+      )
+      .asInstanceOf[java.sql.Array]
+
+    val handler = new InvocationHandler {
+      override def invoke(proxy: Any, method: Method, args: Array[AnyRef] | Null): AnyRef =
+        method.getName match {
+          case "getArray" => if (raw == null) null else array
+          case "wasNull"  => java.lang.Boolean.FALSE
+          case "toString" => "JdbcResultReaderSpec.ResultSetWithArray"
+          case other      => throw new UnsupportedOperationException(s"Unexpected ResultSet method: $other")
+        }
     }
 
     Proxy

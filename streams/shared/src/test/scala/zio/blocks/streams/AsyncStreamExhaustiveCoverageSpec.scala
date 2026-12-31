@@ -46,7 +46,7 @@ object AsyncStreamExhaustiveCoverageSpec extends StreamsBaseSpec {
     Reader.fromChunk(Chunk.fromIterable(values)).toAsync
 
   private def asyncStream[A: JvmType.Infer](values: A*): Stream[Nothing, A] =
-    Stream.fromReader[Nothing, A](async(values: _*))
+    Stream.fromReader[Nothing, A](async(values*))
 
   private def materialize[E, A](stream: Stream[E, A]): Reader.AsyncReader[A] =
     AsyncInterpreter.fromStream(stream).toReader[A]
@@ -425,8 +425,8 @@ object AsyncStreamExhaustiveCoverageSpec extends StreamsBaseSpec {
       val defect                   = new RuntimeException("sink-defect")
       val trusted                  = StreamError.sink("typed")
       def sink(failure: Throwable) = new Sink[String, Int, Unit] {
-        private[streams] def drain(reader: Reader.SyncReader[_]): Unit         = ()
-        private[streams] def drain(reader: Reader.AsyncReader[_]): Async[Unit] = throw failure
+        private[streams] def drain(reader: Reader.SyncReader[?]): Unit         = ()
+        private[streams] def drain(reader: Reader.AsyncReader[?]): Async[Unit] = throw failure
       }
       for {
         a <- runAsync(Stream(1).runAsync(sink(defect)).either)

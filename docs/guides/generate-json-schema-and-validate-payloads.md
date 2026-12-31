@@ -55,10 +55,10 @@ In this guide, we derive the contract from the case class itself, so it changes 
 Add the schema module to your `build.sbt`:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-schema" % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
 libraryDependencies += "dev.zio" %% "zio-blocks-next-schema" % "@VERSION@"
 ```
 
@@ -269,17 +269,13 @@ catalogSchema.jsonCodec.decode(
 }
 ```
 
-:::warning
-The first stage treats every property listed in `"properties"` as required, even when `"required"` leaves it out. The Zionomicon submission, which conforms to the catalog schema, fails to decode because it has no `isbn`:
+Only properties listed in `"required"` must be present. The Zionomicon submission, which conforms to the catalog schema and leaves out the optional `isbn`, decodes successfully:
 
 ```scala mdoc
 println(
   catalogSchema.jsonCodec.decode("""{"title":"Zionomicon","firstAuthor":"John A. De Goes","year":2024}""")
 )
 ```
-
-When payloads may leave out optional properties, parse them with `Json.parse` and validate them with `JsonSchema#check`, as in the previous section.
-:::
 
 ## Typed Decoding or JSON Schema Validation?
 
@@ -365,7 +361,7 @@ sbt "runMain generatejsonschemaandvalidatepayloads.Step2ValidatePayloadsExample"
 
 ### Load an External Schema
 
-This example parses the catalog team's JSON Schema with `JsonSchema.parse`, checks payloads against it, and decodes payloads through `Schema.fromJsonSchema`, including the payload without an `isbn` that the decoder rejects.
+This example parses the catalog team's JSON Schema with `JsonSchema.parse`, checks payloads against it, and decodes payloads through `Schema.fromJsonSchema`, including the conforming payload that omits the optional `isbn`.
 
 <details>
   <summary>schema-examples/src/main/scala/generatejsonschemaandvalidatepayloads/Step3ExternalSchemaExample.scala</summary>

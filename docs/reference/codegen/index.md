@@ -81,10 +81,11 @@ OpenAPI → Scala    Smithy → Scala    Protobuf → Scala    JSON Schema → S
 Add the library to your project:
 
 ```scala
+// ZIO Blocks codegen module
 libraryDependencies += "dev.zio" %% "zio-blocks-codegen" % "@VERSION@"
 ```
 
-Supported Scala versions: 2.13.x and 3.x
+Supported Scala versions: 3.9.x and 3.10.x
 
 ## Overview
 
@@ -286,9 +287,9 @@ val file = ScalaFile(
 )
 ```
 
-## Cross-Scala Compatibility
+## Output Dialects
 
-The emitter handles both **Scala 3** and **Scala 2** natively:
+The emitter writes either **Scala 3** or **Scala 2** source. The codegen module itself builds on Scala 3 only, so the dialect is a property of the output, not of the library:
 
 - **Scala 3 features**: Enums, derives clauses, `*` imports, `as` renames, opaque types
 - **Scala 2 fallback**: Sealed traits, `_` imports, `=>` renames, type aliases

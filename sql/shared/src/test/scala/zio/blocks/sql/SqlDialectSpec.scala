@@ -49,6 +49,9 @@ object SqlDialectSpec extends ZIOSpecDefault {
       test("DbString -> TEXT") {
         assertTrue(SqlDialect.PostgreSQL.typeName(DbValue.DbString("x")) == "TEXT")
       },
+      test("DbJsonb -> JSONB") {
+        assertTrue(SqlDialect.PostgreSQL.typeName(DbValue.DbJsonb("{}")) == "JSONB")
+      },
       test("DbBigDecimal -> NUMERIC") {
         assertTrue(
           SqlDialect.PostgreSQL.typeName(DbValue.DbBigDecimal(scala.BigDecimal("1"))) == "NUMERIC"
@@ -109,6 +112,11 @@ object SqlDialectSpec extends ZIOSpecDefault {
           SqlDialect.PostgreSQL.typeName(DbValue.DbArray("varchar", IndexedSeq("a"))) == "TEXT[]"
         )
       },
+      test("Raw renders its driver-specific SQL type name") {
+        assertTrue(
+          SqlDialect.PostgreSQL.typeName(DbValue.Raw("vector", "[1,2,3]")) == "vector"
+        )
+      },
       test("paramPlaceholder(1) -> ?") {
         assertTrue(SqlDialect.PostgreSQL.paramPlaceholder(1) == "?")
       },
@@ -143,6 +151,9 @@ object SqlDialectSpec extends ZIOSpecDefault {
       },
       test("DbString -> TEXT") {
         assertTrue(SqlDialect.SQLite.typeName(DbValue.DbString("x")) == "TEXT")
+      },
+      test("DbJsonb -> TEXT") {
+        assertTrue(SqlDialect.SQLite.typeName(DbValue.DbJsonb("{}")) == "TEXT")
       },
       test("DbBigDecimal -> TEXT") {
         assertTrue(

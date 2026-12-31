@@ -27,6 +27,46 @@ import scala.annotation.switch
 import scala.reflect.ClassTag
 import scala.util.control.NonFatal
 
+/**
+ * Derives a [[MessagePackCodec]] from a schema. [[MessagePackFormat]] uses it,
+ * so `Schema#derive(MessagePackFormat)` and
+ * `Schema#derive(MessagePackCodecDeriver)` derive codecs the same way. A
+ * derived codec lays values out as follows:
+ *
+ *   - A primitive value: as the codec of its type in the companion object of
+ *     [[MessagePackCodec]] writes it.
+ *   - A record: a map from field names to field values, in the order of the
+ *     fields. Decoding takes the entries in any order and accepts a map that
+ *     leaves out fields when each omitted field has a default value (or is an
+ *     `Option`, which decodes as `None`). Extra entries fail with a message
+ *     such as `Expected at most 2 fields, got: 3`, a repeated key with
+ *     `Duplicate field: ...`, an unknown name with `Unknown field: ...`, and a
+ *     missing field without a default or `Option` type with
+ *     `Missing field: ...`. Decoding fails when nesting exceeds 512 levels.
+ *   - An `Option`: an array of no element for `None` and of one element for
+ *     `Some`. Nil fails with `Expected array header, got: 192`.
+ *   - An `Either`: a map of one entry whose key is `left` or `right`.
+ *   - Any other variant, such as a sealed trait: a two-element array holding
+ *     the index of the case, an int counted from 0 in the order of the schema's
+ *     cases, and the case's own value (an empty map for a case object). Each
+ *     variant is one MessagePack value, so other MessagePack readers and the
+ *     module's own `DynamicValue` codec keep the enclosing map or array
+ *     aligned.
+ *   - A sequence: an array. A map: a MessagePack map whose keys the key type's
+ *     codec writes, so a `Map[Int, String]` has int keys.
+ *   - A wrapper, such as a schema made with `transform`: the wrapped value.
+ *   - A `DynamicValue`: a lossless two-element array `[typeTag, value]`, where
+ *     `typeTag` names the exact primitive type (`Int`, `Byte`, `Unit`, ...), or
+ *     is `Record`, `Variant`, `Sequence`, `Map` or `Null`. Record fields,
+ *     variant cases and map entries are encoded as two-element arrays, so every
+ *     `DynamicValue` round-trips with its primitive types and kind intact.
+ *
+ * Decoding errors carry the path to the failing value: `.sensor` for a field,
+ * `.at(1)` for an element of a sequence, `.atKey(1)` for the value of a map
+ * entry and `.at(0)` for its key (the index of the entry), `.when[Offline]` for
+ * a case of a variant (`.when[Some]`, `.when[Left]` and `.when[Right]` for
+ * `Option` and `Either`), and `.wrapped` for the inside of a wrapper.
+ */
 object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
   import MessagePackCodec._
 
@@ -99,7 +139,13 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
           val field        = fields(idx)
           val fieldName    = field.name
           val fieldReflect = field.value
-          val info         = new FieldInfo(DynamicOptic.Node.Field(fieldName), idx, Reflect.typeTag(fieldReflect))
+          val info         = new FieldInfo(
+            DynamicOptic.Node.Field(fieldName),
+            idx,
+            Reflect.typeTag(fieldReflect),
+            getDefaultValue(fieldReflect),
+            fieldReflect.isOption
+          )
           info.setName(fieldName)
           infos(idx) = info
           idx += 1
@@ -130,42 +176,53 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
         map
       } else null
       new MessagePackCodec[A] {
-        private[this] val deconstructor = recordBinding.deconstructor
-        private[this] val constructor   = recordBinding.constructor
-        private[this] val fieldInfos    = infos
-        private[this] val fieldLookup   = fieldNameMap
-        private[this] val usedRegisters = constructor.usedRegisters
+        private val deconstructor = recordBinding.deconstructor
+        private val constructor   = recordBinding.constructor
+        private val fieldInfos    = infos
+        private val fieldLookup   = fieldNameMap
+        private val usedRegisters = constructor.usedRegisters
 
         def decodeValue(in: MessagePackReader): A = {
-          val fieldLen = fieldInfos.length
-          val regs     = Registers(usedRegisters)
-          val mapSize  = in.readMapHeader()
-          if (mapSize != fieldLen) error(s"Expected $fieldLen fields, got: $mapSize")
-          var idx = 0
-          while (idx < mapSize) {
-            val fieldName = in.readString()
-            val fieldIdx  = if (fieldLookup != null) {
-              val mapIdx = fieldLookup.get(fieldName)
-              if (mapIdx == null) error(s"Unknown field: $fieldName")
-              mapIdx.intValue()
-            } else {
-              var i     = 0
-              var found = -1
-              while (i < fieldLen && found < 0) {
-                if (fieldInfos(i).name == fieldName) found = i
-                i += 1
+          in.enterNested()
+          try {
+            val fieldLen = fieldInfos.length
+            val regs     = Registers(usedRegisters)
+            val mapSize  = in.readMapHeader()
+            if (mapSize > fieldLen) error(s"Expected at most $fieldLen fields, got: $mapSize")
+            val seen = new Array[Boolean](fieldLen)
+            var idx  = 0
+            while (idx < mapSize) {
+              val fieldName = in.readString()
+              val fieldIdx  = if (fieldLookup != null) {
+                val mapIdx = fieldLookup.get(fieldName)
+                if (mapIdx == null) error(s"Unknown field: $fieldName")
+                mapIdx.intValue()
+              } else {
+                var i     = 0
+                var found = -1
+                while (i < fieldLen && found < 0) {
+                  if (fieldInfos(i).name == fieldName) found = i
+                  i += 1
+                }
+                if (found < 0) error(s"Unknown field: $fieldName")
+                found
               }
-              if (found < 0) error(s"Unknown field: $fieldName")
-              found
+              if (seen(fieldIdx)) error(s"Duplicate field: $fieldName")
+              seen(fieldIdx) = true
+              val fieldInfo = fieldInfos(fieldIdx)
+              try fieldInfo.readValue(in, regs, 0)
+              catch {
+                case err if NonFatal(err) => error(fieldInfo.span, err)
+              }
+              idx += 1
             }
-            val fieldInfo = fieldInfos(fieldIdx)
-            try fieldInfo.readValue(in, regs, 0)
-            catch {
-              case err if NonFatal(err) => error(fieldInfo.span, err)
+            var missingIdx = 0
+            while (missingIdx < fieldLen) {
+              if (!seen(missingIdx)) fieldInfos(missingIdx).setMissingValue(regs, 0)
+              missingIdx += 1
             }
-            idx += 1
-          }
-          constructor.construct(regs, 0)
+            constructor.construct(regs, 0)
+          } finally in.exitNested()
         }
 
         def encodeValue(value: A, out: MessagePackWriter): Unit = {
@@ -205,37 +262,40 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
         val valueReflect = someRecord.fields(0).value
         D.instance(valueReflect.metadata).map { valueCodec =>
           new MessagePackCodec[A] {
-            private[this] val discriminator = variantBinding.discriminator
-            private[this] val constructor   = someBinding.constructor
-            private[this] val deconstructor = someBinding.deconstructor
-            private[this] val codec         = valueCodec
-            private[this] val typeTag       = Reflect.typeTag(valueReflect)
-            private[this] val usedRegisters = constructor.usedRegisters
+            private val discriminator = variantBinding.discriminator
+            private val constructor   = someBinding.constructor
+            private val deconstructor = someBinding.deconstructor
+            private val codec         = valueCodec
+            private val typeTag       = Reflect.typeTag(valueReflect)
+            private val usedRegisters = constructor.usedRegisters
 
             def decodeValue(in: MessagePackReader): A = {
-              val arrLen = in.readArrayHeader()
-              if (arrLen == 0) None
-              else if (arrLen == 1) {
-                val regs = Registers(usedRegisters)
-                try {
-                  val innerValue = codec.decodeValue(in)
-                  (typeTag: @switch) match {
-                    case 0 => regs.setObject(0, innerValue.asInstanceOf[AnyRef])
-                    case 1 => regs.setInt(0, innerValue.asInstanceOf[Int])
-                    case 2 => regs.setLong(0, innerValue.asInstanceOf[Long])
-                    case 3 => regs.setFloat(0, innerValue.asInstanceOf[Float])
-                    case 4 => regs.setDouble(0, innerValue.asInstanceOf[Double])
-                    case 5 => regs.setBoolean(0, innerValue.asInstanceOf[Boolean])
-                    case 6 => regs.setByte(0, innerValue.asInstanceOf[Byte])
-                    case 7 => regs.setChar(0, innerValue.asInstanceOf[Char])
-                    case 8 => regs.setShort(0, innerValue.asInstanceOf[Short])
-                    case _ =>
+              in.enterNested()
+              try {
+                val arrLen = in.readArrayHeader()
+                if (arrLen == 0) None
+                else if (arrLen == 1) {
+                  val regs = Registers(usedRegisters)
+                  try {
+                    val innerValue = codec.decodeValue(in)
+                    (typeTag: @switch) match {
+                      case 0 => regs.setObject(0, innerValue.asInstanceOf[AnyRef])
+                      case 1 => regs.setInt(0, innerValue.asInstanceOf[Int])
+                      case 2 => regs.setLong(0, innerValue.asInstanceOf[Long])
+                      case 3 => regs.setFloat(0, innerValue.asInstanceOf[Float])
+                      case 4 => regs.setDouble(0, innerValue.asInstanceOf[Double])
+                      case 5 => regs.setBoolean(0, innerValue.asInstanceOf[Boolean])
+                      case 6 => regs.setByte(0, innerValue.asInstanceOf[Byte])
+                      case 7 => regs.setChar(0, innerValue.asInstanceOf[Char])
+                      case 8 => regs.setShort(0, innerValue.asInstanceOf[Short])
+                      case _ =>
+                    }
+                    constructor.construct(regs, 0)
+                  } catch {
+                    case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Some"), err)
                   }
-                  constructor.construct(regs, 0)
-                } catch {
-                  case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Some"), err)
-                }
-              } else error(s"Expected Option array of 0 or 1, got: $arrLen")
+                } else error(s"Expected Option array of 0 or 1, got: $arrLen")
+              } finally in.exitNested()
             }.asInstanceOf[A]
 
             def encodeValue(value: A, out: MessagePackWriter): Unit = {
@@ -267,25 +327,28 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
         D.instance(leftValueReflect.metadata).zip(D.instance(rightValueReflect.metadata)).map {
           case (leftValueCodec, rightValueCodec) =>
             new MessagePackCodec[A] {
-              private[this] val discriminator = variantBinding.discriminator
-              private[this] val leftCodec     = leftValueCodec.asInstanceOf[MessagePackCodec[Any]]
-              private[this] val rightCodec    = rightValueCodec.asInstanceOf[MessagePackCodec[Any]]
+              private val discriminator = variantBinding.discriminator
+              private val leftCodec     = leftValueCodec.asInstanceOf[MessagePackCodec[Any]]
+              private val rightCodec    = rightValueCodec.asInstanceOf[MessagePackCodec[Any]]
 
               def decodeValue(in: MessagePackReader): A = {
-                val mapSize = in.readMapHeader()
-                if (mapSize != 1) error(s"Expected Either map of 1, got: $mapSize")
-                val key = in.readString()
-                if (key == "left") {
-                  try new Left(leftCodec.decodeValue(in)).asInstanceOf[A]
-                  catch {
-                    case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Left"), err)
-                  }
-                } else if (key == "right") {
-                  try new Right(rightCodec.decodeValue(in)).asInstanceOf[A]
-                  catch {
-                    case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Right"), err)
-                  }
-                } else error(s"Expected 'left' or 'right', got: $key")
+                in.enterNested()
+                try {
+                  val mapSize = in.readMapHeader()
+                  if (mapSize != 1) error(s"Expected Either map of 1, got: $mapSize")
+                  val key = in.readString()
+                  if (key == "left") {
+                    try new Left(leftCodec.decodeValue(in)).asInstanceOf[A]
+                    catch {
+                      case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Left"), err)
+                    }
+                  } else if (key == "right") {
+                    try new Right(rightCodec.decodeValue(in)).asInstanceOf[A]
+                    catch {
+                      case err if NonFatal(err) => error(new DynamicOptic.Node.Case("Right"), err)
+                    }
+                  } else error(s"Expected 'left' or 'right', got: $key")
+                } finally in.exitNested()
               }
 
               def encodeValue(value: A, out: MessagePackWriter): Unit = {
@@ -311,21 +374,27 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
             idx += 1
           }
           new MessagePackCodec[A] {
-            private[this] val discriminator = variantBinding.discriminator
-            private[this] val caseCodecs    = codecs
+            private val discriminator = variantBinding.discriminator
+            private val caseCodecs    = codecs
 
             def decodeValue(in: MessagePackReader): A = {
-              val idx = in.readIntValue()
-              if (idx >= 0 && idx < caseCodecs.length) {
-                try caseCodecs(idx).asInstanceOf[MessagePackCodec[A]].decodeValue(in)
-                catch {
-                  case err if NonFatal(err) => error(new DynamicOptic.Node.Case(cases(idx).name), err)
-                }
-              } else error(s"Expected variant index from 0 to ${caseCodecs.length - 1}, got $idx")
+              in.enterNested()
+              try {
+                val len = in.readArrayHeader()
+                if (len != 2) error(s"Expected variant array of 2, got: $len")
+                val idx = in.readIntValue()
+                if (idx >= 0 && idx < caseCodecs.length) {
+                  try caseCodecs(idx).asInstanceOf[MessagePackCodec[A]].decodeValue(in)
+                  catch {
+                    case err if NonFatal(err) => error(new DynamicOptic.Node.Case(cases(idx).name), err)
+                  }
+                } else error(s"Expected variant index from 0 to ${caseCodecs.length - 1}, got $idx")
+              } finally in.exitNested()
             }
 
             def encodeValue(value: A, out: MessagePackWriter): Unit = {
               val idx = discriminator.discriminate(value)
+              out.writeArrayHeader(2)
               out.writeInt(idx)
               caseCodecs(idx).asInstanceOf[MessagePackCodec[A]].encodeValue(value, out)
             }
@@ -347,23 +416,26 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { codec =>
         new MessagePackCodec[Col[Elem]] {
-          private[this] val deconstructor                     = seqBinding.deconstructor
-          private[this] val constructor                       = seqBinding.constructor
-          private[this] val elementCodec                      = codec.asInstanceOf[MessagePackCodec[Elem]]
-          private[this] implicit val classTag: ClassTag[Elem] = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+          private val deconstructor                     = seqBinding.deconstructor
+          private val constructor                       = seqBinding.constructor
+          private val elementCodec                      = codec.asInstanceOf[MessagePackCodec[Elem]]
+          private implicit val classTag: ClassTag[Elem] = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
           def decodeValue(in: MessagePackReader): Col[Elem] = {
-            val size    = in.readArrayHeader()
-            val builder = constructor.newBuilder[Elem](size)
-            var idx     = 0
-            while (idx < size) {
-              try constructor.add(builder, elementCodec.decodeValue(in))
-              catch {
-                case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(idx), err)
+            in.enterNested()
+            try {
+              val size    = in.readArrayHeader()
+              val builder = constructor.newBuilder[Elem](Math.min(size, InitialContainerCapacity))
+              var idx     = 0
+              while (idx < size) {
+                try constructor.add(builder, elementCodec.decodeValue(in))
+                catch {
+                  case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(idx), err)
+                }
+                idx += 1
               }
-              idx += 1
-            }
-            constructor.result[Elem](builder)
+              constructor.result[Elem](builder)
+            } finally in.exitNested()
           }
 
           def encodeValue(value: Col[Elem], out: MessagePackWriter): Unit = {
@@ -391,32 +463,35 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
       val mapBinding = binding.asInstanceOf[Binding.Map[Map, Key, Value]]
       D.instance(key.metadata).zip(D.instance(value.metadata)).map { case (codec1, codec2) =>
         new MessagePackCodec[Map[Key, Value]] {
-          private[this] val deconstructor = mapBinding.deconstructor
-          private[this] val constructor   = mapBinding.constructor
-          private[this] val keyCodec      = codec1.asInstanceOf[MessagePackCodec[Key]]
-          private[this] val valueCodec    = codec2.asInstanceOf[MessagePackCodec[Value]]
-          private[this] val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
+          private val deconstructor = mapBinding.deconstructor
+          private val constructor   = mapBinding.constructor
+          private val keyCodec      = codec1.asInstanceOf[MessagePackCodec[Key]]
+          private val valueCodec    = codec2.asInstanceOf[MessagePackCodec[Value]]
+          private val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
 
           def decodeValue(in: MessagePackReader): Map[Key, Value] = {
-            val size    = in.readMapHeader()
-            val builder = constructor.newObjectBuilder[Key, Value](Math.min(size, 4))
-            var idx     = 0
-            while (idx < size) {
-              val k =
-                try keyCodec.decodeValue(in)
-                catch {
-                  case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(idx), err)
-                }
-              val v =
-                try valueCodec.decodeValue(in)
-                catch {
-                  case err if NonFatal(err) =>
-                    error(new DynamicOptic.Node.AtMapKey(keyReflect.toDynamicValue(k)), err)
-                }
-              constructor.addObject(builder, k, v)
-              idx += 1
-            }
-            constructor.resultObject[Key, Value](builder)
+            in.enterNested()
+            try {
+              val size    = in.readMapHeader()
+              val builder = constructor.newObjectBuilder[Key, Value](Math.min(size, InitialContainerCapacity))
+              var idx     = 0
+              while (idx < size) {
+                val k =
+                  try keyCodec.decodeValue(in)
+                  catch {
+                    case err if NonFatal(err) => error(new DynamicOptic.Node.AtIndex(idx), err)
+                  }
+                val v =
+                  try valueCodec.decodeValue(in)
+                  catch {
+                    case err if NonFatal(err) =>
+                      error(new DynamicOptic.Node.AtMapKey(keyReflect.toDynamicValue(k)), err)
+                  }
+                constructor.addObject(builder, k, v)
+                idx += 1
+              }
+              constructor.resultObject[Key, Value](builder)
+            } finally in.exitNested()
           }
 
           def encodeValue(value: Map[Key, Value], out: MessagePackWriter): Unit = {
@@ -444,6 +519,11 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
     if (binding.isInstanceOf[Binding[?, ?]]) Lazy(dynamicValueCodec)
     else binding.asInstanceOf[BindingInstance[MessagePackCodec, ?, DynamicValue]].instance
 
+  /**
+   * Derives the codec of a wrapper type, such as a schema made with
+   * `transform`: it writes the wrapped value with the wrapped type's codec and
+   * adds `.wrapped` to the path of a decoding error.
+   */
   def deriveWrapper[F[_, _], A, B](
     wrapped: Reflect[F, B],
     typeId: TypeId[A],
@@ -457,9 +537,9 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, B]]
       D.instance(wrapped.metadata).map { codec =>
         new MessagePackCodec[A] {
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val unwrap       = wrapperBinding.unwrap
-          private[this] val wrappedCodec = codec
+          private val wrap         = wrapperBinding.wrap
+          private val unwrap       = wrapperBinding.unwrap
+          private val wrappedCodec = codec
 
           def decodeValue(in: MessagePackReader): A =
             try wrap(wrappedCodec.decodeValue(in))
@@ -477,172 +557,268 @@ object MessagePackCodecDeriver extends Deriver[MessagePackCodec] {
     super.instanceOverrides
   }
 
+  /**
+   * Stands for an element type in the casts inside derived codecs; not meant
+   * for user code.
+   */
   type Elem
+
+  /**
+   * Stands for a map key type in the casts inside derived codecs; not meant for
+   * user code.
+   */
   type Key
+
+  /**
+   * Stands for a map value type in the casts inside derived codecs; not meant
+   * for user code.
+   */
   type Value
+
+  /**
+   * Stands for a collection type in the casts inside derived codecs; not meant
+   * for user code.
+   */
   type Col[_]
+
+  /**
+   * Stands for a map type in the casts inside derived codecs; not meant for
+   * user code.
+   */
   type Map[_, _]
+
+  /**
+   * Stands for a type class in the casts inside derived codecs; not meant for
+   * user code.
+   */
   type TC[_]
 
-  private[this] val recursiveRecordCache =
+  private val InitialContainerCapacity = 16
+
+  private def getDefaultValue[F[_, _], A](fieldReflect: Reflect[F, A]): Option[?] =
+    fieldReflect.asInstanceOf[Reflect[Binding, A]].getDefaultValue
+
+  private val recursiveRecordCache =
     new ThreadLocal[java.util.HashMap[TypeId[?], Array[FieldInfo]]] {
       override def initialValue: java.util.HashMap[TypeId[?], Array[FieldInfo]] = new java.util.HashMap
     }
 
-  private[this] val dynamicValueCodec: MessagePackCodec[DynamicValue] =
+  private val dynamicValueCodec: MessagePackCodec[DynamicValue] =
     new MessagePackCodec[DynamicValue] {
       def decodeValue(in: MessagePackReader): DynamicValue = decodeDynamic(in)
 
       def encodeValue(value: DynamicValue, out: MessagePackWriter): Unit = encodeDynamic(value, out)
 
-      private[this] def decodeDynamic(in: MessagePackReader): DynamicValue = {
-        val b = in.peekType & 0xff
-        if ((b & 0x80) == 0 || (b & 0xe0) == 0xe0) {
-          new DynamicValue.Primitive(PrimitiveValue.Long(in.readLongValue()))
-        } else if ((b & 0xe0) == 0xa0 || b == 0xd9 || b == 0xda || b == 0xdb) {
-          new DynamicValue.Primitive(PrimitiveValue.String(in.readString()))
-        } else if ((b & 0xf0) == 0x90 || b == 0xdc || b == 0xdd) {
-          val len = in.readArrayHeader()
-          if (len < 0) error("Array length exceeds maximum (2GB)")
-          val result = new Array[DynamicValue](len)
-          var idx    = 0
-          while (idx < len) {
-            result(idx) = decodeDynamic(in)
-            idx += 1
-          }
-          new DynamicValue.Sequence(Chunk.fromArray(result))
-        } else if ((b & 0xf0) == 0x80 || b == 0xde || b == 0xdf) {
-          val len = in.readMapHeader()
-          if (len < 0) error("Map length exceeds maximum (2GB)")
-          val entries       = new Array[(DynamicValue, DynamicValue)](len)
-          var idx           = 0
-          var allStringKeys = true
-          while (idx < len) {
-            val key   = decodeDynamic(in)
-            val value = decodeDynamic(in)
-            entries(idx) = (key, value)
-            if (allStringKeys) {
-              key match {
-                case DynamicValue.Primitive(_: PrimitiveValue.String) =>
-                case _                                                => allStringKeys = false
-              }
-            }
-            idx += 1
-          }
-          if (allStringKeys) {
-            val fields = new Array[(String, DynamicValue)](len)
-            idx = 0
-            while (idx < len) {
-              val (k, v) = entries(idx)
-              fields(idx) = (k.asInstanceOf[DynamicValue.Primitive].value.asInstanceOf[PrimitiveValue.String].value, v)
-              idx += 1
-            }
-            new DynamicValue.Record(Chunk.from(fields))
-          } else new DynamicValue.Map(Chunk.from(entries))
-        } else {
-          b match {
-            case 0xc0 =>
+      private def decodeDynamic(in: MessagePackReader): DynamicValue = {
+        in.enterNested()
+        try {
+          val pairLen = in.readArrayHeader()
+          if (pairLen != 2) error(s"Expected DynamicValue array of 2, got: $pairLen")
+          val tag = in.readString()
+          tag match {
+            case "Record" =>
+              val len = in.readArrayHeader()
+              if (len > in.remaining / 2) error(s"Record length $len exceeds remaining bytes ${in.remaining}")
+              in.enterNested()
+              try {
+                val fields = new Array[(String, DynamicValue)](len)
+                var i      = 0
+                while (i < len) {
+                  val fieldLen = in.readArrayHeader()
+                  if (fieldLen != 2) error(s"Expected DynamicValue field array of 2, got: $fieldLen")
+                  val name = in.readString()
+                  fields(i) = (name, decodeDynamic(in))
+                  i += 1
+                }
+                new DynamicValue.Record(Chunk.fromArray(fields))
+              } finally in.exitNested()
+            case "Variant" =>
+              val len = in.readArrayHeader()
+              if (len != 2) error(s"Expected DynamicValue variant array of 2, got: $len")
+              val caseName = in.readString()
+              val value    = decodeDynamic(in)
+              new DynamicValue.Variant(caseName, value)
+            case "Sequence" =>
+              val len = in.readArrayHeader()
+              if (len > in.remaining) error(s"Sequence length $len exceeds remaining bytes ${in.remaining}")
+              in.enterNested()
+              try {
+                val elements = new Array[DynamicValue](len)
+                var i        = 0
+                while (i < len) {
+                  elements(i) = decodeDynamic(in)
+                  i += 1
+                }
+                new DynamicValue.Sequence(Chunk.fromArray(elements))
+              } finally in.exitNested()
+            case "Map" =>
+              val len = in.readArrayHeader()
+              if (len > in.remaining / 2) error(s"Map length $len exceeds remaining bytes ${in.remaining}")
+              in.enterNested()
+              try {
+                val entries = new Array[(DynamicValue, DynamicValue)](len)
+                var i       = 0
+                while (i < len) {
+                  val entryLen = in.readArrayHeader()
+                  if (entryLen != 2) error(s"Expected DynamicValue entry array of 2, got: $entryLen")
+                  entries(i) = (decodeDynamic(in), decodeDynamic(in))
+                  i += 1
+                }
+                new DynamicValue.Map(Chunk.fromArray(entries))
+              } finally in.exitNested()
+            case "Null" =>
               in.readNil()
               DynamicValue.Null
-            case 0xc2 =>
-              new DynamicValue.Primitive(new PrimitiveValue.Boolean(in.readBoolean()))
-            case 0xc3 =>
-              new DynamicValue.Primitive(new PrimitiveValue.Boolean(in.readBoolean()))
-            case 0xca =>
-              new DynamicValue.Primitive(new PrimitiveValue.Float(in.readFloatValue()))
-            case 0xcb =>
-              new DynamicValue.Primitive(new PrimitiveValue.Double(in.readDoubleValue()))
-            case 0xcc | 0xcd | 0xce | 0xcf | 0xd0 | 0xd1 | 0xd2 | 0xd3 =>
-              new DynamicValue.Primitive(new PrimitiveValue.Long(in.readLongValue()))
-            case 0xc4 | 0xc5 | 0xc6 =>
-              new DynamicValue.Primitive(new PrimitiveValue.BigInt(in.readBigInt()))
-            case _ => error(s"Unsupported MessagePack type for DynamicValue: $b")
+            case other =>
+              new DynamicValue.Primitive(decodePrimitive(other, in))
           }
-        }
+        } finally in.exitNested()
       }
 
-      private[this] def encodeDynamic(value: DynamicValue, out: MessagePackWriter): Unit = value match {
+      private def decodePrimitive(tag: String, in: MessagePackReader): PrimitiveValue = tag match {
+        case "Unit" =>
+          in.readNil()
+          PrimitiveValue.Unit
+        case "Boolean"        => new PrimitiveValue.Boolean(in.readBoolean())
+        case "Byte"           => new PrimitiveValue.Byte(byteCodec.decodeValue(in))
+        case "Short"          => new PrimitiveValue.Short(shortCodec.decodeValue(in))
+        case "Int"            => new PrimitiveValue.Int(intCodec.decodeValue(in))
+        case "Long"           => new PrimitiveValue.Long(longCodec.decodeValue(in))
+        case "Float"          => new PrimitiveValue.Float(floatCodec.decodeValue(in))
+        case "Double"         => new PrimitiveValue.Double(doubleCodec.decodeValue(in))
+        case "Char"           => new PrimitiveValue.Char(charCodec.decodeValue(in))
+        case "String"         => new PrimitiveValue.String(stringCodec.decodeValue(in))
+        case "BigInt"         => new PrimitiveValue.BigInt(bigIntCodec.decodeValue(in))
+        case "BigDecimal"     => new PrimitiveValue.BigDecimal(bigDecimalCodec.decodeValue(in))
+        case "DayOfWeek"      => new PrimitiveValue.DayOfWeek(dayOfWeekCodec.decodeValue(in))
+        case "Duration"       => new PrimitiveValue.Duration(durationCodec.decodeValue(in))
+        case "Instant"        => new PrimitiveValue.Instant(instantCodec.decodeValue(in))
+        case "LocalDate"      => new PrimitiveValue.LocalDate(localDateCodec.decodeValue(in))
+        case "LocalDateTime"  => new PrimitiveValue.LocalDateTime(localDateTimeCodec.decodeValue(in))
+        case "LocalTime"      => new PrimitiveValue.LocalTime(localTimeCodec.decodeValue(in))
+        case "Month"          => new PrimitiveValue.Month(monthCodec.decodeValue(in))
+        case "MonthDay"       => new PrimitiveValue.MonthDay(monthDayCodec.decodeValue(in))
+        case "OffsetDateTime" => new PrimitiveValue.OffsetDateTime(offsetDateTimeCodec.decodeValue(in))
+        case "OffsetTime"     => new PrimitiveValue.OffsetTime(offsetTimeCodec.decodeValue(in))
+        case "Period"         => new PrimitiveValue.Period(periodCodec.decodeValue(in))
+        case "Year"           => new PrimitiveValue.Year(yearCodec.decodeValue(in))
+        case "YearMonth"      => new PrimitiveValue.YearMonth(yearMonthCodec.decodeValue(in))
+        case "ZoneId"         => new PrimitiveValue.ZoneId(zoneIdCodec.decodeValue(in))
+        case "ZoneOffset"     => new PrimitiveValue.ZoneOffset(zoneOffsetCodec.decodeValue(in))
+        case "ZonedDateTime"  => new PrimitiveValue.ZonedDateTime(zonedDateTimeCodec.decodeValue(in))
+        case "Currency"       => new PrimitiveValue.Currency(currencyCodec.decodeValue(in))
+        case "UUID"           => new PrimitiveValue.UUID(uuidCodec.decodeValue(in))
+        case other            => error(s"Unknown DynamicValue type: $other")
+      }
+
+      private def writeTagged(out: MessagePackWriter, tag: String)(payload: => Unit): Unit = {
+        out.writeArrayHeader(2)
+        out.writeString(tag)
+        payload
+      }
+
+      private def encodeDynamic(value: DynamicValue, out: MessagePackWriter): Unit = value match {
         case p: DynamicValue.Primitive => encodePrimitive(p.value, out)
         case r: DynamicValue.Record    =>
-          val fields = r.fields
-          val len    = fields.length
-          out.writeMapHeader(len)
-          var i = 0
-          while (i < len) {
-            val (k, v) = fields(i)
-            out.writeString(k)
-            encodeDynamic(v, out)
-            i += 1
+          writeTagged(out, "Record") {
+            val fields = r.fields
+            val len    = fields.length
+            out.writeArrayHeader(len)
+            var i = 0
+            while (i < len) {
+              val (k, v) = fields(i)
+              out.writeArrayHeader(2)
+              out.writeString(k)
+              encodeDynamic(v, out)
+              i += 1
+            }
           }
         case v: DynamicValue.Variant =>
-          out.writeMapHeader(2)
-          out.writeString("_case")
-          out.writeString(v.caseNameValue)
-          out.writeString("_value")
-          encodeDynamic(v.value, out)
+          writeTagged(out, "Variant") {
+            out.writeArrayHeader(2)
+            out.writeString(v.caseNameValue)
+            encodeDynamic(v.value, out)
+          }
         case s: DynamicValue.Sequence =>
-          val elements = s.elements
-          val len      = elements.length
-          out.writeArrayHeader(len)
-          var i = 0
-          while (i < len) {
-            encodeDynamic(elements(i), out)
-            i += 1
+          writeTagged(out, "Sequence") {
+            val elements = s.elements
+            val len      = elements.length
+            out.writeArrayHeader(len)
+            var i = 0
+            while (i < len) {
+              encodeDynamic(elements(i), out)
+              i += 1
+            }
           }
         case m: DynamicValue.Map =>
-          val entries = m.entries
-          val len     = entries.length
-          out.writeMapHeader(len)
-          var i = 0
-          while (i < len) {
-            val kv = entries(i)
-            encodeDynamic(kv._1, out)
-            encodeDynamic(kv._2, out)
-            i += 1
+          writeTagged(out, "Map") {
+            val entries = m.entries
+            val len     = entries.length
+            out.writeArrayHeader(len)
+            var i = 0
+            while (i < len) {
+              val kv = entries(i)
+              out.writeArrayHeader(2)
+              encodeDynamic(kv._1, out)
+              encodeDynamic(kv._2, out)
+              i += 1
+            }
           }
-        case _ => out.writeNil()
+        case _: DynamicValue.Null.type =>
+          writeTagged(out, "Null")(out.writeNil())
       }
 
-      private[this] def encodePrimitive(p: PrimitiveValue, out: MessagePackWriter): Unit = p match {
-        case _: PrimitiveValue.Unit.type      => out.writeMapHeader(0)
-        case v: PrimitiveValue.Boolean        => booleanCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Byte           => byteCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Short          => shortCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Int            => intCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Long           => longCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Float          => floatCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Double         => doubleCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Char           => charCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.String         => stringCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.BigInt         => bigIntCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.BigDecimal     => bigDecimalCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.DayOfWeek      => dayOfWeekCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Duration       => durationCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Instant        => instantCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.LocalDate      => localDateCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.LocalDateTime  => localDateTimeCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.LocalTime      => localTimeCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Month          => monthCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.MonthDay       => monthDayCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.OffsetDateTime => offsetDateTimeCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.OffsetTime     => offsetTimeCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Period         => periodCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Year           => yearCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.YearMonth      => yearMonthCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.ZoneId         => zoneIdCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.ZoneOffset     => zoneOffsetCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.ZonedDateTime  => zonedDateTimeCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.Currency       => currencyCodec.encodeValue(v.value, out)
-        case v: PrimitiveValue.UUID           => uuidCodec.encodeValue(v.value, out)
+      private def encodePrimitive(p: PrimitiveValue, out: MessagePackWriter): Unit = p match {
+        case _: PrimitiveValue.Unit.type  => writeTagged(out, "Unit")(out.writeNil())
+        case v: PrimitiveValue.Boolean    => writeTagged(out, "Boolean")(booleanCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Byte       => writeTagged(out, "Byte")(byteCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Short      => writeTagged(out, "Short")(shortCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Int        => writeTagged(out, "Int")(intCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Long       => writeTagged(out, "Long")(longCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Float      => writeTagged(out, "Float")(floatCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Double     => writeTagged(out, "Double")(doubleCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Char       => writeTagged(out, "Char")(charCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.String     => writeTagged(out, "String")(stringCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.BigInt     => writeTagged(out, "BigInt")(bigIntCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.BigDecimal =>
+          writeTagged(out, "BigDecimal")(bigDecimalCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.DayOfWeek     => writeTagged(out, "DayOfWeek")(dayOfWeekCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Duration      => writeTagged(out, "Duration")(durationCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Instant       => writeTagged(out, "Instant")(instantCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.LocalDate     => writeTagged(out, "LocalDate")(localDateCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.LocalDateTime =>
+          writeTagged(out, "LocalDateTime")(localDateTimeCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.LocalTime      => writeTagged(out, "LocalTime")(localTimeCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Month          => writeTagged(out, "Month")(monthCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.MonthDay       => writeTagged(out, "MonthDay")(monthDayCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.OffsetDateTime =>
+          writeTagged(out, "OffsetDateTime")(offsetDateTimeCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.OffsetTime =>
+          writeTagged(out, "OffsetTime")(offsetTimeCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Period        => writeTagged(out, "Period")(periodCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Year          => writeTagged(out, "Year")(yearCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.YearMonth     => writeTagged(out, "YearMonth")(yearMonthCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.ZoneId        => writeTagged(out, "ZoneId")(zoneIdCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.ZoneOffset    => writeTagged(out, "ZoneOffset")(zoneOffsetCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.ZonedDateTime =>
+          writeTagged(out, "ZonedDateTime")(zonedDateTimeCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.Currency => writeTagged(out, "Currency")(currencyCodec.encodeValue(v.value, out))
+        case v: PrimitiveValue.UUID     => writeTagged(out, "UUID")(uuidCodec.encodeValue(v.value, out))
       }
     }
 }
 
-private class FieldInfo(val span: DynamicOptic.Node.Field, val idx: Int, val typeTag: Int) {
-  private[this] var codec: MessagePackCodec[?]            = null
-  private[this] var _name: String                         = null
-  private[this] var offset: RegisterOffset.RegisterOffset = 0
-  private[this] var encodedName: Array[Byte]              = null
+private class FieldInfo(
+  val span: DynamicOptic.Node.Field,
+  val idx: Int,
+  val typeTag: Int,
+  defaultValue: Option[?],
+  isOption: Boolean
+) {
+  private var codec: MessagePackCodec[?]            = null
+  private var _name: String                         = null
+  private var offset: RegisterOffset.RegisterOffset = 0
+  private var encodedName: Array[Byte]              = null
 
   def name: String = _name
 
@@ -685,6 +861,28 @@ private class FieldInfo(val span: DynamicOptic.Node.Field, val idx: Int, val typ
   def setCodec(codec: MessagePackCodec[?]): Unit = this.codec = codec
 
   def setOffset(offset: RegisterOffset.RegisterOffset): Unit = this.offset = offset
+
+  def setMissingValue(regs: Registers, top: RegisterOffset.RegisterOffset): Unit = {
+    val offset =
+      if (top == 0L) this.offset
+      else RegisterOffset.add(this.offset, top)
+    if (defaultValue ne None) {
+      val dv = defaultValue.get
+      (typeTag: @switch) match {
+        case 0 => regs.setObject(offset, dv.asInstanceOf[AnyRef])
+        case 1 => regs.setInt(offset, dv.asInstanceOf[Int])
+        case 2 => regs.setLong(offset, dv.asInstanceOf[Long])
+        case 3 => regs.setFloat(offset, dv.asInstanceOf[Float])
+        case 4 => regs.setDouble(offset, dv.asInstanceOf[Double])
+        case 5 => regs.setBoolean(offset, dv.asInstanceOf[Boolean])
+        case 6 => regs.setByte(offset, dv.asInstanceOf[Byte])
+        case 7 => regs.setChar(offset, dv.asInstanceOf[Char])
+        case 8 => regs.setShort(offset, dv.asInstanceOf[Short])
+        case _ =>
+      }
+    } else if (isOption) regs.setObject(offset, None)
+    else throw MessagePackCodecError(span :: Nil, s"Missing field: $_name")
+  }
 
   def readValue(in: MessagePackReader, regs: Registers, top: RegisterOffset.RegisterOffset): Unit = {
     val offset =

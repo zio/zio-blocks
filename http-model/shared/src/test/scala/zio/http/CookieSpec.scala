@@ -18,6 +18,7 @@ package zio.http
 
 import _root_.zio.test._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 object CookieSpec extends HttpModelBaseSpec {
   def spec: Spec[TestEnvironment, Any] = suite("Cookie")(
@@ -81,9 +82,36 @@ object CookieSpec extends HttpModelBaseSpec {
           val rendered = Cookie.renderRequest(Chunk.empty[RequestCookie])
           assertTrue(rendered == "")
         }
+      ),
+      suite("toString")(
+        test("masks the cookie value") {
+          val rendered = RequestCookie("session", "abc123").toString
+          assertTrue(
+            rendered == "RequestCookie(session,<redacted>)",
+            !rendered.contains("abc123")
+          )
+        }
       )
     ),
     suite("ResponseCookie")(
+      suite("toString")(
+        test("masks the cookie value and keeps the attributes") {
+          val cookie = ResponseCookie(
+            name = "session",
+            value = "abc123",
+            path = Maybe.present(Path("/")),
+            isSecure = true,
+            isHttpOnly = true
+          )
+          val rendered = cookie.toString
+          assertTrue(
+            !rendered.contains("abc123"),
+            rendered.contains("session"),
+            rendered.contains("<redacted>"),
+            rendered.contains("true")
+          )
+        }
+      ),
       suite("parseResponse")(
         test("parses minimal cookie (name=value only)") {
           val result = Cookie.parseResponse("session=abc123")
@@ -98,12 +126,12 @@ object CookieSpec extends HttpModelBaseSpec {
               ResponseCookie(
                 name = "id",
                 value = "abc",
-                domain = Some("example.com"),
-                path = Some(Path("/foo")),
-                maxAge = Some(3600L),
+                domain = Maybe.present("example.com"),
+                path = Maybe.present(Path("/foo")),
+                maxAge = Maybe.present(3600L),
                 isSecure = true,
                 isHttpOnly = true,
-                sameSite = Some(SameSite.Strict)
+                sameSite = Maybe.present(SameSite.Strict)
               )
             )
           )
@@ -115,7 +143,7 @@ object CookieSpec extends HttpModelBaseSpec {
               ResponseCookie(
                 name = "token",
                 value = "xyz",
-                path = Some(Path("/api")),
+                path = Maybe.present(Path("/api")),
                 isSecure = true
               )
             )
@@ -123,11 +151,13 @@ object CookieSpec extends HttpModelBaseSpec {
         },
         test("parses SameSite=Lax") {
           val result = Cookie.parseResponse("a=b; SameSite=Lax")
-          assertTrue(result == Right(ResponseCookie("a", "b", sameSite = Some(SameSite.Lax))))
+          assertTrue(result == Right(ResponseCookie("a", "b", sameSite = Maybe.present(SameSite.Lax))))
         },
         test("parses SameSite=None") {
           val result = Cookie.parseResponse("a=b; Secure; SameSite=None")
-          assertTrue(result == Right(ResponseCookie("a", "b", isSecure = true, sameSite = Some(SameSite.None_))))
+          assertTrue(
+            result == Right(ResponseCookie("a", "b", isSecure = true, sameSite = Maybe.present(SameSite.None_)))
+          )
         },
         test("parses Expires, Partitioned, and Priority") {
           val result =
@@ -137,10 +167,10 @@ object CookieSpec extends HttpModelBaseSpec {
               ResponseCookie(
                 "a",
                 "b",
-                expires = Some("Wed, 21 Oct 2026 07:28:00 GMT"),
+                expires = Maybe.present("Wed, 21 Oct 2026 07:28:00 GMT"),
                 isSecure = true,
                 isPartitioned = true,
-                priority = Some(CookiePriority.High)
+                priority = Maybe.present(CookiePriority.High)
               )
             )
           )
@@ -152,12 +182,12 @@ object CookieSpec extends HttpModelBaseSpec {
               ResponseCookie(
                 name = "a",
                 value = "b",
-                domain = Some("x.com"),
-                path = Some(Path("/")),
-                maxAge = Some(10L),
+                domain = Maybe.present("x.com"),
+                path = Maybe.present(Path("/")),
+                maxAge = Maybe.present(10L),
                 isSecure = true,
                 isHttpOnly = true,
-                sameSite = Some(SameSite.Strict)
+                sameSite = Maybe.present(SameSite.Strict)
               )
             )
           )
@@ -181,10 +211,10 @@ object CookieSpec extends HttpModelBaseSpec {
         test("parses Priority=Low and Priority=Medium") {
           assertTrue(
             Cookie.parseResponse("a=b; Priority=Low") == Right(
-              ResponseCookie("a", "b", priority = Some(CookiePriority.Low))
+              ResponseCookie("a", "b", priority = Maybe.present(CookiePriority.Low))
             ),
             Cookie.parseResponse("a=b; Priority=Medium") == Right(
-              ResponseCookie("a", "b", priority = Some(CookiePriority.Medium))
+              ResponseCookie("a", "b", priority = Maybe.present(CookiePriority.Medium))
             )
           )
         }
@@ -203,12 +233,12 @@ object CookieSpec extends HttpModelBaseSpec {
             ResponseCookie(
               name = "id",
               value = "abc",
-              domain = Some("example.com"),
-              path = Some(Path("/foo")),
-              maxAge = Some(3600L),
+              domain = Maybe.present("example.com"),
+              path = Maybe.present(Path("/foo")),
+              maxAge = Maybe.present(3600L),
               isSecure = true,
               isHttpOnly = true,
-              sameSite = Some(SameSite.Strict)
+              sameSite = Maybe.present(SameSite.Strict)
             )
           )
           assertTrue(
@@ -216,26 +246,28 @@ object CookieSpec extends HttpModelBaseSpec {
           )
         },
         test("renders cookie with root path") {
-          val rendered = Cookie.renderResponse(ResponseCookie("a", "b", path = Some(Path.root)))
+          val rendered = Cookie.renderResponse(ResponseCookie("a", "b", path = Maybe.present(Path.root)))
           assertTrue(rendered == "a=b; Path=/")
         },
         test("renders SameSite=Lax") {
-          val rendered = Cookie.renderResponse(ResponseCookie("a", "b", sameSite = Some(SameSite.Lax)))
+          val rendered = Cookie.renderResponse(ResponseCookie("a", "b", sameSite = Maybe.present(SameSite.Lax)))
           assertTrue(rendered == "a=b; SameSite=Lax")
         },
         test("renders SameSite=None with Secure") {
           val rendered =
-            Cookie.renderResponse(ResponseCookie("a", "b", isSecure = true, sameSite = Some(SameSite.None_)))
+            Cookie.renderResponse(ResponseCookie("a", "b", isSecure = true, sameSite = Maybe.present(SameSite.None_)))
           assertTrue(rendered == "a=b; Secure; SameSite=None")
         },
         test("rejects SameSite=None without Secure") {
           assertTrue(
-            scala.util.Try(Cookie.renderResponse(ResponseCookie("a", "b", sameSite = Some(SameSite.None_)))).isFailure
+            scala.util
+              .Try(Cookie.renderResponse(ResponseCookie("a", "b", sameSite = Maybe.present(SameSite.None_))))
+              .isFailure
           )
         },
         test("renderResponseEither rejects SameSite=None without Secure") {
           assertTrue(
-            Cookie.renderResponseEither(ResponseCookie("a", "b", sameSite = Some(SameSite.None_))) ==
+            Cookie.renderResponseEither(ResponseCookie("a", "b", sameSite = Maybe.present(SameSite.None_))) ==
               Left("SameSite=None cookies must also be Secure")
           )
         },
@@ -247,18 +279,20 @@ object CookieSpec extends HttpModelBaseSpec {
             ResponseCookie(
               "a",
               "b",
-              expires = Some("Wed, 21 Oct 2026 07:28:00 GMT"),
+              expires = Maybe.present("Wed, 21 Oct 2026 07:28:00 GMT"),
               isSecure = true,
               isPartitioned = true,
-              priority = Some(CookiePriority.High)
+              priority = Maybe.present(CookiePriority.High)
             )
           )
           assertTrue(rendered == "a=b; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure; Partitioned; Priority=High")
         },
         test("renders Priority=Low and Priority=Medium") {
           assertTrue(
-            Cookie.renderResponse(ResponseCookie("a", "b", priority = Some(CookiePriority.Low))) == "a=b; Priority=Low",
-            Cookie.renderResponse(ResponseCookie("a", "b", priority = Some(CookiePriority.Medium))) ==
+            Cookie.renderResponse(
+              ResponseCookie("a", "b", priority = Maybe.present(CookiePriority.Low))
+            ) == "a=b; Priority=Low",
+            Cookie.renderResponse(ResponseCookie("a", "b", priority = Maybe.present(CookiePriority.Medium))) ==
               "a=b; Priority=Medium"
           )
         }
@@ -268,12 +302,12 @@ object CookieSpec extends HttpModelBaseSpec {
           val cookie = ResponseCookie(
             name = "sess",
             value = "abc",
-            domain = Some("example.com"),
-            path = Some(Path("/app")),
-            maxAge = Some(7200L),
+            domain = Maybe.present("example.com"),
+            path = Maybe.present(Path("/app")),
+            maxAge = Maybe.present(7200L),
             isSecure = true,
             isHttpOnly = true,
-            sameSite = Some(SameSite.Strict)
+            sameSite = Maybe.present(SameSite.Strict)
           )
           val rendered = Cookie.renderResponse(cookie)
           val reparsed = Cookie.parseResponse(rendered)
@@ -319,19 +353,19 @@ object CookieSpec extends HttpModelBaseSpec {
       test("invalid max-age is ignored") {
         val result = Cookie.parseResponse("a=b; Max-Age=notanumber")
         assertTrue(
-          result == Right(ResponseCookie("a", "b", maxAge = None))
+          result == Right(ResponseCookie("a", "b", maxAge = Maybe.absent))
         )
       },
       test("unknown Priority value is ignored") {
         val result = Cookie.parseResponse("a=b; Priority=Urgent")
         assertTrue(
-          result == Right(ResponseCookie("a", "b", priority = None))
+          result == Right(ResponseCookie("a", "b", priority = Maybe.absent))
         )
       },
       test("unknown SameSite value is ignored") {
         val result = Cookie.parseResponse("a=b; SameSite=Invalid")
         assertTrue(
-          result == Right(ResponseCookie("a", "b", sameSite = None))
+          result == Right(ResponseCookie("a", "b", sameSite = Maybe.absent))
         )
       },
       test("unknown attribute is ignored") {
@@ -366,13 +400,13 @@ object CookieSpec extends HttpModelBaseSpec {
     suite("renderResponse edge cases")(
       test("renders cookie with domain only") {
         val rendered = Cookie.renderResponse(
-          ResponseCookie("a", "b", domain = Some("example.com"))
+          ResponseCookie("a", "b", domain = Maybe.present("example.com"))
         )
         assertTrue(rendered == "a=b; Domain=example.com")
       },
       test("renders cookie with max-age only") {
         val rendered = Cookie.renderResponse(
-          ResponseCookie("a", "b", maxAge = Some(0L))
+          ResponseCookie("a", "b", maxAge = Maybe.present(0L))
         )
         assertTrue(rendered == "a=b; Max-Age=0")
       },
@@ -394,6 +428,37 @@ object CookieSpec extends HttpModelBaseSpec {
         assertTrue(
           scala.util.Try(Cookie.renderResponse(ResponseCookie("a", "b\r"))).isFailure,
           scala.util.Try(Cookie.renderResponse(ResponseCookie("a", "b\n"))).isFailure
+        )
+      },
+      test("rejects attribute injection through domain, expires and path") {
+        val domainInjection = Cookie.renderResponseEither(
+          ResponseCookie("session", "abc123", domain = Maybe.present("shop.example.com; HttpOnly"))
+        )
+        val expiresInjection = Cookie.renderResponseEither(
+          ResponseCookie(
+            "session",
+            "abc123",
+            expires = Maybe.present("Wed, 21 Oct 2026 07:28:00 GMT; Max-Age=999999999")
+          )
+        )
+        val pathInjection = Cookie.renderResponseEither(
+          ResponseCookie("session", "abc123", path = Maybe.present(Path("/notes; SameSite=None")))
+        )
+        val controlInDomain = Cookie.renderResponseEither(
+          ResponseCookie("session", "abc123", domain = Maybe.present("shop.example.com\u0000"))
+        )
+        assertTrue(
+          domainInjection == Left("Invalid cookie domain"),
+          expiresInjection == Left("Invalid cookie expires"),
+          pathInjection == Left("Invalid cookie path"),
+          controlInDomain == Left("Invalid cookie domain")
+        )
+      },
+      test("renders safe spaces in a cookie path") {
+        assertTrue(
+          Cookie.renderResponseEither(
+            ResponseCookie("a", "b", path = Maybe.present(Path("/notes and things")))
+          ) == Right("a=b; Path=/notes and things")
         )
       }
     )

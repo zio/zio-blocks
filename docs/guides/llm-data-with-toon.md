@@ -65,10 +65,10 @@ In this guide, we derive one TOON codec per type from its `Schema` instead. The 
 Add the TOON module to your `build.sbt`. It depends on the schema module, so you don't need to add that separately:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-schema-toon" % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
 libraryDependencies += "dev.zio" %% "zio-blocks-next-schema-toon" % "@VERSION@"
 ```
 
@@ -108,7 +108,7 @@ val catalog = Catalog(
 ```
 
 :::warning
-The tabular layout needs every field of the record to be a primitive value: a string, a number, a boolean and so on. A field that holds a list or a nested record breaks the table. Flatten such fields before encoding, as `tags` does here.
+The tabular layout needs every field of the record to be tabular-eligible: a primitive value (a string, a number, a boolean and so on), a string-valued enumeration, or a wrapper of an eligible value. A field that holds a list or a nested record makes the whole array fall back to list form, which repeats every field name on each row. Flatten such fields before encoding to keep the table layout, as `tags` does here.
 :::
 
 ## Encoding the Records for a Prompt

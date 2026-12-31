@@ -503,7 +503,7 @@ val strictArray = JsonSchema.Object(
 - `minItems`, `maxItems`, `uniqueItems`, `minContains`, `maxContains`
 - `minProperties`, `maxProperties`, `required`, `dependentRequired`
 
-JSON Schema applies `pattern` anywhere in the string, so `"[0-9]{3}"` matches `"a123b"`. A known bug in 0.0.56: `JsonSchema#check` enforces `pattern` only when it starts with `^` and ends with `$`, and it ignores any other pattern. Write the pattern with both anchors, such as `"^[0-9]{3}$"`, until the bug is fixed, so that the check and the JSON Schema agree.
+JSON Schema applies `pattern` anywhere in the string, so `"[0-9]{3}"` matches `"a123b"`. `JsonSchema#check` searches for a match with `java.util.regex.Pattern#find`, so an unanchored pattern is not rejected for failing to match the whole string, and anchors `^` and `$` restrict the match when you need it.
 
 ### Format Vocabulary
 - `format`

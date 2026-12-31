@@ -230,13 +230,13 @@ object FlagReaderSpec extends ZIOSpecDefault {
     ),
     suite("Scalar marker")(
       test("Int reader is Scalar") {
-        assertTrue(Reader.intReader.isInstanceOf[Reader.Scalar[_]])
+        assertTrue(Reader.intReader.isInstanceOf[Reader.Scalar[?]])
       },
       test("String reader is Scalar") {
-        assertTrue(Reader.stringReader.isInstanceOf[Reader.Scalar[_]])
+        assertTrue(Reader.stringReader.isInstanceOf[Reader.Scalar[?]])
       },
       test("Duration reader is Scalar") {
-        assertTrue(Reader.durationReader.isInstanceOf[Reader.Scalar[_]])
+        assertTrue(Reader.durationReader.isInstanceOf[Reader.Scalar[?]])
       }
     )
   )

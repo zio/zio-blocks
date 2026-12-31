@@ -963,7 +963,7 @@ object AsyncReaderConformanceSpec extends StreamsBaseSpec {
         mergeDoubleValue  <- run(mergeDouble.readDouble(Double.NaN))
         mergeDoubleCount  <- run(mergeDouble.readDoubles(mergeDoubles, 0, 1))
         _                 <- ZIO.foreachDiscard(
-               List[Reader.AsyncReader[_]](
+               List[Reader.AsyncReader[?]](
                  mapBoolean,
                  mapByte,
                  mapChar,
@@ -1319,18 +1319,18 @@ object AsyncReaderConformanceSpec extends StreamsBaseSpec {
       val nanDouble = java.lang.Double.longBitsToDouble(0x7ff8000000000001L)
       for {
         booleans <- run(Stream(false, true).flatMap(Stream.succeed).runCollectAsync)
-        bytes    <- run(Stream(Byte.MinValue, -1.toByte, Byte.MaxValue).flatMap(Stream.succeed).runCollectAsync)
+        bytes    <- run(Stream(Byte.MinValue, (-1).toByte, Byte.MaxValue).flatMap(Stream.succeed).runCollectAsync)
         chars    <- run(Stream(Char.MinValue, 'A', Char.MaxValue).flatMap(Stream.succeed).runCollectAsync)
-        shorts   <- run(Stream(Short.MinValue, -1.toShort, Short.MaxValue).flatMap(Stream.succeed).runCollectAsync)
+        shorts   <- run(Stream(Short.MinValue, (-1).toShort, Short.MaxValue).flatMap(Stream.succeed).runCollectAsync)
         ints     <- run(Stream(Int.MinValue, -1, Int.MaxValue).flatMap(Stream.succeed).runCollectAsync)
         longs    <- run(Stream(Long.MinValue, -1L, Long.MaxValue).flatMap(Stream.succeed).runCollectAsync)
         floats   <- run(Stream(nanFloat, -0.0f, 0.0f).flatMap(Stream.succeed).runCollectAsync)
         doubles  <- run(Stream(nanDouble, -0.0d, 0.0d).flatMap(Stream.succeed).runCollectAsync)
       } yield assertTrue(
         booleans == Right(Chunk(false, true)),
-        bytes == Right(Chunk(Byte.MinValue, -1.toByte, Byte.MaxValue)),
+        bytes == Right(Chunk(Byte.MinValue, (-1).toByte, Byte.MaxValue)),
         chars == Right(Chunk(Char.MinValue, 'A', Char.MaxValue)),
-        shorts == Right(Chunk(Short.MinValue, -1.toShort, Short.MaxValue)),
+        shorts == Right(Chunk(Short.MinValue, (-1).toShort, Short.MaxValue)),
         ints == Right(Chunk(Int.MinValue, -1, Int.MaxValue)),
         longs == Right(Chunk(Long.MinValue, -1L, Long.MaxValue)),
         floats.fold(_ => false, values => floatBits(values) == floatBits(Chunk(nanFloat, -0.0f, 0.0f))),

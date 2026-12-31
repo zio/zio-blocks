@@ -35,7 +35,7 @@ latency.record(12.5, "route" -> "/orders")
 
 val snapshots = metric.reader.collectAllMetrics()
 snapshots.foreach {
-  case MetricData.SumData(points)       => points.foreach(p => println(p.value))
+  case MetricData.SumData(points, _, _) => points.foreach(p => println(p.value))
   case MetricData.HistogramData(points) => points.foreach(p => println(p.count))
   case MetricData.GaugeData(points)     => points.foreach(p => println(p.value))
 }
@@ -96,7 +96,7 @@ byRoute.add(1, "GET", "200")
 
 ## Read Aggregated Snapshots
 
-Read every registered instrument as a `MetricData` snapshot — a fresh value each call, though a histogram point hands you its `boundaries` and `bucketCounts` arrays directly, so treat them as read-only.
+Read every registered instrument as a `MetricData` snapshot — a fresh value on each call, including fresh copies of a histogram's `boundaries` and `bucketCounts` arrays.
 
 ```scala
 object metric {
@@ -111,7 +111,7 @@ import zio.blocks.telemetry._
 
 val snapshots: Seq[MetricData] = metric.reader.collectAllMetrics()
 snapshots.foreach {
-  case MetricData.SumData(points)       => points.foreach(p => println(p.value))
+  case MetricData.SumData(points, _, _) => points.foreach(p => println(p.value))
   case MetricData.HistogramData(points) => points.foreach(p => println(p.count))
   case MetricData.GaugeData(points)     => points.foreach(p => println(p.value))
 }

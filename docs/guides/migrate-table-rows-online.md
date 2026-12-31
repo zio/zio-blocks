@@ -65,15 +65,16 @@ In this guide, we let the `dataMigration` module do the bookkeeping. It keeps th
 Add the `dataMigration` module, which brings in the `sql` and `schema` modules, and the JDBC drivers of the databases you use to your `build.sbt`. [How to Add ZIO Blocks to Your Build](../getting-started/installation.md) explains the two artifact names:
 
 ```scala
-// Scala 3.3 to 3.8
+// Scala 3.9
 libraryDependencies += "dev.zio" %% "zio-blocks-data-migration" % "@VERSION@"
 
-// Scala 3.9 and newer
+// Scala 3.10 and newer
 libraryDependencies += "dev.zio" %% "zio-blocks-next-data-migration" % "@VERSION@"
 scalacOptions += "-experimental"
 
 // JDBC drivers, for every Scala version
 libraryDependencies += "org.xerial"     % "sqlite-jdbc" % "3.53.4.0"
+// PostgreSQL JDBC driver (used by the database examples)
 libraryDependencies += "org.postgresql" % "postgresql"  % "42.7.14"
 ```
 
@@ -224,7 +225,7 @@ shadow.previewSql().foreach(println)
 This preview tells us three things we have to act on before we run anything:
 
 - **Nobody creates the queue table for us.** The preview lists its `CREATE TABLE`, but `SmallMigrator#init` and `LargeMigrator#init` don't run it. We create it with `QueueTable.create` first.
-- **The shadow table copies the old shape.** `CREATE TABLE IF NOT EXISTS customers_v2 (LIKE customers INCLUDING ALL)` makes `customers_v2` a copy of today's `customers`, with `full_name` and without `first_name` or `last_name`, so writing a `CustomerV2` row into it would fail. We create `customers_v2` ourselves with the new columns before `LargeMigrator#init`, and the `IF NOT EXISTS` then leaves our table alone.
+- **The shadow table copies the old shape.** `CREATE TABLE IF NOT EXISTS "customers_v2" (LIKE "customers" INCLUDING ALL)` makes `customers_v2` a copy of today's `customers`, with `full_name` and without `first_name` or `last_name`, so writing a `CustomerV2` row into it would fail. We create `customers_v2` ourselves with the new columns before `LargeMigrator#init`, and the `IF NOT EXISTS` then leaves our table alone.
 - **The triggers record every write.** With `captureTriggers = true`, a trigger on `customers` adds the key of every inserted, updated or deleted row to the queue, inside the writer's own transaction. The swap at the end is the two `ALTER TABLE ... RENAME` statements.
 
 The claim query differs by database: PostgreSQL claims keys with `FOR UPDATE SKIP LOCKED`, so several workers can share a queue, and SQLite claims them with a plain `LIMIT`, so one worker processes a SQLite queue.
@@ -488,7 +489,7 @@ The order matters. Installing the triggers before queuing the existing rows mean
 
 ### Copy the Rows While the Application Writes
 
-`LargeMigrator#run` claims batches and converts them until a batch writes no rows, then returns the number of rows it wrote. To show writes arriving during the copy, a second thread plays the old application: it signs up 100 new customers and changes the email address of 100 existing ones while the copy runs:
+`LargeMigrator#run` claims batches and converts them until a claim finds no keys in the queue, then returns the number of rows it wrote or deleted. To show writes arriving during the copy, a second thread plays the old application: it signs up 100 new customers and changes the email address of 100 existing ones while the copy runs:
 
 ```scala mdoc:silent
 def copyWhileTheAppWrites(migrator: LargeMigrator[CustomerV1, CustomerV2, Long, Long])(using
@@ -515,7 +516,7 @@ def copyWhileTheAppWrites(migrator: LargeMigrator[CustomerV1, CustomerV2, Long, 
 
 Each write fires the trigger, which queues the row's key in the writer's transaction. An update to a row that was already copied queues it again, and the migrator copies it again over the earlier copy, so the first pass writes more rows than the table holds. A write that lands after `LargeMigrator#run` returns waits in the queue for the cutover. `LargeMigrator#pendingCount` counts the keys still queued.
 
-`LargeMigrator#run` returning doesn't prove the queue is empty: in 0.0.56 it also returns when a batch holds only keys of rows that were deleted in the meantime (a known bug). The cutover below doesn't rely on it, because `LargeMigrator#drain` checks the queue with a count.
+`LargeMigrator#run` claims keys until the queue has none left, including batches whose rows were deleted in the meantime: such a batch writes nothing but still claims its keys, so `run()` continues with the keys behind them. Writes that arrive while `run()` is working are queued and picked up by later batches or by the cutover below, which checks the queue with a count.
 
 ### Cut Over to the New Table
 
@@ -537,7 +538,7 @@ def cutOver(migrator: LargeMigrator[CustomerV1, CustomerV2, Long, Long])(using t
 `LargeMigrator#fence` only moves the migrator into its cutover state; it doesn't block writes. The insert of Frances Allen after it shows that: the trigger still queues her key, and `LargeMigrator#drain`, which converts batches until a count finds the queue empty, copies her row. `LargeMigrator#complete` then renames `customers` to `customers_old_v2` and `customers_v2` to `customers` in one transaction.
 
 :::danger
-A write that lands after `LargeMigrator#drain` returns and before `LargeMigrator#complete` runs is lost from the new table. `LargeMigrator#complete` doesn't check the queue in 0.0.56 (a known bug; `SmallMigrator#complete` does), so it swaps the tables anyway, and the row exists only in `customers_old_v2`. Stop every writer before `LargeMigrator#fence`, and check `LargeMigrator#pendingCount` right before `LargeMigrator#complete`, as `cutOver` does.
+A write that lands after `LargeMigrator#drain` returns and before `LargeMigrator#complete` runs is queued after the drain, and `LargeMigrator#complete` refuses to swap while keys are still queued: it throws `IllegalArgumentException` instead of losing the write. Stop every writer before `LargeMigrator#fence`, and check `LargeMigrator#pendingCount` right before `LargeMigrator#complete`, as `cutOver` does.
 :::
 
 ### Check the Result and Clean Up

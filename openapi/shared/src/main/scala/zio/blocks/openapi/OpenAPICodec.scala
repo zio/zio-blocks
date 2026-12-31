@@ -47,35 +47,70 @@ import zio.blocks.docs.{Link => MdLink}
 import zio.blocks.schema.Schema
 import zio.blocks.schema.json._
 
+/**
+ * Reads and writes OpenAPI documents as JSON. [[openAPICodec]] is the codec for
+ * a whole [[OpenAPI]] document; `referenceOrCodec` builds the codec of a
+ * `ReferenceOr`, and the codecs of the other parts are internal.
+ *
+ * Use the `Json` methods: `encodeValue(api)` returns a `Json` whose `print` is
+ * the document text, and `decode(json)` reads a parsed document. The text and
+ * byte methods that every `JsonCodec` has (`encodeToString`, `encode`, `decode`
+ * on a `String`, `ByteBuffer`, bytes or a stream) also work; they write and
+ * read the same JSON through the `Json` conversion.
+ *
+ * The decoder keeps the keys that start with `x-` as extensions and ignores
+ * other unknown keys; the encoder writes every extension entry as is and leaves
+ * out empty collections, `None` fields and `false` flags. That includes an
+ * empty `scopes` map of an OAuth flow and an empty `content` map of a request
+ * body, which OpenAPI requires (a known bug). Descriptions are written as
+ * Markdown, so each ends with a blank line (`"Pets.\n\n"`), and a description
+ * written with `md"..."` is not `==` to itself after a round trip (known bugs).
+ * The derived `Schema`s of the OpenAPI types give different JSON, not an
+ * OpenAPI document; use this codec for documents.
+ *
+ * {{{
+ * import zio.blocks.openapi.OpenAPICodec.openAPICodec
+ * import zio.blocks.schema.json.Json
+ *
+ * val api  = OpenAPI(openapi = "3.1.0", info = Info(title = "Petstore", version = "1.0.0"))
+ * val text = openAPICodec.encodeValue(api).print
+ * // {"openapi":"3.1.0","info":{"title":"Petstore","version":"1.0.0"}}
+ *
+ * Json.parse(text).flatMap(openAPICodec.decode(_)) == Right(api) // true
+ * }}}
+ *
+ * @see
+ *   [[https://zioblocks.com/reference/openapi/#serialization Serialization]]
+ */
 object OpenAPICodec {
 
   // ---------------------------------------------------------------------------
   // Encoder helpers
   // ---------------------------------------------------------------------------
 
-  private[this] def obj(fields: (String, Option[Json])*): Json.Object = {
+  private def obj(fields: (String, Option[Json])*): Json.Object = {
     val builder = ChunkBuilder.make[(String, Json)](fields.length)
     fields.foreach { case (k, v) => v.foreach(json => builder.addOne((k, json))) }
     new Json.Object(builder.result())
   }
 
-  private[this] def withExtensions(base: Json.Object, extensions: ChunkMap[String, Json]): Json.Object =
+  private def withExtensions(base: Json.Object, extensions: ChunkMap[String, Json]): Json.Object =
     if (extensions.isEmpty) base
     else new Json.Object(base.value.appendedAll(extensions))
 
-  private[this] def field[A](a: A)(implicit enc: JsonCodec[A]): Option[Json] = new Some(enc.encodeValue(a))
+  private def field[A](a: A)(implicit enc: JsonCodec[A]): Option[Json] = new Some(enc.encodeValue(a))
 
-  private[this] def optField[A](a: Option[A])(implicit enc: JsonCodec[A]): Option[Json] = a.map(enc.encodeValue)
+  private def optField[A](a: Option[A])(implicit enc: JsonCodec[A]): Option[Json] = a.map(enc.encodeValue)
 
-  private[this] def chunkField[A](a: Chunk[A])(implicit enc: JsonCodec[A]): Option[Json] =
+  private def chunkField[A](a: Chunk[A])(implicit enc: JsonCodec[A]): Option[Json] =
     if (a.isEmpty) None
     else new Some(new Json.Array(a.map(v => enc.encodeValue(v))))
 
-  private[this] def chunkMapField[V](a: ChunkMap[String, V])(implicit enc: JsonCodec[V]): Option[Json] =
+  private def chunkMapField[V](a: ChunkMap[String, V])(implicit enc: JsonCodec[V]): Option[Json] =
     if (a.isEmpty) None
     else new Some(new Json.Object(a.toChunk.map(kv => (kv._1, enc.encodeValue(kv._2)))))
 
-  private[this] def boolField(a: Boolean, default: Boolean = false): Option[Json] =
+  private def boolField(a: Boolean, default: Boolean = false): Option[Json] =
     if (a == default) None
     else new Some(Json.Boolean(a))
 
@@ -83,16 +118,19 @@ object OpenAPICodec {
   // Decoder helpers
   // ---------------------------------------------------------------------------
 
-  private[this] def getField(jObj: Json.Object, name: String): Option[Json] =
+  private def getField(jObj: Json.Object, name: String): Option[Json] =
     jObj.value.collectFirst { case kv if kv._1 == name => kv._2 }
 
-  private[this] def reqField[A](jObj: Json.Object, name: String)(implicit dec: JsonCodec[A]): A =
+  private def isPureReference(jObj: Json.Object): Boolean =
+    jObj.value.forall { case (k, _) => k == "$ref" || k == "summary" || k == "description" }
+
+  private def reqField[A](jObj: Json.Object, name: String)(implicit dec: JsonCodec[A]): A =
     getField(jObj, name) match {
       case Some(json) => dec.decodeValue(json)
       case _          => throw new JsonCodecError(Nil, s"Missing required field: $name")
     }
 
-  private[this] def optFieldDec[A](jObj: Json.Object, name: String)(implicit
+  private def optFieldDec[A](jObj: Json.Object, name: String)(implicit
     dec: JsonCodec[A]
   ): Option[A] =
     getField(jObj, name) match {
@@ -100,14 +138,14 @@ object OpenAPICodec {
       case Some(json)             => new Some(dec.decodeValue(json))
     }
 
-  private[this] def chunkFieldDec[A](jObj: Json.Object, name: String)(implicit dec: JsonCodec[A]): Chunk[A] =
+  private def chunkFieldDec[A](jObj: Json.Object, name: String)(implicit dec: JsonCodec[A]): Chunk[A] =
     getField(jObj, name) match {
       case None                  => Chunk.empty
       case Some(arr: Json.Array) => arr.value.map(v => dec.decodeValue(v))
       case _                     => throw new JsonCodecError(Nil, s"Expected Json.Array for field: $name")
     }
 
-  private[this] def chunkMapFieldDec[V](jObj: Json.Object, name: String)(implicit
+  private def chunkMapFieldDec[V](jObj: Json.Object, name: String)(implicit
     dec: JsonCodec[V]
   ): ChunkMap[String, V] =
     getField(jObj, name) match {
@@ -119,24 +157,24 @@ object OpenAPICodec {
       case _ => throw new JsonCodecError(Nil, s"Expected Json.Object for field: $name")
     }
 
-  private[this] def boolFieldDec(jObj: Json.Object, name: String, default: Boolean = false): Boolean =
+  private def boolFieldDec(jObj: Json.Object, name: String, default: Boolean = false): Boolean =
     getField(jObj, name) match {
       case Some(json) => JsonCodec.booleanCodec.decodeValue(json)
       case _          => default
     }
 
-  private[this] def extractExtensions(jObj: Json.Object): ChunkMap[String, Json] = {
+  private def extractExtensions(jObj: Json.Object): ChunkMap[String, Json] = {
     val builder = ChunkMap.newBuilder[String, Json]
     jObj.value.foreach { case (k, v) => if (k.startsWith("x-")) builder += (k -> v) }
     builder.result()
   }
 
-  private[this] def optBoolField(a: Option[Boolean]): Option[Json] = a match {
+  private def optBoolField(a: Option[Boolean]): Option[Json] = a match {
     case Some(b) => new Some(Json.Boolean(b))
     case _       => None
   }
 
-  private[this] def optBoolFieldDec(jObj: Json.Object, name: String): Option[Boolean] =
+  private def optBoolFieldDec(jObj: Json.Object, name: String): Option[Boolean] =
     getField(jObj, name) match {
       case Some(json) => new Some(JsonCodec.booleanCodec.decodeValue(json))
       case _          => None
@@ -150,12 +188,14 @@ object OpenAPICodec {
    * Normalize a Doc by converting all top-level inline types to their Inline.*
    * equivalents.
    *
-   * This is necessary because Parser.parse() creates top-level Text, Code, etc.
-   * instances, but DocsSchemas expects Inline.Text, Inline.Code, etc.
+   * Parser.parse() creates top-level Text, Code, etc. instances; the decoder
+   * converts them so that a decoded Doc holds only Inline.* inlines. A Doc
+   * built with `md"..."` keeps the top-level classes, so it is not `==` to its
+   * decoded copy (a known bug).
    */
-  private[this] def normalizeDoc(doc: Doc): Doc = Doc(doc.blocks.map(normalizeBlock), doc.metadata)
+  private def normalizeDoc(doc: Doc): Doc = Doc(doc.blocks.map(normalizeBlock), doc.metadata)
 
-  private[this] def normalizeBlock(block: Block): Block = block match {
+  private def normalizeBlock(block: Block): Block = block match {
     case Paragraph(content)               => new Paragraph(normalizeInlines(content))
     case Heading(level, content)          => new Heading(level, normalizeInlines(content))
     case BlockQuote(content)              => new BlockQuote(content.map(normalizeBlock))
@@ -167,14 +207,14 @@ object OpenAPICodec {
     case other => other // CodeBlock, ThematicBreak, HtmlBlock unchanged
   }
 
-  private[this] def normalizeListItem(item: ListItem): ListItem =
+  private def normalizeListItem(item: ListItem): ListItem =
     ListItem(item.content.map(normalizeBlock), item.checked)
 
-  private[this] def normalizeTableRow(row: TableRow): TableRow = TableRow(row.cells.map(normalizeInlines))
+  private def normalizeTableRow(row: TableRow): TableRow = TableRow(row.cells.map(normalizeInlines))
 
-  private[this] def normalizeInlines(inlines: Chunk[Inline]): Chunk[Inline] = inlines.map(normalizeInline)
+  private def normalizeInlines(inlines: Chunk[Inline]): Chunk[Inline] = inlines.map(normalizeInline)
 
-  private[this] def normalizeInline(inline: Inline): Inline = inline match {
+  private def normalizeInline(inline: Inline): Inline = inline match {
     // Convert top-level types to Inline.* types
     case t: Text           => new Inline.Text(t.value)
     case c: Code           => new Inline.Code(c.value)
@@ -202,10 +242,20 @@ object OpenAPICodec {
   }
 
   private abstract class JsonASTCodec[A] extends JsonCodec[A] {
-    def decodeValue(in: JsonReader): A = ???
+    def decodeValue(json: Json): A
 
-    def encodeValue(x: A, out: JsonWriter): Unit = ???
+    def encodeValue(x: A): Json
+
+    final override def decodeValue(in: JsonReader): A =
+      decodeValue(jsonCodec.decodeValue(in))
+
+    final override def encodeValue(x: A, out: JsonWriter): Unit =
+      jsonCodec.encodeValue(encodeValue(x), out)
   }
+
+  private trait ReferenceSiblingAware
+
+  private abstract class SchemaObjectJsonCodec extends JsonASTCodec[SchemaObject] with ReferenceSiblingAware
 
   private[openapi] implicit val jsonCodec: JsonCodec[Json]     = Json.jsonCodec
   private[openapi] implicit val stringCodec: JsonCodec[String] = Schema[String].jsonCodec
@@ -467,10 +517,24 @@ object OpenAPICodec {
       "description" -> optField(ref.description)
     )
   }
+
+  /**
+   * Builds the codec of `ReferenceOr[A]` from the codec of `A`. For a
+   * `SchemaObject` or `PathItem`, a JSON object with only `\$ref`, `summary`
+   * and `description` decodes as `ReferenceOr.Ref`, while `\$ref` beside other
+   * fields (JSON Schema keywords in a schema, or operations/servers/parameters
+   * in a path item) decodes as `ReferenceOr.Value` so the sibling fields are
+   * kept. For any other `A`, an object with `\$ref` decodes as
+   * `ReferenceOr.Ref`, keeping only `\$ref`, `summary` and `description`, and
+   * any other JSON decodes as `ReferenceOr.Value`. Schemas nested inside
+   * `SchemaObject.jsonSchema` stay raw JSON.
+   */
   implicit def referenceOrCodec[A](implicit codec: JsonCodec[A]): JsonCodec[ReferenceOr[A]] =
     new JsonASTCodec[ReferenceOr[A]] {
       override def decodeValue(json: Json): ReferenceOr[A] = json match {
-        case jObj: Json.Object if getField(jObj, "$ref").isDefined =>
+        case jObj: Json.Object
+            if getField(jObj, "$ref").isDefined &&
+              (isPureReference(jObj) || !codec.isInstanceOf[ReferenceSiblingAware]) =>
           new ReferenceOr.Ref(referenceCodec.decodeValue(json))
         case _ => new ReferenceOr.Value(codec.decodeValue(json))
       }
@@ -644,7 +708,7 @@ object OpenAPICodec {
         new Json.Object(builder.result())
       }
     }
-  private[openapi] implicit val schemaObjectCodec: JsonCodec[SchemaObject] = new JsonASTCodec[SchemaObject] {
+  private[openapi] implicit val schemaObjectCodec: JsonCodec[SchemaObject] = new SchemaObjectJsonCodec {
     override def decodeValue(json: Json): SchemaObject = json match {
       case jObj: Json.Object =>
         new SchemaObject(
@@ -663,6 +727,8 @@ object OpenAPICodec {
 
     override def encodeValue(x: SchemaObject): Json = x.toJson
   }
+  private[openapi] lazy val schemaReferenceCodec: JsonCodec[ReferenceOr[SchemaObject]] =
+    referenceOrCodec[SchemaObject](using schemaObjectCodec)
   private[openapi] implicit val exampleCodec: JsonCodec[Example] = new JsonASTCodec[Example] {
     override def decodeValue(json: Json): Example = json match {
       case jObj: Json.Object =>
@@ -742,7 +808,7 @@ object OpenAPICodec {
     override def decodeValue(json: Json): MediaType = json match {
       case jObj: Json.Object =>
         new MediaType(
-          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema"),
+          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema")(using schemaReferenceCodec),
           optFieldDec[Json](jObj, "example"),
           chunkMapFieldDec[ReferenceOr[Example]](jObj, "examples"),
           chunkMapFieldDec[Encoding](jObj, "encoding"),
@@ -753,7 +819,7 @@ object OpenAPICodec {
 
     override def encodeValue(x: MediaType): Json = withExtensions(
       obj(
-        "schema"   -> optField(x.schema),
+        "schema"   -> optField(x.schema)(using schemaReferenceCodec),
         "example"  -> optField(x.example),
         "examples" -> chunkMapField(x.examples),
         "encoding" -> chunkMapField(x.encoding)
@@ -772,7 +838,7 @@ object OpenAPICodec {
           optFieldDec[String](jObj, "style"),
           optBoolFieldDec(jObj, "explode"),
           optBoolFieldDec(jObj, "allowReserved"),
-          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema"),
+          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema")(using schemaReferenceCodec),
           optFieldDec[Json](jObj, "example"),
           chunkMapFieldDec[ReferenceOr[Example]](jObj, "examples"),
           chunkMapFieldDec[MediaType](jObj, "content"),
@@ -790,7 +856,7 @@ object OpenAPICodec {
         "style"           -> optField(x.style),
         "explode"         -> optBoolField(x.explode),
         "allowReserved"   -> optBoolField(x.allowReserved),
-        "schema"          -> optField(x.schema),
+        "schema"          -> optField(x.schema)(using schemaReferenceCodec),
         "example"         -> optField(x.example),
         "examples"        -> chunkMapField(x.examples),
         "content"         -> chunkMapField(x.content)
@@ -811,7 +877,7 @@ object OpenAPICodec {
           optFieldDec[String](jObj, "style"),
           optBoolFieldDec(jObj, "explode"),
           optBoolFieldDec(jObj, "allowReserved"),
-          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema"),
+          optFieldDec[ReferenceOr[SchemaObject]](jObj, "schema")(using schemaReferenceCodec),
           optFieldDec[Json](jObj, "example"),
           chunkMapFieldDec[ReferenceOr[Example]](jObj, "examples"),
           chunkMapFieldDec[MediaType](jObj, "content"),
@@ -831,7 +897,7 @@ object OpenAPICodec {
         "style"           -> optField(p.style),
         "explode"         -> optBoolField(p.explode),
         "allowReserved"   -> optBoolField(p.allowReserved),
-        "schema"          -> optField(p.schema),
+        "schema"          -> optField(p.schema)(using schemaReferenceCodec),
         "example"         -> optField(p.example),
         "examples"        -> chunkMapField(p.examples),
         "content"         -> chunkMapField(p.content)
@@ -884,7 +950,7 @@ object OpenAPICodec {
     )
   }
   private[openapi] implicit lazy val responsesCodec: JsonCodec[Responses] = new JsonASTCodec[Responses] {
-    private[this] val refOrRespCodec = referenceOrCodec[Response](responseCodec)
+    private val refOrRespCodec = referenceOrCodec[Response](using responseCodec)
 
     override def decodeValue(json: Json): Responses = json match {
       case jObj: Json.Object =>
@@ -913,7 +979,7 @@ object OpenAPICodec {
     }
   }
   private[openapi] implicit lazy val callbackCodec: JsonCodec[Callback] = new JsonASTCodec[Callback] {
-    private[this] val refOrPathCodec = referenceOrCodec[PathItem](pathItemCodec)
+    private val refOrPathCodec = referenceOrCodec[PathItem](using pathItemCodec)
 
     override def decodeValue(json: Json): Callback = json match {
       case jObj: Json.Object =>
@@ -981,45 +1047,48 @@ object OpenAPICodec {
       x.extensions
     )
   }
-  private[openapi] implicit lazy val pathItemCodec: JsonCodec[PathItem] = new JsonASTCodec[PathItem] {
-    override def decodeValue(json: Json): PathItem = json match {
-      case jObj: Json.Object =>
-        new PathItem(
-          optFieldDec[Doc](jObj, "summary"),
-          optFieldDec[Doc](jObj, "description"),
-          optFieldDec[Operation](jObj, "get"),
-          optFieldDec[Operation](jObj, "put"),
-          optFieldDec[Operation](jObj, "post"),
-          optFieldDec[Operation](jObj, "delete"),
-          optFieldDec[Operation](jObj, "options"),
-          optFieldDec[Operation](jObj, "head"),
-          optFieldDec[Operation](jObj, "patch"),
-          optFieldDec[Operation](jObj, "trace"),
-          chunkFieldDec[Server](jObj, "servers"),
-          chunkFieldDec[ReferenceOr[Parameter]](jObj, "parameters"),
-          extractExtensions(jObj)
-        )
-      case _ => error("Expected Json.Object for PathItem")
-    }
+  private[openapi] implicit lazy val pathItemCodec: JsonCodec[PathItem] =
+    new JsonASTCodec[PathItem] with ReferenceSiblingAware {
+      override def decodeValue(json: Json): PathItem = json match {
+        case jObj: Json.Object =>
+          new PathItem(
+            optFieldDec[Doc](jObj, "summary"),
+            optFieldDec[Doc](jObj, "description"),
+            optFieldDec[Operation](jObj, "get"),
+            optFieldDec[Operation](jObj, "put"),
+            optFieldDec[Operation](jObj, "post"),
+            optFieldDec[Operation](jObj, "delete"),
+            optFieldDec[Operation](jObj, "options"),
+            optFieldDec[Operation](jObj, "head"),
+            optFieldDec[Operation](jObj, "patch"),
+            optFieldDec[Operation](jObj, "trace"),
+            chunkFieldDec[Server](jObj, "servers"),
+            chunkFieldDec[ReferenceOr[Parameter]](jObj, "parameters"),
+            extractExtensions(jObj),
+            optFieldDec[String](jObj, "$ref")
+          )
+        case _ => error("Expected Json.Object for PathItem")
+      }
 
-    override def encodeValue(x: PathItem): Json = withExtensions(
-      obj(
-        "summary"     -> optField(x.summary),
-        "description" -> optField(x.description),
-        "get"         -> optField(x.get),
-        "put"         -> optField(x.put),
-        "post"        -> optField(x.post),
-        "delete"      -> optField(x.delete),
-        "options"     -> optField(x.options),
-        "head"        -> optField(x.head),
-        "patch"       -> optField(x.patch),
-        "trace"       -> optField(x.trace),
-        "servers"     -> chunkField(x.servers),
-        "parameters"  -> chunkField(x.parameters)
-      ),
-      x.extensions
-    )
-  }
+      override def encodeValue(x: PathItem): Json = withExtensions(
+        obj(
+          "$ref"        -> optField(x.`$ref`),
+          "summary"     -> optField(x.summary),
+          "description" -> optField(x.description),
+          "get"         -> optField(x.get),
+          "put"         -> optField(x.put),
+          "post"        -> optField(x.post),
+          "delete"      -> optField(x.delete),
+          "options"     -> optField(x.options),
+          "head"        -> optField(x.head),
+          "patch"       -> optField(x.patch),
+          "trace"       -> optField(x.trace),
+          "servers"     -> chunkField(x.servers),
+          "parameters"  -> chunkField(x.parameters)
+        ),
+        x.extensions
+      )
+    }
   private[openapi] implicit lazy val pathsCodec: JsonCodec[Paths] = new JsonASTCodec[Paths] {
     override def decodeValue(json: Json): Paths = json match {
       case jObj: Json.Object =>
@@ -1044,7 +1113,7 @@ object OpenAPICodec {
     override def decodeValue(json: Json): Components = json match {
       case jObj: Json.Object =>
         new Components(
-          chunkMapFieldDec[ReferenceOr[SchemaObject]](jObj, "schemas"),
+          chunkMapFieldDec[ReferenceOr[SchemaObject]](jObj, "schemas")(using schemaReferenceCodec),
           chunkMapFieldDec[ReferenceOr[Response]](jObj, "responses"),
           chunkMapFieldDec[ReferenceOr[Parameter]](jObj, "parameters"),
           chunkMapFieldDec[ReferenceOr[Example]](jObj, "examples"),
@@ -1061,7 +1130,7 @@ object OpenAPICodec {
 
     override def encodeValue(x: Components): Json = withExtensions(
       obj(
-        "schemas"         -> chunkMapField(x.schemas),
+        "schemas"         -> chunkMapField(x.schemas)(using schemaReferenceCodec),
         "responses"       -> chunkMapField(x.responses),
         "parameters"      -> chunkMapField(x.parameters),
         "examples"        -> chunkMapField(x.examples),
@@ -1075,6 +1144,13 @@ object OpenAPICodec {
       x.extensions
     )
   }
+
+  /**
+   * The JSON codec of an [[OpenAPI]] document. Decoding fails with a `Left`
+   * when `openapi` or `info` is missing; it does not check the `openapi`
+   * version, so an OpenAPI 3.0 document decodes too. Both the `Json` methods
+   * and the text and byte `JsonCodec` methods work.
+   */
   implicit lazy val openAPICodec: JsonCodec[OpenAPI] = new JsonASTCodec[OpenAPI] {
     override def decodeValue(json: Json): OpenAPI = json match {
       case jObj: Json.Object =>

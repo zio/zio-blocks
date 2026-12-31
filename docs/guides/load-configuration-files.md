@@ -20,7 +20,7 @@ We start with one HOCON file and add one capability per section:
 - [Reusing Values With Substitutions and Overrides](#reusing-values-with-substitutions-and-overrides)
 - [Loading Files Safely](#loading-files-safely)
 - [Loading JSON and YAML Files](#loading-json-and-yaml-files)
-- [Guarding Against Lenient YAML](#guarding-against-lenient-yaml)
+- [Handling Malformed YAML](#handling-malformed-yaml)
 - [Overriding File Values From the Environment](#overriding-file-values-from-the-environment)
 - [Loading application.conf From the Classpath](#loading-applicationconf-from-the-classpath)
 - [Loading the Same Settings in the Browser](#loading-the-same-settings-in-the-browser)
@@ -76,21 +76,29 @@ In this guide, the config module decodes the settings into a case class from its
 Add the config module and the three format modules to your `build.sbt`. `config-hocon` depends only on `zio-blocks-config`; `config-json` and `config-yaml` also bring in the schema and schema-yaml modules, so add only the formats you read:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-config"       % "@VERSION@",
-  "dev.zio" %% "zio-blocks-config-hocon" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-config-json"  % "@VERSION@",
-  "dev.zio" %% "zio-blocks-config-yaml"  % "@VERSION@"
-)
+// Scala 3.9
+libraryDependencies += "dev.zio" %% "zio-blocks-config"       % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental")
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-next-config"       % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-config-hocon" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-config-json"  % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-config-yaml"  % "@VERSION@"
-)
+// ZIO Blocks config hocon module
+libraryDependencies += "dev.zio" %% "zio-blocks-config-hocon" % "@VERSION@"
+
+// ZIO Blocks config json module
+libraryDependencies += "dev.zio" %% "zio-blocks-config-json"  % "@VERSION@"
+
+// ZIO Blocks config yaml module
+libraryDependencies += "dev.zio" %% "zio-blocks-config-yaml"  % "@VERSION@"
+
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental")
+libraryDependencies += "dev.zio" %% "zio-blocks-next-config"       % "@VERSION@"
+
+// ZIO Blocks config hocon for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-config-hocon" % "@VERSION@"
+
+// ZIO Blocks config json for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-config-json"  % "@VERSION@"
+
+// ZIO Blocks config yaml for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-config-yaml"  % "@VERSION@"
 ```
 
 For a Scala.js build, use `%%%` instead of `%%`. [How to Add ZIO Blocks to Your Build](../getting-started/installation.md) explains which artifact names to pick for each Scala version.
@@ -250,7 +258,7 @@ println(loadBookstore(splitConf))
 Includes are resolved while the file is parsed, so the included keys behave exactly as if they were written in the including file: later keys override earlier ones, and substitutions can refer to keys from any of the files.
 
 :::warning[A missing include is skipped without an error]
-Like Typesafe Config, `ConfigSource.fromFile` silently skips an `include` whose file doesn't exist, so a typo such as `include "db/dbb.conf"` loads without the `db` keys. `config-hocon` 0.0.56 doesn't parse `include required("...")`, nor `file(...)`, `classpath(...)` or `url(...)`: each is a parse error, so only the plain `include "file"` form is available. An absolute path such as `include "/etc/bookstore/db.conf"` is also resolved inside the including file's folder, so it is skipped the same way. Keep every required key free of a default in your case classes: then a skipped include shows up as `Missing required key` errors when the configuration loads, not later in production.
+Like Typesafe Config, `ConfigSource.fromFile` silently skips an `include` whose file doesn't exist, so a typo such as `include "db/dbb.conf"` loads without the `db` keys. `config-hocon` 0.0.56 doesn't parse `include required("...")`, nor `file(...)`, `classpath(...)` or `url(...)`: each is a parse error, so only the plain `include "file"` form is available. An absolute path such as `include "/etc/bookstore/db.conf"` is rejected with a parse error. Keep every required key free of a default in your case classes: then a skipped include shows up as `Missing required key` errors when the configuration loads, not later in production.
 :::
 
 Includes work only when the loader reads the files itself. `ConfigSource.fromHocon`, which takes the text of a file, drops every `include` line without an error, a known bug in 0.0.56. [Loading application.conf From the Classpath](#loading-applicationconf-from-the-classpath) shows how to resolve includes when the text doesn't come from `ConfigSource.fromFile`.
@@ -407,9 +415,9 @@ println(decode(readConfigFile(configYaml)(ConfigSource.fromYaml(_, _))))
 
 Reading the file yourself means the limits of `ConfigSource.fromFile` don't apply: `Files.readAllBytes` throws `NoSuchFileException` for a missing file and reads a file of any size. Check `Files.size` first when the path comes from outside your team.
 
-## Guarding Against Lenient YAML
+## Handling Malformed YAML
 
-The YAML reader accepts malformed documents without an error: it stops at the first line it can't read and drops that line and everything after it. Here `pageSize` is missing the space after its colon:
+The YAML reader rejects unterminated quotes and flow collections and content it cannot parse after a document, with a `YamlCodecError` that `ConfigSource.fromYaml` wraps in a `ParseError`. Here `pageSize` is missing the space after its colon:
 
 ```scala mdoc:silent
 val brokenYaml = write(
@@ -429,19 +437,19 @@ val brokenYaml = write(
 )
 ```
 
-Parsing succeeds, and the source ends at `featuredBook`: `pageSize` and the whole `db` section after it are gone:
+Parsing fails with an error naming the source instead of silently dropping `pageSize` and the `db` section:
 
 ```scala mdoc
-println(readConfigFile(brokenYaml)(ConfigSource.fromYaml(_, _)).map(_.all("").keys.toList.sorted))
+println(readConfigFile(brokenYaml)(ConfigSource.fromYaml(_, _)))
 ```
 
-The typed load is the guard: every field without a default is required, so the dropped keys come back as errors instead of a half-configured service. Keep defaults out of the case class for settings that must come from the file, and supply them through a defaults layer instead, as the next section does:
+The typed load receives that error too:
 
 ```scala mdoc
 decode(readConfigFile(brokenYaml)(ConfigSource.fromYaml(_, _))).left.foreach(_.foreach(report))
 ```
 
-The errors name the missing keys, not the line that caused them. In 0.0.56, the YAML reader almost never reports a parse error, and a JSON parse error names neither the reason nor the line, so when a file doesn't load as expected, open it in an editor that validates the format.
+The YAML reader still supports only a subset of YAML, so an unsupported form can read as text rather than fail. The typed load is the second guard: every field without a default is required, so missing keys become errors instead of a half-configured service. Keep defaults out of the case class for settings that must come from the file, and supply them through a defaults layer instead, as the next section does. A parse error names the source, not the line, so when a file does not load as expected, open it in an editor that validates the format.
 
 ## Overriding File Values From the Environment
 
@@ -497,8 +505,8 @@ System.clearProperty("bookstore.catalog.pageSize")
 
 Prefix the environment layer, always. An `EnvSource` without a prefix reads every variable of the process, and `ProvenanceMap#dump` then prints all of them, including tokens that have nothing to do with the bookstore.
 
-:::warning[Provenance shows a secret's value]
-`ProvenanceMap#provenanceOf` and `ProvenanceMap#dump` in 0.0.56 print the raw text of a `Secret` field: `provenanceOf("db.password")` shows `production-password`, and `dump()` hides a value only when its key name looks sensitive, as `password` does, whatever the field's type. Don't log the provenance of secret fields, and give them names that contain `password`, `secret`, `token` or `credential`.
+:::note[Provenance redacts Secret fields]
+`ProvenanceMap#dump` and `ProvenanceMap#provenanceOf` hide the value of a `Secret` field as `<secret>` regardless of the key name, and also redact keys whose names look sensitive. The `rawValue` field of a `Provenance.Resolved` taken directly from a source still holds the raw string, so give secret keys a sensitive name and print provenance through `ProvenanceMap`.
 :::
 
 [Build a Typed Configuration Loader](./typed-config-loader.md) shows more layering with defaults and provenance, and [How to Feed Configuration into a Wire Dependency Graph](./feed-config-into-a-wire-graph.md) hands each section of the layered source to the service that needs it.
@@ -568,7 +576,7 @@ A Scala.js application in the browser has no files, no environment variables and
 
 The simplest is to compile the configuration into the program: put the HOCON text in a `String` constant, or the split files in a map like `bundledFiles`, and parse it with `ConfigSource.fromHocon` or `parseBundled` exactly as above. The settings are then fixed at build time, which suits values such as the catalog's page size.
 
-Settings that change per deployment, such as the API host, come from the server at startup. The page fetches the text with the browser's `fetch`, and parses it once the text arrives. This snippet needs Scala.js, so the build of this page doesn't compile it; it compiles with Scala.js 1.22.0 on Scala 2.13 and Scala 3.9:
+Settings that change per deployment, such as the API host, come from the server at startup. The page fetches the text with the browser's `fetch`, and parses it once the text arrives. This snippet needs Scala.js, so the build of this page doesn't compile it; it compiles with Scala.js 1.22.0 on Scala 3.9:
 
 ```scala
 import scala.concurrent.ExecutionContext.Implicits.global

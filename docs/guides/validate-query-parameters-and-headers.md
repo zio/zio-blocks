@@ -11,7 +11,7 @@ keywords:
   - "HeaderError"
 ---
 
-In this guide, we read the query parameters and headers of a bookstore API as typed values: `limit` and `offset` as `Int`s, an author and year filter as a case class, and an `X-Request-Id` header as a `UUID`. By the end, `GET /books` answers every missing, malformed or out-of-range input with a 400 response whose JSON body names each bad parameter and says what is wrong with it. It never crashes, and it never quietly falls back to a default.
+In this guide, we read the query parameters and headers of a bookstore API as typed values: `limit` and `offset` as `Int`s, an author and year filter as a case class, and an `X-Request-Id` header as a `UUID`. By the end, `GET /books` answers every missing, malformed or out-of-range input with a 400 response whose JSON body names each bad parameter and says what is wrong with it. It never crashes, and it never quietly accepts a malformed value.
 
 We use the typed accessors of the `http-model-schema` module (`query[T]`, `header[T]` and a derived `QueryCodec`) on top of the small JDK server from [How to Serve http-model Requests with the JDK HTTP Server](./serve-http-model-requests.md). Every section starts that server on a free port, calls it, and prints what came back. The guide covers:
 
@@ -32,17 +32,14 @@ For example, consider `GET /books?limit=20&offset=40&year=2014` handled with not
 import zio.http._
 
 def listBooksByHand(request: Request): Response = {
-  val limit: Either[String, Int] = request.queryParams.getFirst("limit") match {
-    case None      => Right(20)
-    case Some(raw) => raw.toIntOption.toRight(s"limit must be an integer, got '$raw'")
+  val limit: Either[String, Int] = request.queryParams.getFirst("limit").fold(Right(20)) { raw =>
+    raw.toIntOption.toRight(s"limit must be an integer, got '$raw'")
   }
-  val offset: Either[String, Int] = request.queryParams.getFirst("offset") match {
-    case None      => Right(0)
-    case Some(raw) => raw.toIntOption.toRight(s"offset must be an integer, got '$raw'")
+  val offset: Either[String, Int] = request.queryParams.getFirst("offset").fold(Right(0)) { raw =>
+    raw.toIntOption.toRight(s"offset must be an integer, got '$raw'")
   }
-  val year: Either[String, Option[Int]] = request.queryParams.getFirst("year") match {
-    case None      => Right(None)
-    case Some(raw) => raw.toIntOption.map(Some(_)).toRight(s"year must be an integer, got '$raw'")
+  val year: Either[String, Option[Int]] = request.queryParams.getFirst("year").fold[Either[String, Option[Int]]](Right(None)) { raw =>
+    raw.toIntOption.map(Some(_)).toRight(s"year must be an integer, got '$raw'")
   }
   (limit, offset, year) match {
     case (Right(l), Right(o), Right(y)) => Response.text(s"limit=$l offset=$o year=$y")
@@ -62,19 +59,23 @@ In this guide, we let a `Schema` do the parsing, keep the "missing" and "malform
 Add the HTTP model, its schema integration and the schema module (for the JSON error body) to your `build.sbt`:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-http-model"        % "@VERSION@",
-  "dev.zio" %% "zio-blocks-http-model-schema" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema"            % "@VERSION@"
-)
+// Scala 3.9
+libraryDependencies += "dev.zio" %% "zio-blocks-http-model"        % "@VERSION@"
 
-// Scala 3.9 and newer
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-next-http-model"        % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-http-model-schema" % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema"            % "@VERSION@"
-)
+// ZIO Blocks http model schema module
+libraryDependencies += "dev.zio" %% "zio-blocks-http-model-schema" % "@VERSION@"
+
+// ZIO Blocks schema module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema"            % "@VERSION@"
+
+// Scala 3.10 and newer
+libraryDependencies += "dev.zio" %% "zio-blocks-next-http-model"        % "@VERSION@"
+
+// ZIO Blocks http model schema for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-http-model-schema" % "@VERSION@"
+
+// ZIO Blocks schema for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema"            % "@VERSION@"
 scalacOptions += "-experimental"
 ```
 
@@ -241,21 +242,21 @@ JdkHttp.withServer(listBooks) { port =>
 }
 ```
 
-`query[T]` decodes `String`, `Int`, `Long`, `Short`, `Byte`, `Boolean`, `Double`, `Float`, `Char`, `BigInt`, `BigDecimal` and `UUID`. `queryAll[T]` decodes every value of a repeated key, such as `?year=2008&year=2014`, into a `Chunk[T]`. The same three methods exist on `QueryParams`, so `request.queryParams.query[Int]("limit")` works too.
+`query[T]` decodes every primitive type `Schema` knows, including `String`, the numeric types, `Boolean`, `Char`, `UUID`, `Currency`, `Unit` and the `java.time` types, using each type's canonical string form, and checks the primitive schema's `Validation`. `queryAll[T]` decodes every value of a repeated key, such as `?year=2008&year=2014`, into a `Chunk[T]`. The same three methods exist on `QueryParams`, so `request.queryParams.query[Int]("limit")` works too.
 
 ## Making a Parameter Optional Without Hiding Mistakes
 
-Most paging parameters are optional: no `limit` means "use 20". The module has `queryOrElse[T](key, default)` for this, but it returns the default whenever decoding fails, not only when the parameter is missing. A client that sends `?limit=abc` never learns about its mistake:
+Most paging parameters are optional: no `limit` means "use 20". The module has `queryOrElse[T](key, default)` for this. It returns the default only when the parameter is missing; a client that sends `?limit=abc` makes it throw `IllegalArgumentException`, so the mistake is not silently replaced by the default:
 
 ```scala mdoc:silent
 val typo = Request.get(URL.parse("/books?limit=abc").toOption.get)
 ```
 
 ```scala mdoc
-println(typo.queryOrElse[Int]("limit", 20))
+println(scala.util.Try(typo.queryOrElse[Int]("limit", 20)))
 ```
 
-To fall back only when the parameter is missing, match on `QueryParamError.Missing` and keep `Malformed` as an error:
+To answer a 400 for a malformed value, match on `QueryParamError.Missing` and keep `Malformed` as an error:
 
 ```scala mdoc:silent
 def optionalQuery[T: Schema](request: Request, key: String): Either[QueryParamError, Option[T]] =
@@ -281,7 +282,7 @@ JdkHttp.withServer(listBooksWithDefault) { port =>
 ```
 
 :::warning
-`request.query[Option[Int]]("limit")` compiles but does not work: it returns `Malformed(limit, 5, Unsupported schema type for string decoding)` even for `?limit=5`. `query[T]` and `header[T]` decode primitive schemas only, so `Option`, collections and wrapper types fail at runtime. Ask for the primitive type and handle `Missing` as above.
+`request.query[Option[Int]]("limit")` compiles but does not work: it returns `Malformed(limit, 5, Unsupported schema type for string decoding)` even for `?limit=5`. `query[T]` and `header[T]` decode primitive schemas only, so `Option`, collections and wrapper types fail at runtime. Ask for the primitive type and handle `Missing` as above. Primitive schemas' `Validation` is checked: for example, a range of 1 to 100 rejects `limit=500` with a `Malformed` whose cause is `Validation failed: value 500 not in range`.
 :::
 
 ## Answering 400 with a JSON Body That Names Every Problem
@@ -359,9 +360,9 @@ JdkHttp.withServer(listPage) { port =>
 }
 ```
 
-## Checking Ranges After Decoding
+## Checking Ranges
 
-`?limit=500` and `?offset=-1` decode fine as `Int`s, but neither makes sense. The decoders in this module only parse: they don't check the `Validation` constraints a `Schema` can carry, such as `Validation.Numeric.Range` from the [validation reference](../reference/schema/validation.md). A schema for `Int` with a range of 1 to 100 still decodes `?limit=500` to `Right(500)`. Range checks are therefore your own code, run after decoding. `check` turns a predicate into a `Checked` value with a reason the client can read:
+`?limit=500` and `?offset=-1` decode fine as `Int`s, but neither makes sense. A `Schema[Int]` can carry a `Validation` constraint, such as `Validation.Numeric.Range` from the [validation reference](../reference/schema/validation.md), and the query and header decoders check it: a schema with a range of 1 to 100 turns `?limit=500` into `Malformed(limit,500,Validation failed: value 500 not in range)` instead of `Right(500)`. The plain `Schema[Int]` used above carries `Validation.None`, and the page size limit is application policy anyway, so `check` still turns a predicate into a `Checked` value with a reason the client can read:
 
 ```scala mdoc:silent
 def check[A](name: String, reason: String)(ok: A => Boolean)(value: A): Checked[A] =
@@ -438,8 +439,8 @@ JdkHttp.withServer(listFiltered) { port =>
 
 The codec stops at the first bad field, so `?year=abc` with another bad field still reports one problem.
 
-:::warning
-A derived `QueryCodec` ignores default values. `Paging(limit: Int = 20, offset: Int = 0)` does not fall back to `offset = 0` when `offset` is missing; decoding fails instead:
+:::note
+A derived `QueryCodec` applies a field's declared default when its parameter is absent. `DefaultedPaging(limit: Int = 20, offset: Int = 0)` therefore uses `offset = 0` when only `limit` is sent:
 
 ```scala mdoc:silent
 final case class DefaultedPaging(limit: Int = 20, offset: Int = 0)
@@ -456,7 +457,7 @@ println(DefaultedPaging.codec.decode(QueryParams.fromEncoded("limit=5&offset=10"
 println(DefaultedPaging.codec.decode(QueryParams.fromEncoded("limit=5")))
 ```
 
-Use `Option` fields and apply the defaults yourself, or decode the parameters one by one as in the previous sections.
+A malformed value still fails with `SchemaError`; a default is used only when the parameter is absent. Use `Option` fields when you need to tell absent from present explicitly, or decode the parameters one by one as in the previous sections.
 :::
 
 Use a derived codec when a group of optional parameters maps onto a case class you already have, and one error at a time is enough. Use `query[T]` per parameter when you need defaults, every error at once, or the parameter name as structured data.
@@ -492,10 +493,10 @@ def requestId(request: Request): Checked[Option[UUID]] =
 ```
 
 :::warning
-Call `header[T]` on `request.headers`, not on the request. `Request` has its own `header(Header.Codec[A]): Option[A]` method, and a class's own method always wins over an extension method with the same name, so `request.header[UUID]("X-Request-Id")` does not compile. On Scala 3.9 the compiler reports `Found: ("X-Request-Id" : String)` and `Required: zio.http.Header.Codec[java.util.UUID]`. The same applies to `Response`. `request.headerAll[T]` and `request.headerOrElse[T]` have no such clash and work on the request directly.
+Call `header[T]` on `request.headers`, not on the request. `Request` has its own `header(Header.Codec[A]): Maybe[A]` method, and a class's own method always wins over an extension method with the same name, so `request.header[UUID]("X-Request-Id")` does not compile. On Scala 3.9 the compiler reports `Found: ("X-Request-Id" : String)` and `Required: zio.http.Header.Codec[java.util.UUID]`. The same applies to `Response`. `request.headerAll[T]` and `request.headerOrElse[T]` have no such clash and work on the request directly.
 :::
 
-`headerOrElse[T](name, default)` is safe for a `String`, because a string never fails to decode. It returns the raw value, though, and `Accept-Language` is a list of language tags with weights. For a header the HTTP model knows, pass its typed `Header.Codec` to `header` instead. `request.headers.header(Header.AcceptLanguage)` returns `Either[HeaderError, Header.AcceptLanguage]` with the parsed ranges:
+`headerOrElse[T](name, default)` returns the default only when the header is missing; a malformed value throws `IllegalArgumentException`. It is safe for a `String`, because a string never fails to decode. It returns the raw value, though, and `Accept-Language` is a list of language tags with weights. For a header the HTTP model knows, pass its typed `Header.Codec` to `header` instead. `request.headers.header(Header.AcceptLanguage)` returns `Either[HeaderError, Header.AcceptLanguage]` with the parsed ranges:
 
 ```scala mdoc:silent
 val german = Request.get(URL.parse("/books").toOption.get).addHeader("Accept-Language", "de-CH, en;q=0.8")

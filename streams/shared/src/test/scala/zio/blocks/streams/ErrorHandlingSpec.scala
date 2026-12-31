@@ -393,7 +393,7 @@ object ErrorHandlingSpec extends StreamsBaseSpec {
         } yield assertTrue(typedReplayed, defectReplayed)
       },
       test("concat tail materialization failures are sticky across pull and close") {
-        def replay(tail: () => Reader.SyncReader[Int], expected: Class[_]): Boolean = {
+        def replay(tail: () => Reader.SyncReader[Int], expected: Class[?]): Boolean = {
           val reader = Reader.fromChunk(Chunk.empty[Int]).concat(tail)
           val first  = scala.util.Try(reader.read[Any](null)).failed.toOption.orNull
           val next   = scala.util.Try(reader.read[Any](null)).failed.toOption.orNull
@@ -504,13 +504,13 @@ object ErrorHandlingSpec extends StreamsBaseSpec {
           def close(): Unit                     = { closes += 1; throw closeFailure }
         }
         val sink = new Sink[Nothing, Int, Unit] {
-          private[streams] def drain(reader: Reader.SyncReader[_]): Unit         = throw trigger
-          private[streams] def drain(reader: Reader.AsyncReader[_]): Async[Unit] = Async.fail(trigger)
+          private[streams] def drain(reader: Reader.SyncReader[?]): Unit         = throw trigger
+          private[streams] def drain(reader: Reader.AsyncReader[?]): Async[Unit] = Async.fail(trigger)
         }
         val pipeline = new Pipeline[Int, Int] {
           def applyToStream[E](stream: Stream[E, Int]): Stream[E, Int]                                    = Stream.fromReader[E, Int](closingReader)
           def applyToSink[E, Z](sink: Sink[E, Int, Z]): Sink[E, Int, Z]                                   = Pipeline.runViaSink(this, sink)
-          private[streams] def applyToAsyncReader(reader: Reader.AsyncReader[_]): Reader.AsyncReader[Int] =
+          private[streams] def applyToAsyncReader(reader: Reader.AsyncReader[?]): Reader.AsyncReader[Int] =
             closingReader.toAsync
         }
         val adapted = pipeline.andThenSink(sink)
@@ -641,8 +641,8 @@ object ErrorHandlingSpec extends StreamsBaseSpec {
       test("Sink.mapError does not map a cleanup-marked StreamError") {
         val error = StreamError.attachCleanup(null, new StreamError("cleanup")).asInstanceOf[StreamError]
         val sink  = new Sink[String, Int, Unit] {
-          private[streams] def drain(reader: Reader.SyncReader[_]): Unit         = throw error
-          private[streams] def drain(reader: Reader.AsyncReader[_]): Async[Unit] = Async.failTrusted(error)
+          private[streams] def drain(reader: Reader.SyncReader[?]): Unit         = throw error
+          private[streams] def drain(reader: Reader.AsyncReader[?]): Async[Unit] = Async.failTrusted(error)
         }.mapError(_ + "-mapped")
         val thrown = try { sink.drain(Reader.singleInt(1)); null }
         catch { case cause: Throwable => cause }
@@ -659,7 +659,7 @@ object ErrorHandlingSpec extends StreamsBaseSpec {
           val pipeline                      = new Pipeline[Int, Int] {
             def applyToStream[E](stream: Stream[E, Int]): Stream[E, Int]                                    = Stream.fromReader[E, Int](closingReader)
             def applyToSink[E, Z](sink: Sink[E, Int, Z]): Sink[E, Int, Z]                                   = Pipeline.runViaSink(this, sink)
-            private[streams] def applyToAsyncReader(reader: Reader.AsyncReader[_]): Reader.AsyncReader[Int] =
+            private[streams] def applyToAsyncReader(reader: Reader.AsyncReader[?]): Reader.AsyncReader[Int] =
               closingReader.toAsync
           }
           pipeline.andThenSink(sink)
@@ -677,7 +677,7 @@ object ErrorHandlingSpec extends StreamsBaseSpec {
         val cleanupPipeline = new Pipeline[Int, Int] {
           def applyToStream[E](stream: Stream[E, Int]): Stream[E, Int]                                    = Stream.fromReader[E, Int](cleanupReader)
           def applyToSink[E, Z](sink: Sink[E, Int, Z]): Sink[E, Int, Z]                                   = Pipeline.runViaSink(this, sink)
-          private[streams] def applyToAsyncReader(reader: Reader.AsyncReader[_]): Reader.AsyncReader[Int] =
+          private[streams] def applyToAsyncReader(reader: Reader.AsyncReader[?]): Reader.AsyncReader[Int] =
             cleanupReader.toAsync
         }
         val cleanupAdapted: Sink[String, Int, Unit] = cleanupPipeline.andThenSink(Sink.drain)
@@ -978,7 +978,7 @@ object ErrorHandlingSpec extends StreamsBaseSpec {
         } yield assertTrue(scan, collect, takeWhile, mapPar, suspend, eval, defer, unfold)
       },
       test("sink callback owners expose direct StreamError as defects") {
-        def defects(sink: Sink[Nothing, Int, _]) =
+        def defects(sink: Sink[Nothing, Int, ?]) =
           runAsync(Stream.succeed(1).runAsync(sink)).either.map {
             case Left(error: StreamError) => !error.isTrusted
             case _                        => false
@@ -1062,11 +1062,11 @@ object ErrorHandlingSpec extends StreamsBaseSpec {
       test("Sink.mapError never receives an upstream stream error") {
         var mapped        = 0
         val consumingSink = new Sink[Boolean, Int, Unit] {
-          private[streams] def drain(reader: Reader.SyncReader[_]): Unit = {
+          private[streams] def drain(reader: Reader.SyncReader[?]): Unit = {
             val _ = reader.read[Any](new AnyRef)
             ()
           }
-          private[streams] def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+          private[streams] def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
             reader.read[Any](new AnyRef).map(_ => ())
         }
         val stream: Stream[String, Int] = Stream.fail("upstream")
@@ -1078,16 +1078,16 @@ object ErrorHandlingSpec extends StreamsBaseSpec {
         val errors: Concat.WithOut[String, Boolean, String | Boolean] = implicitly
         val streamFailure: Stream[String, Int]                        = Stream.fail("stream")
         val consumingSink                                             = new Sink[Boolean, Int, Unit] {
-          private[streams] def drain(reader: Reader.SyncReader[_]): Unit = {
+          private[streams] def drain(reader: Reader.SyncReader[?]): Unit = {
             val _ = reader.read[Any](new AnyRef)
             ()
           }
-          private[streams] def drain(reader: Reader.AsyncReader[_]): Async[Unit] =
+          private[streams] def drain(reader: Reader.AsyncReader[?]): Async[Unit] =
             reader.read[Any](new AnyRef).map(_ => ())
         }
-        val streamResult: Async[Either[String | Boolean, Unit]]  = streamFailure.runAsync(consumingSink)(errors)
+        val streamResult: Async[Either[String | Boolean, Unit]]  = streamFailure.runAsync(consumingSink)(using errors)
         val sinkResult: Async[Either[String | Boolean, Nothing]] =
-          Stream.succeed(1).asInstanceOf[Stream[String, Int]].runAsync(Sink.fail(true))(errors)
+          Stream.succeed(1).asInstanceOf[Stream[String, Int]].runAsync(Sink.fail(true))(using errors)
         for {
           left  <- runAsync(streamResult)
           right <- runAsync(sinkResult)

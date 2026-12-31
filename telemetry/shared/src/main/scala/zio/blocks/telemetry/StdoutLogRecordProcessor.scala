@@ -16,27 +16,46 @@
 
 package zio.blocks.telemetry
 
+/**
+ * Prints records as text lines; [[ConsoleLogRecordProcessor]] delegates to it.
+ */
 private[telemetry] class StdoutLogRecordProcessor extends LogRecordProcessor {
+
+  private def appendPadded(sb: StringBuilder, value: Int, width: Int): Unit = {
+    val s = value.toString
+    var i = s.length
+    while (i < width) { sb.append('0'); i += 1 }
+    sb.append(s)
+  }
 
   override def onEmit(logRecord: LogRecord): Unit = {
     val sb = new StringBuilder(128)
 
-    // Timestamp — cross-platform ISO-8601 formatting via java.util.Calendar
+    // Timestamp — cross-platform ISO-8601 formatting without JVM-only Calendar
     val epochMillis = logRecord.timestampNanos / 1000000L
-    val cal         = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
-    cal.setTimeInMillis(epochMillis)
-    sb.append(
-      String.format(
-        "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ",
-        cal.get(java.util.Calendar.YEAR): Integer,
-        (cal.get(java.util.Calendar.MONTH) + 1): Integer,
-        cal.get(java.util.Calendar.DAY_OF_MONTH): Integer,
-        cal.get(java.util.Calendar.HOUR_OF_DAY): Integer,
-        cal.get(java.util.Calendar.MINUTE): Integer,
-        cal.get(java.util.Calendar.SECOND): Integer,
-        cal.get(java.util.Calendar.MILLISECOND): Integer
-      )
-    )
+    val epochSecond = Math.floorDiv(epochMillis, 1000L)
+    val millis      = Math.floorMod(epochMillis, 1000L).toInt
+    val totalDays   = Math.floorDiv(epochSecond, 86400L).toInt + 719468
+    val era         = (if (totalDays >= 0) totalDays else totalDays - 146096) / 146097
+    val doe         = totalDays - era * 146097
+    val yoe         = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    val y           = yoe + era * 400
+    val doy         = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    val mp          = (5 * doy + 2) / 153
+    val day         = doy - (153 * mp + 2) / 5 + 1
+    val month       = if (mp < 10) mp + 3 else mp - 9
+    val year        = if (month <= 2) y + 1 else y
+    val secondOfDay = Math.floorMod(epochSecond, 86400L).toInt
+    val hour        = secondOfDay / 3600
+    val minute      = (secondOfDay % 3600) / 60
+    val second      = secondOfDay  % 60
+    appendPadded(sb, year, 4); sb.append('-')
+    appendPadded(sb, month, 2); sb.append('-')
+    appendPadded(sb, day, 2); sb.append('T')
+    appendPadded(sb, hour, 2); sb.append(':')
+    appendPadded(sb, minute, 2); sb.append(':')
+    appendPadded(sb, second, 2); sb.append('.')
+    appendPadded(sb, millis, 3); sb.append('Z')
 
     // Severity — padded to 5 chars
     sb.append(' ')

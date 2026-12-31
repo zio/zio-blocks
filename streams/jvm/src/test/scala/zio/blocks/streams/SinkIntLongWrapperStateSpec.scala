@@ -69,7 +69,7 @@ object SinkIntLongWrapperStateSpec extends StreamsBaseSpec {
     protected def cancelOperation(): Async[Unit] = { cancellations.incrementAndGet(); cleanup }
   }
 
-  private def awaitPoll(gate: Gate[_]): Boolean = {
+  private def awaitPoll(gate: Gate[?]): Boolean = {
     var n = 0
     while (gate.polls.get == 0 && n < 2000) { Thread.sleep(1L); n += 1 }
     gate.polls.get > 0
@@ -201,18 +201,18 @@ object SinkIntLongWrapperStateSpec extends StreamsBaseSpec {
       val running = family(new IntAsyncReader(Vector(() => gate)), (a, _) => Async.succeed(a)).start
       val pending = awaitPoll(gate)
       val cleanup = Async.cancelWithCleanup(running)
-      val joining = step(cleanup).isInstanceOf[Waiting[_]]
+      val joining = step(cleanup).isInstanceOf[Waiting[?]]
       gate.cleanup.succeed(())
       cleanup.block
       assertTrue(pending, joining, gate.cancellations.get == 1)
     },
     test("yields at its cooperative fairness boundary") {
-      val reader = ready(Vector.fill(1025)(1): _*)
+      val reader = ready(Vector.fill(1025)(1)*)
       val async  =
         if (family.name == "take-drop")
           Sink.foldTakeDropNativeAsyncIntLong(reader, 0L, 1025L, 0L, (a, n) => Async.succeed(a + n))
         else family(reader, (a, n) => Async.succeed(a + n))
-      val yielded = step(async).isInstanceOf[Waiting[_]]
+      val yielded = step(async).isInstanceOf[Waiting[?]]
       assertTrue(yielded, async.block >= 0L)
     }
   )
@@ -332,8 +332,8 @@ object SinkIntLongWrapperStateSpec extends StreamsBaseSpec {
       test("sync-reader map yields after 1024 ready elements") {
         val reader = new IntSyncReader(Vector.fill(1025)(1L))
         val async  = Sink.foldMappedSyncAsyncIntLong(reader, Async.succeed(_), 0L, (a, n) => Async.succeed(a + n))
-        assertTrue(step(async).isInstanceOf[Waiting[_]], async.block == 1025L, reader.reads.get == 1026)
+        assertTrue(step(async).isInstanceOf[Waiting[?]], async.block == 1025L, reader.reads.get == 1026)
       }
-    )): _*
+    ))*
   )
 }

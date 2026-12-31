@@ -24,10 +24,12 @@ import zio.blocks.typeid.TypeId
  * hashCode (cached in TypeId.Impl) for bucket selection and reference equality
  * fast path for key comparison.
  *
- * The table uses linear probing with a load factor ~0.5 for fast lookups. Since
- * Context sizes are small (typically 1-10 entries), the table stays compact and
- * cache-friendly.
+ * The table uses linear probing. A rebuild sizes it to a load factor of at most
+ * 0.5, and `updated` inserts into a copy of the table, without rehashing, while
+ * the load stays at or below 0.75. A second, insertion-ordered array serves
+ * iteration and subtype lookups.
  */
+@SerialVersionUID(1L)
 private[context] final class ContextEntries private (
   // Parallel arrays: keys[i] / values[i] form a slot. null key = empty slot.
   private val keys: Array[TypeId.Erased],
@@ -36,7 +38,7 @@ private[context] final class ContextEntries private (
   val size: Int,
   // Ordered list for iteration (preserves insertion order)
   private val ordered: Array[(TypeId.Erased, Any)]
-) {
+) extends Serializable {
 
   def isEmpty: Boolean = size == 0
 
@@ -123,8 +125,7 @@ private[context] final class ContextEntries private (
   }
 
   def pruned(retainKeys: Chunk[TypeId.Erased]): ContextEntries = {
-    val keySet     = retainKeys.toSet
-    val newOrdered = ordered.filter { case (k, _) => keySet.contains(k) }
+    val newOrdered = ordered.filter { case (k, _) => retainKeys.exists(rk => k.isSubtypeOf(rk)) }
     if (newOrdered.length == 0) ContextEntries.empty
     else ContextEntries.buildFromOrdered(newOrdered, newOrdered.length)
   }

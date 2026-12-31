@@ -41,17 +41,17 @@ In this guide, we solve this with `zio-blocks-schema-csv`: `CsvReader` and `CsvW
 To follow along, add the schema and CSV modules to your build:
 
 ```scala
-// Scala 2.13 and Scala 3.3 to 3.8
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-schema"     % "@VERSION@",
-  "dev.zio" %% "zio-blocks-schema-csv" % "@VERSION@"
-)
+// Scala 3.9
+libraryDependencies += "dev.zio" %% "zio-blocks-schema"     % "@VERSION@"
 
-// Scala 3.9 and newer (also needs scalacOptions += "-experimental"): the same modules with the zio-blocks-next- prefix
-libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-blocks-next-schema"     % "@VERSION@",
-  "dev.zio" %% "zio-blocks-next-schema-csv" % "@VERSION@"
-)
+// ZIO Blocks schema csv module
+libraryDependencies += "dev.zio" %% "zio-blocks-schema-csv" % "@VERSION@"
+
+// Scala 3.10 and newer (also needs scalacOptions += "-experimental"): the same modules with the zio-blocks-next- prefix
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema"     % "@VERSION@"
+
+// ZIO Blocks schema csv for Scala 3.10+ (experimental)
+libraryDependencies += "dev.zio" %% "zio-blocks-next-schema-csv" % "@VERSION@"
 ```
 
 This guide assumes you can derive a `Schema` for a case class, as shown in [Your First Schema](./your-first-schema.md). The CSV section of [One Type, Many Formats](./one-type-many-formats.md#10-flatten-the-catalog-for-csv) shows how a CSV codec encodes and decodes a single row; here we build whole files on top of it.
@@ -61,7 +61,6 @@ This guide assumes you can derive a `Schema` for a case class, as shown in [Your
 Each row of the inventory file describes one book: its title, its authors, the year it was published and the number of copies in stock. We model one row as a flat case class and derive its CSV codec with `Schema#derive(CsvFormat)`:
 
 ```scala mdoc:silent
-import java.nio.CharBuffer
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
 import zio.blocks.schema._
@@ -114,7 +113,7 @@ final class RowDecoder[A](codec: CsvCodec[A], width: Int, positions: IndexedSeq[
     if (cells.length != width) Left(s"expected $width cells, got ${cells.length}")
     else {
       val line = CsvWriter.writeRow(positions.map(cells), CsvConfig.default)
-      codec.decode(CharBuffer.wrap(line)).left.map(_.getMessage)
+      codec.decode(line.getBytes(UTF_8)).left.map(_.getMessage)
     }
 }
 
@@ -208,21 +207,17 @@ The row and column in a `CsvError.ParseError` count from the start of the row th
 
 ## Write Records as CSV
 
-Writing is the reverse: the derived codec encodes one record as one CSV line, ending with `\r\n`. `CsvCodec#encode` writes into a `java.nio.CharBuffer`, so we allocate a buffer, encode, and read the line back out:
+Writing is the reverse: the derived codec encodes one record as one CSV line, ending with `\r\n`. `CsvCodec#encode` returns the row's UTF-8 bytes as an `Array[Byte]`, so we encode and turn them back into a line `String`:
 
 ```scala mdoc:silent
-def encodeLine[A](codec: CsvCodec[A], value: A): String = {
-  val buffer = CharBuffer.allocate(4096)
-  codec.encode(value, buffer)
-  buffer.flip()
-  buffer.toString
-}
+def encodeLine[A](codec: CsvCodec[A], value: A): String =
+  new String(codec.encode(value), UTF_8)
 
 def writeCsv[A](codec: CsvCodec[A], values: Iterable[A]): String =
   CsvWriter.writeHeader(codec.headerNames, CsvConfig.default) + values.map(value => encodeLine(codec, value)).mkString
 ```
 
-The buffer must be large enough for one line; `CharBuffer#put` throws a `java.nio.BufferOverflowException` when a line doesn't fit. `CsvWriter.writeHeader` writes the column names as the first line, quoted by the same rules as data. Here is the inventory after a delivery of new copies, written as CSV text:
+The bytes always hold exactly one line, so there is no fixed-size buffer to outgrow. `CsvWriter.writeHeader` writes the column names as the first line, quoted by the same rules as data. Here is the inventory after a delivery of new copies, written as CSV text:
 
 ```scala mdoc:silent
 val restocked: List[BookRow] = List(
@@ -264,7 +259,7 @@ readCsv(bookCodec, Files.readString(restockedPath, UTF_8), CsvConfig.default).ma
 A tab-separated file (TSV) is a CSV file with a tab between the cells. `CsvConfig.tsv` is the preset for it, and `CsvReader` and `CsvWriter` accept it in place of `CsvConfig.default`. The derived codec does not: it always reads and writes commas, whatever `CsvConfig` the rest of your code uses. A TSV line given straight to the codec is split at its commas, not at its tabs:
 
 ```scala mdoc
-println(bookCodec.decode(CharBuffer.wrap("Zionomicon\tJohn A. De Goes, Adam Fraser and Milad Khajavi\t2024\t12")))
+println(bookCodec.decode("Zionomicon\tJohn A. De Goes, Adam Fraser and Milad Khajavi\t2024\t12".getBytes(UTF_8)))
 ```
 
 Our `readCsv` already works for TSV, because it splits rows with `CsvReader` and the configuration we pass, and only hands the codec lines that `CsvWriter.writeRow` joined with commas. For writing, we turn each record into a list of cells: we encode it with the codec and split the CSV line again with `CsvReader.readRow`. `CsvWriter.writeAll` then joins the header and the rows with any delimiter:
@@ -483,10 +478,7 @@ Spreadsheets show that cell as a two-line value. Flatten nested records into sep
 
 ## Putting It Together
 
-The complete example reads an inventory file row by row, reports its bad rows with their line numbers, and writes the good records to a TSV file:
-
-```scala mdoc:embed:schema-examples/src/main/scala/readandwritecsvandtsvfiles/CompleteExample.scala
-```
+The complete example reads an inventory file row by row, reports its bad rows with their line numbers, and writes the good records to a TSV file. The source lives at `schema-examples/src/main/scala/readandwritecsvandtsvfiles/CompleteExample.scala`.
 
 ## Running the Examples
 
@@ -499,17 +491,13 @@ cd zio-blocks/schema-examples
 
 Each example below writes its sample files to temporary paths, so it runs anywhere without setup.
 
+:::note
+The standalone examples in `schema-examples` are pinned to the released 0.0.58 CSV API, which encodes and decodes through a `java.nio.CharBuffer`; the inline examples above demonstrate the current byte-based API.
+:::
+
 ### Read a CSV File With a Header
 
-This example writes the inventory to a temporary file, reads it with `CsvReader.readAll`, and decodes each row by column name.
-
-<details>
-  <summary>schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step1ReadCsvExample.scala</summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step1ReadCsvExample.scala:show-line-numbers
-```
-
-</details>
+This example writes the inventory to a temporary file, reads it with `CsvReader.readAll`, and decodes each row by column name. The source lives at `schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step1ReadCsvExample.scala`.
 
 Run it from the `schema-examples` directory:
 
@@ -519,15 +507,7 @@ sbt "runMain readandwritecsvandtsvfiles.Step1ReadCsvExample"
 
 ### Report Every Bad Row
 
-This example reads a damaged file, keeps the good records, and prints every bad row with its row number, a missing column and an unclosed quote.
-
-<details>
-  <summary>schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step2ReportBadRowsExample.scala</summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step2ReportBadRowsExample.scala:show-line-numbers
-```
-
-</details>
+This example reads a damaged file, keeps the good records, and prints every bad row with its row number, a missing column and an unclosed quote. The source lives at `schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step2ReportBadRowsExample.scala`.
 
 Run it from the `schema-examples` directory:
 
@@ -537,15 +517,7 @@ sbt "runMain readandwritecsvandtsvfiles.Step2ReportBadRowsExample"
 
 ### Write Records as CSV
 
-This example encodes records with the derived codec, writes the CSV text to a file, and reads it back.
-
-<details>
-  <summary>schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step3WriteCsvExample.scala</summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step3WriteCsvExample.scala:show-line-numbers
-```
-
-</details>
+This example encodes records with the derived codec, writes the CSV text to a file, and reads it back. The source lives at `schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step3WriteCsvExample.scala`.
 
 Run it from the `schema-examples` directory:
 
@@ -555,15 +527,7 @@ sbt "runMain readandwritecsvandtsvfiles.Step3WriteCsvExample"
 
 ### Read and Write TSV
 
-This example writes the inventory with `CsvConfig.tsv` and reads it back, and shows what the derived codec does with a TSV line.
-
-<details>
-  <summary>schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step4TsvExample.scala</summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step4TsvExample.scala:show-line-numbers
-```
-
-</details>
+This example writes the inventory with `CsvConfig.tsv` and reads it back, and shows what the derived codec does with a TSV line. The source lives at `schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step4TsvExample.scala`.
 
 Run it from the `schema-examples` directory:
 
@@ -573,15 +537,7 @@ sbt "runMain readandwritecsvandtsvfiles.Step4TsvExample"
 
 ### Process a Large File Row by Row
 
-This example reads a file with a multi-line cell and bad rows one record at a time, then writes and sums a file of 100,000 rows.
-
-<details>
-  <summary>schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step5LargeFileExample.scala</summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step5LargeFileExample.scala:show-line-numbers
-```
-
-</details>
+This example reads a file with a multi-line cell and bad rows one record at a time, then writes and sums a file of 100,000 rows. The source lives at `schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step5LargeFileExample.scala`.
 
 Run it from the `schema-examples` directory:
 
@@ -591,15 +547,7 @@ sbt "runMain readandwritecsvandtsvfiles.Step5LargeFileExample"
 
 ### Flatten Lists and Optional Fields
 
-This example shows the deriver rejecting a `List` field, then exports and imports books through a flat row type.
-
-<details>
-  <summary>schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step6FlatRowsExample.scala</summary>
-
-```scala mdoc:embed:schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step6FlatRowsExample.scala:show-line-numbers
-```
-
-</details>
+This example shows the deriver rejecting a `List` field, then exports and imports books through a flat row type. The source lives at `schema-examples/src/main/scala/readandwritecsvandtsvfiles/Step6FlatRowsExample.scala`.
 
 Run it from the `schema-examples` directory:
 

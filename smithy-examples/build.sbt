@@ -6,16 +6,17 @@ publish / skip := true
 run / fork     := true
 
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-encoding", "UTF-8", "-feature", "-unchecked")
+ThisBuild / scalacOptions ++= (if (scalaVersion.value.startsWith("3.")) Seq("-Werror", "-Wconf:msg=trait App in package scala is deprecated:s") else Nil) // examples stay on `extends App` (embedded verbatim in docs); only that deprecation is silenced
 
-// Scala 3.8+ artifacts are published with `@experimental` APIs, which consumers must opt into.
+// Published Scala 3 artifacts may carry `@experimental` APIs, which consumers must opt into.
 ThisBuild / scalacOptions ++= {
   CrossVersion.partialVersion(scalaVersion.value) match {
-    case Some((3, minor)) if minor >= 8 => Seq("-experimental")
+    case Some((3, minor)) if minor >= 9 => Seq("-experimental")
     case _                              => Seq.empty
   }
 }
 
-val zioBlocksVersion = "0.0.56"
+val zioBlocksVersion = "0.0.58"
 
 // For Scala 3.10+, artifacts are published as `zio-blocks-next-*`; older Scala versions use `zio-blocks-*`.
 def zioBlocks(module: String) = Def.setting {
@@ -77,3 +78,33 @@ Compile / unmanagedSources := {
     case _            => sources
   }
 }
+
+// `service-app` compiles the service trait that the H-66 guide generates from `order-service.smithy`. The generator
+// writes the data types, the error type and the trait into one file, so CI compiles every generated line. Like the
+// apps above, nothing in this project is compiled on Scala 2.13.
+lazy val serviceApp = (project in file("service-app"))
+  .settings(
+    publish / skip := true,
+    run / fork     := true,
+    Compile / sources := {
+      CrossVersion.partialVersion(scalaVersion.value) match {
+        case Some((2, _)) => Seq.empty
+        case _            => (Compile / sources).value
+      }
+    },
+    libraryDependencies += zioBlocks("schema").value,
+    Compile / sourceGenerators += Def.task {
+      val model     = (generator / baseDirectory).value / "src" / "main" / "smithy" / "order-service.smithy"
+      val outputDir = (Compile / sourceManaged).value / "smithy"
+      val classpath = (generator / Compile / fullClasspath).value.files
+      (generator / Compile / runner).value
+        .run(
+          "generateservicetraits.CompleteExample",
+          classpath,
+          Seq(model.getPath, outputDir.getPath),
+          streams.value.log
+        )
+        .get
+      (outputDir ** "*.scala").get
+    }.taskValue
+  )

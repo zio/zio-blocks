@@ -23,12 +23,12 @@ import zio.test._
 object RequestSchemaSpec extends ZIOSpecDefault {
 
   private def requestWithQuery(pairs: (String, String)*): Request = {
-    val qp = QueryParams(pairs: _*)
+    val qp = QueryParams(pairs*)
     Request.get(URL.fromPath(Path.root).copy(queryParams = qp))
   }
 
   private def requestWithHeaders(pairs: (String, String)*): Request =
-    Request.get(URL.fromPath(Path.root)).copy(headers = Headers(pairs: _*))
+    Request.get(URL.fromPath(Path.root)).copy(headers = Headers(pairs*))
 
   def spec: Spec[TestEnvironment, Any] = suite("RequestSchemaOps")(
     suite("query delegation")(

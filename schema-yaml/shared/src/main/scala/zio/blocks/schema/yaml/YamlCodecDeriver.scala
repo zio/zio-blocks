@@ -20,7 +20,7 @@ import zio.blocks.chunk.{Chunk, ChunkBuilder}
 import zio.blocks.docs.Doc
 import zio.blocks.schema._
 import zio.blocks.schema.binding._
-import zio.blocks.schema.codec.BinaryFormat
+import zio.blocks.schema.codec.Format
 import zio.blocks.schema.derive.{BindingInstance, Deriver}
 import zio.blocks.schema.json.JsonCodec
 import zio.blocks.typeid.TypeId
@@ -29,7 +29,7 @@ import scala.reflect.ClassTag
 import scala.util.control.NonFatal
 
 /**
- * The YAML [[zio.blocks.schema.codec.BinaryFormat]], with MIME type
+ * The YAML [[zio.blocks.schema.codec.Format]], with MIME type
  * `application/yaml`. Pass it to `Schema#derive` to get a [[YamlCodec]] built
  * by [[YamlCodecDeriver]].
  *
@@ -54,26 +54,35 @@ import scala.util.control.NonFatal
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/yaml/ YAML]]
  */
-object YamlFormat extends BinaryFormat("application/yaml", YamlCodecDeriver)
-
-/** The default [[YamlCodecDeriver]], which [[YamlFormat]] uses. */
-object YamlCodecDeriver extends YamlCodecDeriver
+object YamlFormat extends Format[YamlCodec]("application/yaml", YamlCodecDeriver)
 
 /**
- * Derives a [[YamlCodec]] from a schema; [[YamlFormat]] uses it. A record
- * becomes a mapping whose keys are the field names in kebab-case (`maxSurge`
- * becomes `max-surge`). A missing field takes its default value, and a missing
- * `Option` field becomes `None`, even when its default is a `Some`; a `None`
- * field is left out when encoding. An `Option` value is written as its content,
- * or `null` for a `None` outside a record. A collection becomes a sequence, a
- * map becomes a mapping, and a sealed trait or enum becomes a mapping with one
- * key, the case name, whose value is the case's encoding.
+ * The default [[YamlCodecDeriver]], which [[YamlFormat]] uses. Applies
+ * [[NameMapper.KebabCase]] to field names, matching the historical YAML
+ * behavior.
+ */
+object YamlCodecDeriver extends YamlCodecDeriver(NameMapper.KebabCase)
+
+/**
+ * Derives a [[YamlCodec]] from a schema; [[YamlFormat]] uses it. By default, a
+ * record becomes a mapping whose keys are the field names in kebab-case
+ * (`maxSurge` becomes `max-surge`). Use [[withFieldNameMapper]] to select a
+ * different [[NameMapper]]. A record-level `@Modifier.fieldNaming` overrides
+ * the deriver's mapper, and a field-level `@Modifier.rename` overrides the
+ * mapped name for that field.
  *
- * Known bugs in 0.0.56: field modifiers such as `@Modifier.rename` and
- * `@Modifier.transient` are ignored; a case with no fields is written as
- * `Name: {}`, and a plain `Name` does not decode; and the field codecs of some
- * records, such as recursive ones, are cached per thread and reused by a later
- * derivation of the same type, including its instance overrides.
+ * A missing field takes its default value, and a missing `Option` field becomes
+ * `None`, even when its default is a `Some`; a `None` field is left out when
+ * encoding. An `Option` value is written as its content, or `null` for a `None`
+ * outside a record. A collection becomes a sequence, a map becomes a mapping,
+ * and a sealed trait or enum becomes a mapping with one key, the case name,
+ * whose value is the case's encoding.
+ *
+ * Known bugs in 0.0.56: `@Modifier.transient` is ignored; a case with no fields
+ * is written as `Name: {}`, and a plain `Name` does not decode; and the field
+ * codecs of some records, such as recursive ones, are cached per thread and
+ * reused by a later derivation of the same type, including its instance
+ * overrides.
  *
  * {{{
  * import zio.blocks.schema._
@@ -97,8 +106,21 @@ object YamlCodecDeriver extends YamlCodecDeriver
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/yaml/ YAML]]
  */
-class YamlCodecDeriver extends Deriver[YamlCodec] {
+class YamlCodecDeriver(fieldNameMapper: NameMapper = NameMapper.KebabCase) extends Deriver[YamlCodec] {
   import YamlCodec._
+
+  /**
+   * Updates the [[YamlCodecDeriver]] instance with the specified field name
+   * mapper. The field name mapper defines how field names should be transformed
+   * during encoding and decoding.
+   *
+   * @param fieldNameMapper
+   *   The [[NameMapper]] to apply for transforming field names.
+   * @return
+   *   A new instance of [[YamlCodecDeriver]] with the updated field name
+   *   mapper.
+   */
+  def withFieldNameMapper(fieldNameMapper: NameMapper): YamlCodecDeriver = new YamlCodecDeriver(fieldNameMapper)
 
   override def derivePrimitive[A](
     primitiveType: PrimitiveType[A],
@@ -156,9 +178,16 @@ class YamlCodecDeriver extends Deriver[YamlCodec] {
     examples: Seq[A]
   )(implicit F: HasBinding[F], D: HasInstance[F]): Lazy[YamlCodec[A]] = {
     if (binding.isInstanceOf[Binding[?, ?]]) Lazy {
-      val recordBinding = binding.asInstanceOf[Binding.Record[A]]
-      val isRecursive   = fields.exists(_.value.isInstanceOf[Reflect.Deferred[F, ?]])
-      var fieldInfos    =
+      val recordBinding                       = binding.asInstanceOf[Binding.Record[A]]
+      val isRecursive                         = fields.exists(_.value.isInstanceOf[Reflect.Deferred[F, ?]])
+      var resolvedFieldNameMapper: NameMapper = null
+      modifiers.foreach {
+        case m: Modifier.fieldNaming =>
+          if (resolvedFieldNameMapper eq null) resolvedFieldNameMapper = NameMapper.fromString(m.strategy)
+        case _ =>
+      }
+      if (resolvedFieldNameMapper eq null) resolvedFieldNameMapper = fieldNameMapper
+      var fieldInfos =
         if (isRecursive) recursiveRecordCache.get.get(typeId)
         else null
       val deriveCodecs = fieldInfos eq null
@@ -171,15 +200,20 @@ class YamlCodecDeriver extends Deriver[YamlCodec] {
         while (idx < len) {
           val field        = fields(idx)
           val fieldReflect = field.value
-          val name         = field.name
+          var name: String = null
+          field.modifiers.foreach {
+            case m: Modifier.rename => if (name eq null) name = m.name
+            case _                  =>
+          }
+          if (name eq null) name = resolvedFieldNameMapper(field.name)
           fieldInfos(idx) = new FieldInfo(
-            name = NameMapper.KebabCase.apply(name),
+            name = name,
             defaultValue = getDefaultValue(fieldReflect),
             codec = D.instance(fieldReflect.metadata).force.asInstanceOf[YamlCodec[Any]],
             offset = offset,
             typeTag = Reflect.typeTag(fieldReflect),
             isOptional = fieldReflect.typeId.isOption,
-            span = new DynamicOptic.Node.Field(name)
+            span = new DynamicOptic.Node.Field(field.name)
           )
           offset = RegisterOffset.add(Reflect.registerOffset(fieldReflect), offset)
           idx += 1
@@ -187,8 +221,8 @@ class YamlCodecDeriver extends Deriver[YamlCodec] {
       }
 
       new YamlCodec[A] {
-        private[this] val deconstructor = recordBinding.deconstructor
-        private[this] val constructor   = recordBinding.constructor
+        private val deconstructor = recordBinding.deconstructor
+        private val constructor   = recordBinding.constructor
 
         override def decodeValue(yaml: Yaml): A = yaml match {
           case Yaml.Mapping(entries) =>
@@ -317,7 +351,7 @@ class YamlCodecDeriver extends Deriver[YamlCodec] {
       if (typeId.isOption) {
         D.instance(cases(1).value.asRecord.get.fields(0).value.metadata).map { codec =>
           new YamlCodec[Option[Any]]() {
-            private[this] val innerCodec = codec.asInstanceOf[YamlCodec[Any]]
+            private val innerCodec = codec.asInstanceOf[YamlCodec[Any]]
 
             override def decodeValue(yaml: Yaml): Option[Any] =
               try {
@@ -356,8 +390,8 @@ class YamlCodecDeriver extends Deriver[YamlCodec] {
             (caseName, caseCodec)
           }
           new YamlCodec[A] {
-            private[this] val discriminator = binding.asInstanceOf[Binding.Variant[A]].discriminator
-            private[this] val codecMap      = caseCodecs.toMap
+            private val discriminator = binding.asInstanceOf[Binding.Variant[A]].discriminator
+            private val codecMap      = caseCodecs.toMap
 
             override def decodeValue(yaml: Yaml): A = yaml match {
               case Yaml.Mapping(entries) if entries.length == 1 =>
@@ -400,14 +434,14 @@ class YamlCodecDeriver extends Deriver[YamlCodec] {
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { codec =>
         new YamlCodec[Col[Elem]] {
-          private[this] val deconstructor = seqBinding.deconstructor
-          private[this] val constructor   = seqBinding.constructor
-          private[this] val elemCodec     = codec.asInstanceOf[YamlCodec[Elem]]
-          private[this] val elemClassTag  = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
+          private val deconstructor = seqBinding.deconstructor
+          private val constructor   = seqBinding.constructor
+          private val elemCodec     = codec.asInstanceOf[YamlCodec[Elem]]
+          private val elemClassTag  = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
           override def decodeValue(yaml: Yaml): Col[Elem] = yaml match {
             case Yaml.Sequence(elements) =>
-              val builder = constructor.newBuilder[Elem](elements.length)(elemClassTag)
+              val builder = constructor.newBuilder[Elem](elements.length)(using elemClassTag)
               val iter    = elements.iterator
               var idx     = 0
               while (iter.hasNext) {
@@ -453,11 +487,11 @@ class YamlCodecDeriver extends Deriver[YamlCodec] {
       val mapBinding = binding.asInstanceOf[Binding.Map[Map, Key, Value]]
       D.instance(key.metadata).zip(D.instance(value.metadata)).map { case (codec1, codec2) =>
         new YamlCodec[Map[Key, Value]] {
-          private[this] val deconstructor = mapBinding.deconstructor
-          private[this] val constructor   = mapBinding.constructor
-          private[this] val keyCodec      = codec1.asInstanceOf[YamlCodec[Key]]
-          private[this] val valueCodec    = codec2.asInstanceOf[YamlCodec[Value]]
-          private[this] val keyRefl       = key.asInstanceOf[Reflect.Bound[Key]]
+          private val deconstructor = mapBinding.deconstructor
+          private val constructor   = mapBinding.constructor
+          private val keyCodec      = codec1.asInstanceOf[YamlCodec[Key]]
+          private val valueCodec    = codec2.asInstanceOf[YamlCodec[Value]]
+          private val keyRefl       = key.asInstanceOf[Reflect.Bound[Key]]
 
           override def decodeValue(yaml: Yaml): Map[Key, Value] = yaml match {
             case Yaml.Mapping(entries) =>
@@ -532,9 +566,9 @@ class YamlCodecDeriver extends Deriver[YamlCodec] {
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, Wrapped]]
       D.instance(wrapped.metadata).map { codec =>
         new YamlCodec[A]() {
-          private[this] val unwrap       = wrapperBinding.unwrap
-          private[this] val wrap         = wrapperBinding.wrap
-          private[this] val wrappedCodec = codec.asInstanceOf[YamlCodec[Wrapped]]
+          private val unwrap       = wrapperBinding.unwrap
+          private val wrap         = wrapperBinding.wrap
+          private val wrappedCodec = codec.asInstanceOf[YamlCodec[Wrapped]]
 
           override def decodeValue(yaml: Yaml): A =
             try wrap(wrappedCodec.decodeValue(yaml))
@@ -569,21 +603,21 @@ class YamlCodecDeriver extends Deriver[YamlCodec] {
   /** Placeholder for the codec type constructor in the deriver's casts. */
   type TC[_]
 
-  private[this] val recursiveRecordCache =
+  private val recursiveRecordCache =
     new ThreadLocal[java.util.HashMap[TypeId[?], Array[FieldInfo]]] {
       override def initialValue: java.util.HashMap[TypeId[?], Array[FieldInfo]] = new java.util.HashMap
     }
 
-  private[this] val dynamicValueCodec: YamlCodec[DynamicValue] = new YamlCodec[DynamicValue]() {
+  private val dynamicValueCodec: YamlCodec[DynamicValue] = new YamlCodec[DynamicValue]() {
     def decodeValue(yaml: Yaml): DynamicValue = yamlToDynamicValue(yaml)
 
     def encodeValue(x: DynamicValue): Yaml = dynamicValueToYaml(x)
   }
 
-  private[this] def getDefaultValue[F[_, _], A](reflect: Reflect[F, A]): Option[Any] =
+  private def getDefaultValue[F[_, _], A](reflect: Reflect[F, A]): Option[Any] =
     reflect.asInstanceOf[Reflect[Binding, A]].getDefaultValue
 
-  private[this] def dynamicValueToYaml(dv: DynamicValue): Yaml = dv match {
+  private def dynamicValueToYaml(dv: DynamicValue): Yaml = dv match {
     case v: DynamicValue.Primitive => fromPrimitiveValue(v.value)
     case v: DynamicValue.Record    =>
       new Yaml.Mapping(v.fields.map(kv => (new Yaml.Scalar(kv._1), dynamicValueToYaml(kv._2))))
@@ -607,7 +641,7 @@ class YamlCodecDeriver extends Deriver[YamlCodec] {
     case _: DynamicValue.Null.type => Yaml.NullValue
   }
 
-  private[this] def fromPrimitiveValue(pv: PrimitiveValue): Yaml = pv match {
+  private def fromPrimitiveValue(pv: PrimitiveValue): Yaml = pv match {
     case v: PrimitiveValue.String => new Yaml.Scalar(v.value)
     case v: PrimitiveValue.Int    => new Yaml.Scalar(v.value.toString, tag = new Some(YamlTag.Int))
     case v: PrimitiveValue.Long   => new Yaml.Scalar(v.value.toString, tag = new Some(YamlTag.Int))

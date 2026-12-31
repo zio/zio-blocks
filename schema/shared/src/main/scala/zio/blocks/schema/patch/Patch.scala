@@ -34,7 +34,7 @@ import zio.blocks.schema.binding.Binding
  * no [[PatchMode]] checks that the value still holds what it held when the
  * patch was made. The constructor is not public, and on Scala 3 nothing turns a
  * stored `DynamicPatch` back into a `Patch[S]`: apply it to
- * `schema.toDynamicValue(value)` instead (see `docs/dev/issues.md`).
+ * `schema.toDynamicValue(value)` instead (a known bug in 0.0.56).
  *
  * {{{
  * import zio.blocks.schema.patch._
@@ -200,7 +200,7 @@ object Patch {
    * switches a value from one case to another.
    */
   def set[S, A](optic: Optic[S, A], value: A): Patch[S] = {
-    val dynamicValue = new Schema(optic.focus).toDynamicValue(value)
+    val dynamicValue = optic.focusSchema.toDynamicValue(value)
     val op           = new Patch.DynamicPatchOp(optic.toDynamic, new Patch.Operation.Set(dynamicValue))
     toDynamicPatch(optic, Chunk.single(op))
   }
@@ -583,7 +583,7 @@ object Patch {
     }
   }
 
-  private[this] def toEmptyPatch[S, F](optic: Optic[S, F]): Patch[S] = Patch.empty[S](new Schema(optic.source))
+  private[this] def toEmptyPatch[S, F](optic: Optic[S, F]): Patch[S] = Patch.empty[S](optic.sourceSchema)
 
   /**
    * Adds `delta` to an `Int`. The sum wraps around on overflow, as `Int`
@@ -671,11 +671,11 @@ object Patch {
 
   private[this] def toPrimitiveDeltaPatch[S, F](optic: Optic[S, F], pop: DynamicPatch.PrimitiveOp): Patch[S] = {
     val op = new Patch.DynamicPatchOp(optic.toDynamic, new Patch.Operation.PrimitiveDelta(pop))
-    new Patch(new DynamicPatch(Chunk.single(op)), new Schema(optic.source))
+    new Patch(new DynamicPatch(Chunk.single(op)), optic.sourceSchema)
   }
 
   private[this] def toDynamicPatch[S, F](optic: Optic[S, F], ops: Chunk[DynamicPatchOp]): Patch[S] =
-    new Patch(new DynamicPatch(ops), new Schema(optic.source))
+    new Patch(new DynamicPatch(ops), optic.sourceSchema)
 
   /** Same as `set` with `lens`. */
   def replace[S, A](lens: Lens[S, A], a: A): Patch[S] = set(lens, a)

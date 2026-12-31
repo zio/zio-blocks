@@ -37,7 +37,7 @@ The no-arg `transact` preserves the driver’s default isolation level and `read
 class JdbcTransactor(
   connectionFactory: () => java.sql.Connection,
   val dialect: SqlDialect,
-  val sqlLogger: SqlLogger
+  val sqlLogger: SqlLogger = SqlLogger.noop
 ) extends Transactor
 
 object JdbcTransactor {
@@ -87,7 +87,7 @@ val users: List[User] = transactor.connect {
 
 ## Construction / Creating Instances
 
-We can create a `JdbcTransactor` from a `DataSource`, from a JDBC URL, or using database-specific convenience factories. In every case the third constructor parameter `sqlLogger` defaults to `SqlLogger.noop`, so it can be omitted unless query logging is required.
+We can create a `JdbcTransactor` from a `DataSource`, from a JDBC URL, or using database-specific convenience factories. The factory methods always use `SqlLogger.noop`; to log statements, call the constructor with a `SqlLogger` as the third argument (it defaults to `SqlLogger.noop`).
 
 ### `JdbcTransactor.fromDataSource` — Create from a DataSource
 
@@ -241,6 +241,11 @@ trait Transactor {
   def transact[A](isolation: TransactionIsolation, readOnly: Boolean)(f: DbTx ?=> A): A
 }
 ```
+
+![Flowchart of Transactor#transact from top to bottom: open the connection; turn auto-commit off (the two-arg form first sets the isolation level and the read-only flag); run the block with a DbTx; if the block returns, commit; if it throws, roll back and rethrow; both paths then restore the settings and close the connection.](./img/transact-lifecycle-light.svg#gh-light-mode-only)
+![Flowchart of Transactor#transact from top to bottom: open the connection; turn auto-commit off (the two-arg form first sets the isolation level and the read-only flag); run the block with a DbTx; if the block returns, commit; if it throws, roll back and rethrow; both paths then restore the settings and close the connection.](./img/transact-lifecycle-dark.svg#gh-dark-mode-only)
+
+Both overloads follow this order: open, turn auto-commit off, run the block, then commit or roll back, and always restore the settings and close at the end. The two-arg form adds the isolation and read-only steps before auto-commit is turned off.
 
 The two-arg overload acquires a connection, saves the previous isolation level and `readOnly` flag, calls `setTransactionIsolation(isolation.jdbcLevel)` (fail-fast — isolation failures propagate) and best-effort `setReadOnly(readOnly)` (SQLite may throw, which is swallowed), sets `autoCommit = false` (fail-fast), synthesizes a `DbTx` given value, and runs the body. On success it calls `conn.commit()`. On any exception it calls `conn.rollback()`, adds any rollback failure as a suppressed exception, and rethrows the original. Previous isolation, `readOnly`, and `autoCommit` are restored and the connection is closed in the `finally` block regardless of outcome. SQLite natively supports only `SERIALIZABLE` — other levels are accepted via `setTransactionIsolation` but the engine still behaves as serializable.
 
