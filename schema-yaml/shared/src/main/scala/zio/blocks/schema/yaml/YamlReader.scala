@@ -31,6 +31,10 @@ import scala.collection.mutable.{ArrayBuffer, HashSet}
  * like a number, boolean or null get [[YamlTag.Str]], so `toJson` keeps them as
  * strings.
  *
+ * Quotes and flow brackets are indicators only where a node starts, so inside a
+ * plain scalar they are ordinary text: `don't` or `a[b` is a valid key or
+ * value. Inside a flow collection, brackets, braces and commas always delimit.
+ *
  * It rejects malformed input with a [[YamlCodecError]] instead of silently
  * returning a partial tree: unclosed flow collections or quotes, tabs used as
  * indentation, inconsistent indentation, `: ` inside a plain scalar, content
@@ -65,6 +69,44 @@ object YamlReader {
   /** Reads a YAML document from UTF-8 bytes, as `read` does. */
   def readFromBytes(input: Array[Byte]): Yaml =
     read(new String(input, UTF_8))
+
+  // Follows the structure of a flow collection far enough to tell whether a
+  // quote starts a quoted scalar or is ordinary text inside a plain one.
+  private final class FlowTracker {
+    // '[' for a sequence, 'k' for a mapping before its ':', 'v' for one after it
+    private var frames: List[Char] = Nil
+    private var nodeStart          = true
+    private var inTag              = false
+    var depth: Int                 = 0
+
+    def opensQuote(c: Char): Boolean = nodeStart && (c == '"' || c == '\'')
+
+    def advance(c: Char): Unit = c match {
+      case '[' | '{' =>
+        frames = (if (c == '[') '[' else 'k') :: frames
+        depth += 1
+        startNode()
+      case ']' | '}' =>
+        frames = frames.drop(1)
+        depth -= 1
+        nodeStart = false
+        inTag = false
+      case ',' =>
+        if (frames.headOption.contains('v')) frames = 'k' :: frames.tail
+        startNode()
+      case ':' if frames.headOption.contains('k') =>
+        frames = 'v' :: frames.tail
+        startNode()
+      case ' ' | '\t' | '\n' => inTag = false
+      case '!' if nodeStart  => inTag = true
+      case _                 => if (!inTag) nodeStart = false
+    }
+
+    private def startNode(): Unit = {
+      nodeStart = true
+      inTag = false
+    }
+  }
 
   private class YamlParser(input: String) {
     private val endsWithNewline: Boolean = input.endsWith("\n")
@@ -217,51 +259,65 @@ object YamlReader {
     // Block mappings
 
     private def findBlockMappingColon(content: String): Int = {
-      val len      = content.length
-      var idx      = 0
-      var inSingle = false
-      var inDouble = false
-      var flow     = 0
+      val len = content.length
+      var idx = skipLeadingNode(content)
       while (idx < len) {
-        val c = content.charAt(idx)
-        if (inDouble) {
-          if (c == '\\') idx += 2
-          else {
-            if (c == '"') inDouble = false
-            idx += 1
-          }
-        } else if (inSingle) {
-          if (c == '\'') {
-            if (idx + 1 < len && content.charAt(idx + 1) == '\'') idx += 2
-            else {
-              inSingle = false
-              idx += 1
-            }
-          } else idx += 1
-        } else {
-          c match {
-            case '"' =>
-              inDouble = true
-              idx += 1
-            case '\'' =>
-              inSingle = true
-              idx += 1
-            case '[' | '{' =>
-              flow += 1
-              idx += 1
-            case ']' | '}' =>
-              if (flow > 0) flow -= 1
-              idx += 1
-            case ':'
-                if flow == 0 && (idx + 1 >= len || content.charAt(idx + 1) == ' ' || content.charAt(idx + 1) == '\t') =>
-              return idx
-            case '#' if flow == 0 && (idx == 0 || content.charAt(idx - 1) == ' ' || content.charAt(idx - 1) == '\t') =>
-              return -1
-            case _ => idx += 1
-          }
+        content.charAt(idx) match {
+          case ':' if idx + 1 >= len || content.charAt(idx + 1) == ' ' || content.charAt(idx + 1) == '\t' =>
+            return idx
+          case '#' if idx == 0 || content.charAt(idx - 1) == ' ' || content.charAt(idx - 1) == '\t' =>
+            return -1
+          case _ => idx += 1
         }
       }
       -1
+    }
+
+    // Quotes and flow brackets are indicators only where a node starts, so the
+    // only text that can hide a mapping colon is a quoted scalar or a flow
+    // collection at the start of the line, possibly after tags or anchors. The
+    // result is the index where the search for the colon begins.
+    private def skipLeadingNode(content: String): Int = {
+      val len              = content.length
+      def isSpace(c: Char) = c == ' ' || c == '\t'
+      var idx              = 0
+      while (idx < len && (content.charAt(idx) == '!' || content.charAt(idx) == '&')) {
+        while (idx < len && !isSpace(content.charAt(idx))) idx += 1
+        while (idx < len && isSpace(content.charAt(idx))) idx += 1
+      }
+      if (idx >= len) idx
+      else
+        content.charAt(idx) match {
+          case '"' | '\'' => skipQuoted(content, idx)
+          case '[' | '{'  => skipFlow(content, idx)
+          case _          => idx
+        }
+    }
+
+    private def skipQuoted(s: String, start: Int): Int = {
+      val quote = s.charAt(start)
+      var idx   = start + 1
+      while (idx < s.length) {
+        val c = s.charAt(idx)
+        if (quote == '"' && c == '\\') idx += 2
+        else if (c != quote) idx += 1
+        else if (quote == '\'' && idx + 1 < s.length && s.charAt(idx + 1) == '\'') idx += 2
+        else return idx + 1
+      }
+      s.length
+    }
+
+    private def skipFlow(s: String, start: Int): Int = {
+      val flow = new FlowTracker
+      var idx  = start
+      while (idx < s.length) {
+        val c        = s.charAt(idx)
+        val isQuoted = flow.opensQuote(c)
+        flow.advance(c)
+        idx = if (isQuoted) skipQuoted(s, idx) else idx + 1
+        if (flow.depth == 0) return idx
+      }
+      s.length
     }
 
     private def parseBlockMapping(mapIndent: Int): Yaml.Mapping = {
@@ -966,7 +1022,7 @@ object YamlReader {
     private def parseFlowFromInline(first: String, lineNumber: Int): Yaml = {
       val opening     = first.charAt(0)
       val combined    = new java.lang.StringBuilder
-      var depth       = 0
+      val flow        = new FlowTracker
       var inSingle    = false
       var inDouble    = false
       var escaped     = false
@@ -1001,38 +1057,25 @@ object YamlReader {
               i += 1
             }
           } else {
-            c match {
-              case '"' =>
-                combined.append(c)
-                inDouble = true
-                i += 1
-              case '\'' =>
-                combined.append(c)
-                inSingle = true
-                i += 1
-              case '[' | '{' =>
-                depth += 1
-                if (depth > MaxDepth) error(currentLine, s"Maximum nesting depth $MaxDepth exceeded")
-                combined.append(c)
-                i += 1
-              case ']' | '}' =>
-                depth -= 1
-                combined.append(c)
-                if (depth == 0) {
-                  tail = current.substring(i + 1)
-                  closed = true
-                } else if (depth < 0) error(currentLine, "Unbalanced flow collection")
-                i += 1
-              case '#' if i == 0 || current.charAt(i - 1) == ' ' || current.charAt(i - 1) == '\t' =>
-                skip = true
-              case _ =>
-                combined.append(c)
-                i += 1
+            if (c == '#' && (i == 0 || current.charAt(i - 1) == ' ' || current.charAt(i - 1) == '\t')) skip = true
+            else {
+              if (flow.opensQuote(c)) {
+                if (c == '"') inDouble = true else inSingle = true
+              }
+              flow.advance(c)
+              if (flow.depth > MaxDepth) error(currentLine, s"Maximum nesting depth $MaxDepth exceeded")
+              combined.append(c)
+              if (flow.depth == 0) {
+                tail = current.substring(i + 1)
+                closed = true
+              }
+              i += 1
             }
           }
         }
         if (!closed) {
           escaped = false
+          flow.advance('\n')
           combined.append('\n')
           if (cursor >= lines.length)
             error(lineNumber, s"Unclosed flow ${if (opening == '[') "sequence" else "mapping"}")

@@ -711,6 +711,8 @@ A plain number read as an untagged scalar is quoted again by the writer, so the 
 
 The reader skips a leading UTF-8 BOM and rejects malformed input with a `YamlCodecError` instead of returning a partial tree: unterminated `"`, `'`, `[` or `{`, tabs used as indentation, inconsistent indentation, `: ` inside a plain scalar, content after a closing quote, duplicate mapping keys, multiple documents, anchors and aliases, and unsupported tags. A key without a space after its colon, such as `pageSize:20`, is therefore an error rather than a silently dropped line. Nesting is capped at a fixed depth.
 
+As in the YAML specification, a quote or a flow bracket is an indicator only where a value or key starts. Inside a plain scalar it is ordinary text, so `don't: 1` and `a[b: 2` are mappings with the keys `don't` and `a[b`. Inside a flow collection, `[`, `]`, `{`, `}` and `,` always delimit, so a plain value there cannot contain them.
+
 The writer quotes strings that start with `#` or `- `, end with `:`, are document or sequence markers (`-`, `---`, `...`), start or end with whitespace, and flow delimiters in flow style, so other YAML readers do not interpret them as syntax. A known bug in 0.0.56 still affects the `yaml"..."` interpolator: it does not compile on Scala 2.13 in user code, while it compiles on Scala 3.
 
 The guide [How to Read and Write YAML Documents](../../../guides/read-and-write-yaml.md) has a table of the YAML forms that the reader and writer do not support, with what each one does:
