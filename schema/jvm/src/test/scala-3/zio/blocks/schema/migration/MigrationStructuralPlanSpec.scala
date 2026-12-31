@@ -62,12 +62,18 @@ object MigrationStructuralPlanSpec extends SchemaBaseSpec {
           MigrationAction.AddField(DynamicOptic.root.field("age"), literal(0).toDynamic)
         )
       )
-      val input = PersonV1("Alice")
+      def fields(value: PersonV2): (Any, Any) = {
+        val selectDynamic = value.getClass.getMethod("selectDynamic", classOf[String])
+        (selectDynamic.invoke(value, "name"), selectDynamic.invoke(value, "age"))
+      }
+      val input       = PersonV1("Alice")
+      val specialized = migration(input).map(fields)
+      val dynamic     = dynamicOutcome(migration, input).map(fields)
 
       assertTrue(
         migration.plan == MigrationPlan.Register,
-        migration(input).isRight,
-        dynamicOutcome(migration, input).isRight
+        specialized == Right(("Alice", 0)),
+        dynamic == Right(("Alice", 0))
       )
     }
   )

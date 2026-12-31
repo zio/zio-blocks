@@ -26,10 +26,10 @@ import zio.blocks.schema.{Schema, SchemaError}
  * be inspected, reversed and composed. When the migration is built, it compiles
  * a [[MigrationPlan]] once from `sourceSchema`, `targetSchema` and the actions,
  * and every [[apply]] runs that plan: a specialized plan reads and writes
- * fields directly (or, on Scala 3, through macro-generated field accesses and a
- * constructor call), while an unsupported migration runs the canonical
- * `DynamicValue` path. A specialized plan always returns the same result and
- * the same structured `SchemaError` as the dynamic path.
+ * fields directly through macro-generated field accesses and a constructor
+ * call, or through schema register layouts, while an unsupported migration runs
+ * the canonical `DynamicValue` path. A specialized plan always returns the same
+ * result and the same structured `SchemaError` as the dynamic path.
  *
  * Build one with [[Migration.newBuilder]], whose `build` checks at compile time
  * that every field of `B` is provided and every field of `A` is handled. Either
@@ -60,9 +60,9 @@ import zio.blocks.schema.{Schema, SchemaError}
  * @tparam B
  *   the target type
  * @param sourceSchema
- *   converts the input to a `DynamicValue`
+ *   the schema of the input type, used to compile and run the plan
  * @param targetSchema
- *   converts the migrated `DynamicValue` to the result
+ *   the schema of the result type, used to compile and run the plan
  * @param dynamicMigration
  *   the actions, without the types
  * @param plan
