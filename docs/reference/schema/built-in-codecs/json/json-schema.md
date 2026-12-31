@@ -532,7 +532,7 @@ The following features require reference resolution and are **not supported**:
 
 Local `$ref` within the same schema is partially supported for `#/$defs/...` references only.
 
-A schema under `$defs` may refer to itself, as long as each step moves to a child value, such as an array item or a property value. This schema accepts a tree of any depth:
+A schema under `$defs` may refer to itself, as long as each step moves to a child value, such as an array item or a property value. This schema accepts nested trees:
 
 ```json
 {
@@ -547,6 +547,8 @@ A schema under `$defs` may refer to itself, as long as each step moves to a chil
 ```
 
 A `$ref` cycle that stays on the same value, such as `{"$defs": {"loop": {"$ref": "#/$defs/loop"}}, "$ref": "#/$defs/loop"}`, is reported as a `Cyclic $ref` violation.
+
+Validation recurses on the thread stack, so extremely deep data can overflow it. When several `anyOf` or `oneOf` branches recurse into the same child, the time can grow exponentially with the depth. Limit the depth of untrusted input before validating it against such a schema.
 
 ### Known Edge Cases
 
