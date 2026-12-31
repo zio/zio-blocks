@@ -25,7 +25,10 @@ import java.nio.charset.Charset
  * `Xml#print` and the encoding methods of [[XmlCodec]] call it.
  *
  * In text it escapes `&`, `<` and `>`; in attribute values `&`, `<`, `"` and
- * `'`. It emits `xmlns` declarations for element and prefixed attribute
+ * `'`. Because XML parsers normalize literal line ends and attribute
+ * whitespace, it writes a carriage return in text, and a newline, tab or
+ * carriage return in an attribute value, as a character reference such as
+ * `&#13;`. It emits `xmlns` declarations for element and prefixed attribute
  * namespaces, and throws `IllegalArgumentException` when the same prefix is
  * bound to different namespaces or a prefixed name has an empty namespace. It
  * writes CDATA, comments and processing instructions as they are, without
@@ -228,10 +231,11 @@ object XmlWriter {
       var idx = 0
       while (idx < len) {
         text.charAt(idx) match {
-          case '&' => sb.append("&amp;")
-          case '<' => sb.append("&lt;")
-          case '>' => sb.append("&gt;")
-          case c   => sb.append(c)
+          case '&'  => sb.append("&amp;")
+          case '<'  => sb.append("&lt;")
+          case '>'  => sb.append("&gt;")
+          case '\r' => sb.append("&#13;")
+          case c    => sb.append(c)
         }
         idx += 1
       }
@@ -249,6 +253,9 @@ object XmlWriter {
           case '<'  => sb.append("&lt;")
           case '"'  => sb.append("&quot;")
           case '\'' => sb.append("&apos;")
+          case '\n' => sb.append("&#10;")
+          case '\t' => sb.append("&#9;")
+          case '\r' => sb.append("&#13;")
           case c    => sb.append(c)
         }
         idx += 1
@@ -261,8 +268,8 @@ object XmlWriter {
     var idx = 0
     while (idx < len) {
       text.charAt(idx) match {
-        case '&' | '<' | '>' => return true
-        case _               => idx += 1
+        case '&' | '<' | '>' | '\r' => return true
+        case _                      => idx += 1
       }
     }
     false
@@ -273,8 +280,8 @@ object XmlWriter {
     var idx = 0
     while (idx < len) {
       attr.charAt(idx) match {
-        case '&' | '<' | '"' | '\'' => return true
-        case _                      => idx += 1
+        case '&' | '<' | '"' | '\'' | '\n' | '\t' | '\r' => return true
+        case _                                           => idx += 1
       }
     }
     false
