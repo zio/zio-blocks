@@ -1024,7 +1024,7 @@ The TOON codec module integrates seamlessly with ZIO Schema and other ZIO Blocks
 
 ## Error Handling
 
-TOON decoding errors include location traces showing the path through nested structures where the error occurred.
+TOON decoding errors include the path through nested structures where the error occurred, and reader errors also carry the input line and column where the error was detected, for example `Expected int, got: invalid (line: 2, column: 7) at: .port`.
 
 ### Understanding Error Traces
 

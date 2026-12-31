@@ -465,9 +465,8 @@ object TypeIdMacros {
   private def analyzeTypeParams(using Quotes)(sym: quotes.reflect.Symbol): List[TypeParam] = {
     import quotes.reflect.*
 
-    val typeParams = sym.declaredTypes.filter(_.isTypeParam)
-    typeParams.zipWithIndex.map { case (p, idx) =>
-      val variance: Variance = scala.util.Try(p.tree).toOption match {
+    def varianceOf(p: Symbol): Variance =
+      scala.util.Try(p.tree).toOption match {
         case Some(td: TypeDef) =>
           val defFlags = td.symbol.flags
           if (defFlags.is(Flags.Covariant)) Variance.Covariant
@@ -479,9 +478,211 @@ object TypeIdMacros {
           else Variance.Invariant
       }
 
-      TypeParam(p.name, idx, variance)
+    if (sym.isAliasType) {
+      typeLambdaOf(symbolInfo(sym)) match {
+        case Some(tl) =>
+          tl.paramNames.zipWithIndex.map { case (name, idx) =>
+            val bounds = boundsFromInfo(tl.paramBounds(idx))
+            TypeParam(name, idx, Variance.Invariant, bounds, analyzeKindFromInfo(tl.paramBounds(idx)))
+          }
+        case None => Nil
+      }
+    } else {
+      sym.declaredTypes.filter(_.isTypeParam).zipWithIndex.map { case (p, idx) =>
+        TypeParam(p.name, idx, varianceOf(p), boundsFromInfo(symbolInfo(p)), analyzeTypeParamKind(p))
+      }
     }
   }
+
+  private def typeLambdaOf(using Quotes)(info: quotes.reflect.TypeRepr): Option[quotes.reflect.TypeLambda] = {
+    import quotes.reflect.*
+
+    info match {
+      case tl: TypeLambda    => Some(tl)
+      case TypeBounds(_, hi) =>
+        hi match {
+          case tl: TypeLambda => Some(tl)
+          case _              => None
+        }
+      case _ => None
+    }
+  }
+
+  private def analyzeTypeParamKind(using Quotes)(p: quotes.reflect.Symbol): Kind = {
+    val own = p.typeMembers.filter(t => t.isTypeParam && t != p)
+    if (own.nonEmpty) Kind.Arrow(own.map(analyzeTypeParamKind), Kind.Type)
+    else analyzeKindFromInfo(symbolInfo(p))
+  }
+
+  private def symbolInfo(using Quotes)(sym: quotes.reflect.Symbol): quotes.reflect.TypeRepr = {
+    import quotes.reflect.*
+
+    scala.util.Try(sym.tree).toOption match {
+      case Some(td: TypeDef) =>
+        td.rhs match {
+          case t: TypeTree        => t.tpe
+          case tb: TypeBoundsTree => TypeBounds(tb.low.tpe, tb.hi.tpe)
+          case _                  => sym.typeRef
+        }
+      case _ => sym.typeRef
+    }
+  }
+
+  private def analyzeKindFromInfo(using Quotes)(info: quotes.reflect.TypeRepr): Kind = {
+    import quotes.reflect.*
+
+    info match {
+      case tl: TypeLambda =>
+        Kind.Arrow(tl.paramBounds.map(analyzeKindFromInfo), analyzeKindFromInfo(tl.resType))
+      case TypeBounds(_, hi) => analyzeKindFromInfo(hi)
+      case _                 => Kind.Type
+    }
+  }
+
+  private def boundsFromInfo(using Quotes)(info: quotes.reflect.TypeRepr): zio.blocks.typeid.TypeBounds = {
+    import quotes.reflect.*
+
+    info match {
+      case TypeBounds(lo, hi) =>
+        val lower = if (lo =:= TypeRepr.of[Nothing]) None else Some(typeReprValue(lo))
+        val upper = hi match {
+          case _: TypeLambda                => None
+          case _ if hi =:= TypeRepr.of[Any] => None
+          case _                            => Some(typeReprValue(hi))
+        }
+        zio.blocks.typeid.TypeBounds(lower, upper)
+      case tl: TypeLambda => boundsFromInfo(tl.resType)
+      case _              => zio.blocks.typeid.TypeBounds.Unbounded
+    }
+  }
+
+  private def typeReprValue(using Quotes)(tpe: quotes.reflect.TypeRepr): zio.blocks.typeid.TypeRepr = {
+    import quotes.reflect.*
+
+    tpe match {
+      case AppliedType(tycon, args) =>
+        zio.blocks.typeid.TypeRepr.Applied(typeReprValue(tycon), args.map(typeReprValue))
+      case tref: TypeRef =>
+        val sym = tref.typeSymbol
+        if (sym.isNoSymbol)
+          zio.blocks.typeid.TypeRepr.Ref(TypeId.nominal[Nothing]("Unknown", Owner.Root, TypeDefKind.Unknown))
+        else
+          predefinedTypeReprByFullName(sym.fullName).getOrElse {
+            val rawName = sym.name
+            val name    = if (sym.flags.is(Flags.Module)) rawName.stripSuffix("$") else rawName
+            zio.blocks.typeid.TypeRepr.Ref(
+              TypeId.nominal[Nothing](name, analyzeOwner(sym.owner), TypeDefKind.Unknown)
+            )
+          }
+      case pr: ParamRef =>
+        val paramName = pr.binder match {
+          case tl: TypeLambda => tl.paramNames(pr.paramNum)
+          case _              => s"T${pr.paramNum}"
+        }
+        zio.blocks.typeid.TypeRepr.ParamRef(TypeParam(paramName, pr.paramNum), 0)
+      case tl: TypeLambda =>
+        val params = tl.paramNames.zipWithIndex.map { case (name, idx) =>
+          TypeParam(name, idx)
+        }
+        zio.blocks.typeid.TypeRepr.TypeLambda(params.toList, typeReprValue(tl.resType))
+      case bounds: TypeBounds =>
+        val lower = if (bounds.low =:= TypeRepr.of[Nothing]) None else Some(typeReprValue(bounds.low))
+        val upper = if (bounds.hi =:= TypeRepr.of[Any]) None else Some(typeReprValue(bounds.hi))
+        zio.blocks.typeid.TypeRepr.Wildcard(zio.blocks.typeid.TypeBounds(lower, upper))
+      case _ =>
+        val sym   = tpe.typeSymbol
+        val name  = if (sym.isNoSymbol) "Unknown" else sym.name
+        val owner = if (sym.isNoSymbol) Owner.Root else analyzeOwner(sym.owner)
+        zio.blocks.typeid.TypeRepr.Ref(TypeId.nominal[Nothing](name, owner, TypeDefKind.Unknown))
+    }
+  }
+
+  private val predefinedTypeIdsByFullName: Map[String, TypeId[?]] = Map(
+    "scala.Int"                             -> TypeId.int,
+    "scala.Long"                            -> TypeId.long,
+    "scala.Double"                          -> TypeId.double,
+    "scala.Float"                           -> TypeId.float,
+    "scala.Boolean"                         -> TypeId.boolean,
+    "scala.Byte"                            -> TypeId.byte,
+    "scala.Short"                           -> TypeId.short,
+    "scala.Char"                            -> TypeId.char,
+    "scala.Unit"                            -> TypeId.unit,
+    "java.lang.String"                      -> TypeId.string,
+    "scala.Predef.String"                   -> TypeId.string,
+    "scala.String"                          -> TypeId.string,
+    "scala.math.BigInt"                     -> TypeId.bigInt,
+    "scala.BigInt"                          -> TypeId.bigInt,
+    "scala.math.BigDecimal"                 -> TypeId.bigDecimal,
+    "scala.BigDecimal"                      -> TypeId.bigDecimal,
+    "scala.Option"                          -> TypeId.option,
+    "scala.package.Option"                  -> TypeId.option,
+    "scala.Predef.Option"                   -> TypeId.option,
+    "scala.Some"                            -> TypeId.some,
+    "scala.package.Some"                    -> TypeId.some,
+    "scala.Predef.Some"                     -> TypeId.some,
+    "scala.collection.immutable.List"       -> TypeId.list,
+    "scala.package.List"                    -> TypeId.list,
+    "scala.Predef.List"                     -> TypeId.list,
+    "scala.List"                            -> TypeId.list,
+    "scala.collection.immutable.Vector"     -> TypeId.vector,
+    "scala.package.Vector"                  -> TypeId.vector,
+    "scala.Predef.Vector"                   -> TypeId.vector,
+    "scala.Vector"                          -> TypeId.vector,
+    "scala.collection.immutable.Set"        -> TypeId.set,
+    "scala.package.Set"                     -> TypeId.set,
+    "scala.Predef.Set"                      -> TypeId.set,
+    "scala.Set"                             -> TypeId.set,
+    "scala.collection.immutable.Seq"        -> TypeId.seq,
+    "scala.collection.Seq"                  -> TypeId.seq,
+    "scala.package.Seq"                     -> TypeId.seq,
+    "scala.Predef.Seq"                      -> TypeId.seq,
+    "scala.Seq"                             -> TypeId.seq,
+    "scala.collection.immutable.IndexedSeq" -> TypeId.indexedSeq,
+    "scala.collection.IndexedSeq"           -> TypeId.indexedSeq,
+    "scala.package.IndexedSeq"              -> TypeId.indexedSeq,
+    "scala.Predef.IndexedSeq"               -> TypeId.indexedSeq,
+    "scala.IndexedSeq"                      -> TypeId.indexedSeq,
+    "scala.collection.immutable.Map"        -> TypeId.map,
+    "scala.package.Map"                     -> TypeId.map,
+    "scala.Predef.Map"                      -> TypeId.map,
+    "scala.Map"                             -> TypeId.map,
+    "scala.util.Either"                     -> TypeId.either,
+    "scala.package.Either"                  -> TypeId.either,
+    "scala.Predef.Either"                   -> TypeId.either,
+    "scala.Either"                          -> TypeId.either,
+    "scala.Array"                           -> TypeId.array,
+    "scala.Predef.Array"                    -> TypeId.array,
+    "scala.collection.immutable.ArraySeq"   -> TypeId.arraySeq,
+    "zio.blocks.chunk.Chunk"                -> TypeId.chunk
+  )
+
+  private def predefinedTypeIdByFullName(using Quotes)(fullName: String): Option[Expr[TypeId[?]]] =
+    fullName match {
+      case "scala.Int"                                                 => Some('{ TypeId.int })
+      case "scala.Long"                                                => Some('{ TypeId.long })
+      case "scala.Double"                                              => Some('{ TypeId.double })
+      case "scala.Float"                                               => Some('{ TypeId.float })
+      case "scala.Boolean"                                             => Some('{ TypeId.boolean })
+      case "scala.Byte"                                                => Some('{ TypeId.byte })
+      case "scala.Short"                                               => Some('{ TypeId.short })
+      case "scala.Char"                                                => Some('{ TypeId.char })
+      case "scala.Unit"                                                => Some('{ TypeId.unit })
+      case "java.lang.String" | "scala.Predef.String" | "scala.String" =>
+        Some('{ TypeId.string })
+      case "scala.math.BigInt" | "scala.BigInt"         => Some('{ TypeId.bigInt })
+      case "scala.math.BigDecimal" | "scala.BigDecimal" => Some('{ TypeId.bigDecimal })
+      case other                                        => predefinedTypeIdsByFullName.get(other).map(typeIdToExpr)
+    }
+
+  private def predefinedTypeReprByFullName(
+    fullName: String
+  ): Option[zio.blocks.typeid.TypeRepr] =
+    fullName match {
+      case "scala.Any"     => Some(zio.blocks.typeid.TypeRepr.AnyType)
+      case "scala.Nothing" => Some(zio.blocks.typeid.TypeRepr.NothingType)
+      case "scala.Null"    => Some(zio.blocks.typeid.TypeRepr.NullType)
+      case _               => predefinedTypeIdsByFullName.get(fullName).map(zio.blocks.typeid.TypeRepr.Ref(_))
+    }
 
   private def analyzeTypeReprMinimal(using Quotes)(tpe: quotes.reflect.TypeRepr): zio.blocks.typeid.TypeRepr = {
     import quotes.reflect.*
@@ -492,29 +693,9 @@ object TypeIdMacros {
         val rawName = sym.name
         val name    = if (sym.flags.is(Flags.Module)) rawName.stripSuffix("$") else rawName
 
-        name match {
-          case "Int"     => zio.blocks.typeid.TypeRepr.Ref(TypeId.int)
-          case "String"  => zio.blocks.typeid.TypeRepr.Ref(TypeId.string)
-          case "Long"    => zio.blocks.typeid.TypeRepr.Ref(TypeId.long)
-          case "Boolean" => zio.blocks.typeid.TypeRepr.Ref(TypeId.boolean)
-          case "Double"  => zio.blocks.typeid.TypeRepr.Ref(TypeId.double)
-          case "Float"   => zio.blocks.typeid.TypeRepr.Ref(TypeId.float)
-          case "Byte"    => zio.blocks.typeid.TypeRepr.Ref(TypeId.byte)
-          case "Short"   => zio.blocks.typeid.TypeRepr.Ref(TypeId.short)
-          case "Char"    => zio.blocks.typeid.TypeRepr.Ref(TypeId.char)
-          case "Unit"    => zio.blocks.typeid.TypeRepr.Ref(TypeId.unit)
-          case "List"    => zio.blocks.typeid.TypeRepr.Ref(TypeId.list)
-          case "Option"  => zio.blocks.typeid.TypeRepr.Ref(TypeId.option)
-          case "Map"     => zio.blocks.typeid.TypeRepr.Ref(TypeId.map)
-          case "Either"  => zio.blocks.typeid.TypeRepr.Ref(TypeId.either)
-          case "Set"     => zio.blocks.typeid.TypeRepr.Ref(TypeId.set)
-          case "Vector"  => zio.blocks.typeid.TypeRepr.Ref(TypeId.vector)
-          case "Any"     => zio.blocks.typeid.TypeRepr.AnyType
-          case "Nothing" => zio.blocks.typeid.TypeRepr.NothingType
-          case "Null"    => zio.blocks.typeid.TypeRepr.NullType
-          case _         =>
-            val owner = analyzeOwner(sym.owner)
-            zio.blocks.typeid.TypeRepr.Ref(TypeId.nominal[Nothing](name, owner, TypeDefKind.Unknown))
+        predefinedTypeReprByFullName(sym.fullName).getOrElse {
+          val owner = analyzeOwner(sym.owner)
+          zio.blocks.typeid.TypeRepr.Ref(TypeId.nominal[Nothing](name, owner, TypeDefKind.Unknown))
         }
       case _ =>
         val sym  = tpe.typeSymbol
@@ -825,6 +1006,16 @@ object TypeIdMacros {
     }
   }
 
+  private def getPredefinedTypeIdByFullName[A <: AnyKind: Type](using
+    Quotes
+  )(
+    dealiased: quotes.reflect.TypeRepr
+  ): Option[Expr[TypeId[A]]] = {
+    val sym      = dealiased.typeSymbol
+    val fullName = if (sym.isNoSymbol) "" else sym.fullName
+    predefinedTypeIdByFullName(fullName).map(e => '{ $e.asInstanceOf[TypeId[A]] })
+  }
+
   private def isUserDefinedAlias(using Quotes)(tr: quotes.reflect.TypeRef): Boolean = {
     val owner     = tr.typeSymbol.owner
     val ownerPath = buildOwnerPath(owner)
@@ -845,16 +1036,8 @@ object TypeIdMacros {
     Quotes
   )(
     dealiased: quotes.reflect.TypeRepr
-  ): Option[Expr[TypeId[A]]] = {
-    val sym      = dealiased.typeSymbol
-    val fullName = if (sym.isNoSymbol) "" else sym.fullName
-    fullName match {
-      case "java.lang.String"                           => Some('{ TypeId.string.asInstanceOf[TypeId[A]] })
-      case "scala.math.BigInt" | "scala.BigInt"         => Some('{ TypeId.bigInt.asInstanceOf[TypeId[A]] })
-      case "scala.math.BigDecimal" | "scala.BigDecimal" => Some('{ TypeId.bigDecimal.asInstanceOf[TypeId[A]] })
-      case _                                            => None
-    }
-  }
+  ): Option[Expr[TypeId[A]]] =
+    getPredefinedTypeIdByFullName[A](dealiased)
 
   // Helper to flatten nested unions into a list
   private def flattenUnion(using Quotes)(tpe: quotes.reflect.TypeRepr): List[quotes.reflect.TypeRepr] = {
@@ -882,11 +1065,14 @@ object TypeIdMacros {
   ): Expr[TypeId[A]] = {
     import quotes.reflect.*
 
-    val tyconSym     = tycon.typeSymbol
-    val tyconName    = tyconSym.name
+    val tyconSym          = tycon.typeSymbol
+    val tyconFullName     = tyconSym.fullName
+    val dealiasedFullName =
+      if (tyconSym.isAliasType) tycon.dealias.typeSymbol.fullName else tyconFullName
     val typeArgsExpr = args.map(arg => buildTypeReprFromTypeRepr(arg, Set.empty[String]))
 
-    getPredefinedTypeConstructor(tyconName) match {
+    getPredefinedTypeConstructor(tyconFullName)
+      .orElse(getPredefinedTypeConstructor(dealiasedFullName)) match {
       case Some(baseExpr) =>
         '{
           val base = $baseExpr.asInstanceOf[TypeId[A]]
@@ -946,18 +1132,30 @@ object TypeIdMacros {
     }
   }
 
-  private def getPredefinedTypeConstructor(name: String)(using Quotes): Option[Expr[TypeId[?]]] =
-    name match {
-      case "List"       => Some('{ TypeId.list })
-      case "Option"     => Some('{ TypeId.option })
-      case "Some"       => Some('{ TypeId.some })
-      case "Map"        => Some('{ TypeId.map })
-      case "Either"     => Some('{ TypeId.either })
-      case "Set"        => Some('{ TypeId.set })
-      case "Vector"     => Some('{ TypeId.vector })
-      case "Seq"        => Some('{ TypeId.seq })
-      case "IndexedSeq" => Some('{ TypeId.indexedSeq })
-      case _            => None
+  private def getPredefinedTypeConstructor(fullName: String)(using Quotes): Option[Expr[TypeId[?]]] =
+    fullName match {
+      case "scala.collection.immutable.List" | "scala.package.List" | "scala.Predef.List" | "scala.List" =>
+        Some('{ TypeId.list })
+      case "scala.Option" | "scala.package.Option" | "scala.Predef.Option"                           => Some('{ TypeId.option })
+      case "scala.Some" | "scala.package.Some" | "scala.Predef.Some"                                 => Some('{ TypeId.some })
+      case "scala.collection.immutable.Map" | "scala.package.Map" | "scala.Predef.Map" | "scala.Map" =>
+        Some('{ TypeId.map })
+      case "scala.util.Either" | "scala.package.Either" | "scala.Predef.Either" | "scala.Either" =>
+        Some('{ TypeId.either })
+      case "scala.collection.immutable.Set" | "scala.package.Set" | "scala.Predef.Set" | "scala.Set" =>
+        Some('{ TypeId.set })
+      case "scala.collection.immutable.Vector" | "scala.package.Vector" | "scala.Predef.Vector" | "scala.Vector" =>
+        Some('{ TypeId.vector })
+      case "scala.collection.immutable.Seq" | "scala.collection.Seq" | "scala.package.Seq" | "scala.Predef.Seq" |
+          "scala.Seq" =>
+        Some('{ TypeId.seq })
+      case "scala.collection.immutable.IndexedSeq" | "scala.collection.IndexedSeq" | "scala.package.IndexedSeq" |
+          "scala.Predef.IndexedSeq" | "scala.IndexedSeq" =>
+        Some('{ TypeId.indexedSeq })
+      case "scala.Array" | "scala.Predef.Array"  => Some('{ TypeId.array })
+      case "scala.collection.immutable.ArraySeq" => Some('{ TypeId.arraySeq })
+      case "zio.blocks.chunk.Chunk"              => Some('{ TypeId.chunk })
+      case _                                     => None
     }
 
   private def deriveAppliedTypeFresh[A <: AnyKind: Type](using
@@ -991,13 +1189,14 @@ object TypeIdMacros {
     Quotes
   )(
     tr: quotes.reflect.TypeRef,
-    @annotation.unused args: List[quotes.reflect.TypeRepr]
+    args: List[quotes.reflect.TypeRepr]
   ): Expr[TypeId[A]] = {
 
     val typeSymbol      = tr.typeSymbol
     val name            = typeSymbol.name
     val ownerExpr       = buildOwner(typeSymbol.owner)
     val typeParamsExpr  = buildTypeParams(typeSymbol)
+    val typeArgsExpr    = args.map(arg => buildTypeReprFromTypeRepr(arg, Set.empty[String]))
     val annotationsExpr = buildAnnotations(typeSymbol)
 
     val aliasedType = tr.translucentSuperType.dealias
@@ -1009,7 +1208,7 @@ object TypeIdMacros {
         ${ ownerExpr },
         ${ typeParamsExpr },
         ${ aliasedExpr },
-        Nil,
+        ${ Expr.ofList(typeArgsExpr) },
         $annotationsExpr
       )
     }
@@ -1370,75 +1569,63 @@ object TypeIdMacros {
     val rawName = sym.name
     val name    = if (sym.flags.is(Flags.Module)) rawName.stripSuffix("$") else rawName
 
-    val typeIdExpr = name match {
-      case "Int"     => '{ TypeId.int }
-      case "String"  => '{ TypeId.string }
-      case "Long"    => '{ TypeId.long }
-      case "Boolean" => '{ TypeId.boolean }
-      case "Double"  => '{ TypeId.double }
-      case "Float"   => '{ TypeId.float }
-      case "Byte"    => '{ TypeId.byte }
-      case "Short"   => '{ TypeId.short }
-      case "Char"    => '{ TypeId.char }
-      case "Unit"    => '{ TypeId.unit }
-      case "List"    => '{ TypeId.list }
-      case "Option"  => '{ TypeId.option }
-      case "Map"     => '{ TypeId.map }
-      case "Either"  => '{ TypeId.either }
-      case "Set"     => '{ TypeId.set }
-      case "Vector"  => '{ TypeId.vector }
-      case "Any"     => return '{ zio.blocks.typeid.TypeRepr.AnyType }
-      case "Nothing" => return '{ zio.blocks.typeid.TypeRepr.NothingType }
-      case "Null"    => return '{ zio.blocks.typeid.TypeRepr.NullType }
-      case _         =>
-        def createFreshTypeId(): Expr[TypeId[Nothing]] = {
-          val (resolvedName, resolvedOwnerExpr) = resolveNewtypeQualifier(tref) match {
-            case Some((qualifierName, qualifierOwner)) => (qualifierName, buildOwner(qualifierOwner))
-            case None                                  => (name, buildOwner(sym.owner))
-          }
-          val newtypeWrapped = newtypeRepresentation(tref)
-          if (newtypeWrapped.isDefined) {
-            val reprExpr = buildTypeReprFromTypeRepr(newtypeWrapped.get, Set.empty[String])
-            '{ TypeId.opaque[Nothing](${ Expr(resolvedName) }, $resolvedOwnerExpr, Nil, $reprExpr) }
-          } else if (sym.isAliasType) {
-            val aliasedType = tref.translucentSuperType.dealias
-            val aliasedExpr = buildTypeReprFromTypeRepr(aliasedType, Set(sym.fullName))
-            '{ TypeId.alias[Nothing](${ Expr(resolvedName) }, $resolvedOwnerExpr, Nil, $aliasedExpr, Nil, Nil) }
-          } else if (sym.flags.is(Flags.Opaque)) {
-            val reprExpr     = extractOpaqueRepresentationExpr(tref)
-            val defKindExpr  = buildDefKindShallow(sym)
-            val publicBounds = defKindExpr match {
-              case '{ TypeDefKind.OpaqueType($bounds) } => bounds
-              case _                                    => '{ zio.blocks.typeid.TypeBounds.Unbounded }
-            }
-            '{ TypeId.opaque[Nothing](${ Expr(resolvedName) }, $resolvedOwnerExpr, Nil, $reprExpr, Nil, $publicBounds) }
-          } else {
-            val defKindExpr = buildDefKindShallow(sym)
-            '{ TypeId.nominal[Nothing](${ Expr(resolvedName) }, $resolvedOwnerExpr, $defKindExpr) }
-          }
-        }
+    sym.fullName match {
+      case "scala.Any"     => return '{ zio.blocks.typeid.TypeRepr.AnyType }
+      case "scala.Nothing" => return '{ zio.blocks.typeid.TypeRepr.NothingType }
+      case "scala.Null"    => return '{ zio.blocks.typeid.TypeRepr.NullType }
+      case _               =>
+    }
 
-        tref.asType match {
-          case '[t] =>
-            val typeIdType = quotes.reflect.TypeRepr.of[TypeId[t]]
-            Implicits.search(typeIdType) match {
-              case iss: ImplicitSearchSuccess =>
-                val foundTree = iss.tree
-                val isDerived = foundTree match {
-                  case Inlined(Some(call), _, _) =>
-                    call.symbol.fullName.contains("TypeIdMacros") ||
-                    call.symbol.fullName.contains("derived")
-                  case _ if foundTree.symbol.fullName.contains("derived") => true
-                  case _                                                  => false
-                }
-                if (isDerived) createFreshTypeId()
-                else iss.tree.asExprOf[TypeId[t]].asInstanceOf[Expr[TypeId[Nothing]]]
-              case _: ImplicitSearchFailure =>
-                createFreshTypeId()
-            }
-          case _ =>
-            createFreshTypeId()
+    val predefinedExpr = predefinedTypeIdByFullName(sym.fullName)
+    val typeIdExpr     = predefinedExpr.getOrElse {
+      def createFreshTypeId(): Expr[TypeId[Nothing]] = {
+        val (resolvedName, resolvedOwnerExpr) = resolveNewtypeQualifier(tref) match {
+          case Some((qualifierName, qualifierOwner)) => (qualifierName, buildOwner(qualifierOwner))
+          case None                                  => (name, buildOwner(sym.owner))
         }
+        val newtypeWrapped = newtypeRepresentation(tref)
+        if (newtypeWrapped.isDefined) {
+          val reprExpr = buildTypeReprFromTypeRepr(newtypeWrapped.get, Set.empty[String])
+          '{ TypeId.opaque[Nothing](${ Expr(resolvedName) }, $resolvedOwnerExpr, Nil, $reprExpr) }
+        } else if (sym.isAliasType) {
+          val aliasedType = tref.translucentSuperType.dealias
+          val aliasedExpr = buildTypeReprFromTypeRepr(aliasedType, Set(sym.fullName))
+          '{ TypeId.alias[Nothing](${ Expr(resolvedName) }, $resolvedOwnerExpr, Nil, $aliasedExpr, Nil, Nil) }
+        } else if (sym.flags.is(Flags.Opaque)) {
+          val reprExpr     = extractOpaqueRepresentationExpr(tref)
+          val defKindExpr  = buildDefKindShallow(sym)
+          val publicBounds = defKindExpr match {
+            case '{ TypeDefKind.OpaqueType($bounds) } => bounds
+            case _                                    => '{ zio.blocks.typeid.TypeBounds.Unbounded }
+          }
+          '{ TypeId.opaque[Nothing](${ Expr(resolvedName) }, $resolvedOwnerExpr, Nil, $reprExpr, Nil, $publicBounds) }
+        } else {
+          val defKindExpr = buildDefKindShallow(sym)
+          '{ TypeId.nominal[Nothing](${ Expr(resolvedName) }, $resolvedOwnerExpr, $defKindExpr) }
+        }
+      }
+
+      tref.asType match {
+        case '[t] =>
+          val typeIdType = quotes.reflect.TypeRepr.of[TypeId[t]]
+          Implicits.search(typeIdType) match {
+            case iss: ImplicitSearchSuccess =>
+              val foundTree = iss.tree
+              val isDerived = foundTree match {
+                case Inlined(Some(call), _, _) =>
+                  call.symbol.fullName.contains("TypeIdMacros") ||
+                  call.symbol.fullName.contains("derived")
+                case _ if foundTree.symbol.fullName.contains("derived") => true
+                case _                                                  => false
+              }
+              if (isDerived) createFreshTypeId()
+              else iss.tree.asExprOf[TypeId[t]].asInstanceOf[Expr[TypeId[Nothing]]]
+            case _: ImplicitSearchFailure =>
+              createFreshTypeId()
+          }
+        case _ =>
+          createFreshTypeId()
+      }
     }
     '{ zio.blocks.typeid.TypeRepr.Ref($typeIdExpr) }
   }
@@ -1531,30 +1718,20 @@ object TypeIdMacros {
         val rawName = sym.name
         val name    = if (sym.flags.is(Flags.Module)) rawName.stripSuffix("$") else rawName
 
-        name match {
-          case "Int"     => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.int) }
-          case "String"  => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.string) }
-          case "Long"    => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.long) }
-          case "Boolean" => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.boolean) }
-          case "Double"  => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.double) }
-          case "Float"   => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.float) }
-          case "Byte"    => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.byte) }
-          case "Short"   => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.short) }
-          case "Char"    => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.char) }
-          case "Unit"    => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.unit) }
-          case "List"    => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.list) }
-          case "Option"  => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.option) }
-          case "Map"     => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.map) }
-          case "Either"  => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.either) }
-          case "Set"     => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.set) }
-          case "Vector"  => '{ zio.blocks.typeid.TypeRepr.Ref(TypeId.vector) }
-          case "Any"     => '{ zio.blocks.typeid.TypeRepr.AnyType }
-          case "Nothing" => '{ zio.blocks.typeid.TypeRepr.NothingType }
-          case "Null"    => '{ zio.blocks.typeid.TypeRepr.NullType }
-          case _         =>
-            val ownerExpr = buildOwner(sym.owner)
-            '{
-              zio.blocks.typeid.TypeRepr.Ref(TypeId.nominal[Nothing](${ Expr(name) }, $ownerExpr, TypeDefKind.Unknown))
+        sym.fullName match {
+          case "scala.Any"     => '{ zio.blocks.typeid.TypeRepr.AnyType }
+          case "scala.Nothing" => '{ zio.blocks.typeid.TypeRepr.NothingType }
+          case "scala.Null"    => '{ zio.blocks.typeid.TypeRepr.NullType }
+          case _               =>
+            predefinedTypeIdByFullName(sym.fullName) match {
+              case Some(id) => '{ zio.blocks.typeid.TypeRepr.Ref($id) }
+              case None     =>
+                val ownerExpr = buildOwner(sym.owner)
+                '{
+                  zio.blocks.typeid.TypeRepr.Ref(
+                    TypeId.nominal[Nothing](${ Expr(name) }, $ownerExpr, TypeDefKind.Unknown)
+                  )
+                }
             }
         }
       case _ =>

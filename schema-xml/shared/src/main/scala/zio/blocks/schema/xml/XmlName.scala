@@ -19,8 +19,9 @@ package zio.blocks.schema.xml
 /**
  * Represents an XML qualified name with an optional namespace URI and prefix.
  *
- * [[XmlReader]] fills `localName` and `prefix` and leaves `namespace` empty: it
- * does not resolve `xmlns` declarations, which stay ordinary attributes.
+ * [[XmlReader]] resolves `xmlns` and `xmlns:prefix` declarations into
+ * `namespace` for elements and prefixed attributes, and drops the declarations
+ * from the attribute list.
  *
  * {{{
  * import zio.blocks.chunk.Chunk
@@ -37,8 +38,11 @@ package zio.blocks.schema.xml
  *   Optional namespace prefix. The writer prints the name as
  *   `prefix:localName`.
  * @param namespace
- *   Optional namespace URI. On an element name, the writer adds an `xmlns` (or
- *   `xmlns:prefix`) declaration for it; on an attribute name it is not written.
+ *   Optional namespace URI. On an element name or a prefixed attribute name,
+ *   the writer adds an `xmlns` (or `xmlns:prefix`) declaration for it; an
+ *   unprefixed attribute name's namespace is not written. A prefix with no
+ *   namespace is written without a declaration, which [[XmlReader]] rejects as
+ *   an undeclared prefix.
  */
 final case class XmlName(localName: String, prefix: Option[String] = None, namespace: Option[String] = None) {
 

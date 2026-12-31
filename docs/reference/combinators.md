@@ -504,7 +504,7 @@ For Scala 2.13 codebases, use `Either` directly or `Eithers` canonicalization in
 | Feature                        | Scala 2.13 | Scala 3.x | Notes                         |
 |--------------------------------|------------|-----------|-------------------------------|
 | **Tuples.combine**             | ✅          | ✅         | Left-only flattening in 2.13  |
-| **Tuples.separate**            | ✅          | ✅         | Works identically on both     |
+| **Tuples.separate**            | ✅          | ✅         | Rebuilds nested tuple shapes  |
 | **Eithers.combine**            | ✅          | ✅         | No differences                |
 | **Eithers.separate**           | ✅          | ✅         | No differences                |
 | **Unions.combine**             | ❌          | ✅         | Requires Scala 3              |

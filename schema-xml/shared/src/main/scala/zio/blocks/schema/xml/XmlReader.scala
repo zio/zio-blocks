@@ -35,12 +35,14 @@ import scala.collection.mutable.HashSet
  * values above `U+10FFFF`) are rejected.
  *
  * Names must start with an ASCII letter, `_` or `:`, and a qualified name has
- * at most one colon with non-empty prefix and local name. Namespaces are not
- * resolved: a prefix stays in [[XmlName]]'s `prefix`, `namespace` stays empty,
- * and `xmlns` declarations stay attributes; a closing tag must match the
- * opening tag's prefix and local name. Literal whitespace in an attribute value
- * is normalized to a space, as XML 1.0 requires, while character references are
- * kept.
+ * at most one colon with non-empty prefix and local name. `xmlns` and
+ * `xmlns:prefix` declarations are resolved into [[XmlName]]'s `namespace` (for
+ * elements and prefixed attributes) and are not kept as attributes. The `xml`
+ * prefix is bound to `http://www.w3.org/XML/1998/namespace`; an undeclared
+ * prefix or two attributes with the same namespace and local name is an error.
+ * A closing tag must match the opening tag's prefix and local name. Literal
+ * whitespace in an attribute value is normalized to a space, as XML 1.0
+ * requires, while character references are kept.
  *
  * @see
  *   [[https://zioblocks.com/reference/schema/built-in-codecs/xml/ XML]]
@@ -79,10 +81,13 @@ object XmlReader {
     read(new String(input, "UTF-8"), config)
 
   private class XmlReaderImpl(input: String, config: ReaderConfig) {
-    private var pos    = 0
-    private var line   = 1
-    private var column = 1
-    private var depth  = 0
+    private var pos                                        = 0
+    private var line                                       = 1
+    private var column                                     = 1
+    private var depth                                      = 0
+    private val xmlNamespaceUri                            = "http://www.w3.org/XML/1998/namespace"
+    private var namespaceScopes: List[Map[String, String]] =
+      List(Map("xml" -> xmlNamespaceUri))
 
     def parse(): Xml = {
       var root: Xml.Element = null
@@ -166,8 +171,10 @@ object XmlReader {
     private def parseElement(): Xml.Element = {
       if (current != '<') error("Expected '<'")
       advance()
-      val name       = parseName()
-      val attributes = parseAttributes()
+      val rawName        = parseName()
+      val rawAttributes  = parseAttributes()
+      val (scope, attrs) = resolveNamespaces(rawAttributes)
+      val name           = resolveElementName(rawName, scope)
       skipWhitespace()
       var children = Chunk.empty[Xml]
       if (current == '/' && peek() == '>') {
@@ -178,11 +185,79 @@ object XmlReader {
         advance()
         depth += 1
         if (depth > config.maxDepth) error(s"Maximum depth ${config.maxDepth} exceeded")
+        namespaceScopes = scope :: namespaceScopes
         children = parseChildren(name)
+        namespaceScopes = namespaceScopes.tail
         depth -= 1
       }
-      new Xml.Element(name, attributes, children)
+      new Xml.Element(name, attrs, children)
     }
+
+    private def resolveNamespaces(
+      rawAttributes: Chunk[(XmlName, String)]
+    ): (Map[String, String], Chunk[(XmlName, String)]) = {
+      val parentScope = namespaceScopes.head
+      var scope       = parentScope
+
+      var idx = 0
+      while (idx < rawAttributes.length) {
+        val (attrName, attrValue) = rawAttributes(idx)
+        if (attrName.prefix.isEmpty && attrName.localName == "xmlns") {
+          if (attrValue.isEmpty) scope = scope - "" else scope = scope.updated("", attrValue)
+        } else if (attrName.prefix.contains("xmlns")) {
+          val prefix = attrName.localName
+          if (prefix == "xmlns") error("Invalid namespace declaration for the reserved prefix 'xmlns'")
+          if (prefix == "xml") {
+            if (attrValue != xmlNamespaceUri) error("The 'xml' prefix cannot be bound to another namespace")
+          } else if (attrValue.isEmpty) {
+            error(s"Namespace declaration for prefix '$prefix' cannot be empty")
+          }
+          scope = scope.updated(prefix, attrValue)
+        }
+        idx += 1
+      }
+
+      val resolved = ChunkBuilder.make[(XmlName, String)]()
+      val seen     = new HashSet[String]()
+      var i        = 0
+      while (i < rawAttributes.length) {
+        val (attrName, attrValue) = rawAttributes(i)
+        val isDecl                = (attrName.prefix.isEmpty && attrName.localName == "xmlns") ||
+          attrName.prefix.contains("xmlns")
+        if (!isDecl) {
+          val resolvedName =
+            attrName.prefix match {
+              case Some(p) =>
+                scope.get(p) match {
+                  case Some(uri) => attrName.copy(namespace = new Some(uri))
+                  case None      => error(s"Undeclared namespace prefix '$p'")
+                }
+              case None => attrName.withoutNamespace
+            }
+          val key = resolvedName.namespaceOrEmpty + "\u0000" + resolvedName.localName
+          if (!seen.add(key))
+            error(s"Duplicate attribute '${nameDisplay(resolvedName)}'")
+          resolved.addOne((resolvedName, attrValue))
+        }
+        i += 1
+      }
+
+      (scope, resolved.result())
+    }
+
+    private def resolveElementName(name: XmlName, scope: Map[String, String]): XmlName =
+      name.prefix match {
+        case Some(p) =>
+          scope.get(p) match {
+            case Some(uri) => name.copy(namespace = new Some(uri))
+            case None      => error(s"Undeclared namespace prefix '$p'")
+          }
+        case None =>
+          scope.get("") match {
+            case Some(uri) if uri.nonEmpty => name.copy(namespace = new Some(uri))
+            case _                         => name.withoutNamespace
+          }
+      }
 
     private def parseName(): XmlName = {
       if (!isNameStartChar(current)) error("Invalid element name")

@@ -408,7 +408,7 @@ cacheId.typeParams.map(p => (p.name, p.variance.symbol))
 
 #### `TypeParam` — Type Parameter Details
 
-Each element in `TypeId#typeParams` is a `TypeParam` value. A type parameter defines a single formal parameter in a generic type's declaration — its name, position, variance (covariance, contravariance, invariance), bounds, and kind. When you derive a `TypeId` for a generic type like `Box[+A]`, the macro records each declared parameter's name, position, and variance as a `TypeParam` so you can inspect them at runtime. The macro does not record bounds or kinds: every derived parameter has `TypeBounds.Unbounded` bounds and `Kind.Type` (a known bug in 0.0.56). To record a kind, build the parameter by hand, for example with `TypeParam.higherKinded`.
+Each element in `TypeId#typeParams` is a `TypeParam` value. A type parameter defines a single formal parameter in a generic type's declaration — its name, position, variance (covariance, contravariance, invariance), bounds, and kind. When you derive a `TypeId` for a generic type like `Box[+A]`, the macro records each declared parameter's name, position, variance, bounds and kind as a `TypeParam` so you can inspect them at runtime. `F` in `Functor[F[_]]` has kind `Kind.Star1`, and `A` in `Bounded[A <: AnyVal]` has `AnyVal` as its upper bound. You can also build a parameter by hand, for example with `TypeParam.higherKinded`.
 
 `TypeParam` has these fields:
 
@@ -444,7 +444,7 @@ paramF.kind
 paramF.isTypeConstructor
 ```
 
-Although `F` is declared as `F[_]`, the last two lines show `Type` and `false`: derivation does not record kinds. A parameter built by hand with `TypeParam.higherKinded` does carry one:
+`F` is declared as `F[_]`, so derivation records kind `Kind.Star1` (`Arrow(List(Type),Type)`) and `isTypeConstructor` is `true`. A parameter built by hand with `TypeParam.higherKinded` carries the same kind:
 
 ```scala mdoc
 val handBuiltF = TypeParam.higherKinded("F", 0)
@@ -1403,7 +1403,7 @@ These concepts are essential for building type-indexed registries that recognize
 
 #### `TypeId.normalize` — Resolve Aliases
 
-Resolves chains of type aliases to the underlying type. For example, `type MyList = List[Int]` normalizes to `List[Int]`. An id that is not an alias comes back unchanged, and an opaque type is not unwrapped. An alias of a union or intersection type stays as it is, and on Scala 3 an alias of a tuple type and an applied alias with type parameters also come back unchanged (a known bug in 0.0.56):
+Resolves chains of type aliases to the underlying type. For example, `type MyList = List[Int]` normalizes to `List[Int]`. An id that is not an alias comes back unchanged, and an opaque type is not unwrapped. An alias of a union or intersection type stays as it is; an alias of a tuple type normalizes to the `TupleN` type, and an applied alias with type parameters substitutes its arguments:
 
 ```scala
 object TypeId {
@@ -1474,7 +1474,7 @@ object TypeId {
 
 #### `TypeId.unapplied` — Strip Type Arguments
 
-Returns the type constructor by stripping all type arguments; an id that is not applied comes back unchanged. For example, `TypeId.unapplied(TypeId.of[List[Int]])` equals `TypeId.list`. On Scala 2 it also equals `TypeId.of[List[_]]`, but on Scala 3 it does not equal `TypeId.of[List]`, which derives the `scala.package.List` alias instead (a known bug in 0.0.56), so compare with `TypeId.list`:
+Returns the type constructor by stripping all type arguments; an id that is not applied comes back unchanged. For example, `TypeId.unapplied(TypeId.of[List[Int]])` equals `TypeId.list`, and so do `TypeId.of[List]` and `TypeId.of[List[_]]`:
 
 ```scala
 object TypeId {
@@ -1545,7 +1545,7 @@ The `defKind` property (documented in [Core Operations](#type-classification)) r
 
 ## Type Parameters and Generics
 
-When you derive a TypeId for a generic type, the macro captures its type parameters (name, position, and variance) and any applied type arguments. It does not record the parameters' bounds or kinds (a known bug in 0.0.56).
+When you derive a TypeId for a generic type, the macro captures its type parameters (name, position, variance, bounds and kind) and any applied type arguments. An alias reports its own type parameters; on Scala 3 those parameters are reported as invariant.
 
 A **raw type constructor** is a generic type without any type arguments filled in. For example, `List` by itself (without `[Int]` or `[String]`) is a raw type constructor. Scala 3 supports deriving TypeIds directly for raw type constructors, but Scala 2 has restrictions due to its type system:
 
@@ -1598,7 +1598,7 @@ cacheId.typeParams
 cacheId.arity
 ```
 
-Each derived `TypeParam` records the parameter's name, position, and variance, and always reports `Kind.Type`:
+Each derived `TypeParam` records the parameter's name, position, variance and kind:
 
 ```scala mdoc
 val containerParam = containerId.typeParams.head
@@ -1662,7 +1662,7 @@ Variance.Covariant.flip
 
 **Kind** describes the "type of a type"—it captures whether something is a concrete type or a type constructor, and how many type parameters it requires. A **proper type** like `Int` or `Box[String]` has kind `*` (zero parameters). A **unary type constructor** like `List` has kind `* -> *` (takes one type parameter). A **binary type constructor** like `Map` has kind `* -> * -> *` (takes two). **Higher-kinded types** like `Runnable[F[_]]` have kinds like `(* -> *) -> *` (takes a type constructor as a parameter). Kind information is essential for generic programming, enforcing API contracts, and enabling advanced patterns like monad transformers.
 
-`TypeId` reports how many type parameters a type declares through `arity`, but derivation does not compute the `Kind` of those parameters: every derived `TypeParam` has kind `Kind.Type`, even when the parameter is itself a type constructor (a known bug in 0.0.56). The `kind` values below therefore all print `Type`. The table at the end of this section lists the predefined `Kind` values, which you can give to a `TypeParam` you build by hand:
+`TypeId` reports how many type parameters a type declares through `arity`, and each derived `TypeParam` records its kind: `Container` and `Cache` parameters have kind `Kind.Type`, while a higher-kinded parameter such as `F[_]` in `Runnable` has kind `Kind.Star1`. The table at the end of this section lists the predefined `Kind` values:
 
 ```scala mdoc:silent:reset
 import zio.blocks.typeid._
@@ -1702,7 +1702,7 @@ cacheId.arity
 cacheId.typeParams.map(p => (p.name, p.kind))
 ```
 
-A higher-kinded type (`(* -> *) -> *`) — one whose type parameter is itself a type constructor. `Runnable` declares `F[_]`, yet the derived parameter reports kind `Type` with arity 0:
+A higher-kinded type (`(* -> *) -> *`) — one whose type parameter is itself a type constructor. `Runnable` declares `F[_]`, and the derived parameter reports kind `Kind.Star1` (`Arrow(List(Type),Type)`) with arity 1:
 
 ```scala mdoc
 val runnableId = TypeId.of[Runnable]
@@ -1710,7 +1710,7 @@ runnableId.typeParams.head.kind
 runnableId.typeParams.head.kind.arity
 ```
 
-To record the kind, build the parameter by hand with `TypeParam.higherKinded`:
+A parameter built by hand with `TypeParam.higherKinded` has the same kind:
 
 ```scala mdoc
 val handBuiltParam = TypeParam.higherKinded("F", 0)

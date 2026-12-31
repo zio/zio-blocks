@@ -49,6 +49,8 @@ final class ToonReader private[toon] (
   private var activeDelimiter: Delimiter = delimiter
   private var inUse: Boolean             = false
   private var inlineContext: Boolean     = false
+  private var lastTokenLineIndex: Int    = 0
+  private var lastTokenColumn: Int       = 0
   // Mark/rollback support for DiscriminatorKind.None
   private var markedLineIndex: Int      = -1
   private var markedLinePos: Int        = -1
@@ -68,6 +70,8 @@ final class ToonReader private[toon] (
    * detection.
    */
   private[toon] def isStrict: Boolean = strict
+
+  private[toon] def locationSuffix: String = s" (line: ${lineIndex + 1}, column: ${linePos + 1})"
 
   /**
    * Marks the reader as in use and configures it with the given settings.
@@ -115,6 +119,7 @@ final class ToonReader private[toon] (
     lines = content.split('\n')
     lineIndex = 0
     inlineContext = false
+    linePos = 0
     if (lines.length > 0) {
       currentLine = lines(0)
       currentDepth = computeDepth(currentLine)
@@ -166,6 +171,7 @@ final class ToonReader private[toon] (
    */
   def advanceLine(): Unit = {
     lineIndex += 1
+    linePos = 0
     if (lineIndex < lines.length) {
       currentLine = lines(lineIndex)
       currentDepth = computeDepth(currentLine)
@@ -183,6 +189,7 @@ final class ToonReader private[toon] (
   def skipBlankLines(): Unit =
     while (lineIndex < lines.length && isWhitespaceOnly(lines(lineIndex))) {
       lineIndex += 1
+      linePos = 0
       if (lineIndex < lines.length) {
         currentLine = lines(lineIndex)
         currentDepth = computeDepth(currentLine)
@@ -204,6 +211,7 @@ final class ToonReader private[toon] (
       if (strict && !isFirstItem)
         decodeError("Blank lines are not allowed inside arrays/tabular blocks in strict mode")
       lineIndex += 1
+      linePos = 0
       if (lineIndex < lines.length) {
         currentLine = lines(lineIndex)
         currentDepth = computeDepth(currentLine)
@@ -286,7 +294,7 @@ final class ToonReader private[toon] (
    */
   def readNull(): Unit = {
     val value = readPrimitiveToken()
-    if (value != "null") decodeError(s"Expected null, got: $value")
+    if (value != "null") primitiveError(s"Expected null, got: $value")
   }
 
   /**
@@ -297,7 +305,7 @@ final class ToonReader private[toon] (
     val value = readPrimitiveToken()
     if (value == "true") true
     else if (value == "false") false
-    else decodeError(s"Expected boolean, got: $value")
+    else primitiveError(s"Expected boolean, got: $value")
   }
 
   /**
@@ -307,7 +315,7 @@ final class ToonReader private[toon] (
   def readByte(): Byte = {
     val value = readPrimitiveToken()
     try value.toByte
-    catch { case _: NumberFormatException => decodeError(s"Expected byte, got: $value") }
+    catch { case _: NumberFormatException => primitiveError(s"Expected byte, got: $value") }
   }
 
   /**
@@ -317,7 +325,7 @@ final class ToonReader private[toon] (
   def readShort(): Short = {
     val value = readPrimitiveToken()
     try value.toShort
-    catch { case _: NumberFormatException => decodeError(s"Expected short, got: $value") }
+    catch { case _: NumberFormatException => primitiveError(s"Expected short, got: $value") }
   }
 
   /**
@@ -327,7 +335,7 @@ final class ToonReader private[toon] (
   def readInt(): Int = {
     val value = readPrimitiveToken()
     try value.toInt
-    catch { case _: NumberFormatException => decodeError(s"Expected int, got: $value") }
+    catch { case _: NumberFormatException => primitiveError(s"Expected int, got: $value") }
   }
 
   /**
@@ -337,7 +345,7 @@ final class ToonReader private[toon] (
   def readLong(): Long = {
     val value = readPrimitiveToken()
     try value.toLong
-    catch { case _: NumberFormatException => decodeError(s"Expected long, got: $value") }
+    catch { case _: NumberFormatException => primitiveError(s"Expected long, got: $value") }
   }
 
   /**
@@ -349,7 +357,7 @@ final class ToonReader private[toon] (
     if (value == "null") Float.NaN
     else {
       try value.toFloat
-      catch { case _: NumberFormatException => decodeError(s"Expected float, got: $value") }
+      catch { case _: NumberFormatException => primitiveError(s"Expected float, got: $value") }
     }
   }
 
@@ -362,7 +370,7 @@ final class ToonReader private[toon] (
     if (value == "null") Double.NaN
     else {
       try value.toDouble
-      catch { case _: NumberFormatException => decodeError(s"Expected double, got: $value") }
+      catch { case _: NumberFormatException => primitiveError(s"Expected double, got: $value") }
     }
   }
 
@@ -373,7 +381,7 @@ final class ToonReader private[toon] (
   def readBigDecimal(): BigDecimal = {
     val value = readPrimitiveToken()
     try BigDecimal(value)
-    catch { case _: NumberFormatException => decodeError(s"Expected BigDecimal, got: $value") }
+    catch { case _: NumberFormatException => primitiveError(s"Expected BigDecimal, got: $value") }
   }
 
   /**
@@ -383,7 +391,7 @@ final class ToonReader private[toon] (
   def readBigInt(): BigInt = {
     val value = readPrimitiveToken()
     try BigInt(value)
-    catch { case _: NumberFormatException => decodeError(s"Expected BigInt, got: $value") }
+    catch { case _: NumberFormatException => primitiveError(s"Expected BigInt, got: $value") }
   }
 
   /**
@@ -498,13 +506,15 @@ final class ToonReader private[toon] (
    */
   def parseArrayHeader(isInline: Boolean = false): ArrayHeader = {
     skipWhitespace()
+    val keyStart     = linePos
     val bracketStart = findUnquotedChar(currentLine, '[', linePos)
     if (bracketStart < 0) decodeError("Expected array header with [")
     val key =
-      if (bracketStart > linePos) {
-        val keyPart = currentLine.substring(linePos, bracketStart).trim
+      if (bracketStart > keyStart) {
+        val keyPart = currentLine.substring(keyStart, bracketStart).trim
         if (keyPart.startsWith("\"")) unescapeString(keyPart) else keyPart
       } else null
+    linePos = bracketStart
     val bracketEnd = currentLine.indexOf(']', bracketStart)
     if (bracketEnd < 0) decodeError("Expected closing ] in array header")
     val bracketContent        = currentLine.substring(bracketStart + 1, bracketEnd)
@@ -513,12 +523,14 @@ final class ToonReader private[toon] (
     var afterBracket          = bracketEnd + 1
     val len                   = currentLine.length
     if (afterBracket < len && currentLine.charAt(afterBracket) == '{') {
+      linePos = afterBracket
       val braceEnd = currentLine.indexOf('}', afterBracket)
       if (braceEnd < 0) decodeError("Expected closing } in field list")
       val fieldsContent = currentLine.substring(afterBracket + 1, braceEnd)
       fields = parseFieldList(fieldsContent, delim)
       afterBracket = braceEnd + 1
     }
+    linePos = afterBracket
     if (afterBracket >= len || currentLine.charAt(afterBracket) != ':') decodeError("Expected : after array header")
     activeDelimiter = delim
     if (isInline) linePos = afterBracket + 1
@@ -556,10 +568,16 @@ final class ToonReader private[toon] (
     else if (looksLikeNumber(token)) parseNumber(token)
     else token
 
-  private def decodeError(msg: String): Nothing = throw new ToonCodecError(Nil, msg)
+  private def decodeError(msg: String): Nothing =
+    throw new ToonCodecError(Nil, s"$msg (line: ${lineIndex + 1}, column: ${linePos + 1})")
+
+  private def primitiveError(msg: String): Nothing =
+    throw new ToonCodecError(Nil, s"$msg (line: ${lastTokenLineIndex + 1}, column: ${lastTokenColumn + 1})")
 
   private def readPrimitiveToken(): String = {
     skipWhitespace()
+    lastTokenLineIndex = lineIndex
+    lastTokenColumn = linePos
     val len = currentLine.length
     if (linePos >= len) {
       advanceLine()
