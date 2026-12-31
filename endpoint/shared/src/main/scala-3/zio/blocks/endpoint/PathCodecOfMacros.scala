@@ -88,7 +88,15 @@ private[endpoint] object PathCodecOfMacros {
       "productIterator"
     )
 
-    final case class Accessor(sym: Symbol, extension: Boolean)
+    /**
+     * `name` is what the user wrote, which for a private case field differs
+     * from `sym`. A `restricted` accessor is `private[pkg]` or
+     * `protected[pkg]`.
+     */
+    final case class Accessor(sym: Symbol, name: String, extension: Boolean, restricted: Boolean)
+
+    def accessorOf(sym: Symbol, extension: Boolean): Accessor =
+      Accessor(sym, sym.name, extension, sym.privateWithin.isDefined || sym.protectedWithin.isDefined)
 
     /**
      * `accessors` holds one element, or all the fits when none can be
@@ -109,8 +117,8 @@ private[endpoint] object PathCodecOfMacros {
       }
 
     /**
-     * The field of a single-field case class. A private field is read through
-     * the synthetic `_1`.
+     * The field of a single-field case class, always a candidate. A private
+     * field is read through the synthetic `_1`.
      */
     def caseFieldAccessor(x: TypeRepr): Option[Accessor] =
       if (!isCaseClass) None
@@ -119,7 +127,7 @@ private[endpoint] object PathCodecOfMacros {
           case List(field) if aTpe.memberType(field).widenByName =:= x =>
             (field :: aSym.declaredMethods.filter(_.name == "_1"))
               .find(isPublic)
-              .map(Accessor(_, extension = false))
+              .map(Accessor(_, field.name, extension = false, restricted = false))
           case _ => None
         }
 
@@ -132,26 +140,29 @@ private[endpoint] object PathCodecOfMacros {
         preferredName.filter(_ => aSym.isClassDef).toList.flatMap { name =>
           (aSym.fieldMember(name) :: aSym.methodMember(name)).filter(sym => sym.exists && isMemberAccessor(sym, x))
         }
-      val member    = (declared ++ inherited).map(Accessor(_, extension = false))
+      val member    = caseFieldAccessor(x).toList ++ (declared ++ inherited).map(accessorOf(_, extension = false))
       val extension =
         companion.declaredMethods.flatMap { sym =>
           if (!sym.isDefDef || !isUserAccessor(sym)) Nil
           else
             explicitParams(sym) match {
               case Some(List(p)) if p =:= aTpe && finalResult(sym.termRef.widen) =:= x =>
-                List(Accessor(sym, extension = true))
+                List(accessorOf(sym, extension = true))
               case _ => Nil
             }
         }
       // A member shadows an extension method of the same name.
-      val fits  = (member ++ extension).distinctBy(_.sym.name)
-      val named = fits.filter(a => preferredName.contains(a.sym.name))
-      caseFieldAccessor(x).map(List(_)).getOrElse(if (named.nonEmpty) named else fits)
+      val fits = (member ++ extension).distinctBy(_.name)
+      // A restricted member counts only if named like the parameter, or if nothing else fits.
+      val visible = fits.filter(a => !a.restricted || preferredName.contains(a.name))
+      val pool    = if (visible.nonEmpty) visible else fits
+      val named   = pool.filter(a => preferredName.contains(a.name))
+      if (named.nonEmpty) named else pool
     }
 
     def describe(accessor: Accessor): String = {
       val kind = if (accessor.extension) "extension" else "member"
-      s"$kind accessor `${accessor.sym.name}`"
+      s"$kind accessor `${accessor.name}`"
     }
 
     def codecSearch(x: TypeRepr): Option[ImplicitSearchSuccess] = {
@@ -182,7 +193,7 @@ private[endpoint] object PathCodecOfMacros {
     }
 
     distinctByX match {
-      case Candidate(xTpe, applySym, List(Accessor(accessorSym, isExtension))) :: Nil =>
+      case Candidate(xTpe, applySym, List(Accessor(accessorSym, _, isExtension, _))) :: Nil =>
         xTpe.asType match {
           case '[x] =>
             val underlying =

@@ -55,6 +55,63 @@ object PathCodecOfFixtures {
     def shard: Long = raw % 16
   }
 
+  /**
+   * A converting `apply` replaces the synthetic one: its parameter is not the
+   * field.
+   */
+  final case class Euros(total: Long) {
+    def euros: Long = total / 100
+  }
+  object Euros {
+    def apply(euros: Long): Euros = new Euros(euros * 100)
+  }
+
+  final case class HiddenEuros(private val total: Long) {
+    def euros: Long = total / 100
+  }
+  object HiddenEuros {
+    def apply(euros: Long): HiddenEuros = new HiddenEuros(euros * 100)
+  }
+
+  /** As [[Euros]], but no accessor is named like the `apply` parameter. */
+  final case class Pence(total: Long) {
+    def pounds: Long = total / 100
+  }
+  object Pence {
+    def apply(sterling: Long): Pence = new Pence(sterling * 100)
+  }
+
+  final case class HiddenPence(private val total: Long) {
+    def pounds: Long = total / 100
+  }
+  object HiddenPence {
+    def apply(sterling: Long): HiddenPence = new HiddenPence(sterling * 100)
+  }
+
+  /** The private field is the only thing to read. */
+  final case class Vault(private val secret: Long)
+  object Vault {
+    def apply(input: Long): Vault = new Vault(input)
+  }
+
+  /** A package-private `val` does not compete with the public accessor. */
+  final class Stamped(raw: Long) {
+    def get: Long                         = raw
+    private[endpoint] val createdAt: Long = 0L
+  }
+  object Stamped {
+    def apply(value: Long): Stamped = new Stamped(value)
+  }
+
+  /** A package-private accessor named like the parameter is still the one. */
+  final class Marked(raw: Long) {
+    def shard: Long                   = raw % 16
+    private[endpoint] val value: Long = raw
+  }
+  object Marked {
+    def apply(value: Long): Marked = new Marked(value)
+  }
+
   /** A second `apply` whose parameter is not the field type. */
   final case class Cents(amount: Long) {
     def render: String = s"c$amount"
@@ -248,6 +305,42 @@ object PathCodecOfSpec extends ZIOSpecDefault {
           codec.format(HiddenId(100L)).map(_.render) == Right("/100")
         )
       },
+      test("a converting apply is formatted through the accessor named like its parameter") {
+        val codec = PathCodec.param[Euros]("amount")
+        assertTrue(
+          codec.decode(Path("/5")) == Right(new Euros(500L)),
+          codec.format(new Euros(500L)).map(_.render) == Right("/5")
+        )
+      },
+      test("a converting apply over a private field uses the accessor named like its parameter") {
+        val codec = PathCodec.param[HiddenEuros]("amount")
+        assertTrue(
+          codec.decode(Path("/5")) == Right(new HiddenEuros(500L)),
+          codec.format(new HiddenEuros(500L)).map(_.render) == Right("/5")
+        )
+      },
+      test("a private field is read when nothing else fits, whatever the apply parameter is called") {
+        val codec = PathCodec.param[Vault]("id")
+        assertTrue(codec.format(Vault(7L)).map(_.render) == Right("/7"))
+      },
+      test("a converting apply with no accessor named like its parameter does not compile") {
+        val visible: List[scala.compiletime.testing.Error] = typeCheckErrors("""
+          zio.blocks.endpoint.PathCodec.param[zio.blocks.endpoint.PathCodecOfFixtures.Pence]("x")
+        """)
+        val hidden: List[scala.compiletime.testing.Error] = typeCheckErrors("""
+          zio.blocks.endpoint.PathCodec.param[zio.blocks.endpoint.PathCodecOfFixtures.HiddenPence]("x")
+        """)
+        def expected(tpe: String) =
+          s"Ambiguous PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.$tpe] derivation: several accessors " +
+            "return scala.Long and none is named `sterling` like the `apply` parameter: member accessor `total`; " +
+            "member accessor `pounds`. Rename the accessor that returns the value given to `apply` to `sterling`, " +
+            "make the other accessors private, or provide an explicit given " +
+            s"PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.$tpe]."
+        assertTrue(
+          visible.map(_.message) == List(expected("Pence")),
+          hidden.map(_.message) == List(expected("HiddenPence"))
+        )
+      },
       test("a plain class uses the accessor named like the apply parameter") {
         val codec = PathCodec.param[Ticket]("id")
         assertTrue(
@@ -286,6 +379,14 @@ object PathCodecOfSpec extends ZIOSpecDefault {
           label.format(Label("abc")).map(_.render) == Right("/abc"),
           slot.format(Slot(101L)).map(_.render) == Right("/101"),
           pair.format(Pair(101L)).map(_.render) == Right("/101")
+        )
+      },
+      test("a package-private member counts only when it is named like the apply parameter") {
+        val stamped = PathCodec.param[Stamped]("id")
+        val marked  = PathCodec.param[Marked]("id")
+        assertTrue(
+          stamped.format(Stamped(101L)).map(_.render) == Right("/101"),
+          marked.format(Marked(101L)).map(_.render) == Right("/101")
         )
       },
       test("a companion method of the same shape does not displace the named extension") {
