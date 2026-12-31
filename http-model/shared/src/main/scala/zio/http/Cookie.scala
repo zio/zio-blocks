@@ -342,7 +342,8 @@ object Cookie {
    * It returns `Left` when a name is empty or contains `;`, `=` or a control
    * character, or when a value contains `;` or a control character; any of
    * these would change which cookies or headers the receiver reads. A
-   * horizontal tab is allowed, as it is in any header value.
+   * horizontal tab is allowed, as it is in any header value. The error message
+   * repeats neither the name nor the value, since either may hold a secret.
    *
    * The check is looser than the one of [[renderResponseEither]], because a
    * client has to send back what a server set: quotes, `=`, spaces, commas,
@@ -365,7 +366,7 @@ object Cookie {
     while (i < cookies.length) {
       val c = cookies(i)
       if (c.name.isEmpty) return Left("Cookie name cannot be empty")
-      if (breaksRequestCookie(c.name) || c.name.indexOf('=') >= 0) return Left(s"Invalid cookie name: ${c.name}")
+      if (breaksRequestCookie(c.name) || c.name.indexOf('=') >= 0) return Left("Invalid cookie name")
       if (breaksRequestCookie(c.value)) return Left("Invalid cookie value")
       if (i > 0) sb.append("; ")
       sb.append(c.name).append('=').append(c.value)

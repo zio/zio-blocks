@@ -107,8 +107,16 @@ object CookieSpec extends HttpModelBaseSpec {
             Cookie.renderRequestEither(Chunk.empty[RequestCookie]) == Right(""),
             Cookie.renderRequestEither(Chunk(RequestCookie("a", "b"), RequestCookie("c", "d;e"))) ==
               Left("Invalid cookie value"),
-            Cookie.renderRequestEither(Chunk(RequestCookie("a;b", "c"))) == Left("Invalid cookie name: a;b"),
+            Cookie.renderRequestEither(Chunk(RequestCookie("a;b", "c"))) == Left("Invalid cookie name"),
             Cookie.renderRequestEither(Chunk(RequestCookie("", "c"))) == Left("Cookie name cannot be empty")
+          )
+        },
+        test("keeps a secret passed as the name out of the error") {
+          val cookies = Chunk(RequestCookie("session=s3cr3t\r\n", "x"))
+          assertTrue(
+            Cookie.renderRequestEither(cookies) == Left("Invalid cookie name"),
+            scala.util.Try(Cookie.renderRequest(cookies)).failed.map(_.getMessage) ==
+              scala.util.Success("Invalid cookie name")
           )
         },
         test("echoes back values that servers set: quoted, '=', base64, JSON, spaces and non-ASCII") {
