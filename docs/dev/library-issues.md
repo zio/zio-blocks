@@ -17,130 +17,6 @@ Contents:
 
 ## Library bugs
 
-### `Schema.fromJsonSchema` treats every property as required, ignoring `"required"`
-
-**Status.** Fixed by #2141: optional properties may be absent in both `jsonCodec` and `fromDynamicValue`, and `toJsonSchema` keeps their schemas. This entry is historical pre-fix analysis.
-
-Filed as [zio/zio-blocks#1776](https://github.com/zio/zio-blocks/issues/1776).
-
-Found 2026-10-20 while writing the how-to guide `docs/guides/generate-json-schema-and-validate-payloads.md` (backlog H-05), on `main` at `32866f71`. The code is the same at tag `v0.0.56`.
-
-**Summary.** The JSON decoder of the `Schema[Json]` returned by `Schema.fromJsonSchema` rejects any object that leaves out a property listed in `"properties"`, even when `"required"` does not list it. A payload that conforms to the JSON Schema (`JsonSchema#check` returns `None`) fails to decode with `missing required field`.
-
-**Reproduction** (Scala 3.9.0, `zio-blocks-next-schema` 0.0.56):
-
-```scala
-import zio.blocks.schema._
-import zio.blocks.schema.json._
-
-val jsonSchema: JsonSchema = JsonSchema
-  .parse("""{
-    "type": "object",
-    "properties": {
-      "title": { "type": "string" },
-      "isbn":  { "type": "string" },
-      "tags":  { "type": "array", "items": { "type": "string" } }
-    },
-    "required": ["title"]
-  }""")
-  .fold(e => throw e, identity)
-
-val payload = """{"title":"Zionomicon"}"""
-
-println(jsonSchema.check(Json.parse(payload).toOption.get))
-// None  (the payload conforms)
-
-println(Schema.fromJsonSchema(jsonSchema).jsonCodec.decode(payload))
-// Left(zio.blocks.schema.SchemaError: missing required field "isbn" at: .wrapped)
-
-println(Schema.fromJsonSchema(jsonSchema).jsonCodec.decode("""{"title":"Zionomicon","isbn":"x"}"""))
-// Left(zio.blocks.schema.SchemaError: missing required field "tags" at: .wrapped)
-```
-
-**Expected.** `decode(payload)` returns `Right(json)`: properties that `"required"` does not list may be absent. Only `title` should be required.
-
-**Root cause.** `JsonSchemaToReflect.buildRecord` receives the `required` set but never uses it — the parameter is marked `@scala.annotation.unused` (`schema/shared/src/main/scala/zio/blocks/schema/json/JsonSchemaToReflect.scala:311`). Every property becomes a plain `Term` with no default value and no optional wrapper (`:316-318`), so the derived JSON codec treats each one as a required field. The record constructor already turns a missing register into `DynamicValue.Null` (`:327-328`), but the codec fails with `missing required field` before the constructor runs.
-
-**Impact.** `Schema.fromJsonSchema` is unusable for most real-world schemas, which almost always have optional properties. Valid values are rejected before the JSON Schema check runs. Since #1841 the `Schema.fromJsonSchema` Scaladoc documents this (a property missing from `"required"` fails with `missing required field`); the code is unchanged.
-
-**Test gap.** `SchemaFromJsonSchemaSpec` only decodes objects that contain every listed property, so it never covers an absent optional property.
-
-**Suggested fix.** In `buildRecord`, make each property outside `required` optional, so that the codec accepts its absence: give the term a default value, or wrap it as an optional field. Leave it out of the rebuilt `Json` object when it was absent, so that `Json.fromDynamicValue` does not produce `"isbn": null` and fail `check` against `{"type":"string"}`. Add a `SchemaFromJsonSchemaSpec` test that decodes an object without an optional property.
-
-**Related (minor, same code path).** Errors raised by the `JsonSchema#check` inside `fromJsonSchema` end with ` at: .wrapped`, which exposes the internal wrapper's name in the path (for example `String length 0 is less than minLength 1 at: .title at: .wrapped`).
-
-### schema-toon: `ArrayFormat.Tabular` with a non-primitive field writes output it cannot decode
-
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
-
-Filed as #1778. Found 2026-10-20 while writing H-12 (`docs/guides/llm-data-with-toon.md`). Verified on 0.0.56 before the fix.
-
-**Summary.** With `withArrayFormat(ArrayFormat.Tabular)`, a record list whose records have a non-primitive field (for example `tags: List[String]`) does not fall back to list form, as the `Tabular` Scaladoc says (`ArrayFormat.scala:34-37`). The writer emits a hybrid row such as `Zionomicon,...,2024,[2]:` followed by `- zio` lines. Decoding it fails with `Array count mismatch: expected 2 items but got 0 at: .books.at(0).tags`.
-
-**Root cause.** `deriveSequence` chooses tabular from `element.isRecord` alone (`ToonCodecDeriver.scala:832-835`), not from `hasOnlyPrimitiveFields` (`:845-846`), and `writeTabularValue` (`:1496-1507`) then writes the non-primitive field as a multi-line block inside the row.
-
-**Fix.** Fall back to list form when any field is not tabular-eligible (primitive, string-valued enumeration, or wrapper of an eligible value), as documented. Add a round-trip test.
-
-### schema-toon: a top-level tabular list cannot be decoded
-
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
-
-Filed as #1779. Found 2026-10-20 while writing H-12. Verified on 0.0.56.
-
-**Summary.** A top-level list written in tabular form (`[N]{f1,f2}:`), including one the codec itself wrote, fails to decode with `Expected key:value, no colon found at: .at(0)`. The same table as a record field (`books[N]{...}:`) decodes fine, so encode then decode is not a round trip for a top-level `List[Record]`.
-
-**Root cause.** `deriveSequence.decodeValue` (`ToonCodecDeriver.scala:873-884`) decodes only `values(0)` of each row. No test covers the top-level case.
-
-**Fix.** Decode the whole row for top-level tables. Add a round-trip test for `List[Record]` with `ArrayFormat.Tabular`.
-
-**Addition (2026-11-05, Task 2b of the schema-toon Scaladoc, commit `a7014433f`, same at 0.0.56).** The top-level decoder also rejects the inline and list forms it does not write itself. Under `ArrayFormat.Auto` (and `Inline`) a top-level `List[Int]` decodes `[2]: 3,7` but fails on `[2]:` followed by `- 3` and `- 7`; under `ArrayFormat.List` (and `Tabular`) it is the other way round. As a record field, both forms decode with either codec.
-
-Reproduction (Scala 2.13.18, `zio-blocks-schema-toon` 0.0.56; `r4/TopLevelForms.scala`, run with `scala-cli run --server=false TopLevelForms.scala`):
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-schema-toon:0.0.56
-
-import zio.blocks.schema._
-import zio.blocks.schema.toon._
-
-object TopLevelForms {
-  case class Codes(codes: List[Int])
-  object Codes { implicit val schema: Schema[Codes] = Schema.derived }
-
-  def main(args: Array[String]): Unit = {
-    val auto = Schema[List[Int]].derive(ToonFormat)
-    val list = Schema[List[Int]].derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.List))
-    println(auto.decode("[2]: 3,7"))
-    println(auto.decode("[2]:\n  - 3\n  - 7"))
-    println(list.decode("[2]:\n  - 3\n  - 7"))
-    println(list.decode("[2]: 3,7"))
-    // The same two forms as a record field decode with either codec
-    val codes = Codes.schema.derive(ToonFormat)
-    println(codes.decode("codes[2]: 3,7"))
-    println(codes.decode("codes[2]:\n  - 3\n  - 7"))
-  }
-}
-// Right(List(3, 7))
-// Left(zio.blocks.schema.SchemaError: Array count mismatch: expected 2 items but got 0 at: .)
-// Right(List(3, 7))
-// Left(zio.blocks.schema.SchemaError: Array count mismatch: expected 2 items but got 0 at: .)
-// Right(Codes(List(3, 7)))
-// Right(Codes(List(3, 7)))
-```
-
-Root cause: `deriveSequence`'s `decodeValue` (`ToonCodecDeriver.scala:860-930`) chooses the reading path from its own setting: with `useInlineFormat` it calls `in.parseArrayHeader(true)` and reads only the rest of the header line (`:867-869`), so list items below are never read; otherwise `parseArrayHeader(false)` advances past the header line (`ToonReader.scala:341-342`), dropping inline values on it. A record field instead dispatches on the syntax it finds (`FieldInfo.readArrayFieldValue`, `ToonCodecDeriver.scala:1350-1403`). Suggested fix: make the top-level path dispatch on the header the way `readArrayFieldValue` does (braces: table; text after the colon: inline; nothing: list), which also fixes the table case. Test gap: no test decodes a top-level sequence in a form its codec does not write.
-
-### schema-toon: `withFieldNameMapper` is ignored in tabular headers
-
-**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
-
-Filed as #1780. Found 2026-10-20 while writing H-12. Verified on 0.0.56.
-
-**Summary.** `withFieldNameMapper(NameMapper.SnakeCase)` has no effect on tabular headers: `{title,firstAuthor,...}` is printed unchanged.
-
-**Root cause.** The header is built with `caseNameMapper` instead of `fieldNameMapper` (`ToonCodecDeriver.scala:855`).
-
 ### `JsonSchema#check` enforces `pattern` only when the pattern is anchored
 
 Found 2026-10-20 while writing H-05, from source; confirmed 2026-10-23 in wave 8a of the schema Scaladoc (branch `scaladoc-wave-8a`, on top of `67a9be9ff`; line numbers are those of the commit that completes this entry). The JSON code, apart from Scaladoc comments, is the same at tag `v0.0.56`. Verified: the reproduction below was run with `scala-cli run --server=false Repro.scala` against the published `0.0.56`; the same file with `//> using scala 3.9.0`, `-experimental` and `zio-blocks-next-schema` prints the same lines. Not filed on GitHub yet.
@@ -234,55 +110,6 @@ Found 2026-10-20 while writing M-05. Verified with mdoc.
 **Summary.** When the function passed to `Wire.Shared.fromFunction` returns an `AutoCloseable`, its `close()` is not registered as a finalizer, so the resource leaks. `Resource.from[T]` registers it; `fromFunction` should too, or document the difference.
 
 **Addition (2026-10-30, scope Scaladoc rollout, verified on 0.0.56).** `Wire.Unique.fromFunction` behaves the same: both only wrap `f` (`scala-3/zio/blocks/scope/WireVersionSpecific.scala:94` and `:115`, `scala-2/zio/blocks/scope/WireVersionSpecific.scala:93` and `:114`, building the `Wire.Shared`/`Wire.Unique` case classes declared at `Wire.scala:144` and `:213`). Re-verified for `Unique` too: `uf3` (3.9.0, `zio-blocks-scope` 0.0.56) prints `unique:`, `shared:`, `end` with no `Db.close`. Re-verified on Scala 3.9.0 with `zio-blocks-next-scope` 0.0.56 and `-experimental`: `Resource.from[Db](Wire.Shared.fromFunction[Any, Db]((_, _) => new Db)).use(_ => ())` prints nothing from `Db.close`.
-
-### scope: `Resource.from` never reports a dependency cycle (E10); the macro crashes instead
-
-**Status.** Fixed by #2140: `Resource.from` checks the dependency chain before the alias early return and reports E10 for direct and aliased cycles; user-facing docs and tests updated. This entry is historical pre-fix analysis.
-
-Filed: [zio/zio-blocks#1767](https://github.com/zio/zio-blocks/issues/1767).
-
-Found 2026-10-20 while writing the how-to guide `docs/guides/fix-scope-and-wire-compile-errors.md` (backlog H-31), on `main` at `64b2f666`. Reproduced against the published `0.0.56`.
-
-**Summary.** `ErrorMessages.renderDependencyCycle` (E10) draws a cycle diagram, but `Resource.from` can never reach it. A constructor cycle crashes the macro with `java.util.NoSuchElementException: key not found` and a long compiler stack trace instead.
-
-**Reproduction** (`scala-cli run .`; Scala 3.9.0, `zio-blocks-next-scope` 0.0.56):
-
-```scala
-//> using scala 3.9.0
-//> using dep dev.zio::zio-blocks-next-scope:0.0.56
-//> using options -experimental
-
-import zio.blocks.scope.*
-
-class InventoryRepo(prices: PriceService)
-class PriceService(inventory: InventoryRepo)
-class Catalog(inventory: InventoryRepo)
-
-@main def cycle(): Unit = {
-  val catalog = Resource.from[Catalog]()
-  println(catalog)
-}
-// -- Error: Cycle.scala:12:38
-// 12 |  val catalog = Resource.from[Catalog]()
-//    |                ^^^^^^^^^^^^^^^^^^^^^^^^
-//    |Exception occurred while executing macro expansion.
-//    |java.util.NoSuchElementException: key not found: InventoryRepo
-//    |	at scala.collection.immutable.Map$EmptyMap$.apply(Map.scala:270)
-//    |	at scala.collection.immutable.Map$EmptyMap$.apply(Map.scala:270)
-//    |	at zio.blocks.scope.ResourceMacros$.buildDepAcquisition$1(ResourceMacros.scala:515)
-//    |	at zio.blocks.scope.ResourceMacros$.createResourceExpr$1$$anonfun$5$$anonfun$1(ResourceMacros.scala:529)
-//    |	... (about 40 more compiler frames)
-```
-
-**Expected.** The E10 error: `Dependency cycle detected`, with a diagram of `InventoryRepo ──► PriceService` and the hints "Introducing an interface/trait", "Using lazy initialization" and "Restructuring dependencies".
-
-**Root cause.** `resolveWire` runs two checks in this order: `if (aliasMap.contains(requiredKey)) return`, then `if (chain.contains(requiredKey)) abortDependencyCycle(...)`. It records a type in `aliasMap` *before* it recurses into that type's dependencies, so every key on `chain` is already in `aliasMap`, and the early return always wins. The cycle check is dead code. Resolution then "succeeds" with a cyclic wire map, the topological sort visits each node once, and code generation looks up a dependency value that was never produced. Both macros have the bug: Scala 3 `scope/shared/src/main/scala-3/zio/blocks/scope/ResourceMacros.scala:248-259`, Scala 2 `scope/shared/src/main/scala-2/zio/blocks/scope/ResourceVersionSpecific.scala:350-361`.
-
-**Impact.** Every dependency cycle, the most common wiring mistake, produces an unreadable macro crash. `scope-examples/.../CircularDependencyDemoExample.scala`, `docs/reference/resource-management/wire.md` and `index.md` all promise compile-time cycle detection.
-
-**Test gap.** No test triggers E10 through the macro. `ErrorMessagesSpec` only tests the string renderer.
-
-**Suggested fix.** Run the cycle check before the `aliasMap` early return, in both macros. Diamonds still work, because a shared dependency reached through two branches is never on the current `chain`. Add a `typeCheck` test to `WireMacroErrorSpec`.
 
 ### scope: A dependency on a Java class with constructor parameters crashes the `Resource.from` / `Wire.shared` macro
 
@@ -2647,45 +2474,6 @@ The compile prints no warning. `recent_query-*.sql` and `_local_Dumps___query-*.
 **Test gap.** `ExplainDumpGoldenSpec` (`sql/jvm/src/test/scala/zio/blocks/sql/ExplainDumpGoldenSpec.scala`) builds every filter with `Frag(IndexedSeq(...), IndexedSeq(DbValue...))` and puts each dumped query in its own fixture object, so it never covers `sql"..."` filters or two dumps in one owner.
 
 **Suggested fix.** Render the dump from the query value instead of re-implementing the renderer on the syntax tree: evaluate the inline query at compile time where possible, or decode the `sql"..."` expansion by its `StringContext` parts (the parts joined with `?` are already available in `SqlMacros.sqlImpl`). Skip the local dummy in `ownerDerivedName` (use its owner class), and fail when two calls in one compilation unit target the same file. Add golden cases for a `where(sql"...")` filter and for two unassigned dumps in one object.
-
-### html: `html"..."` escapes interpolated attribute values twice
-
-Filed as #1764. Found 2026-10-20 while writing T-09. Verified on 0.0.56. `&` renders as `&amp;amp;`, which breaks URLs with query strings.
-
-**Addition (2026-11-05, html Scaladoc rollout).** Found while writing the Scaladoc for `TemplateInterpolators.html` and `ToAttrValue`, 2026-11-05, base `a7014433f`. Same at v0.0.56: yes, sources identical.
-
-The double escaping is not limited to interpolated string values. Entities written in the template itself are escaped again (the parser never decodes them, and rendering escapes the stored text), in text and in attribute values, and a `Js` value in an attribute position is escaped twice too. `ToAttrValue`'s Scaladoc claimed "proper escaping".
-
-`Repro.scala`, run with `scala-cli run --server=false Repro.scala`:
-
-```scala
-//> using scala 2.13.18
-//> using dep dev.zio::zio-blocks-html:0.0.56
-import zio.blocks.html._
-
-object Repro {
-  def main(args: Array[String]): Unit = {
-    println(html"<p>Fish &amp; chips</p>".render)
-    println(html"""<a title="Fish &amp; chips">menu</a>""".render)
-    println(html"<a onclick=${Js("add('tea')")}>add</a>".render)
-    println(p("Fish & chips").render)
-  }
-}
-// <p>Fish &amp;amp; chips</p>
-// <a title="Fish &amp;amp; chips">menu</a>
-// <a onclick="add(&amp;#x27;tea&amp;#x27;)">add</a>
-// <p>Fish &amp; chips</p>
-```
-
-**Root cause addition.** `parseHtml` stores text and attribute values verbatim (`html/shared/src/main/scala/zio/blocks/html/InterpolatorRuntime.scala:207`, `:416`, `:421`); `Dom.Text` and `StringValue` are escaped on render (`Text.renderTo` calls `Escape.htmlTo` at `html/shared/src/main/scala/zio/blocks/html/Dom.scala:764`; the `StringValue` branch at `:997`). `ToAttrValue` instances escape first (`html/shared/src/main/scala/zio/blocks/html/ToAttrValue.scala:31`).
-
-**Test gap addition.** The attribute tests use values without escapable characters (`"my-class"`, `"main"`, `"foo bar"`), so the second escape is never visible; no test writes an entity in a template.
-
-**Suggested fix addition.** Decode entities in `parseHtml` text and attribute values, and make `ToAttrValue` return raw text (the renderer escapes once).
-
-### html: `selector"..."` never matches in `Dom#select`
-
-Filed as #1765. Found 2026-10-20 while writing T-09. Verified on 0.0.56. The interpolator builds `CssSelector.Raw`, which `select` never matches (`DomSelection.scala:296`; `DomSelectionSpec` asserts this).
 
 ### html and schema: `p(...)` is ambiguous on Scala 3 when both packages are imported
 
@@ -15118,88 +14906,6 @@ The span id has no closing quote, and the stack-trace attribute sits outside the
 
 **Suggested fix.** Write the `exception.stacktrace` attribute into the attributes array before appending `traceId` and `spanId` (or collect the attributes first and close the array once). Add a test that parses the full line for a record with attributes, both ids and a throwable, through `format` and `formatRecord`.
 
-### telemetry (Scala 3): `log.error("...", e)` does not compile when `e`'s static type is a subclass of `Throwable`
-
-Found 2026-11-06 while writing the Scaladoc of the `log.*` methods (telemetry Scaladoc rollout, Task 1), on `main` at `121cb1024`. Same at tag `v0.0.56`. Verified by running against the published 0.0.56. Not filed on GitHub yet.
-
-**Summary.** The `log.*` macros promise that a `Throwable` argument attaches an exception. On Scala 3, an argument whose static type is `IOException`, `RuntimeException` or any other subclass fails to compile with "No LogEnrichment instance found". Only a value typed exactly `Throwable` compiles, and it takes the slower `LogEnrichment` fallback path rather than the macro's own branch. `catch { case e: java.io.IOException => log.error("write failed", e) }`, the usual way to log a caught exception, does not compile.
-
-**Reproduction** (Scala 3.9.0, `zio-blocks-next-telemetry` 0.0.56, JDK 25, `scala-cli compile --server=false Repro.scala`):
-
-```scala
-//> using scala 3.9.0
-//> using options -experimental
-//> using dep dev.zio::zio-blocks-next-telemetry:0.0.56
-package shop
-
-import zio.blocks.telemetry._
-
-object Repro {
-  def main(args: Array[String]): Unit = {
-    val asThrowable: Throwable = new IllegalStateException("card declined")
-    log.error("charge failed", asThrowable)
-
-    val asRuntime: RuntimeException = new IllegalStateException("card declined")
-    log.error("charge failed", asRuntime)
-
-    try throw new java.io.IOException("disk full")
-    catch { case e: java.io.IOException => log.error("write failed", e) }
-  }
-}
-// -- Error: .../Repro.scala:14:31
-// 14 |    log.error("charge failed", asRuntime)
-//    |                               ^^^^^^^^^
-//    |No LogEnrichment instance found for type java.lang.RuntimeException. Provide an implicit LogEnrichment[java.lang.RuntimeException] instance.
-// -- Error: .../Repro.scala:17:69
-// 17 |    catch { case e: java.io.IOException => log.error("write failed", e) }
-//    |                                                                     ^
-//    |No LogEnrichment instance found for type java.io.IOException. Provide an implicit LogEnrichment[java.io.IOException] instance.
-// 2 errors found
-```
-
-The `Throwable`-typed call compiles but takes the `LogEnrichment` fallback rather than the fast path. With a `ConsoleLogRecordProcessor` subclass as the only processor, a plain `log.info` never calls its `onEmit` (the fast path formats the line itself), while `log.error` with a `Throwable`-typed value does (Scala 3.9.0, `zio-blocks-next-telemetry` 0.0.56, JDK 25, `scala-cli run --server=false ThrowablePath.scala`):
-
-```scala
-//> using scala 3.9.0
-//> using options -experimental
-//> using dep dev.zio::zio-blocks-next-telemetry:0.0.56
-package shop
-
-import zio.blocks.telemetry._
-
-object ThrowablePath {
-  final class CountingConsole extends ConsoleLogRecordProcessor {
-    var count = 0
-    override def onEmit(record: LogRecord): Unit = count += 1
-  }
-
-  def main(args: Array[String]): Unit = {
-    val counting = new CountingConsole
-    log.install(LoggerProvider.builder.addLogRecordProcessor(counting).build().get("shop"))
-    val failure: Throwable = new IllegalStateException("card declined")
-    log.info("plain")
-    println("onEmit calls: " + counting.count)
-    log.error("charge failed", failure)
-    println("onEmit calls: " + counting.count)
-  }
-}
-// 2026-11-06T20:04:58.350Z INFO  [(shop.ThrowablePath$,5,19).main:18] plain
-// onEmit calls: 0
-// onEmit calls: 1
-```
-
-The first line comes from the fast path (its bracket shows a separate known bug); the error line goes to the overriding `onEmit`, which prints nothing. Pairs, `Severity`, `Attributes` and `String` arguments all take the fast path.
-
-**Expected.** Any argument whose type conforms to `Throwable` compiles and is handled by the macro's `ThrowableKind` branch, as on Scala 2.13 (where the check is `argType <:< throwableType`, `scala-2/.../LogMacros.scala:223`).
-
-**Root cause.** The Scala 3 classifier tests for a throwable with `case '[_] if tpe <:< TypeRepr.of[Throwable] => ThrowableKind(idx)` inside `tpe.asType match` (`telemetry/shared/src/main/scala-3/zio/blocks/telemetry/LogMacros.scala:170`). The run shows that this case never matches, so every throwable reaches the `case '[t]` fallback (`:174-183`), which summons `LogEnrichment[t]`. `LogEnrichment` is invariant and has an instance only for `Throwable`, so any subclass fails.
-
-**Impact.** On Scala 3 the documented way to log an exception fails for nearly every real exception, whose static type is a subclass. Users must ascribe `e: Throwable` at every call. The reference page's example works only because it catches `case e: Throwable`.
-
-**Test gap.** `LogSpec.scala:184-185` passes a value declared `val ex: Throwable`; no test passes an argument whose static type is a subclass.
-
-**Suggested fix.** Test `tpe <:< TypeRepr.of[Throwable]` in a plain `if` before the `asType` match (or match `'[t]` and check `TypeRepr.of[t] <:< TypeRepr.of[Throwable]`), and add a test that logs a `java.io.IOException`-typed value on both Scala versions.
-
 ### telemetry: `log.withMinSeverity` undoes every logging change made inside its block
 
 Found 2026-11-06 while writing the Scaladoc of `log.withMinSeverity` (telemetry Scaladoc rollout, Task 1), on `main` at `121cb1024`. Same at tag `v0.0.56`. Verified by running against the published 0.0.56. Not filed on GitHub yet.
@@ -23653,3 +23359,313 @@ object Repro {
 **Test gap.** `ContextSpec` "update modifies existing service" (`ContextSpec.scala:202-206`) updates `Config` under its own type only.
 
 **Suggested fix.** Have `ContextEntries` return the matching key with the value, and replace that entry; add a supertype `update` test.
+
+### `Schema.fromJsonSchema` treats every property as required, ignoring `"required"`
+
+**Status.** Fixed by #2141: optional properties may be absent in both `jsonCodec` and `fromDynamicValue`, and `toJsonSchema` keeps their schemas. This entry is historical pre-fix analysis.
+
+Filed as [zio/zio-blocks#1776](https://github.com/zio/zio-blocks/issues/1776).
+
+Found 2026-10-20 while writing the how-to guide `docs/guides/generate-json-schema-and-validate-payloads.md` (backlog H-05), on `main` at `32866f71`. The code is the same at tag `v0.0.56`.
+
+**Summary.** The JSON decoder of the `Schema[Json]` returned by `Schema.fromJsonSchema` rejects any object that leaves out a property listed in `"properties"`, even when `"required"` does not list it. A payload that conforms to the JSON Schema (`JsonSchema#check` returns `None`) fails to decode with `missing required field`.
+
+**Reproduction** (Scala 3.9.0, `zio-blocks-next-schema` 0.0.56):
+
+```scala
+import zio.blocks.schema._
+import zio.blocks.schema.json._
+
+val jsonSchema: JsonSchema = JsonSchema
+  .parse("""{
+    "type": "object",
+    "properties": {
+      "title": { "type": "string" },
+      "isbn":  { "type": "string" },
+      "tags":  { "type": "array", "items": { "type": "string" } }
+    },
+    "required": ["title"]
+  }""")
+  .fold(e => throw e, identity)
+
+val payload = """{"title":"Zionomicon"}"""
+
+println(jsonSchema.check(Json.parse(payload).toOption.get))
+// None  (the payload conforms)
+
+println(Schema.fromJsonSchema(jsonSchema).jsonCodec.decode(payload))
+// Left(zio.blocks.schema.SchemaError: missing required field "isbn" at: .wrapped)
+
+println(Schema.fromJsonSchema(jsonSchema).jsonCodec.decode("""{"title":"Zionomicon","isbn":"x"}"""))
+// Left(zio.blocks.schema.SchemaError: missing required field "tags" at: .wrapped)
+```
+
+**Expected.** `decode(payload)` returns `Right(json)`: properties that `"required"` does not list may be absent. Only `title` should be required.
+
+**Root cause.** `JsonSchemaToReflect.buildRecord` receives the `required` set but never uses it — the parameter is marked `@scala.annotation.unused` (`schema/shared/src/main/scala/zio/blocks/schema/json/JsonSchemaToReflect.scala:311`). Every property becomes a plain `Term` with no default value and no optional wrapper (`:316-318`), so the derived JSON codec treats each one as a required field. The record constructor already turns a missing register into `DynamicValue.Null` (`:327-328`), but the codec fails with `missing required field` before the constructor runs.
+
+**Impact.** `Schema.fromJsonSchema` is unusable for most real-world schemas, which almost always have optional properties. Valid values are rejected before the JSON Schema check runs. Since #1841 the `Schema.fromJsonSchema` Scaladoc documents this (a property missing from `"required"` fails with `missing required field`); the code is unchanged.
+
+**Test gap.** `SchemaFromJsonSchemaSpec` only decodes objects that contain every listed property, so it never covers an absent optional property.
+
+**Suggested fix.** In `buildRecord`, make each property outside `required` optional, so that the codec accepts its absence: give the term a default value, or wrap it as an optional field. Leave it out of the rebuilt `Json` object when it was absent, so that `Json.fromDynamicValue` does not produce `"isbn": null` and fail `check` against `{"type":"string"}`. Add a `SchemaFromJsonSchemaSpec` test that decodes an object without an optional property.
+
+**Related (minor, same code path).** Errors raised by the `JsonSchema#check` inside `fromJsonSchema` end with ` at: .wrapped`, which exposes the internal wrapper's name in the path (for example `String length 0 is less than minLength 1 at: .title at: .wrapped`).
+
+### schema-toon: `ArrayFormat.Tabular` with a non-primitive field writes output it cannot decode
+
+**Status.** Fixed by #2143: records with non-tabular-eligible fields fall back to list form, and tabular cells are quoted against the configured delimiter. This entry is historical pre-fix analysis.
+
+**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
+
+Filed as #1778. Found 2026-10-20 while writing H-12 (`docs/guides/llm-data-with-toon.md`). Verified on 0.0.56 before the fix.
+
+**Summary.** With `withArrayFormat(ArrayFormat.Tabular)`, a record list whose records have a non-primitive field (for example `tags: List[String]`) does not fall back to list form, as the `Tabular` Scaladoc says (`ArrayFormat.scala:34-37`). The writer emits a hybrid row such as `Zionomicon,...,2024,[2]:` followed by `- zio` lines. Decoding it fails with `Array count mismatch: expected 2 items but got 0 at: .books.at(0).tags`.
+
+**Root cause.** `deriveSequence` chooses tabular from `element.isRecord` alone (`ToonCodecDeriver.scala:832-835`), not from `hasOnlyPrimitiveFields` (`:845-846`), and `writeTabularValue` (`:1496-1507`) then writes the non-primitive field as a multi-line block inside the row.
+
+**Fix.** Fall back to list form when any field is not tabular-eligible (primitive, string-valued enumeration, or wrapper of an eligible value), as documented. Add a round-trip test.
+
+### schema-toon: a top-level tabular list cannot be decoded
+
+**Status.** Fixed by #2145: top-level tabular, inline and list forms decode according to the header syntax whatever the deriver setting. This entry is historical pre-fix analysis.
+
+**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
+
+Filed as #1779. Found 2026-10-20 while writing H-12. Verified on 0.0.56.
+
+**Summary.** A top-level list written in tabular form (`[N]{f1,f2}:`), including one the codec itself wrote, fails to decode with `Expected key:value, no colon found at: .at(0)`. The same table as a record field (`books[N]{...}:`) decodes fine, so encode then decode is not a round trip for a top-level `List[Record]`.
+
+**Root cause.** `deriveSequence.decodeValue` (`ToonCodecDeriver.scala:873-884`) decodes only `values(0)` of each row. No test covers the top-level case.
+
+**Fix.** Decode the whole row for top-level tables. Add a round-trip test for `List[Record]` with `ArrayFormat.Tabular`.
+
+**Addition (2026-11-05, Task 2b of the schema-toon Scaladoc, commit `a7014433f`, same at 0.0.56).** The top-level decoder also rejects the inline and list forms it does not write itself. Under `ArrayFormat.Auto` (and `Inline`) a top-level `List[Int]` decodes `[2]: 3,7` but fails on `[2]:` followed by `- 3` and `- 7`; under `ArrayFormat.List` (and `Tabular`) it is the other way round. As a record field, both forms decode with either codec.
+
+Reproduction (Scala 2.13.18, `zio-blocks-schema-toon` 0.0.56; `r4/TopLevelForms.scala`, run with `scala-cli run --server=false TopLevelForms.scala`):
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-schema-toon:0.0.56
+
+import zio.blocks.schema._
+import zio.blocks.schema.toon._
+
+object TopLevelForms {
+  case class Codes(codes: List[Int])
+  object Codes { implicit val schema: Schema[Codes] = Schema.derived }
+
+  def main(args: Array[String]): Unit = {
+    val auto = Schema[List[Int]].derive(ToonFormat)
+    val list = Schema[List[Int]].derive(ToonCodecDeriver.withArrayFormat(ArrayFormat.List))
+    println(auto.decode("[2]: 3,7"))
+    println(auto.decode("[2]:\n  - 3\n  - 7"))
+    println(list.decode("[2]:\n  - 3\n  - 7"))
+    println(list.decode("[2]: 3,7"))
+    // The same two forms as a record field decode with either codec
+    val codes = Codes.schema.derive(ToonFormat)
+    println(codes.decode("codes[2]: 3,7"))
+    println(codes.decode("codes[2]:\n  - 3\n  - 7"))
+  }
+}
+// Right(List(3, 7))
+// Left(zio.blocks.schema.SchemaError: Array count mismatch: expected 2 items but got 0 at: .)
+// Right(List(3, 7))
+// Left(zio.blocks.schema.SchemaError: Array count mismatch: expected 2 items but got 0 at: .)
+// Right(Codes(List(3, 7)))
+// Right(Codes(List(3, 7)))
+```
+
+Root cause: `deriveSequence`'s `decodeValue` (`ToonCodecDeriver.scala:860-930`) chooses the reading path from its own setting: with `useInlineFormat` it calls `in.parseArrayHeader(true)` and reads only the rest of the header line (`:867-869`), so list items below are never read; otherwise `parseArrayHeader(false)` advances past the header line (`ToonReader.scala:341-342`), dropping inline values on it. A record field instead dispatches on the syntax it finds (`FieldInfo.readArrayFieldValue`, `ToonCodecDeriver.scala:1350-1403`). Suggested fix: make the top-level path dispatch on the header the way `readArrayFieldValue` does (braces: table; text after the colon: inline; nothing: list), which also fixes the table case. Test gap: no test decodes a top-level sequence in a form its codec does not write.
+
+### schema-toon: `withFieldNameMapper` is ignored in tabular headers
+
+**Status.** Fixed by #2147: tabular array headers use `fieldNameMapper` and honour `@Modifier.rename`. This entry is historical pre-fix analysis.
+
+**Status.** Named as a known bug in 0.0.56 on the reference pages (#1887); the library bug is open.
+
+Filed as #1780. Found 2026-10-20 while writing H-12. Verified on 0.0.56.
+
+**Summary.** `withFieldNameMapper(NameMapper.SnakeCase)` has no effect on tabular headers: `{title,firstAuthor,...}` is printed unchanged.
+
+**Root cause.** The header is built with `caseNameMapper` instead of `fieldNameMapper` (`ToonCodecDeriver.scala:855`).
+
+
+### scope: `Resource.from` never reports a dependency cycle (E10); the macro crashes instead
+
+**Status.** Fixed by #2140: `Resource.from` checks the dependency chain before the alias early return and reports E10 for direct and aliased cycles; user-facing docs and tests updated. This entry is historical pre-fix analysis.
+
+Filed: [zio/zio-blocks#1767](https://github.com/zio/zio-blocks/issues/1767).
+
+Found 2026-10-20 while writing the how-to guide `docs/guides/fix-scope-and-wire-compile-errors.md` (backlog H-31), on `main` at `64b2f666`. Reproduced against the published `0.0.56`.
+
+**Summary.** `ErrorMessages.renderDependencyCycle` (E10) draws a cycle diagram, but `Resource.from` can never reach it. A constructor cycle crashes the macro with `java.util.NoSuchElementException: key not found` and a long compiler stack trace instead.
+
+**Reproduction** (`scala-cli run .`; Scala 3.9.0, `zio-blocks-next-scope` 0.0.56):
+
+```scala
+//> using scala 3.9.0
+//> using dep dev.zio::zio-blocks-next-scope:0.0.56
+//> using options -experimental
+
+import zio.blocks.scope.*
+
+class InventoryRepo(prices: PriceService)
+class PriceService(inventory: InventoryRepo)
+class Catalog(inventory: InventoryRepo)
+
+@main def cycle(): Unit = {
+  val catalog = Resource.from[Catalog]()
+  println(catalog)
+}
+// -- Error: Cycle.scala:12:38
+// 12 |  val catalog = Resource.from[Catalog]()
+//    |                ^^^^^^^^^^^^^^^^^^^^^^^^
+//    |Exception occurred while executing macro expansion.
+//    |java.util.NoSuchElementException: key not found: InventoryRepo
+//    |	at scala.collection.immutable.Map$EmptyMap$.apply(Map.scala:270)
+//    |	at scala.collection.immutable.Map$EmptyMap$.apply(Map.scala:270)
+//    |	at zio.blocks.scope.ResourceMacros$.buildDepAcquisition$1(ResourceMacros.scala:515)
+//    |	at zio.blocks.scope.ResourceMacros$.createResourceExpr$1$$anonfun$5$$anonfun$1(ResourceMacros.scala:529)
+//    |	... (about 40 more compiler frames)
+```
+
+**Expected.** The E10 error: `Dependency cycle detected`, with a diagram of `InventoryRepo ──► PriceService` and the hints "Introducing an interface/trait", "Using lazy initialization" and "Restructuring dependencies".
+
+**Root cause.** `resolveWire` runs two checks in this order: `if (aliasMap.contains(requiredKey)) return`, then `if (chain.contains(requiredKey)) abortDependencyCycle(...)`. It records a type in `aliasMap` *before* it recurses into that type's dependencies, so every key on `chain` is already in `aliasMap`, and the early return always wins. The cycle check is dead code. Resolution then "succeeds" with a cyclic wire map, the topological sort visits each node once, and code generation looks up a dependency value that was never produced. Both macros have the bug: Scala 3 `scope/shared/src/main/scala-3/zio/blocks/scope/ResourceMacros.scala:248-259`, Scala 2 `scope/shared/src/main/scala-2/zio/blocks/scope/ResourceVersionSpecific.scala:350-361`.
+
+**Impact.** Every dependency cycle, the most common wiring mistake, produces an unreadable macro crash. `scope-examples/.../CircularDependencyDemoExample.scala`, `docs/reference/resource-management/wire.md` and `index.md` all promise compile-time cycle detection.
+
+**Test gap.** No test triggers E10 through the macro. `ErrorMessagesSpec` only tests the string renderer.
+
+**Suggested fix.** Run the cycle check before the `aliasMap` early return, in both macros. Diamonds still work, because a shared dependency reached through two branches is never on the current `chain`. Add a `typeCheck` test to `WireMacroErrorSpec`.
+
+
+### html: `html"..."` escapes interpolated attribute values twice
+
+**Status.** Fixed by #2126: the interpolator substitutes attribute values after parsing and decodes entities once, so each value is escaped once. This entry is historical pre-fix analysis.
+
+Filed as #1764. Found 2026-10-20 while writing T-09. Verified on 0.0.56. `&` renders as `&amp;amp;`, which breaks URLs with query strings.
+
+**Addition (2026-11-05, html Scaladoc rollout).** Found while writing the Scaladoc for `TemplateInterpolators.html` and `ToAttrValue`, 2026-11-05, base `a7014433f`. Same at v0.0.56: yes, sources identical.
+
+The double escaping is not limited to interpolated string values. Entities written in the template itself are escaped again (the parser never decodes them, and rendering escapes the stored text), in text and in attribute values, and a `Js` value in an attribute position is escaped twice too. `ToAttrValue`'s Scaladoc claimed "proper escaping".
+
+`Repro.scala`, run with `scala-cli run --server=false Repro.scala`:
+
+```scala
+//> using scala 2.13.18
+//> using dep dev.zio::zio-blocks-html:0.0.56
+import zio.blocks.html._
+
+object Repro {
+  def main(args: Array[String]): Unit = {
+    println(html"<p>Fish &amp; chips</p>".render)
+    println(html"""<a title="Fish &amp; chips">menu</a>""".render)
+    println(html"<a onclick=${Js("add('tea')")}>add</a>".render)
+    println(p("Fish & chips").render)
+  }
+}
+// <p>Fish &amp;amp; chips</p>
+// <a title="Fish &amp;amp; chips">menu</a>
+// <a onclick="add(&amp;#x27;tea&amp;#x27;)">add</a>
+// <p>Fish &amp; chips</p>
+```
+
+**Root cause addition.** `parseHtml` stores text and attribute values verbatim (`html/shared/src/main/scala/zio/blocks/html/InterpolatorRuntime.scala:207`, `:416`, `:421`); `Dom.Text` and `StringValue` are escaped on render (`Text.renderTo` calls `Escape.htmlTo` at `html/shared/src/main/scala/zio/blocks/html/Dom.scala:764`; the `StringValue` branch at `:997`). `ToAttrValue` instances escape first (`html/shared/src/main/scala/zio/blocks/html/ToAttrValue.scala:31`).
+
+**Test gap addition.** The attribute tests use values without escapable characters (`"my-class"`, `"main"`, `"foo bar"`), so the second escape is never visible; no test writes an entity in a template.
+
+**Suggested fix addition.** Decode entities in `parseHtml` text and attribute values, and make `ToAttrValue` return raw text (the renderer escapes once).
+
+### html: `selector"..."` never matches in `Dom#select`
+
+**Status.** Fixed by #2137: `CssSelector.Raw` is parsed and matched by `Dom#select`. This entry is historical pre-fix analysis.
+
+Filed as #1765. Found 2026-10-20 while writing T-09. Verified on 0.0.56. The interpolator builds `CssSelector.Raw`, which `select` never matches (`DomSelection.scala:296`; `DomSelectionSpec` asserts this).
+
+
+### telemetry (Scala 3): `log.error("...", e)` does not compile when `e`'s static type is a subclass of `Throwable`
+
+**Status.** Fixed by #2142: the log macro classifies concrete `Throwable` subtypes before quote-pattern matching. This entry is historical pre-fix analysis.
+
+Found 2026-11-06 while writing the Scaladoc of the `log.*` methods (telemetry Scaladoc rollout, Task 1), on `main` at `121cb1024`. Same at tag `v0.0.56`. Verified by running against the published 0.0.56. Not filed on GitHub yet.
+
+**Summary.** The `log.*` macros promise that a `Throwable` argument attaches an exception. On Scala 3, an argument whose static type is `IOException`, `RuntimeException` or any other subclass fails to compile with "No LogEnrichment instance found". Only a value typed exactly `Throwable` compiles, and it takes the slower `LogEnrichment` fallback path rather than the macro's own branch. `catch { case e: java.io.IOException => log.error("write failed", e) }`, the usual way to log a caught exception, does not compile.
+
+**Reproduction** (Scala 3.9.0, `zio-blocks-next-telemetry` 0.0.56, JDK 25, `scala-cli compile --server=false Repro.scala`):
+
+```scala
+//> using scala 3.9.0
+//> using options -experimental
+//> using dep dev.zio::zio-blocks-next-telemetry:0.0.56
+package shop
+
+import zio.blocks.telemetry._
+
+object Repro {
+  def main(args: Array[String]): Unit = {
+    val asThrowable: Throwable = new IllegalStateException("card declined")
+    log.error("charge failed", asThrowable)
+
+    val asRuntime: RuntimeException = new IllegalStateException("card declined")
+    log.error("charge failed", asRuntime)
+
+    try throw new java.io.IOException("disk full")
+    catch { case e: java.io.IOException => log.error("write failed", e) }
+  }
+}
+// -- Error: .../Repro.scala:14:31
+// 14 |    log.error("charge failed", asRuntime)
+//    |                               ^^^^^^^^^
+//    |No LogEnrichment instance found for type java.lang.RuntimeException. Provide an implicit LogEnrichment[java.lang.RuntimeException] instance.
+// -- Error: .../Repro.scala:17:69
+// 17 |    catch { case e: java.io.IOException => log.error("write failed", e) }
+//    |                                                                     ^
+//    |No LogEnrichment instance found for type java.io.IOException. Provide an implicit LogEnrichment[java.io.IOException] instance.
+// 2 errors found
+```
+
+The `Throwable`-typed call compiles but takes the `LogEnrichment` fallback rather than the fast path. With a `ConsoleLogRecordProcessor` subclass as the only processor, a plain `log.info` never calls its `onEmit` (the fast path formats the line itself), while `log.error` with a `Throwable`-typed value does (Scala 3.9.0, `zio-blocks-next-telemetry` 0.0.56, JDK 25, `scala-cli run --server=false ThrowablePath.scala`):
+
+```scala
+//> using scala 3.9.0
+//> using options -experimental
+//> using dep dev.zio::zio-blocks-next-telemetry:0.0.56
+package shop
+
+import zio.blocks.telemetry._
+
+object ThrowablePath {
+  final class CountingConsole extends ConsoleLogRecordProcessor {
+    var count = 0
+    override def onEmit(record: LogRecord): Unit = count += 1
+  }
+
+  def main(args: Array[String]): Unit = {
+    val counting = new CountingConsole
+    log.install(LoggerProvider.builder.addLogRecordProcessor(counting).build().get("shop"))
+    val failure: Throwable = new IllegalStateException("card declined")
+    log.info("plain")
+    println("onEmit calls: " + counting.count)
+    log.error("charge failed", failure)
+    println("onEmit calls: " + counting.count)
+  }
+}
+// 2026-11-06T20:04:58.350Z INFO  [(shop.ThrowablePath$,5,19).main:18] plain
+// onEmit calls: 0
+// onEmit calls: 1
+```
+
+The first line comes from the fast path (its bracket shows a separate known bug); the error line goes to the overriding `onEmit`, which prints nothing. Pairs, `Severity`, `Attributes` and `String` arguments all take the fast path.
+
+**Expected.** Any argument whose type conforms to `Throwable` compiles and is handled by the macro's `ThrowableKind` branch, as on Scala 2.13 (where the check is `argType <:< throwableType`, `scala-2/.../LogMacros.scala:223`).
+
+**Root cause.** The Scala 3 classifier tests for a throwable with `case '[_] if tpe <:< TypeRepr.of[Throwable] => ThrowableKind(idx)` inside `tpe.asType match` (`telemetry/shared/src/main/scala-3/zio/blocks/telemetry/LogMacros.scala:170`). The run shows that this case never matches, so every throwable reaches the `case '[t]` fallback (`:174-183`), which summons `LogEnrichment[t]`. `LogEnrichment` is invariant and has an instance only for `Throwable`, so any subclass fails.
+
+**Impact.** On Scala 3 the documented way to log an exception fails for nearly every real exception, whose static type is a subclass. Users must ascribe `e: Throwable` at every call. The reference page's example works only because it catches `case e: Throwable`.
+
+**Test gap.** `LogSpec.scala:184-185` passes a value declared `val ex: Throwable`; no test passes an argument whose static type is a subclass.
+
+**Suggested fix.** Test `tpe <:< TypeRepr.of[Throwable]` in a plain `if` before the `asType` match (or match `'[t]` and check `TypeRepr.of[t] <:< TypeRepr.of[Throwable]`), and add a test that logs a `java.io.IOException`-typed value on both Scala versions.
+
