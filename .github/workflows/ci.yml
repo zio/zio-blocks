@@ -159,7 +159,7 @@ jobs:
         jvm: temurin:17
         apps: sbt
     - name: Cache scala dependencies
-      uses: coursier/cache-action@v8
+      uses: coursier/cache-action@v9.0.1
     - name: Check if the workflows are up to date
       run: sbt ciCheckGithubWorkflow
     - name: Lint code
@@ -206,7 +206,7 @@ jobs:
         jvm-index: https://raw.githubusercontent.com/coursier/jvm-index/refs/heads/master/index.json
         apps: sbt
     - name: Cache scala dependencies
-      uses: coursier/cache-action@v8
+      uses: coursier/cache-action@v9.0.1
     - name: Compute changed files
       run: bash .github/scripts/ci-changes.sh
       env:
@@ -280,7 +280,7 @@ jobs:
         jvm-index: https://raw.githubusercontent.com/coursier/jvm-index/refs/heads/master/index.json
         apps: sbt
     - name: Cache scala dependencies
-      uses: coursier/cache-action@v8
+      uses: coursier/cache-action@v9.0.1
     - name: Compute changed files
       run: bash .github/scripts/ci-changes.sh
       env:
@@ -306,7 +306,7 @@ jobs:
         jvm-index: https://raw.githubusercontent.com/coursier/jvm-index/refs/heads/master/index.json
         apps: sbt
     - name: Cache scala dependencies
-      uses: coursier/cache-action@v8
+      uses: coursier/cache-action@v9.0.1
     - name: Compute changed files
       run: bash .github/scripts/ci-changes.sh
       env:

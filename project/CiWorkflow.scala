@@ -77,7 +77,7 @@ object CiWorkflow {
 
   private val CacheScalaDependencies = SingleStep(
     name = "Cache scala dependencies",
-    uses = Some(ActionRef("coursier/cache-action@v8"))
+    uses = Some(ActionRef("coursier/cache-action@v9.0.1"))
   )
 
   // The plugin's own SetupSBT pins sbt/setup-sbt@v1.5.7, whose AMPEL signature verification fails with
