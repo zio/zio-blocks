@@ -221,7 +221,13 @@ import zio.blocks.endpoint._
 val id: PathCodec[Int] = PathCodec.param[Int]("id")
 ```
 
-A single-field case class, an `AnyVal` wrapper, or an opaque type is derived from its companion's `apply` plus an accessor returning the same type. The accessor name is free:
+A single-field case class, an `AnyVal` wrapper, or an opaque type is derived from its companion's `apply` plus an accessor returning the type of the `apply` parameter. The accessor is a `val`, a method without parameters, an extension method, or a companion method that takes the value. It is chosen as follows:
+
+- A case class with a single field of that type is always read through the field, even when other methods return the same type.
+- Otherwise a single accessor that fits is used, whatever its name.
+- When several fit, the one named like the `apply` parameter is used. If none has that name, derivation does not compile and the error lists them: rename one, make the others private, or provide a given `PathCodecOf`.
+
+Inherited members are considered only when they are named like the `apply` parameter.
 
 ```scala mdoc:compile-only
 import zio.blocks.endpoint._

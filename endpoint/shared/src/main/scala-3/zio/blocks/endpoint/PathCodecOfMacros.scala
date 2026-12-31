@@ -60,15 +60,15 @@ private[endpoint] object PathCodecOfMacros {
       loop(sym.termRef.widen)
     }
 
-    def explicitParams(sym: Symbol): Option[List[TypeRepr]] = {
-      def loop(t: TypeRepr): Option[List[TypeRepr]] =
-        t match {
-          case _: PolyType                      => None
-          case mt: MethodType if !mt.isImplicit => loop(mt.resType).map(mt.paramTypes ::: _)
-          case _                                => Some(Nil)
-        }
-      loop(sym.termRef.widen)
-    }
+    def paramTypesOf(t: TypeRepr): Option[List[TypeRepr]] =
+      t match {
+        case _: PolyType                      => None
+        case mt: MethodType if !mt.isImplicit => paramTypesOf(mt.resType).map(mt.paramTypes ::: _)
+        case _                                => Some(Nil)
+      }
+
+    def explicitParams(sym: Symbol): Option[List[TypeRepr]] =
+      paramTypesOf(sym.termRef.widen)
 
     val excludedAccessors = Set(
       "apply",
@@ -89,25 +89,53 @@ private[endpoint] object PathCodecOfMacros {
     )
 
     final case class Accessor(sym: Symbol, extension: Boolean)
-    final case class Candidate(x: TypeRepr, applySym: Symbol, accessor: Accessor)
+
+    /**
+     * `accessors` holds one element, or all the fits when none can be
+     * preferred.
+     */
+    final case class Candidate(x: TypeRepr, applySym: Symbol, accessors: List[Accessor])
 
     def isUserAccessor(sym: Symbol): Boolean =
-      sym.isDefDef && isPublic(sym) &&
+      (sym.isDefDef || sym.isValDef) && isPublic(sym) &&
         !excludedAccessors.contains(sym.name) && !sym.name.startsWith("copy$default$")
 
-    def accessorsFor(x: TypeRepr, preferredName: Option[String]): List[Accessor] = {
-      val member =
-        aSym.declaredMethods.flatMap { sym =>
-          if (!isUserAccessor(sym) || sym.owner != aSym) Nil
-          else
-            explicitParams(sym) match {
-              case Some(Nil) if finalResult(sym.termRef.widen) =:= x => List(Accessor(sym, extension = false))
-              case _                                                 => Nil
-            }
+    val isCaseClass = aSym.isClassDef && aSym.flags.is(Flags.Case)
+
+    def isMemberAccessor(sym: Symbol, x: TypeRepr): Boolean =
+      isUserAccessor(sym) && !(isCaseClass && sym.flags.is(Flags.Synthetic)) && {
+        val tpe = aTpe.memberType(sym)
+        paramTypesOf(tpe).contains(Nil) && finalResult(tpe).widenByName =:= x
+      }
+
+    /**
+     * The field of a single-field case class. A private field is read through
+     * the synthetic `_1`.
+     */
+    def caseFieldAccessor(x: TypeRepr): Option[Accessor] =
+      if (!isCaseClass) None
+      else
+        aSym.caseFields match {
+          case List(field) if aTpe.memberType(field).widenByName =:= x =>
+            (field :: aSym.declaredMethods.filter(_.name == "_1"))
+              .find(isPublic)
+              .map(Accessor(_, extension = false))
+          case _ => None
         }
+
+    def accessorsFor(x: TypeRepr, preferredName: Option[String]): List[Accessor] = {
+      val declared =
+        (aSym.declaredFields ++ aSym.declaredMethods)
+          .filter(sym => sym.owner == aSym && isMemberAccessor(sym, x))
+      // Inherited members count only when they carry the name of the `apply` parameter.
+      val inherited =
+        preferredName.filter(_ => aSym.isClassDef).toList.flatMap { name =>
+          (aSym.fieldMember(name) :: aSym.methodMember(name)).filter(sym => sym.exists && isMemberAccessor(sym, x))
+        }
+      val member    = (declared ++ inherited).map(Accessor(_, extension = false))
       val extension =
         companion.declaredMethods.flatMap { sym =>
-          if (!isUserAccessor(sym)) Nil
+          if (!sym.isDefDef || !isUserAccessor(sym)) Nil
           else
             explicitParams(sym) match {
               case Some(List(p)) if p =:= aTpe && finalResult(sym.termRef.widen) =:= x =>
@@ -115,9 +143,15 @@ private[endpoint] object PathCodecOfMacros {
               case _ => Nil
             }
         }
-      (member ++ extension)
-        .distinctBy(a => (a.sym.name, a.extension))
-        .sortBy(a => if (preferredName.contains(a.sym.name)) 0 else 1)
+      // A member shadows an extension method of the same name.
+      val fits  = (member ++ extension).distinctBy(_.sym.name)
+      val named = fits.filter(a => preferredName.contains(a.sym.name))
+      caseFieldAccessor(x).map(List(_)).getOrElse(if (named.nonEmpty) named else fits)
+    }
+
+    def describe(accessor: Accessor): String = {
+      val kind = if (accessor.extension) "extension" else "member"
+      s"$kind accessor `${accessor.sym.name}`"
     }
 
     def codecSearch(x: TypeRepr): Option[ImplicitSearchSuccess] = {
@@ -137,9 +171,8 @@ private[endpoint] object PathCodecOfMacros {
       applyCandidates.flatMap { applySym =>
         explicitParams(applySym) match {
           case Some(List(x)) if !(x =:= aTpe) && codecSearch(x).isDefined =>
-            accessorsFor(x, explicitParamNames(applySym).flatMap(_.headOption)).headOption.map(accessor =>
-              Candidate(x, applySym, accessor)
-            )
+            val accessors = accessorsFor(x, explicitParamNames(applySym).flatMap(_.headOption))
+            if (accessors.isEmpty) Nil else List(Candidate(x, applySym, accessors))
           case _ => Nil
         }
       }
@@ -149,8 +182,7 @@ private[endpoint] object PathCodecOfMacros {
     }
 
     distinctByX match {
-      case candidate :: Nil =>
-        val Candidate(xTpe, applySym, Accessor(accessorSym, isExtension)) = candidate
+      case Candidate(xTpe, applySym, List(Accessor(accessorSym, isExtension))) :: Nil =>
         xTpe.asType match {
           case '[x] =>
             val underlying =
@@ -216,10 +248,18 @@ private[endpoint] object PathCodecOfMacros {
             s"Add to ${aTpe.show}'s companion a single-argument `apply` whose parameter has a PathCodecOf " +
             s"and an accessor (member or extension) returning that parameter type, or provide a given PathCodecOf[${aTpe.show}]."
         )
+      case Candidate(x, applySym, accessors) :: Nil =>
+        val param = explicitParamNames(applySym).flatMap(_.headOption).getOrElse("?")
+        val fits  = accessors.map(describe).mkString("; ")
+        report.errorAndAbort(
+          s"Ambiguous PathCodecOf[${aTpe.show}] derivation: several accessors return ${x.show} and none is named " +
+            s"`$param` like the `apply` parameter: $fits. Rename the accessor that returns the value given to " +
+            s"`apply` to `$param`, make the other accessors private, or provide an explicit given " +
+            s"PathCodecOf[${aTpe.show}]."
+        )
       case multiple =>
-        val fits = multiple.map { candidate =>
-          val accessor = if (candidate.accessor.extension) "extension" else "member"
-          s"`apply(${candidate.x.show})` with $accessor accessor `${candidate.accessor.sym.name}`"
+        val fits = multiple.flatMap { candidate =>
+          candidate.accessors.map(accessor => s"`apply(${candidate.x.show})` with ${describe(accessor)}")
         }
           .mkString("; ")
         report.errorAndAbort(

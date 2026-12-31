@@ -26,8 +26,17 @@ package zio.blocks.endpoint
  *   - `apply(x: X): A` (or `Either[String, A]` / `Option[A]`), and
  *   - an accessor `a.xxx: X` (a member or an extension method),
  *
- * where `PathCodecOf[X]` exists. The accessor name is free (`value`, `unwrap`,
- * `id`, ...). Use [[PathCodec.param]] to build a named codec:
+ * where `PathCodecOf[X]` exists. The accessor is chosen as follows:
+ *
+ *   - a case class with a single field of type `X` is read through that field,
+ *     whatever other members return `X`;
+ *   - otherwise a single member or companion method that fits is used, whatever
+ *     its name (`value`, `unwrap`, `id`, ...);
+ *   - when several fit, the one named like the `apply` parameter is used, and
+ *     if none is, derivation does not compile.
+ *
+ * Inherited members are considered only when they are named like the `apply`
+ * parameter. Use [[PathCodec.param]] to build a named codec:
  *
  * {{{
  * final case class CustomerId(value: java.util.UUID)

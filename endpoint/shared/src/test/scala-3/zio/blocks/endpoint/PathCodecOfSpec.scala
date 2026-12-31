@@ -46,6 +46,112 @@ object PathCodecOfFixtures {
       if (value > 0) Right(value) else Left("must be positive")
     extension (id: PositiveId) def value: Int = id
   }
+
+  final case class ShardedId(value: Long) {
+    def shard: Long = value % 16
+  }
+
+  final case class HiddenId(private val raw: Long) {
+    def shard: Long = raw % 16
+  }
+
+  /** A second `apply` whose parameter is not the field type. */
+  final case class Cents(amount: Long) {
+    def render: String = s"c$amount"
+  }
+  object Cents {
+    def apply(text: String): Cents = new Cents(text.drop(1).toLong)
+  }
+
+  /** A `val` accessor with a free name. */
+  final class Label(raw: String) {
+    val text: String = raw
+  }
+  object Label {
+    def apply(value: String): Label = new Label(value)
+  }
+
+  final class Slot(raw: Long) {
+    def shard: Long = raw % 16
+    val value: Long = raw
+  }
+  object Slot {
+    def apply(value: Long): Slot = new Slot(value)
+  }
+
+  /** A multi-field case class picks the field named like the parameter. */
+  final case class Pair(other: Long, value: Long)
+  object Pair {
+    def apply(value: Long): Pair = Pair(0L, value)
+  }
+
+  /** A companion method and an extension, neither carrying the other's name. */
+  opaque type Code = Long
+  object Code {
+    def apply(value: Long): Code        = value
+    def successor(code: Code): Long     = code + 1
+    extension (c: Code) def value: Long = c
+  }
+
+  final class Ticket(raw: Long) {
+    def shard: Long  = raw % 16
+    val value: Long  = raw
+    def bucket: Long = raw % 4
+  }
+  object Ticket {
+    def apply(value: Long): Ticket = new Ticket(value)
+  }
+
+  trait HasValue[T] {
+    def value: T
+  }
+  final class Invoice(raw: Long) extends HasValue[Long] {
+    def shard: Long = raw % 16
+    def value: Long = raw
+  }
+  object Invoice {
+    def apply(value: Long): Invoice = new Invoice(value)
+  }
+
+  abstract class Numbered[T](val value: T)
+  final class Receipt(raw: Long) extends Numbered[Long](raw) {
+    def shard: Long = raw % 16
+  }
+  object Receipt {
+    def apply(value: Long): Receipt = new Receipt(value)
+  }
+
+  opaque type UserId = Long
+  object UserId {
+    def apply(value: Long): UserId = value
+    extension (id: UserId) {
+      def shard: Long  = id % 16
+      def value: Long  = id
+      def bucket: Long = id % 4
+    }
+  }
+
+  opaque type Version = Int
+  object Version {
+    def apply(number: Int): Option[Version] = if (number > 0) Some(number) else None
+    extension (v: Version) def next: Int    = v + 1
+    extension (v: Version) def number: Int  = v
+  }
+
+  opaque type Ratio = Long
+  object Ratio {
+    def apply(value: Long): Ratio       = value
+    extension (r: Ratio) def half: Long = r / 2
+    extension (r: Ratio) def full: Long = r
+  }
+
+  final class Parcel(raw: Long) {
+    def shard: Long = raw % 16
+    def code: Long  = raw
+  }
+  object Parcel {
+    def apply(value: Long): Parcel = new Parcel(value)
+  }
 }
 
 object PathCodecOfSpec extends ZIOSpecDefault {
@@ -127,6 +233,106 @@ object PathCodecOfSpec extends ZIOSpecDefault {
       test("transform of a multi-capture path keeps the source registry") {
         summon[combined.PathVars =:= (PathVar["a", Int], PathVar["b", Int])]
         assertTrue(combined.decode(Path("/1/2")) == Right((1, 2)))
+      },
+      test("a case class is formatted through its field, not another method of the same type") {
+        val codec = PathCodec.param[ShardedId]("id")
+        assertTrue(
+          codec.decode(Path("/100")) == Right(ShardedId(100L)),
+          codec.format(ShardedId(100L)).map(_.render) == Right("/100")
+        )
+      },
+      test("a case class with a private field is formatted through that field") {
+        val codec = PathCodec.param[HiddenId]("id")
+        assertTrue(
+          codec.decode(Path("/100")) == Right(HiddenId(100L)),
+          codec.format(HiddenId(100L)).map(_.render) == Right("/100")
+        )
+      },
+      test("a plain class uses the accessor named like the apply parameter") {
+        val codec = PathCodec.param[Ticket]("id")
+        assertTrue(
+          codec.decode(Path("/101")).map(_.value) == Right(101L),
+          codec.format(Ticket(101L)).map(_.render) == Right("/101")
+        )
+      },
+      test("a method declared before the named accessor is ignored") {
+        val codec = PathCodec.param[Invoice]("id")
+        assertTrue(codec.format(Invoice(101L)).map(_.render) == Right("/101"))
+      },
+      test("an inherited accessor named like the apply parameter wins") {
+        val codec = PathCodec.param[Receipt]("id")
+        assertTrue(codec.format(Receipt(101L)).map(_.render) == Right("/101"))
+      },
+      test("an opaque type uses the extension named like the apply parameter") {
+        val codec = PathCodec.param[UserId]("id")
+        assertTrue(
+          codec.decode(Path("/101")).map(UserId.value(_)) == Right(101L),
+          codec.format(UserId(101L)).map(_.render) == Right("/101")
+        )
+      },
+      test("an Option smart constructor with several extensions uses the named one") {
+        val codec = PathCodec.param[Version]("version")
+        assertTrue(
+          codec.decode(Path("/3")).map(Version.number(_)) == Right(3),
+          codec.decode(Path("/0")).isLeft,
+          codec.format(Version(3).get).map(_.render) == Right("/3")
+        )
+      },
+      test("val accessors are found, whether freely named or named like the parameter") {
+        val label = PathCodec.param[Label]("label")
+        val slot  = PathCodec.param[Slot]("slot")
+        val pair  = PathCodec.param[Pair]("pair")
+        assertTrue(
+          label.format(Label("abc")).map(_.render) == Right("/abc"),
+          slot.format(Slot(101L)).map(_.render) == Right("/101"),
+          pair.format(Pair(101L)).map(_.render) == Right("/101")
+        )
+      },
+      test("a companion method of the same shape does not displace the named extension") {
+        val codec = PathCodec.param[Code]("code")
+        assertTrue(codec.format(Code(101L)).map(_.render) == Right("/101"))
+      },
+      test("several apply methods that fit do not compile and are all listed") {
+        // The explicit type avoids a "Recursive value errors needs type" error on Scala 3.10.
+        val errors: List[scala.compiletime.testing.Error] = typeCheckErrors("""
+          zio.blocks.endpoint.PathCodec.param[zio.blocks.endpoint.PathCodecOfFixtures.Cents]("x")
+        """)
+        assertTrue(
+          errors.map(_.message) == List(
+            "Ambiguous PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.Cents] derivation: " +
+              "`apply(scala.Long)` with member accessor `amount`; " +
+              "`apply(scala.Predef.String)` with member accessor `render`. " +
+              "Provide an explicit given PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.Cents] to choose one."
+          )
+        )
+      },
+      test("several extensions that fit and none named like the parameter do not compile") {
+        val errors: List[scala.compiletime.testing.Error] = typeCheckErrors("""
+          zio.blocks.endpoint.PathCodec.param[zio.blocks.endpoint.PathCodecOfFixtures.Ratio]("x")
+        """)
+        assertTrue(
+          errors.map(_.message) == List(
+            "Ambiguous PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.Ratio] derivation: several accessors " +
+              "return scala.Long and none is named `value` like the `apply` parameter: extension accessor `half`; " +
+              "extension accessor `full`. Rename the accessor that returns the value given to `apply` to `value`, " +
+              "make the other accessors private, or provide an explicit given " +
+              "PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.Ratio]."
+          )
+        )
+      },
+      test("several members that fit and none named like the parameter do not compile") {
+        val errors: List[scala.compiletime.testing.Error] = typeCheckErrors("""
+          zio.blocks.endpoint.PathCodec.param[zio.blocks.endpoint.PathCodecOfFixtures.Parcel]("x")
+        """)
+        assertTrue(
+          errors.map(_.message) == List(
+            "Ambiguous PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.Parcel] derivation: several accessors " +
+              "return scala.Long and none is named `value` like the `apply` parameter: member accessor `shard`; " +
+              "member accessor `code`. Rename the accessor that returns the value given to `apply` to `value`, " +
+              "make the other accessors private, or provide an explicit given " +
+              "PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.Parcel]."
+          )
+        )
       },
       test("a type with no apply/accessor fit does not compile") {
         val errors = typeCheckErrors("""
