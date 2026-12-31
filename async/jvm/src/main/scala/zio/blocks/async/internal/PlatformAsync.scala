@@ -73,10 +73,7 @@ private[async] object PlatformAsync {
   private def cleanupDeadKeys(): Unit = {
     var dead = activeDriverQueue.poll()
     while (dead ne null) {
-      dead match {
-        case key: IdentityKey => activeDrivers.remove(key); ()
-        case _                => ()
-      }
+      activeDrivers.remove(dead.asInstanceOf[IdentityKey])
       dead = activeDriverQueue.poll()
     }
   }
@@ -89,24 +86,18 @@ private[async] object PlatformAsync {
     cleanupDeadKeys()
     val lookup         = new IdentityKey(pollable)
     var result: AnyRef = null
-    var done           = false
-    while (!done) {
-      val existing = activeDrivers.get(lookup)
-      if ((existing ne null) && existing.active) done = true
-      else if (existing eq null) {
-        val claim = new DriverClaim(lookup)
-        if (activeDrivers.putIfAbsent(lookup, claim) eq null) {
+    val _              = activeDrivers.compute(
+      lookup,
+      (key, existing) =>
+        if ((existing ne null) && existing.active) {
+          result = null
+          existing
+        } else {
+          val claim = new DriverClaim(if (existing eq null) key else existing.key)
           result = claim
-          done = true
+          claim
         }
-      } else {
-        val claim = new DriverClaim(existing.key)
-        if (activeDrivers.replace(existing.key, existing, claim)) {
-          result = claim
-          done = true
-        }
-      }
-    }
+    )
     result
   }
 
@@ -115,17 +106,15 @@ private[async] object PlatformAsync {
    * it.
    */
   def markClaimInactive(claim: AnyRef): Unit =
-    if (claim ne null) claim.asInstanceOf[DriverClaim].active = false
+    claim.asInstanceOf[DriverClaim].active = false
 
   /** Releases `claim` (owner-checked), never removing a successor's claim. */
   def releaseDriver(pollable: AnyRef, claim: AnyRef): Unit = {
     val _ = pollable
     cleanupDeadKeys()
-    if (claim ne null) {
-      val driverClaim = claim.asInstanceOf[DriverClaim]
-      activeDrivers.remove(driverClaim.key, driverClaim)
-      ()
-    }
+    val driverClaim = claim.asInstanceOf[DriverClaim]
+    activeDrivers.remove(driverClaim.key, driverClaim)
+    ()
   }
 
   def currentExecutionOwner: AnyRef    = executionOwner.get()
