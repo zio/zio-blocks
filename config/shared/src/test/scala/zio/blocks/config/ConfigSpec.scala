@@ -167,6 +167,12 @@ object ConfigSpec extends ConfigBaseSpec {
           case Left(_) => assertTrue(false)
         }
       },
+      test("toString shows the value and source names but no source values") {
+        val env      = ConfigSource.fromMap(Map("port" -> "5432", "api.token" -> "hunter2"), "env")
+        val defaults = ConfigSource.fromMap(Map("host" -> "localhost"), "defaults")
+        val pm       = Config.loadWithProvenance[Db](env.orElse(defaults)).toOption.get
+        assertTrue(pm.toString == "ProvenanceMap(Db(localhost,5432),env|defaults)")
+      },
       test("dump produces formatted table") {
         val source = ConfigSource.fromMap(Map("host" -> "localhost", "port" -> "5432"), "test-src")
         val pm     = Config.loadWithProvenance[Db](source).toOption.get

@@ -56,7 +56,7 @@ An absent key yields `Maybe.absent` rather than throwing or returning `null`:
 source.get("db.user")
 ```
 
-`ConfigSource.MapSource` is the underlying case class, so you can pattern match on it or construct it directly when you want the concrete type rather than the trait.
+`ConfigSource.MapSource` is the underlying case class, so you can pattern match on it or construct it directly when you want the concrete type rather than the trait. Its `toString` shows only the `sourceId`, never the map.
 
 ### From the Environment
 
@@ -271,6 +271,8 @@ object Db {
 val source   = ConfigSource.fromMap(Map("host" -> "localhost", "port" -> "5432"), "startup")
 val loaded   = Config.loadWithProvenance[Db](source).toOption.get
 ```
+
+Printing a `ProvenanceMap` shows the decoded value's own `toString` and the source's `sourceId`, not the source's contents.
 
 The decoded value is available directly, so a `ProvenanceMap` can be passed around in place of the raw config:
 
