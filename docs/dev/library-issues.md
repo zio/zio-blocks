@@ -20082,13 +20082,13 @@ In each run the same test passed in every other job. Re-running only the failed 
 
 **Impact.** It fails unrelated PRs at random and sends authors chasing a cause that isn't theirs; the workaround is `gh run rerun <id> --failed`.
 
-**Cause.** Not investigated. Both failures were on Scala 3.9.x, once on JDK 17 and once on JDK 25.
+**Status.** Fixed: closing an interpreter-backed reader during a pending `reset()` left the `reset()` result unsettled (`AsyncInterpreter.ControlOperation.cancelOperation`).
+
+Both failures were on Scala 3.9.x, once on JDK 17 and once on JDK 25.
 
 **Seen again** 2026-10-29 on #1906 (H-58, docs and examples only), job `pr (2.13.18, JVM, 25)`: the same test timed out; one re-run of the failed job passed.
 
 **A different CI flake seen the same day:** on #1897, `testJVM (25, JVM, 3.10.x)` exited 1 after every test had passed and sbt printed success; a re-run passed.
-
-**Suggested fix.** Run the spec in a loop (`streamsJVM/testOnly *AsyncReaderReachableCoverageSpec -- -t "nested concat rejected reset"`, repeated) on 3.9.0 under load to reproduce. Look for an unbounded wait on a completion that a rejected `reset` never fires. If the wait is legitimate, give the test an explicit, larger timeout.
 
 ### Flaky async test: `AsyncInteropSpec` "unsafeRunAsync completion wins cancel race" fails with "0 was not equal to 1"
 

@@ -2955,7 +2955,9 @@ private[streams] final class AsyncInterpreter(source: Reader.AsyncReader[Any]) {
             AsyncInterpreter.this.synchronized {
               if (activeControl eq this) activeControl = null
             }
+            // Other observers of a cancelled operation must not wait forever.
             if (cancelResult ne null) completion.succeed(cancelResult())
+            else completion.fail(new IOException("Reader lifecycle operation was cancelled"))
             Right(()): Either[Throwable, Unit]
           }.flatMap {
             case Left(cause) => Async.fail(cause)
