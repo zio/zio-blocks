@@ -324,6 +324,54 @@ object TransactorZIOSpec extends ZIOSpecDefault {
         }
     }
 
+  // A real connection on which ROLLBACK TO SAVEPOINT fails.
+  private def failingRollbackTo(physical: Connection): Connection = {
+    def proxy[A](iface: Class[A], target: AnyRef)(f: (Method, AnyRef) => AnyRef): A = {
+      val handler = new InvocationHandler {
+        override def invoke(p: Any, method: Method, args: Array[AnyRef] | Null): AnyRef = {
+          val actualArgs = if (args == null) Array.empty[AnyRef] else args.nn
+          if (method.getName == "execute" && actualArgs.head.toString.startsWith("ROLLBACK TO"))
+            throw new java.sql.SQLException("rollback to savepoint failed")
+          try f(method, method.invoke(target, actualArgs*))
+          catch { case e: java.lang.reflect.InvocationTargetException => throw e.getCause.nn }
+        }
+      }
+      Proxy.newProxyInstance(getClass.getClassLoader, Array[Class[?]](iface), handler).asInstanceOf[A]
+    }
+    proxy(classOf[Connection], physical) { (method, result) =>
+      if (method.getName == "createStatement") proxy(classOf[java.sql.Statement], result)((_, r) => r)
+      else result
+    }
+  }
+
+  private val sqliteFailedRollbackTo =
+    test("transactZIO rolls back when a nested ROLLBACK TO SAVEPOINT failed") {
+      ZIO.attempt(Class.forName("org.sqlite.JDBC")) *>
+        withTempSqlite { path =>
+          val url   = s"jdbc:sqlite:$path"
+          val plain = TransactorZIO.fromUrl(url, SqlDialect.SQLite)
+          val tx    = new TransactorZIO(
+            () => failingRollbackTo(java.sql.DriverManager.getConnection(url)),
+            SqlDialect.SQLite
+          )
+          for {
+            _    <- plain.connect(sql"CREATE TABLE t (x INTEGER)".update)
+            exit <- tx.transactZIO {
+                      ZIO.attemptBlocking {
+                        sql"INSERT INTO t VALUES (1)".update
+                        try
+                          summon[DbTx].transact {
+                            sql"INSERT INTO t VALUES (2)".update
+                            throw new IllegalStateException("nested failed")
+                          }
+                        catch { case _: IllegalStateException => () }
+                      }
+                    }.exit
+            rows <- plain.connect(sql"SELECT x FROM t".query[Int])
+          } yield assertTrue(exit.isFailure, rows == Nil)
+        }
+    }
+
   // A body that turns auto-commit on leaves no transaction to roll back.
   private def sqliteAutoCommitTurnedOn(fail: Boolean) =
     test(s"transactZIO leaves no transaction open after auto-commit was turned on (body fails: $fail)") {
@@ -409,6 +457,7 @@ object TransactorZIOSpec extends ZIOSpecDefault {
     failedRollback,
     sqliteFailedRollback,
     sqliteAlreadyEnded,
+    sqliteFailedRollbackTo,
     sqliteAutoCommitTurnedOn(fail = true),
     sqliteAutoCommitTurnedOn(fail = false),
     setupFailure,

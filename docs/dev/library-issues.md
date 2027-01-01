@@ -14907,6 +14907,8 @@ object Repro {
 
 Found 2026-12-31 in an adversarial review of the connection-handling fixes for `JdbcTransactor` and `TransactorZIO`. Verified: the reproduction below was run with `scala-cli run Repro.sc --server=false` against the published `0.0.56` and `0.0.58` and printed the same output. Not filed on GitHub yet.
 
+**Status.** Fixed on `main`, not yet released: a failed `ROLLBACK TO SAVEPOINT` marks the transaction rollback-only. The text below describes 0.0.58.
+
 **Summary.** `DbTx#transact` promises that when the nested block throws, only its own statements are undone. If `ROLLBACK TO SAVEPOINT` itself fails, the failure is added to the block's exception as suppressed and the exception is rethrown. A caller that handles that exception, which is the point of a nested transaction, goes on, and the outer commit keeps the writes of the nested block that failed.
 
 **Reproduction.**

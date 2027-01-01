@@ -16,7 +16,7 @@
 
 package zio.blocks.sql
 
-import java.sql.Connection
+import java.sql.{Connection, SQLException}
 
 /** The [[DbConnection]] over a `java.sql.Connection`. */
 private[sql] class JdbcConnection(val underlying: Connection) extends DbConnection {
@@ -35,7 +35,21 @@ private[sql] class JdbcConnection(val underlying: Connection) extends DbConnecti
 
   def getAutoCommit: Boolean = underlying.getAutoCommit
 
-  def commit(): Unit = underlying.commit()
+  /** Why the transaction must not commit, or `null`. */
+  @volatile private var rollbackCause: Throwable = null
+
+  override private[sql] def markRollbackOnly(cause: Throwable): Unit =
+    if (rollbackCause eq null) rollbackCause = cause
+
+  private def ensureNotRollbackOnly(): Unit = {
+    val cause = rollbackCause
+    if (cause ne null) throw new SQLException("the transaction can only be rolled back", cause)
+  }
+
+  def commit(): Unit = {
+    ensureNotRollbackOnly()
+    underlying.commit()
+  }
 
   def rollback(): Unit = underlying.rollback()
 

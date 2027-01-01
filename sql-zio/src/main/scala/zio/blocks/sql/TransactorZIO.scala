@@ -298,7 +298,7 @@ class TransactorZIO(
               case None         => ZIO.unit
             }
         }
-        .flatMap { case (conn, dbConn, _, _, _, committed) =>
+        .flatMap { case (_, dbConn, _, _, _, committed) =>
           val tx = new DbTx {
             val connection: DbConnection                = dbConn
             val dialect: SqlDialect                     = TransactorZIO.this.dialect
@@ -311,7 +311,7 @@ class TransactorZIO(
           ZIO.suspendSucceed(f(using tx)).flatMap { value =>
             // A failed commit leaves `committed` unset, so release rolls back.
             ZIO
-              .attemptBlocking(conn.commit())
+              .attemptBlocking(dbConn.commit())
               .as(value)
               .flatMap(value => ZIO.succeed(committed.set(true)).as(value))
           }

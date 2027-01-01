@@ -161,7 +161,7 @@ class JdbcTransactor(
           override def rollbackTo(name: String): Unit = dbConn.rollbackTo(name)
         }
         val result = f
-        conn.commit()
+        dbConn.commit()
         result
       } catch {
         case e: Throwable =>
@@ -225,7 +225,7 @@ class JdbcTransactor(
         override def rollbackTo(name: String): Unit = dbConn.rollbackTo(name)
       }
       val result = f
-      conn.commit()
+      dbConn.commit()
       result
     } catch {
       case e: Throwable =>
