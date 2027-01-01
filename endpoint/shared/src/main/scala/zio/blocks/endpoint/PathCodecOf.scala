@@ -31,7 +31,7 @@ package zio.blocks.endpoint
  * named like the `apply` parameter is used, or else the only one that fits;
  * several fits do not compile. A private case field, and an inherited,
  * `private[pkg]` or `protected[pkg]` member, count only when named like the
- * parameter. Two `apply` methods that each have an accessor do not compile.
+ * parameter. Other types with two usable `apply` methods do not compile.
  *
  * So a converting `apply` of the field's own type (say `apply(euros: Long)`
  * storing cents) is formatted with the raw field. Provide a given `PathCodecOf`

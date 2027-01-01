@@ -82,7 +82,10 @@ object PathCodecOfFixtures {
       raw.stripPrefix("c").toLongOption.map(new Cents(_)).toRight("not an amount")
   }
 
-  /** The generated `apply(Long)` and `apply(String)` are both usable. */
+  /**
+   * The generated `apply(Long)` and `apply(String)` are both usable; the
+   * field's wins.
+   */
   final case class Labelled(value: Long) {
     val label: String = s"id-$value"
   }
@@ -241,11 +244,15 @@ object PathCodecOfSpec extends ZIOSpecDefault {
           scopedEntry.format(ScopedEntry(100L)).map(_.render) == Right("/100")
         )
       },
-      test("a case class field is used whatever the apply parameter is called") {
-        val codec = PathCodec.param[Slug]("slug")
+      test("a case class field is used whatever the apply parameter is called and whatever other apply fits") {
+        val codec    = PathCodec.param[Slug]("slug")
+        val labelled = PathCodec.param[Labelled]("id")
         assertTrue(
           codec.decode(Path("/news")) == Right(new Slug("news")),
-          codec.format(new Slug("news")).map(_.render) == Right("/news")
+          codec.format(new Slug("news")).map(_.render) == Right("/news"),
+          labelled.decode(Path("/101")) == Right(new Labelled(101L)),
+          labelled.decode(Path("/id-101")).isLeft,
+          labelled.format(new Labelled(101L)).map(_.render) == Right("/101")
         )
       },
       test("an opaque type uses the extension named like the apply parameter") {
@@ -266,20 +273,10 @@ object PathCodecOfSpec extends ZIOSpecDefault {
       test("a freely named val or def of the apply parameter's type is used when the case field has another type") {
         val label = PathCodec.param[Label]("label")
         val cents = PathCodec.param[Cents]("amount")
-        // Two usable `apply` methods stay ambiguous.
-        val errors: List[scala.compiletime.testing.Error] = typeCheckErrors("""
-          zio.blocks.endpoint.PathCodec.param[zio.blocks.endpoint.PathCodecOfFixtures.Labelled]("x")
-        """)
         assertTrue(
           label.format(Label("abc")).map(_.render) == Right("/abc"),
           cents.decode(Path("/c5")) == Cents("c5"),
-          Cents("c5").flatMap(cents.format(_)).map(_.render) == Right("/c5"),
-          errors.map(_.message) == List(
-            "Ambiguous PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.Labelled] derivation: " +
-              "`apply(scala.Long)` with member accessor `value`; " +
-              "`apply(scala.Predef.String)` with member accessor `label`. " +
-              "Provide an explicit given PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.Labelled] to choose one."
-          )
+          Cents("c5").flatMap(cents.format(_)).map(_.render) == Right("/c5")
         )
       },
       test("several accessors that fit and none named like the parameter do not compile") {
@@ -320,7 +317,7 @@ object PathCodecOfSpec extends ZIOSpecDefault {
         assertTrue(errors.nonEmpty)
       },
       test("multiple apply/accessor fits do not compile") {
-        val errors = typeCheckErrors("""
+        val errors: List[scala.compiletime.testing.Error] = typeCheckErrors("""
           import zio.blocks.endpoint._
           object Fixture {
             opaque type Ambiguous = String
@@ -334,7 +331,7 @@ object PathCodecOfSpec extends ZIOSpecDefault {
           import Fixture.*
           val codec = PathCodec.param[Ambiguous]("x")
         """)
-        assertTrue(errors.nonEmpty)
+        assertTrue(errors.exists(_.message.startsWith("Ambiguous PathCodecOf")))
       }
     )
 }
