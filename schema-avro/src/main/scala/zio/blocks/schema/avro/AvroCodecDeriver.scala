@@ -49,7 +49,9 @@ import scala.util.control.NonFatal
  * give `Tuple2` and `Tuple2_1`. `Array[Byte]` and `Chunk[Byte]` become Avro
  * `bytes`, while other byte sequences become an Avro array of `int`. Decoding
  * bounds nesting depth at 512 levels and reports deeper input as
- * `Maximum recursion depth exceeded`.
+ * `Maximum recursion depth exceeded`. Sequences and maps whose elements take
+ * zero bytes, such as `Unit` or a case class without fields, decode at most
+ * [[AvroCodec.maxZeroSizeElements]] of them in one value.
  */
 object AvroCodecDeriver extends Deriver[AvroCodec] {
   override def derivePrimitive[A](
@@ -264,7 +266,11 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
     if (binding.isInstanceOf[Binding[?, ?]]) {
       val seqBinding = binding.asInstanceOf[Binding.Seq[Col, Elem]]
       D.instance(element.metadata).map { codec =>
-        Reflect.typeTag(element) match {
+        // A custom element codec may write nothing; the generic case bounds those.
+        val typeTag =
+          if (codec.avroSchema.getType == AvroSchema.Type.NULL) 0
+          else Reflect.typeTag(element)
+        typeTag match {
           case 6 if isByteCollection(typeId) =>
             new AvroCodec[Col[Byte]]() {
               private val deconstructor = seqBinding.deconstructor
@@ -625,6 +631,9 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
 
               val avroSchema: AvroSchema = AvroSchema.createArray(elementCodec.avroSchema)
 
+              // Lazy: a recursive record gets its fields after this codec is built.
+              private lazy val isZeroSizeElement = AvroCodec.isZeroSize(elementCodec.avroSchema)
+
               def decodeValue(decoder: BinaryDecoder): Col[Elem] = AvroCodec.nested {
                 val builder = constructor.newBuilder[Elem]()(using elemClassTag)
                 var count   = 0L
@@ -634,6 +643,7 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
                   size > 0
                 }) {
                   AvroCodec.checkCollectionSize(count, size, "collection")
+                  if (isZeroSizeElement) AvroCodec.checkZeroSizeElements(size, "collection")
                   try {
                     while (size > 0) {
                       constructor.add(builder, elementCodec.decodeValue(decoder))
@@ -682,6 +692,10 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
           private val valueCodec    = codec2.asInstanceOf[AvroCodec[Value]]
           private val keyReflect    = key.asInstanceOf[Reflect.Bound[Key]]
 
+          // Lazy: a recursive record gets its fields after this codec is built.
+          private lazy val isZeroSizeEntry =
+            AvroCodec.isZeroSize(keyCodec.avroSchema) && AvroCodec.isZeroSize(valueCodec.avroSchema)
+
           val avroSchema: AvroSchema = key.asPrimitive match {
             case Some(primitiveKey) if primitiveKey.primitiveType.isInstanceOf[PrimitiveType.String] =>
               AvroSchema.createMap(valueCodec.avroSchema)
@@ -701,6 +715,7 @@ object AvroCodecDeriver extends Deriver[AvroCodec] {
               size > 0
             }) {
               AvroCodec.checkCollectionSize(count, size, "map")
+              if (isZeroSizeEntry) AvroCodec.checkZeroSizeElements(size, "map")
               while (size > 0) {
                 val k =
                   try keyCodec.decodeValue(decoder)

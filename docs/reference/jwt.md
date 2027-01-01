@@ -37,6 +37,8 @@ val claims = JwtClaims(sub = Some("user-123"), iss = Some("my-app"))
 val token: Either[JwtError, String] = Jwt.sign(claims, key, Algorithm.HS256)
 ```
 
+Every string in the header and claims, field names included, must be well-formed UTF-16. A surrogate that is not part of a high-low pair (for example `"admin\ud800"`, often the result of cutting a string in the middle of an emoji) has no UTF-8 form, so `Jwt.sign` returns `InvalidToken("unpaired unicode surrogate")` instead of signing a different string. Valid surrogate pairs are signed as they are.
+
 ## Decoding and Verifying
 
 ```scala mdoc:compile-only
@@ -52,7 +54,7 @@ val result: Either[JwtError, JwtClaims] =
 
 Time checks:
 
-- `exp` and `nbf` are only checked when present. A token without `exp` never expires; check `claims.exp.isDefined` yourself if your service requires it.
+- `exp` and `nbf` are only checked when present. By default a token without `exp` never expires. Set `JwtDecodeOptions(requireExp = true)` to reject it with `MissingClaim("exp")`; `"exp": null` counts as absent, so it is rejected too. The option does not limit how far in the future `exp` may be.
 - A token is expired when `now - clockSkewSeconds >= exp`, and not yet valid when `now + clockSkewSeconds < nbf`. A token whose `exp` equals `now` (or `now + clockSkewSeconds`) is therefore expired, as RFC 7519 §4.1.4 requires `now` to be before `exp`.
 - `now` is `System.currentTimeMillis() / 1000` unless `JwtDecodeOptions(nowSeconds = Some(t))` fixes it, which is useful in tests.
 
@@ -165,7 +167,7 @@ Jwt.sign(claims, key, Algorithm.HS256, hdr)
 | ES512     | ✓   | ✓            | —         | P-521 (`secp521r1`, 66-byte components) |
 | EdDSA     | ✓   | —            | —         | Ed25519 |
 
-HMAC keys shorter than the minimum length for their algorithm are rejected with `InvalidKey` (not `UnsupportedAlgorithm` or `InvalidToken`) on every backend. An `HS*` key that looks like a PEM, OpenSSH or DER asymmetric key (a public or private key passed as an HMAC secret) is also rejected with `InvalidKey`, preventing public-key-as-HMAC algorithm confusion. This is an encoding heuristic: PEM, OpenSSH and DER SPKI/PKCS#8/PKCS#1/SEC1 containers are rejected, while raw key bytes with no container cannot be distinguished from a random secret. On the JVM and Node.js backends, RSA keys under 2048 bits, a key whose type does not match the algorithm (`EC` key for `RS*`, RSA key for `ES*`) and a P-256, P-384 or P-521 key used with the wrong `ES*` algorithm (e.g. `ES256` with `secp384r1`) are also rejected with `InvalidKey`. The Node.js backend requires Node.js 15.7 or newer for RSA key-size and EC curve inspection.
+HMAC keys shorter than the minimum length for their algorithm are rejected with `InvalidKey` (not `UnsupportedAlgorithm` or `InvalidToken`) on every backend. An `HS*` key that looks like a PEM, OpenSSH or DER asymmetric key (a public or private key passed as an HMAC secret) is also rejected with `InvalidKey`, preventing public-key-as-HMAC algorithm confusion. This is an encoding heuristic: PEM, OpenSSH and DER SPKI/PKCS#8/PKCS#1/SEC1 containers are rejected, while raw key bytes with no container cannot be distinguished from a random secret. On the JVM and Node.js backends, RSA keys under 2048 bits, a key whose type does not match the algorithm (`EC` key for `RS*`, RSA key for `ES*`) and an EC key that is not on the curve of the `ES*` algorithm (e.g. `ES256` with `secp384r1` or `secp256k1`) are also rejected with `InvalidKey`. The JVM backend compares all curve domain parameters, so another curve with the same field size is rejected too. The Node.js backend requires Node.js 15.7 or newer for RSA key-size and EC curve inspection.
 
 Query what a backend supports at runtime:
 
@@ -197,15 +199,15 @@ All errors are represented as `JwtError` subtypes (no stack traces). Limits and 
 
 | Error                | Meaning                                      |
 |----------------------|----------------------------------------------|
-| `InvalidToken`       | Malformed structure (not three segments, empty segment), invalid Base64URL, invalid UTF-8, duplicate JSON field names, or invalid JSON |
+| `InvalidToken`       | Malformed structure (not three segments, empty segment), invalid Base64URL, invalid UTF-8, duplicate JSON field names, or invalid JSON; on `sign`, an unpaired surrogate in a header or claim string |
 | `ExpiredToken`       | `exp` is at or before `now - clockSkewSeconds` (with `nowSeconds`) |
 | `NotYetValid`        | `nbf` is in the future                       |
 | `InvalidSignature`   | Signature did not verify (after `alg` check, before claims parsing) |
 | `UnsupportedAlgorithm` | Backend does not support the algorithm, or the `alg` header is unknown (`FOO`, `none`) |
-| `MissingClaim`       | Required claim absent (`alg`, `iss` when `issuer` is set, `aud` when `expectedAudience` is set) |
+| `MissingClaim`       | Required claim absent (`alg`, `iss` when `issuer` is set, `aud` when `expectedAudience` is set, `exp` when `requireExp` is set) |
 | `InvalidClaim`       | A claim has the wrong type (`iss`/`sub` not a string, `exp` not a number, `aud` array with non-strings), `iss`/`aud` does not match `issuer`/`expectedAudience`, a registered claim name appears in `JwtClaims.extra`, or a `crit` header is present |
 | `AlgorithmMismatch`  | On `decode`, the token's `alg` header differs from the `alg` argument; on `sign`, `header.alg` differs from the `alg` argument |
-| `InvalidKey`         | Key bytes are malformed, in the wrong format, or too weak (short HMAC secret, HMAC key that looks like asymmetric key material; on JVM, RSA under 2048 bits or a P-256/P-384/P-521 key with the wrong `ES*` algorithm) |
+| `InvalidKey`         | Key bytes are malformed, in the wrong format, or too weak (short HMAC secret, HMAC key that looks like asymmetric key material; on JVM, RSA under 2048 bits or an EC key that is not on the curve of the `ES*` algorithm) |
 | `TokenTooLarge`      | Compact token > `maxTokenChars` |
 | `SegmentTooLarge`    | A segment > `maxSegmentChars` |
 | `JsonTooLarge`       | Decoded JSON > `maxJsonChars` |

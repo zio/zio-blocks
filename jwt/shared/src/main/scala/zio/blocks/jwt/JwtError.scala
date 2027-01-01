@@ -61,8 +61,10 @@ object JwtError {
    * segment that is not valid Base64URL, a header or payload that is not valid
    * UTF-8 or a JSON object, duplicate JSON object field names, or invalid JSON.
    * `reason` names the problem, such as "JWT must have exactly three
-   * dot-separated segments" or "invalid base64url character". The platform
-   * backends also return it for some backend failures they cannot classify.
+   * dot-separated segments" or "invalid base64url character". `Jwt.sign`
+   * returns it with "unpaired unicode surrogate" for a header or claim string
+   * that is not well-formed UTF-16. The platform backends also return it for
+   * some backend failures they cannot classify.
    */
   case class InvalidToken(reason: String) extends JwtError {
 
@@ -129,9 +131,10 @@ object JwtError {
 
   /**
    * A required field is absent: `alg` in the header, `iss` when
-   * [[JwtDecodeOptions]] sets `issuer`, or `aud` when it sets
-   * `expectedAudience`. An `iss` or `aud` that is JSON `null` counts as absent;
-   * an `alg` that is `null` gives `InvalidClaim("alg", "must be a string")`.
+   * [[JwtDecodeOptions]] sets `issuer`, `aud` when it sets `expectedAudience`,
+   * or `exp` when it sets `requireExp`. An `iss`, `aud` or `exp` that is JSON
+   * `null` counts as absent; an `alg` that is `null` gives
+   * `InvalidClaim("alg", "must be a string")`.
    */
   case class MissingClaim(claim: String) extends JwtError {
 
@@ -175,13 +178,13 @@ object JwtError {
    * The key cannot be used for the algorithm: an `HS*` secret shorter than 32,
    * 48 or 64 bytes, or one that looks like a PEM, OpenSSH or DER asymmetric
    * key; with `JvmJwtCryptoBackend`, a key that is not in the expected DER form
-   * or not of the algorithm's type, an RSA key under 2048 bits, a P-256, P-384
-   * or P-521 key used with the wrong `ES*` algorithm, or an Ed448 key for
-   * `EdDSA`; with `JsJwtCryptoBackend`, a key of the wrong type, an RSA key
-   * under 2048 bits, an EC key on the wrong curve, or a key Node.js cannot
-   * decode. `reason` comes from the backend, as in "HMAC key too short: 5
-   * bytes, minimum 32 bytes required for HS256" (the JVM backend writes
-   * `HmacSHA256` for the algorithm).
+   * or not of the algorithm's type, an RSA key under 2048 bits, an EC key that
+   * is not on the curve of the `ES*` algorithm, or an Ed448 key for `EdDSA`;
+   * with `JsJwtCryptoBackend`, a key of the wrong type, an RSA key under 2048
+   * bits, an EC key on the wrong curve, or a key Node.js cannot decode.
+   * `reason` comes from the backend, as in "HMAC key too short: 5 bytes,
+   * minimum 32 bytes required for HS256" (the JVM backend writes `HmacSHA256`
+   * for the algorithm).
    */
   case class InvalidKey(reason: String) extends JwtError {
 

@@ -80,7 +80,7 @@ object MultiSourceWatermarkSpec extends ZIOSpecDefault {
     implicit val entityPath: EntityPath[LegacyStats] = EntityPath.derived[LegacyStats]
   }
 
-  case class StatsWithNote(@Modifier.id id: String, aCount: Long, bCount: Long, note: String)
+  case class StatsWithNote(@Modifier.id id: String, aCount: Long, bCount: Long, note: Option[String])
   object StatsWithNote {
     implicit val schema: Schema[StatsWithNote]         = Schema.derived[StatsWithNote]
     implicit val entityPath: EntityPath[StatsWithNote] = EntityPath.derived[StatsWithNote]
@@ -524,7 +524,7 @@ object MultiSourceWatermarkSpec extends ZIOSpecDefault {
                      .routeToAll
                      .on[BInc]
                      .aggregate(FieldUpdate.Increment("b_count", 1L))
-            _      <- store.upsert(StatsWithNote("agg", 3L, 1L, "old"))
+            _      <- store.upsert(StatsWithNote("agg", 3L, 1L, Some("old")))
             _      <- store.updateSchemaHash(currentHash[LegacyStats])
             _      <- store.updateLastProcessedSeqFor("srcA", 3L)
             _      <- store.updateLastProcessedSeqFor("srcB", 1L)
@@ -538,7 +538,7 @@ object MultiSourceWatermarkSpec extends ZIOSpecDefault {
                    spec,
                    Migration
                      .newBuilder[LegacyStats, StatsWithNote]
-                     .addField(_.note, literal("default"))
+                     .addField(_.note, literal(Option.empty[String]))
                      .build
                  )
             _    <- engine.start
@@ -547,7 +547,7 @@ object MultiSourceWatermarkSpec extends ZIOSpecDefault {
             wb   <- engine.getLastProcessedSeqFor(spec, "srcB")
             hash <- store.getSchemaHash
           } yield assertTrue(
-            row.contains(StatsWithNote("agg", 3L, 1L, "old")),
+            row.contains(StatsWithNote("agg", 3L, 1L, Some("old"))),
             wa == 3L,
             wb == 1L,
             hash.contains(currentHash[StatsWithNote])

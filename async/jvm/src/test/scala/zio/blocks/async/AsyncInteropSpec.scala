@@ -166,6 +166,53 @@ object AsyncInteropSpec extends ZIOSpecDefault {
         val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
         assertTrue(thrown.contains(down))
       },
+      test("fromCompletionStage: already-done stage whose callback throws takes the failure path") {
+        val failure = new RuntimeException("whenComplete-throw")
+        val cf      = new CompletableFuture[Int] {
+          override def isDone(): Boolean = true
+          override def whenComplete(
+            action: java.util.function.BiConsumer[? >: Int, ? >: Throwable]
+          ): CompletableFuture[Int] = throw failure
+        }
+        val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
+        assertTrue(thrown.contains(failure))
+      },
+      test("fromCompletionStage: already-done stage without a callback falls back to get") {
+        val cf = new CompletableFuture[Int] {
+          override def whenComplete(
+            action: java.util.function.BiConsumer[? >: Int, ? >: Throwable]
+          ): CompletableFuture[Int] = this
+        }
+        cf.complete(41)
+        val value = AsyncInterop.fromCompletionStage(cf).block
+        assertTrue(value == 41)
+      },
+      test("fromCompletionStage: a second callback invocation is ignored") {
+        val cf = new CompletableFuture[Int] {
+          override def isDone(): Boolean = true
+          override def whenComplete(
+            action: java.util.function.BiConsumer[? >: Int, ? >: Throwable]
+          ): CompletableFuture[Int] = {
+            action.accept(1, null)
+            action.accept(2, null)
+            this
+          }
+        }
+        val value = AsyncInterop.fromCompletionStage(cf).block
+        assertTrue(value == 1)
+      },
+      test("fromCompletionStage: already-done stage whose fallback get throws wraps the failure") {
+        val failure = new RuntimeException("get-throw")
+        val cf      = new CompletableFuture[Int] {
+          override def isDone(): Boolean = true
+          override def whenComplete(
+            action: java.util.function.BiConsumer[? >: Int, ? >: Throwable]
+          ): CompletableFuture[Int] = this
+          override def get(): Int   = throw failure
+        }
+        val thrown = scala.util.Try(AsyncInterop.fromCompletionStage(cf).block).failed.toOption
+        assertTrue(thrown.contains(failure))
+      },
       test("fromCompletionStage: pending ExecutionException is unwrapped to its cause") {
         val down = new IllegalStateException("later down")
         val cf   = new CompletableFuture[Int]()

@@ -60,7 +60,7 @@ private[telemetry] class StdoutLogRecordProcessor extends LogRecordProcessor {
     // Severity — padded to 5 chars
     sb.append(' ')
     val sevText = logRecord.severityText
-    sb.append(sevText)
+    TextEscaping.append(sb, sevText)
     var pad = 5 - sevText.length
     while (pad > 0) { sb.append(' '); pad -= 1 }
 
@@ -72,9 +72,9 @@ private[telemetry] class StdoutLogRecordProcessor extends LogRecordProcessor {
     logRecord.attributes.foreach { (key, value) =>
       key match {
         case "code.namespace" =>
-          value match { case AttributeValue.StringValue(v) => namespace = v; case _ => }
+          value match { case AttributeValue.StringValue(v) => namespace = TextEscaping.escaped(v); case _ => }
         case "code.function" =>
-          value match { case AttributeValue.StringValue(v) => method = v; case _ => }
+          value match { case AttributeValue.StringValue(v) => method = TextEscaping.escaped(v); case _ => }
         case "code.lineno" =>
           value match { case AttributeValue.LongValue(v) => line = v; case _ => }
         case _ => ()
@@ -90,7 +90,7 @@ private[telemetry] class StdoutLogRecordProcessor extends LogRecordProcessor {
     sb.append("] ")
 
     // Body
-    sb.append(logRecord.body.value)
+    TextEscaping.append(sb, logRecord.body.value)
 
     // User attributes (skip source location keys)
     var hasUserAttrs = false
@@ -101,10 +101,10 @@ private[telemetry] class StdoutLogRecordProcessor extends LogRecordProcessor {
       ) {
         if (!hasUserAttrs) { sb.append(" {"); hasUserAttrs = true }
         else sb.append(", ")
-        sb.append(key)
+        TextEscaping.append(sb, key)
         sb.append('=')
         value match {
-          case AttributeValue.StringValue(v)      => sb.append('"'); sb.append(v); sb.append('"')
+          case AttributeValue.StringValue(v)      => sb.append('"'); TextEscaping.append(sb, v); sb.append('"')
           case AttributeValue.LongValue(v)        => sb.append(v)
           case AttributeValue.DoubleValue(v)      => sb.append(v)
           case AttributeValue.BooleanValue(v)     => sb.append(v)
@@ -120,9 +120,7 @@ private[telemetry] class StdoutLogRecordProcessor extends LogRecordProcessor {
     // Throwable (if present)
     logRecord.throwable.foreach { t =>
       sb.append('\n')
-      val sw = new java.io.StringWriter()
-      t.printStackTrace(new java.io.PrintWriter(sw))
-      sb.append(sw.toString)
+      TextEscaping.appendStackTrace(sb, t)
     }
 
     println(sb.toString)
@@ -136,7 +134,9 @@ private[telemetry] class StdoutLogRecordProcessor extends LogRecordProcessor {
     var first = true
     value.foreach { v =>
       if (first) first = false else sb.append(", ")
-      sb.append('"').append(v.toString).append('"')
+      sb.append('"')
+      TextEscaping.append(sb, v.toString)
+      sb.append('"')
     }
     sb.append(']')
   }
