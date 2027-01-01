@@ -278,6 +278,13 @@ object RequestSpec extends HttpModelBaseSpec {
           request.cookies == Chunk(RequestCookie("session", "abc123"), RequestCookie("theme", "dark"))
         )
       },
+      test("addCookie rejects a cookie that would inject another cookie or header") {
+        val request = Request.get(URL.fromPath(Path.root))
+        assertTrue(
+          scala.util.Try(request.addCookie(RequestCookie("theme", "dark; session=forged"))).isFailure,
+          scala.util.Try(request.addCookie(RequestCookie("theme", "dark\r\nx-admin: true"))).isFailure
+        )
+      },
       test("addCookie preserves cookies from every Cookie header") {
         val request = Request
           .get(URL.fromPath(Path.root))
