@@ -251,7 +251,9 @@ object SchemaEvolution {
 
   /**
    * Whether `migration` has at least one action, and every action adds a
-   * top-level field. Only such a migration can take the add-column shortcut.
+   * top-level field. Only such a migration can take the add-column shortcut,
+   * and [[tryMigrationShortcut]] also requires every added field to be optional
+   * in the row type, which this method does not check.
    */
   def isSimpleAddFieldMigration(migration: Migration[?, ?]): Boolean = {
     val actions = migration.dynamicMigration.actions
@@ -267,14 +269,21 @@ object SchemaEvolution {
   /**
    * Takes the add-column shortcut if `migrationOpt` is a simple add-field
    * migration that fits the stored rows: every action adds a top-level field,
-   * the migration's source schema matches the store's saved schema hash, and
-   * its target schema matches `currentHash`. Adds a column for each added
-   * field, named in snake_case and typed from `A` (or `TEXT` when the field is
-   * not a column of `A`), and saves `currentHash`.
+   * every added field is an `Option` or a `Maybe` in `A`, the migration's
+   * source schema matches the store's saved schema hash, and its target schema
+   * matches `currentHash`. Adds a column for each added field, named in
+   * snake_case and typed from `A` (or `TEXT` when the field is not a column of
+   * `A`), and saves `currentHash`.
    *
-   * Returns `false`, changing nothing, when there is no such migration, when
-   * the store has no saved hash, or when either hash does not match. A column
-   * that cannot be added is logged and skipped, and the result is still `true`.
+   * The new columns hold `NULL` in the existing rows, which read back as `None`
+   * or `Maybe.absent`; the defaults of the migration are not written. A field
+   * of any other type cannot be decoded from `NULL`, so a migration that adds
+   * one needs a full rebuild.
+   *
+   * Returns `false`, changing nothing, when there is no such migration, when an
+   * added field is not optional, when the store has no saved hash, or when
+   * either hash does not match. A column that cannot be added is logged and
+   * skipped, and the result is still `true`.
    */
   @scala.annotation.nowarn
   def tryMigrationShortcut[A: Schema: EntityPath](
@@ -290,9 +299,12 @@ object SchemaEvolution {
           val sourceHash = SchemaHash.computeForSchema(m.sourceSchema)
           val targetHash = SchemaHash.computeForSchema(m.targetSchema)
           store.getSchemaHash.catchAll(_ => ZIO.succeed(None)).flatMap { stored =>
-            if (!stored.contains(sourceHash) || targetHash != currentHash) ZIO.succeed(false)
+            val addActions = m.dynamicMigration.actions.collect { case a: MigrationAction.AddField => a }
+            if (
+              !stored.contains(sourceHash) || targetHash != currentHash ||
+              !addActions.forall(_.fieldName.exists(isOptionalField(summon[Schema[A]], _)))
+            ) ZIO.succeed(false)
             else {
-              val addActions = m.dynamicMigration.actions.collect { case a: MigrationAction.AddField => a }
               val table      = Table.derived[A]
               val colMetaMap = table.columnsMeta.map(c => c.name -> c).toMap
               ZIO
@@ -318,6 +330,12 @@ object SchemaEvolution {
           }
         }
     }
+
+  // Only an Option or Maybe column can be decoded from the NULL that ADD COLUMN leaves in the existing rows
+  private def isOptionalField(schema: Schema[?], name: String): Boolean =
+    schema.reflect.asRecord.exists(
+      _.fields.exists(field => field.name == name && (field.value.isOption || field.value.isMaybe))
+    )
 
   /**
    * [[tryMigrationShortcut]] for a projection whose row type is not known
