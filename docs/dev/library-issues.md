@@ -19962,6 +19962,8 @@ object SpmcRetainsTaken {
 
 ### Flaky streams test: `unfoldAsync - reset invalidates a stale completion and restarts from initial state`
 
+**Status.** Fixed for this test only: a cancellation landing while an `Async` poll or construction was still in flight could await itself, so `reset()` never settled. The other tests named below are not covered.
+
 Seen 2026-10-20 on PR #1773 (docs only, touches nothing in `streams/` or `async/`). In `testJVM (25, JVM, 3.3.x)`, this test hit its 30 s timeout while the other 12,760 tests passed. Rerunning is the current workaround. Needs investigation: a timing dependency in the test, or a real race in `unfoldAsync` reset.
 
 Seen again 2026-10-20 on PR #1774 (H-12, docs only): an async-reader test hit the same 30 s timeout in `testJVM (17, JVM, 3.9.x)`. Later pushes replaced that run. Two sightings on unrelated docs PRs in one day suggest the timeouts are too tight for loaded CI runners.
