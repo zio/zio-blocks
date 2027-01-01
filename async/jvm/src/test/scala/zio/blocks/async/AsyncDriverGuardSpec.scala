@@ -22,7 +22,7 @@ import zio.test._
 import zio.blocks.async.internal.PlatformAsync
 
 import java.util.concurrent.{CountDownLatch, TimeUnit}
-import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+import java.util.concurrent.atomic.AtomicReference
 
 import scala.concurrent.{Await, ExecutionContext}
 import scala.concurrent.duration._
@@ -43,11 +43,8 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
     private var waiter: Runnable = null
     private var done             = false
     private val started          = new CountDownLatch(1)
-    private val polls            = new AtomicInteger(0)
 
     def awaitStarted(timeoutMillis: Long = 5000L): Boolean = started.await(timeoutMillis, TimeUnit.MILLISECONDS)
-
-    def pollsCount: Int = polls.get()
 
     def complete(): Unit = lock.synchronized {
       done = true
@@ -64,7 +61,6 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
           false
         }
       }
-      polls.incrementAndGet()
       started.countDown()
       if (immediate) Async.succeed(value) else this
     }
@@ -90,6 +86,20 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
     case Some(e: IllegalStateException) =>
       e.getMessage.contains("already being driven") && e.getMessage.contains("Async.start")
     case _ => false
+  }
+
+  /**
+   * `cancel()` does not wait for a poll in progress; the claim is released when
+   * that poll returns.
+   */
+  private def startAfterCancel[A](pending: Pollable[A]): Try[Async.Running[A]] = {
+    val deadline = java.lang.System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    var next     = Try(pending.start)
+    while (alreadyDriven(next.failed.toOption) && java.lang.System.nanoTime() < deadline) {
+      Thread.sleep(1L)
+      next = Try(pending.start)
+    }
+    next
   }
 
   private final class ThrowingPoll extends Pollable[Int] {
@@ -227,13 +237,10 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
       val running = pending.start
       val started = pending.awaitStarted()
       running.cancel()
-      val next     = new BlockRunner(pending)
-      val deadline = java.lang.System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-      while (pending.pollsCount < 2 && java.lang.System.nanoTime() < deadline) Thread.sleep(1L)
-      val polled = pending.pollsCount >= 2
+      val next = startAfterCancel(pending)
       pending.complete()
-      next.join()
-      assertTrue(started, polled, next.result == Right(9))
+      val value = next.map(run => Await.result(run.toFuture, 5.seconds))
+      assertTrue(started, value == scala.util.Success(9))
     },
     test("a driver claim stays held while cancellation signals the leaf") {
       val gate     = new CancelGate
@@ -245,7 +252,7 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
       val second  = Try(gate.start).failed.toOption
       gate.cancelGate.countDown()
       canceler.join(5000L)
-      val rerun = Try(gate.start)
+      val rerun = startAfterCancel(gate)
       rerun.foreach(_.cancel())
       assertTrue(entered, alreadyDriven(second), rerun.isSuccess)
     },
