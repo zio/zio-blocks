@@ -80,6 +80,12 @@ trait DbConnection extends AutoCloseable {
    */
   def rollbackTo(name: String): Unit =
     throw new UnsupportedOperationException("rollbackTo not supported by this DbConnection implementation")
+
+  /**
+   * Marks the current transaction as one that must not commit, because of
+   * `cause`. The JDBC implementation then fails `commit`.
+   */
+  private[sql] def markRollbackOnly(cause: Throwable): Unit = ()
 }
 
 /**

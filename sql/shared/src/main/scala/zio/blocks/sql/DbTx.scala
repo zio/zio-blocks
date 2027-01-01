@@ -123,9 +123,10 @@ extension (outer: DbTx) {
    * `currentDepth` set to `n`, then releases the savepoint when `f` returns.
    * When `f` throws, it rolls back to the savepoint (adding any rollback
    * failure to the exception as suppressed) and rethrows, so the enclosing
-   * block decides whether to go on. `currentDepth` goes back to `n - 1` either
-   * way. The enclosing transaction's commit decides whether the nested work is
-   * kept.
+   * block decides whether to go on. If that rollback fails, the transaction can
+   * no longer commit: `transact` rolls it back and throws a `SQLException`.
+   * `currentDepth` goes back to `n - 1` either way. The enclosing transaction's
+   * commit decides whether the nested work is kept.
    *
    * {{{
    * val xa = JdbcTransactor.fromUrl("jdbc:sqlite::memory:", SqlDialect.SQLite)
@@ -152,7 +153,11 @@ extension (outer: DbTx) {
         catch {
           case e: Throwable =>
             try outer.rollbackTo(name)
-            catch { case rb: Throwable => e.addSuppressed(rb) }
+            catch {
+              case rb: Throwable =>
+                outer.connection.markRollbackOnly(rb)
+                e.addSuppressed(rb)
+            }
             throw e
         }
       outer.release(name)

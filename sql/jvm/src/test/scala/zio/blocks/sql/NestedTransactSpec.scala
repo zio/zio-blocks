@@ -17,7 +17,7 @@
 package zio.blocks.sql
 
 import zio.test.*
-import java.sql.{Connection, DriverManager}
+import java.sql.{Connection, DriverManager, SQLException, Statement}
 import java.lang.reflect.{InvocationHandler, InvocationTargetException, Method, Proxy}
 import java.nio.file.Files
 
@@ -94,7 +94,50 @@ object NestedTransactSpec extends ZIOSpecDefault {
     new JdbcTransactor(() => nonClosing(connProxy), SqlDialect.SQLite)
   }
 
+  /** A real connection on which `ROLLBACK TO SAVEPOINT` fails. */
+  private def failingRollbackTo(real: Connection): Connection = {
+    def proxy[A](iface: Class[A], target: AnyRef)(f: (Method, AnyRef) => AnyRef): A = {
+      val handler = new InvocationHandler {
+        def invoke(p: AnyRef, method: Method, args: Array[AnyRef]): AnyRef = {
+          val actualArgs = if (args == null) Array.empty[AnyRef] else args
+          if (method.getName == "execute" && actualArgs.head.toString.startsWith("ROLLBACK TO"))
+            throw new SQLException("rollback to savepoint failed")
+          try f(method, method.invoke(target, actualArgs*))
+          catch { case e: InvocationTargetException => throw e.getCause }
+        }
+      }
+      Proxy.newProxyInstance(getClass.getClassLoader, Array[Class[?]](iface), handler).asInstanceOf[A]
+    }
+    proxy(classOf[Connection], real) { (method, result) =>
+      if (method.getName == "createStatement") proxy(classOf[Statement], result)((_, r) => r)
+      else result
+    }
+  }
+
   def spec: Spec[TestEnvironment, Any] = suite("NestedTransactSpec")(
+    test("a failed ROLLBACK TO SAVEPOINT makes the outer transaction roll back") {
+      val tmp = Files.createTempFile("zib_rollback_only", ".db")
+      tmp.toFile.deleteOnExit()
+      val url = s"jdbc:sqlite:${tmp.toAbsolutePath}"
+      val tx  = new JdbcTransactor(() => failingRollbackTo(DriverManager.getConnection(url)), SqlDialect.SQLite)
+      tx.connect(sql"CREATE TABLE audit (event TEXT)".update)
+      val result = scala.util.Try {
+        tx.transact {
+          sql"INSERT INTO audit VALUES ('order placed')".update
+          try
+            summon[DbTx].transact {
+              sql"INSERT INTO audit VALUES ('coupon applied')".update
+              throw new IllegalArgumentException("coupon expired")
+            }
+          catch { case _: IllegalArgumentException => () }
+        }
+      }
+      val events = tx.connect(sql"SELECT event FROM audit".query[String])
+      assertTrue(
+        result.failed.toOption.map(_.getCause.getMessage) == Some("rollback to savepoint failed"),
+        events == Nil
+      )
+    },
     test("3-level nesting all-commit leaves all rows") {
       val (tx, cleanup) = freshTransactor()
       try {
