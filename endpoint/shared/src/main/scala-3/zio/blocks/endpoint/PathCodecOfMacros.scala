@@ -204,10 +204,13 @@ private[endpoint] object PathCodecOfMacros {
       if (acc.exists(_.x =:= candidate.x)) acc else acc :+ candidate
     }
 
-    // A single-field case class derives through the `apply` taking its field's type, if one is usable.
+    // A single-field case class derives through the `apply` taking its field's type, if one is usable. A
+    // `private[pkg]` one is not preferred, because it may skip the validation of a public `apply`.
     val chosen = caseFields match {
       case List(field) =>
-        distinctByX.find(_.x =:= aTpe.memberType(field).widenByName).fold(distinctByX)(List(_))
+        distinctByX
+          .find(c => c.x =:= aTpe.memberType(field).widenByName && !isRestricted(c.applySym))
+          .fold(distinctByX)(List(_))
       case _ => distinctByX
     }
 

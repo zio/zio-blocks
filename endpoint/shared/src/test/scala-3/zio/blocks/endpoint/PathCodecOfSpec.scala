@@ -93,6 +93,17 @@ object PathCodecOfFixtures {
     def apply(label: String): Labelled = new Labelled(label.stripPrefix("id-").toLong)
   }
 
+  /**
+   * The generated `apply(Long)` is package-private and would skip the check.
+   */
+  final case class Checked private[PathCodecOfFixtures] (value: Long) {
+    def text: String = value.toString
+  }
+  object Checked {
+    def apply(raw: String): Either[String, Checked] =
+      raw.toLongOption.filter(_ > 0).map(new Checked(_)).toRight("not positive")
+  }
+
   /** A smart constructor whose parameter is not named like the field. */
   final case class Slug(value: String) {
     def shout: String = value.toUpperCase
@@ -278,6 +289,12 @@ object PathCodecOfSpec extends ZIOSpecDefault {
           cents.decode(Path("/c5")) == Cents("c5"),
           Cents("c5").flatMap(cents.format(_)).map(_.render) == Right("/c5")
         )
+      },
+      test("a package-private apply is not preferred over a validating public one") {
+        val errors: List[scala.compiletime.testing.Error] = typeCheckErrors("""
+          zio.blocks.endpoint.PathCodec.param[zio.blocks.endpoint.PathCodecOfFixtures.Checked]("x")
+        """)
+        assertTrue(errors.exists(_.message.startsWith("Ambiguous PathCodecOf")))
       },
       test("several accessors that fit and none named like the parameter do not compile") {
         // The explicit type avoids a "Recursive value errors needs type" error on Scala 3.10.
