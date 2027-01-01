@@ -21485,6 +21485,8 @@ println(JwtClaims.parse(Base64Url.encode(Array[Byte]('{', '"', 's', '"', ':', '"
 
 **Suggested fix.** Reject a leading `0` followed by a digit, check each `\u` digit with `Character.digit(c, 16) >= 0`, skip only space, tab, LF and CR, and decode UTF-8 with a `CharsetDecoder` set to `CodingErrorAction.REPORT`.
 
+**Addition (2026-12-31, lone surrogates on sign).** #2125 rejects lone surrogate escapes and invalid UTF-8 on decode, but the parser still accepted a raw unpaired surrogate character, which only `Jwt.sign` can produce (it parses the JSON it renders). `sign` then encoded it as `?`, so `sub = "admin\ud800"` was signed as `admin?`. `sign` now returns `Left(InvalidToken("unpaired unicode surrogate"))` for any header or claim string, field names included.
+
 ### maybe (Scala 3): `Maybe.apply` on a `Present` wrapper drops a level, and `get` can throw `ClassCastException`
 
 **Fixed in #2119.**

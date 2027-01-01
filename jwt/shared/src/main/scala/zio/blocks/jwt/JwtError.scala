@@ -61,8 +61,10 @@ object JwtError {
    * segment that is not valid Base64URL, a header or payload that is not valid
    * UTF-8 or a JSON object, duplicate JSON object field names, or invalid JSON.
    * `reason` names the problem, such as "JWT must have exactly three
-   * dot-separated segments" or "invalid base64url character". The platform
-   * backends also return it for some backend failures they cannot classify.
+   * dot-separated segments" or "invalid base64url character". `Jwt.sign`
+   * returns it with "unpaired unicode surrogate" for a header or claim string
+   * that is not well-formed UTF-16. The platform backends also return it for
+   * some backend failures they cannot classify.
    */
   case class InvalidToken(reason: String) extends JwtError {
 
@@ -129,9 +131,10 @@ object JwtError {
 
   /**
    * A required field is absent: `alg` in the header, `iss` when
-   * [[JwtDecodeOptions]] sets `issuer`, or `aud` when it sets
-   * `expectedAudience`. An `iss` or `aud` that is JSON `null` counts as absent;
-   * an `alg` that is `null` gives `InvalidClaim("alg", "must be a string")`.
+   * [[JwtDecodeOptions]] sets `issuer`, `aud` when it sets `expectedAudience`,
+   * or `exp` when it sets `requireExp`. An `iss`, `aud` or `exp` that is JSON
+   * `null` counts as absent; an `alg` that is `null` gives
+   * `InvalidClaim("alg", "must be a string")`.
    */
   case class MissingClaim(claim: String) extends JwtError {
 
