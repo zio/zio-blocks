@@ -49,24 +49,30 @@ object AsyncBlockingSpec extends ZIOSpecDefault {
     suite("block")(
       test("await blocks until another thread completes the Completer") {
         ZIO.attemptBlocking {
-          // Construct an Async whose completion is performed by a worker thread
-          // after a small delay. The main thread's `await` must park until then.
-          val a = Async.promiseInternal[Int] { c =>
+          // The worker thread completes the Completer only after it has seen the
+          // awaiting thread parked, so `await` cannot pass by spinning or by
+          // returning early, however slow the machine is. The deadline only stops
+          // the test from hanging if the thread never parks.
+          val awaiting = Thread.currentThread()
+          val blocking = new AtomicBoolean(false)
+          val parked   = new AtomicBoolean(false)
+          val a        = Async.promiseInternal[Int] { c =>
             val t = new Thread(new Runnable {
               def run(): Unit = {
-                sleep(50)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (!parked.get() && System.nanoTime() - deadline < 0) {
+                  if (blocking.get() && awaiting.getState == Thread.State.WAITING) parked.set(true)
+                  else sleep(1)
+                }
                 c.succeed(42)
               }
             })
             t.setDaemon(true)
             t.start()
           }
-          val started = System.nanoTime()
-          val v       = a.block
-          val elapsed = System.nanoTime() - started
-          // We must have actually slept (≥40ms ≈ 40,000,000ns) — i.e. await
-          // really parked rather than spinning or returning early.
-          assertTrue(v == 42, elapsed >= 40_000_000L)
+          blocking.set(true)
+          val v = a.block
+          assertTrue(v == 42, parked.get())
         }
       },
       test("flatMap across an off-thread completion resumes correctly") {
