@@ -3156,14 +3156,18 @@ private class FieldInfo(
 ) {
   // A missing field decodes to its default, so `None` or an empty collection is left out only if that's what comes back.
   val omitsNone: Boolean = isOptional && (defaultValue match {
-    case Some(dv) => if (usesNullSentinel) Maybe.unsafeIsAbsent(dv.asInstanceOf[Maybe[Any]]) else dv == None
-    case _        => true
+    case x: Some[?] if usesNullSentinel => Maybe.unsafeIsAbsent(x.value.asInstanceOf[Maybe[Any]])
+    case x: Some[?]                     => x.value == None
+    case _                              => true
   })
   val omitsEmpty: Boolean = (emptyCollectionConstructor ne null) && (defaultValue match {
-    case Some(dv: Iterable[?]) => dv.isEmpty
-    case Some(dv: Array[?])    => dv.length == 0
-    case Some(_)               => false
-    case _                     => true
+    case x: Some[?] =>
+      x.value match {
+        case dv: Iterable[?] => dv.isEmpty
+        case dv: Array[?]    => dv.length == 0
+        case _               => false
+      }
+    case _ => true
   })
   var nonTransient: Boolean                        = true
   var nonEncodeTransient: Boolean                  = true

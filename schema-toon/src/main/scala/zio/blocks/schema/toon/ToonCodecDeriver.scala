@@ -1487,9 +1487,12 @@ private final class FieldInfo(
   // A missing field decodes to its default, so `None` or an empty collection is left out only if that's what comes back.
   val omitsNone: Boolean  = isOptional && (defaultValue.isEmpty || defaultValue.get == None)
   val omitsEmpty: Boolean = isCollection && (defaultValue match {
-    case Some(dv: Iterable[?]) => dv.isEmpty
-    case Some(_)               => false
-    case _                     => true
+    case x: Some[?] =>
+      x.value match {
+        case dv: Iterable[?] => dv.isEmpty
+        case _               => false
+      }
+    case _ => true
   })
   private var codec: ToonCodec[?]                   = null
   private var name: String                          = null
