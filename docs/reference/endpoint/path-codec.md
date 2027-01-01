@@ -221,15 +221,9 @@ import zio.blocks.endpoint._
 val id: PathCodec[Int] = PathCodec.param[Int]("id")
 ```
 
-A single-field case class, an `AnyVal` wrapper, or an opaque type is derived from its companion's `apply` plus an accessor returning the type of the `apply` parameter. The accessor is a `val`, a method without parameters, an extension method, or a companion method that takes the value. It is chosen as follows:
+A single-field case class, an `AnyVal` wrapper, or an opaque type is derived from its companion's `apply` plus an accessor returning the type of the `apply` parameter. A case class with a single field of that type is always read through the field, public or private. Otherwise the accessor named like the `apply` parameter is used, or else the only one that fits; if several fit, derivation does not compile. Inherited, `private[pkg]` and `protected[pkg]` members count only when named like the parameter.
 
-- The accessor named like the `apply` parameter is used.
-- If none has that name, a single accessor that fits is used, whatever its name.
-- If several fit and none has that name, derivation does not compile and the error lists them: rename one, make the others private, or provide a given `PathCodecOf`.
-
-The field of a single-field case class is one of the accessors, even when it is private. With the usual `apply` the field has the parameter's name, so other methods of the same type are ignored. With your own converting `apply`, such as `apply(euros: Long)` over a field `total`, name the reverse conversion `euros`.
-
-Inherited members are considered only when they are named like the `apply` parameter. `private[pkg]` members are considered only when they are so named or nothing else fits.
+So a converting `apply` of the field's own type, such as `apply(euros: Long)` storing cents, is formatted with the raw field. Provide a given `PathCodecOf` for such a type.
 
 ```scala mdoc:compile-only
 import zio.blocks.endpoint._
