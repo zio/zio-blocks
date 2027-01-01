@@ -55,6 +55,41 @@ object PathCodecOfFixtures {
     def shard: Long = raw % 16
   }
 
+  /** `PathCodecOfSpec` is outside the scope these two fields are private to. */
+  final case class ScopedId(private[PathCodecOfFixtures] val raw: Long) {
+    def shard: Long = raw % 16
+  }
+
+  final case class ScopedEntry(private[PathCodecOfFixtures] val id: Long, version: Int)
+  object ScopedEntry {
+    def apply(id: Long): ScopedEntry = new ScopedEntry(id, 1)
+  }
+
+  final case class Entry(private val id: Long, version: Int)
+  object Entry {
+    def apply(id: Long): Entry = new Entry(id, 1)
+  }
+
+  /**
+   * The private constructor makes the generated `apply(Long)` private, so only
+   * `apply(String)` is usable.
+   */
+  final case class Cents private (amount: Long) {
+    def text: String = s"c$amount"
+  }
+  object Cents {
+    def apply(raw: String): Either[String, Cents] =
+      raw.stripPrefix("c").toLongOption.map(new Cents(_)).toRight("not an amount")
+  }
+
+  /** The generated `apply(Long)` and `apply(String)` are both usable. */
+  final case class Labelled(value: Long) {
+    val label: String = s"id-$value"
+  }
+  object Labelled {
+    def apply(label: String): Labelled = new Labelled(label.stripPrefix("id-").toLong)
+  }
+
   /** A smart constructor whose parameter is not named like the field. */
   final case class Slug(value: String) {
     def shout: String = value.toUpperCase
@@ -185,11 +220,17 @@ object PathCodecOfSpec extends ZIOSpecDefault {
           codec.format(ShardedId(100L)).map(_.render) == Right("/100")
         )
       },
-      test("a case class with a private field is formatted through that field") {
-        val codec = PathCodec.param[HiddenId]("id")
+      test("a case class is formatted through a private or package-private field") {
+        val codec       = PathCodec.param[HiddenId]("id")
+        val scoped      = PathCodec.param[ScopedId]("id")
+        val entry       = PathCodec.param[Entry]("id")
+        val scopedEntry = PathCodec.param[ScopedEntry]("id")
         assertTrue(
           codec.decode(Path("/100")) == Right(HiddenId(100L)),
-          codec.format(HiddenId(100L)).map(_.render) == Right("/100")
+          codec.format(HiddenId(100L)).map(_.render) == Right("/100"),
+          scoped.format(ScopedId(100L)).map(_.render) == Right("/100"),
+          entry.format(Entry(100L)).map(_.render) == Right("/100"),
+          scopedEntry.format(ScopedEntry(100L)).map(_.render) == Right("/100")
         )
       },
       test("a case class field is used whatever the apply parameter is called") {
@@ -210,9 +251,24 @@ object PathCodecOfSpec extends ZIOSpecDefault {
         val codec = PathCodec.param[Receipt]("id")
         assertTrue(codec.format(Receipt(101L)).map(_.render) == Right("/101"))
       },
-      test("a freely named val is an accessor") {
-        val codec = PathCodec.param[Label]("label")
-        assertTrue(codec.format(Label("abc")).map(_.render) == Right("/abc"))
+      test("a freely named val or def of the apply parameter's type is used when the case field has another type") {
+        val label = PathCodec.param[Label]("label")
+        val cents = PathCodec.param[Cents]("amount")
+        // Two usable `apply` methods stay ambiguous.
+        val errors: List[scala.compiletime.testing.Error] = typeCheckErrors("""
+          zio.blocks.endpoint.PathCodec.param[zio.blocks.endpoint.PathCodecOfFixtures.Labelled]("x")
+        """)
+        assertTrue(
+          label.format(Label("abc")).map(_.render) == Right("/abc"),
+          cents.decode(Path("/c5")) == Cents("c5"),
+          Cents("c5").flatMap(cents.format(_)).map(_.render) == Right("/c5"),
+          errors.map(_.message) == List(
+            "Ambiguous PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.Labelled] derivation: " +
+              "`apply(scala.Long)` with member accessor `value`; " +
+              "`apply(scala.Predef.String)` with member accessor `label`. " +
+              "Provide an explicit given PathCodecOf[zio.blocks.endpoint.PathCodecOfFixtures.Labelled] to choose one."
+          )
+        )
       },
       test("several accessors that fit and none named like the parameter do not compile") {
         // The explicit type avoids a "Recursive value errors needs type" error on Scala 3.10.
