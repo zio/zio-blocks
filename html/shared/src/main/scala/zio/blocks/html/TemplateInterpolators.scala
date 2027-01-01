@@ -18,6 +18,7 @@ package zio.blocks.html
 
 import scala.quoted._
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.Maybe
 
 /**
  * The `html"..."`, `css"..."`, `js"..."` and `selector"..."` string
@@ -88,10 +89,11 @@ trait TemplateInterpolators {
      * (only `</` becomes `<\/`) and entities are not decoded. A value there
      * must therefore already be code. Inside `<script>` it is a [[Js]] value,
      * inside `<style>` a [[Css]], [[CssLength]] or [[CssColor]]; numbers,
-     * booleans and an `Option` of an allowed type work in both. Anything else,
-     * a `String` included, does not compile. `js"..."` quotes a string itself,
-     * so write no quotes around it. `Js(...)` and `Css.Raw(...)` are inserted
-     * as written, so pass them only trusted text.
+     * booleans and an `Option` or [[zio.blocks.maybe.Maybe]] of an allowed type
+     * work in both, and a missing value inserts nothing. Anything else, a
+     * `String` included, does not compile. `js"..."` quotes a string itself, so
+     * write no quotes around it. `Js(...)` and `Css.Raw(...)` are inserted as
+     * written, so pass them only trusted text.
      *
      * {{{
      * val shopper = "Ann"
@@ -136,6 +138,11 @@ trait TemplateInterpolators {
 
 /** Macro implementations of the interpolators. */
 private[html] object TemplateMacros {
+
+  // The types `InterpolatorRuntime.rawText` can write into `<script>` and `<style>`.
+  private type ScriptValue     = Js | Int | Long | Double | Boolean
+  private type StyleValue      = Css | CssLength | CssColor | Int | Long | Double | Boolean
+  private type MaybeMissing[A] = A | Option[A] | Maybe[A]
 
   /** Expands `css"..."`; a template without values becomes a constant. */
   def cssImpl(sc: Expr[StringContext], args: Expr[Seq[Any]])(using Quotes): Expr[Css] = {
@@ -254,7 +261,7 @@ private[html] object TemplateMacros {
         case ValuePosition.Script =>
           rawArg(
             argExpr,
-            argType <:< TypeRepr.of[Js | Int | Long | Double | Boolean | Option[Js | Int | Long | Double | Boolean]],
+            argType <:< TypeRepr.of[MaybeMissing[ScriptValue]],
             s"Cannot interpolate ${argType.show} into <script> content. Use js\"...\", which quotes and escapes " +
               "strings: write ${js\"$value\"} without quotes around it."
           )
@@ -262,10 +269,7 @@ private[html] object TemplateMacros {
         case ValuePosition.Style =>
           rawArg(
             argExpr,
-            argType <:< TypeRepr.of[
-              Css | CssLength | CssColor | Int | Long | Double | Boolean |
-                Option[Css | CssLength | CssColor | Int | Long | Double | Boolean]
-            ],
+            argType <:< TypeRepr.of[MaybeMissing[StyleValue]],
             s"Cannot interpolate ${argType.show} into <style> content. Use css\"...\", as in " +
               "${css\"$value\"}, or a CssLength or CssColor."
           )
