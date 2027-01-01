@@ -46,8 +46,8 @@ libraryDependencies ++= Seq(
   zioBlocks("http-model-schema").value,
   zioBlocks("telemetry").value,
   "org.xerial" % "sqlite-jdbc"  % "3.55.0.0",
-  "dev.zio"   %% "zio-test"     % "2.1.28" % Test,
-  "dev.zio"   %% "zio-test-sbt" % "2.1.28" % Test
+  "dev.zio"   %% "zio-test"     % "2.2.0" % Test,
+  "dev.zio"   %% "zio-test-sbt" % "2.2.0" % Test
 )
 
 // The telemetry module is compiled for Java 21, and its `log.*` macros run inside the compiler, so
