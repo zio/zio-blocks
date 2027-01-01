@@ -237,7 +237,8 @@ trait ProjectionStore[A] {
    *
    * The default only removes the rows with `truncate`.
    * [[SQLiteProjectionStore]] drops the table and creates it again for the
-   * current shape of `A`.
+   * current shape of `A`. If it fails, the rebuild fails and the new schema
+   * hash is not saved.
    */
   def recreateTable(): Task[Unit] = truncate
 
