@@ -107,11 +107,19 @@ object PathCodecOfFixtures {
   }
 
   abstract class Numbered[T](val value: T)
-  final class Receipt(raw: Long) extends Numbered[Long](raw) {
-    def shard: Long = raw % 16
+
+  /** The constructor parameter has the name of the inherited accessor. */
+  final class Receipt(value: Long) extends Numbered[Long](value) {
+    def shard: Long = value % 16
   }
   object Receipt {
     def apply(value: Long): Receipt = new Receipt(value)
+  }
+
+  /** As [[Receipt]], with nothing else of the type. */
+  final class Stub(value: Long) extends Numbered[Long](value)
+  object Stub {
+    def apply(value: Long): Stub = new Stub(value)
   }
 
   opaque type UserId = Long
@@ -249,7 +257,11 @@ object PathCodecOfSpec extends ZIOSpecDefault {
       },
       test("an inherited accessor named like the apply parameter wins") {
         val codec = PathCodec.param[Receipt]("id")
-        assertTrue(codec.format(Receipt(101L)).map(_.render) == Right("/101"))
+        val stub  = PathCodec.param[Stub]("id")
+        assertTrue(
+          codec.format(Receipt(101L)).map(_.render) == Right("/101"),
+          stub.format(Stub(101L)).map(_.render) == Right("/101")
+        )
       },
       test("a freely named val or def of the apply parameter's type is used when the case field has another type") {
         val label = PathCodec.param[Label]("label")

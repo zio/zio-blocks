@@ -136,9 +136,13 @@ private[endpoint] object PathCodecOfMacros {
         (aSym.declaredFields ++ aSym.declaredMethods)
           .filter(sym => sym.owner == aSym && isMemberAccessor(sym, x))
       // Inherited members count only when they carry the name of the `apply` parameter.
+      // Each base class is asked, because a constructor parameter of that name hides
+      // the inherited member from `aSym.fieldMember`.
       val inherited =
         preferredName.filter(_ => aSym.isClassDef).toList.flatMap { name =>
-          (aSym.fieldMember(name) :: aSym.methodMember(name)).filter(sym => sym.exists && isMemberAccessor(sym, x))
+          aTpe.baseClasses.tail
+            .flatMap(base => base.declaredField(name) :: base.declaredMethod(name))
+            .filter(sym => sym.exists && isMemberAccessor(sym, x))
         }
       // First, so that the field named like the parameter is read as `caseFieldAccessors` says.
       val namedFields = caseFieldAccessors(x).filter(a => preferredName.contains(a.name))
