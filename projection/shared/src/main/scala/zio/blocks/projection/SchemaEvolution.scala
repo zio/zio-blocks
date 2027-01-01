@@ -400,7 +400,7 @@ object SchemaEvolution {
   private def fieldsOf[A](schema: Schema[A]) =
     schema.reflect.asRecord.toList.flatMap(_.fields)
 
-  private def columnName(field: Term[?, ?, ?]): String =
+  private[projection] def columnName(field: Term[?, ?, ?]): String =
     field.modifiers.collectFirst { case rename: Modifier.rename => rename.name }
       .getOrElse(SqlNameMapper.SnakeCase(field.name))
 

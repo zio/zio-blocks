@@ -27,17 +27,18 @@ import zio.blocks.sql.*
  * them yourself.
  *
  * The rows are kept in a table named after `A` in snake_case, such as `counter`
- * for a row type `Counter`, with one column for each field, also in snake_case,
- * and a unique index on the ID column. The schema hash and the legacy
- * single-source watermark are kept in a table called `_projection_meta`, in a
- * row named after the rows' table. Each source's watermark has its own row in
- * that table, named `<table>:<source>`, with `%` and `:` percent-encoded in
- * both parts (`%25`, `%3A`). Databases written before per-source watermarks
- * existed have only the table row, with one `last_seq`; on `start` the engine
- * upgrades it, attributing it to the single source of a single-source
- * projection (keeping its rows) and, for a multi-source projection, starting
- * every source at `0` and clearing the rows so replay rebuilds them once. The
- * tables are created the first time the store is used, not when it is made.
+ * for a row type `Counter`, with one column for each field, also in snake_case
+ * or named by `@Modifier.rename`, and a unique index on the ID column. The
+ * schema hash and the legacy single-source watermark are kept in a table called
+ * `_projection_meta`, in a row named after the rows' table. Each source's
+ * watermark has its own row in that table, named `<table>:<source>`, with `%`
+ * and `:` percent-encoded in both parts (`%25`, `%3A`). Databases written
+ * before per-source watermarks existed have only the table row, with one
+ * `last_seq`; on `start` the engine upgrades it, attributing it to the single
+ * source of a single-source projection (keeping its rows) and, for a
+ * multi-source projection, starting every source at `0` and clearing the rows
+ * so replay rebuilds them once. The tables are created the first time the store
+ * is used, not when it is made.
  *
  * `upsert` uses `INSERT ... ON CONFLICT DO UPDATE`, and falls back to
  * `INSERT OR REPLACE` if SQLite rejects that statement, after printing the
@@ -94,7 +95,9 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
   private val table      = Table.derived[A]
   private val tblName    = table.name
   private val codec      = table.codec
-  private val idColumn   = SqlNameMapper.SnakeCase(entityPath.entityIdField)
+  private val idColumn   = summon[Schema[A]].reflect.asRecord
+    .flatMap(_.fields.find(_.name == entityPath.entityIdField))
+    .fold(SqlNameMapper.SnakeCase(entityPath.entityIdField))(SchemaEvolution.columnName)
 
   validateColumnName(idColumn)
   require(
@@ -165,11 +168,25 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
                          try ps1.executeUpdate()
                          finally ps1.close()
                          ensureMetaTable(conn)
-                         val idxSql =
-                           s"CREATE UNIQUE INDEX IF NOT EXISTS idx_${validatedTblName}_${validatedIdColumn} ON $quotedTblName ($quotedIdColumn)"
-                         val ps3 = conn.prepareStatement(idxSql)
-                         try ps3.executeUpdate()
-                         finally ps3.close()
+                         // A table from before an ID column rename lacks the column until a rebuild recreates it, and
+                         // SQLite would index the quoted name as a constant
+                         val ps2 =
+                           conn.prepareStatement("SELECT 1 FROM pragma_table_info(?) WHERE name = ? COLLATE NOCASE")
+                         val hasIdColumn =
+                           try {
+                             ps2.paramWriter.setString(1, validatedTblName)
+                             ps2.paramWriter.setString(2, validatedIdColumn)
+                             val rs = ps2.executeQuery()
+                             try rs.next()
+                             finally rs.close()
+                           } finally ps2.close()
+                         if (hasIdColumn) {
+                           val idxSql =
+                             s"CREATE UNIQUE INDEX IF NOT EXISTS idx_${validatedTblName}_${validatedIdColumn} ON $quotedTblName ($quotedIdColumn)"
+                           val ps3 = conn.prepareStatement(idxSql)
+                           try ps3.executeUpdate()
+                           finally ps3.close()
+                         }
                        }
                      }
                 _ <- initFlag.set(true)

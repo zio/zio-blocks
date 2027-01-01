@@ -179,6 +179,14 @@ object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
     }
   }
 
+  object WithRenamedId {
+    case class User(@Modifier.id @Modifier.rename("user_id") id: String, name: String, nick: Option[String])
+    object User {
+      implicit val schema: Schema[User]         = Schema.derived[User]
+      implicit val entityPath: EntityPath[User] = EntityPath.derived[User]
+    }
+  }
+
   sealed trait Level
   object Level {
     case object Low  extends Level
@@ -510,6 +518,14 @@ object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
       .addField(_.nick, SchemaExpr.literal(Option.empty[String]))
       .build
 
+  private val renamedIdSpec = users((id, e) => WithRenamedId.User(id, e.name, Some(e.nick)))
+
+  private val renamedIdMigration =
+    Migration
+      .newBuilder[V1.User, WithRenamedId.User]
+      .addField(_.nick, SchemaExpr.literal(Option.empty[String]))
+      .build
+
   private val transientMigration =
     Migration
       .newBuilder[V1.User, AddedAndMadeTransient.User]
@@ -560,6 +576,15 @@ object SQLiteMigrationShortcutSpec extends ZIOSpecDefault {
     }
 
   def spec: Spec[Any, Any] = suite("SQLiteMigrationShortcutSpec")(
+    test("a renamed ID column is rebuilt into a table that the old release created") {
+      migrate(renamedIdSpec, renamedIdMigration)
+        .map(
+          assertRebuilt(
+            WithRenamedId.User("u1", "Alice", Some("Al")),
+            SchemaHash.compute[WithRenamedId.User]
+          )
+        )
+    },
     test("a field renamed in the release that adds one means a full rebuild") {
       migrate(renamingSpec, renamingMigration)
         .map(

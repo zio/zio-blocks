@@ -64,7 +64,7 @@ It does not change when you:
 For those, see [Rebuilding on Demand](#rebuilding-on-demand).
 
 :::caution
-`@Modifier.rename` and `@Modifier.transient` change the columns the application expects, but not the fingerprint, so a release that only adds or removes one of them starts without a rebuild and with the old table. SQLite reads a missing column as its own name, and a column that became transient makes inserts fail if it is `NOT NULL`. [Rebuild on demand](#rebuilding-on-demand) after such a change.
+`@Modifier.rename` and `@Modifier.transient` change the columns the application expects, but not the fingerprint, so a release that only adds or removes one of them starts without a rebuild and with the old table. SQLite reads a missing column as its own name, and a column that became transient makes inserts fail if it is `NOT NULL`. After a rename of the ID column, the old rows are not found until they are rebuilt. [Rebuild on demand](#rebuilding-on-demand) after such a change.
 :::
 
 ### Full Rebuild
