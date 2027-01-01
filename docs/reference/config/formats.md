@@ -44,7 +44,7 @@ Null omission means an explicit null is indistinguishable from an absent key. A 
 
 ### Nesting depth limit
 
-All three adapters reject documents nested too deeply — JSON and HOCON at 256 containers, YAML at the 128-level reader limit — with a `ConfigError.ParseError` (the HOCON parser returns a `HoconError` directly). The limit bounds recursion and allocation on hostile or accidentally deep input, at a depth far above any ordinary configuration file. HOCON additionally rejects dotted key paths and substitution chains longer than 256 segments, and caps expanded substitution text at 1 MiB. Each adapter also has an overload taking an explicit `maxNestingDepth`, so a caller can lower the limit (the YAML reader keeps its own 128-level ceiling); a value of 0 or less is a parse error.
+All three adapters reject documents nested too deeply — JSON and HOCON at 256 containers, YAML at the 128-level reader limit — with a `ConfigError.ParseError` (the HOCON parser returns a `HoconError` directly). The limit bounds recursion and allocation on hostile or accidentally deep input, at a depth far above any ordinary configuration file. HOCON additionally rejects dotted key paths and substitution chains longer than 256 segments, and caps what substitutions expand to at 1 MiB. Each adapter also has an overload taking an explicit `maxNestingDepth`, so a caller can lower the limit (the YAML reader keeps its own 128-level ceiling); a value of 0 or less is a parse error.
 
 :::warning[Nulls disappear]
 Writing `tag: null` to unset a value from a lower-priority layer does not work. `ConfigSource#orElse` sees no key at all, so the fallback still wins. Override with a real value instead.
@@ -202,7 +202,7 @@ The flattened keys hold expanded strings, and nothing downstream needs to know a
 ConfigSource.fromHocon(withSubstitution, "app.conf")
 ```
 
-The resolution pass detects circular references and reports them as a parse failure rather than looping. It also caps substitution chains at 256 links and expanded substitution text at 1 MiB, so a long chain or expanding reference graph fails with a parse error instead of exhausting the stack or memory.
+The resolution pass detects circular references and reports them as a parse failure rather than looping. It also caps substitution chains at 256 links and what substitutions expand to at 1 MiB, counting keys, text and at least 1 for every value (empty strings, arrays and objects included), so a long chain or expanding reference graph fails with a parse error instead of exhausting the stack or memory.
 
 ### Includes
 

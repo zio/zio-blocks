@@ -1937,11 +1937,12 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
     }
 
   /**
-   * Marks a driver claim inactive so a successor can claim after terminal
-   * publication.
+   * Marks a non-null driver claim inactive so a successor can claim after
+   * terminal publication. Callers only invoke this when [[claimDriver]]
+   * returned a token.
    */
   private[async] def markClaimInactive(token: AnyRef): Unit =
-    if (token != null) PlatformAsync.markClaimInactive(token)
+    PlatformAsync.markClaimInactive(token)
 
   /**
    * Releases a driver claim taken by [[claimDriver]], only if still owned by

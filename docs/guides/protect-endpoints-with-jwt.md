@@ -401,7 +401,7 @@ def jwtVerifier(key: Array[Byte], options: JwtDecodeOptions): Verifier =
   token => Jwt.decode(token, key, Algorithm.HS256, options).flatMap(toCaller)
 ```
 
-`Jwt.decode` checks the algorithm, the signature (in constant time), and then the claims you configure. It checks `exp` only when the token has one, so a token without `exp` never expires. `toCaller` closes that gap by requiring both `sub` and `exp`.
+`Jwt.decode` checks the algorithm, the signature (in constant time), and then the claims you configure. By default it checks `exp` only when the token has one, so a token without `exp` never expires. `toCaller` closes that gap by requiring both `sub` and `exp`. For `exp` alone, `JwtDecodeOptions(requireExp = true)` does the same inside `Jwt.decode`.
 
 We build the verifier with the options our API needs: tokens from `bookstore-auth`, meant for `bookstore-api`, with 30 seconds of tolerance for clock differences between servers. `nowSeconds` fixes the clock one minute after the tokens were issued:
 
