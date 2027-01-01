@@ -178,13 +178,13 @@ object JwtError {
    * The key cannot be used for the algorithm: an `HS*` secret shorter than 32,
    * 48 or 64 bytes, or one that looks like a PEM, OpenSSH or DER asymmetric
    * key; with `JvmJwtCryptoBackend`, a key that is not in the expected DER form
-   * or not of the algorithm's type, an RSA key under 2048 bits, a P-256, P-384
-   * or P-521 key used with the wrong `ES*` algorithm, or an Ed448 key for
-   * `EdDSA`; with `JsJwtCryptoBackend`, a key of the wrong type, an RSA key
-   * under 2048 bits, an EC key on the wrong curve, or a key Node.js cannot
-   * decode. `reason` comes from the backend, as in "HMAC key too short: 5
-   * bytes, minimum 32 bytes required for HS256" (the JVM backend writes
-   * `HmacSHA256` for the algorithm).
+   * or not of the algorithm's type, an RSA key under 2048 bits, an EC key that
+   * is not on the curve of the `ES*` algorithm, or an Ed448 key for `EdDSA`;
+   * with `JsJwtCryptoBackend`, a key of the wrong type, an RSA key under 2048
+   * bits, an EC key on the wrong curve, or a key Node.js cannot decode.
+   * `reason` comes from the backend, as in "HMAC key too short: 5 bytes,
+   * minimum 32 bytes required for HS256" (the JVM backend writes `HmacSHA256`
+   * for the algorithm).
    */
   case class InvalidKey(reason: String) extends JwtError {
 
