@@ -11544,7 +11544,9 @@ println(Schema[Tagged].derive(XmlFormat).decode("<Tagged><name>x</name></Tagged>
 
 **Where found.** `schema-xml` Scaladoc fact-check (`XmlWriter.scala`), 2026-11-05, commit a7014433f. Same at 0.0.56: yes.
 
-**Summary.** The writer copies CDATA and comment content verbatim. A CDATA value containing `]]>` (common in minified JavaScript) ends the section early, so the output is malformed and reads back as different nodes; a comment containing `--` is not well-formed XML. Attribute values containing a newline or tab are written raw, so a conforming parser normalizes them to spaces.
+**Summary.** The writer copies CDATA and comment content verbatim. A CDATA value containing `]]>` (common in minified JavaScript) ends the section early, so the output is malformed and reads back as different nodes; a comment containing `--` is not well-formed XML.
+
+**Partly fixed (#2186).** 0.0.56 also wrote `\n`, `\r` and `\t` raw in attribute values, so they read back as spaces from a conforming parser. The writer now emits `&#10;`, `&#13;` and `&#9;` there, and `&#13;` for `\r` in text. The CDATA and comment problems remain. The output below is from 0.0.56.
 
 **Reproducer.** `Repro.sc`:
 
@@ -11568,15 +11570,15 @@ println(attr.print)
 // line2"/>
 ```
 
-**Expected.** `]]>` inside CDATA is split across two sections (`]]]]><![CDATA[>`), so the content round-trips; a comment containing `--` (or ending in `-`) is rejected or rewritten; `\n`, `\r` and `\t` in attribute values are written as `&#10;`, `&#13;`, `&#9;`.
+**Expected.** `]]>` inside CDATA is split across two sections (`]]]]><![CDATA[>`), so the content round-trips; a comment containing `--` (or ending in `-`) is rejected or rewritten.
 
-**Root cause.** `writeNode` appends `cd.value` and `c.value` unchanged (`schema-xml/shared/src/main/scala/zio/blocks/schema/xml/XmlWriter.scala:64-65`); `escapeAttribute` escapes only `&`, `<`, `"` and `'` (`:158-174`). Lines at v0.0.56 = a7014433f.
+**Root cause.** `writeNode` appends `cd.value` and `c.value` unchanged (`schema-xml/shared/src/main/scala/zio/blocks/schema/xml/XmlWriter.scala:64-65`). Lines at v0.0.56 = a7014433f.
 
 **Impact.** Any tree holding user-supplied CDATA or comments can serialize to XML that other parsers reject or misread; this module's own reader splits the CDATA into wrong nodes.
 
 **Test gap.** `XmlWriterSpec` "writes CDATA node" uses `"some <data> with special chars"` (`:32-35`) and the comment test uses plain text; neither contains `]]>` or `--`.
 
-**Suggested fix.** Split `]]>` in CDATA output; validate or replace `--` in comments; escape whitespace control characters in attribute values. Add tests.
+**Suggested fix.** Split `]]>` in CDATA output; validate or replace `--` in comments. Add tests.
 
 ### schema-xml: `XmlType` prints as `<function1>`, so `XmlSelection` error messages are unreadable
 
