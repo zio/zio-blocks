@@ -356,7 +356,7 @@ val codec = Address.schema.derive(ThriftFormat)
 When you read data you did not write yourself:
 
 - A record field missing from the input uses its schema default value, an `Option` field decodes as `None`, and any other missing field fails with `Missing field: <name>` and the field's path.
-- A field whose Thrift type on the wire differs from the schema's field type is skipped like an unknown field, so it falls back to its default (or fails if required).
+- A field whose Thrift type on the wire differs from the schema's field type is skipped like an unknown field, so it falls back to its default (or fails if required). A `set` counts as a `list`, and a wrapper may be labelled `struct`, as version 0.0.58 and earlier wrote it; variant cases follow the same rule.
 - A non-empty list or map whose element, key or value type on the wire differs from the schema's fails, for example with `Expected Thrift list element type 10, got 3` when a `list<byte>` is read as a `list<i64>`. An empty list or map may declare any type (`TCompactProtocol` writes none for an empty map), a `set` is read as a `list` in an element, key or value position, and a wrapper element, key or value may be labelled `struct`, as version 0.0.58 and earlier wrote it.
 - A wrapper field's header carries the Thrift type of the wrapped value, and a `Unit` field is an empty struct, so an older reader that does not know the field can skip it.
 - Whole-message `decode` rejects bytes after the first value with `Trailing bytes after the Thrift value`.
