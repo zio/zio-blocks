@@ -309,7 +309,7 @@ sealed abstract class Scope {
 
 The first overload accepts any `Resource`. The second is a convenience for `AutoCloseable` values—their `close()` method is automatically registered as a finalizer.
 
-If the scope is already closed, `allocate` throws `IllegalStateException`. Otherwise, the resource is acquired eagerly and its finalizer is registered to run LIFO when the scope closes:
+If the scope is already closed, or closes while the resource is being acquired, `allocate` throws `IllegalStateException`. Otherwise, the resource is acquired eagerly and its finalizer is registered to run LIFO when the scope closes:
 
 ```scala mdoc:compile-only
 import zio.blocks.scope._
@@ -333,6 +333,25 @@ Scope.global.scoped { scope =>
   ()
 }
 ```
+
+#### Closing a Scope During an Allocation
+
+No lock is held while the resource is being acquired, so allocations in one scope can run concurrently, and closing the scope never waits for one of them. This matters for a scope that several threads can reach (`Scope.global` or a scope from `open()`), where the scope can close while an acquisition is still running:
+
+- `close()` runs the finalizers that were registered before the allocation started, and returns.
+- When the acquisition returns, `allocate` runs the finalizers of that resource once, in reverse order of registration, and throws `IllegalStateException`. If the acquisition throws instead, its exception reaches the caller after the same cleanup.
+- Because they run after `close()`, these finalizers run after those of older resources, even ones the new resource depends on. Their errors are attached as suppressed exceptions to the one `allocate` throws, not reported by `close()`. If that order matters, finish the allocations before closing the scope.
+
+Only registrations made on the acquiring thread belong to the resource. If the acquisition hands work to another thread and that thread calls `defer` on the scope, `close()` runs that finalizer like any other. If the scope has already closed by then, that `defer` is ignored and its finalizer never runs. So let the other thread return its value, and register the finalizer on the acquiring thread.
+
+##### During JVM shutdown
+
+`sys.exit` or a signal such as SIGTERM can start the shutdown hook while a resource is still being acquired in `Scope.global` (or in a scope from `open()` that closes with it):
+
+- The hook waits up to 10 seconds for acquisitions in progress to return, then releases everything in the usual order.
+- It does not wait for a thread that called `sys.exit` inside its own acquisition, because that thread never returns.
+- An acquisition that is still running after 10 seconds has only what it has registered so far released. `Resource.acquireRelease` and `Resource.fromAutoCloseable` register after the acquire step returns, so **the resource being acquired is not released and leaks**. Give slow acquisitions their own timeout.
+- An acquisition that waits for something only shutdown would provide delays the exit by the full 10 seconds.
 
 ### `$` — Access a Scoped Value
 
@@ -479,7 +498,7 @@ Scope.global.scoped { scope =>
 // When the scope exits: logger closes, then temp file is deleted (LIFO order)
 ```
 
-If the scope is already closed, `defer` is silently ignored (no-op). The finalizer is guaranteed to run in LIFO order with other finalizers when the scope closes.
+If the scope is already closed, `defer` is silently ignored (no-op), except on a thread that is still inside `allocate` of this scope: those finalizers run when that call ends. The finalizer is guaranteed to run in LIFO order with other finalizers when the scope closes.
 
 ### `Scope#isClosed` — Check If Closed
 
