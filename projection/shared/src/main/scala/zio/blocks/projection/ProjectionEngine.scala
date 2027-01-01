@@ -608,7 +608,9 @@ final class ProjectionEngine private[projection] (
                                            SchemaEvolution.rebuildAll(store, sources, spec, cur) *>
                                              pendingRebuildRef.update(_ - spec.name)
                                        }
-                                   }.catchAll(_ => ZIO.unit)
+                                   }.catchAll(e =>
+                                     ZIO.logError(s"Background rebuild of ${spec.name} failed: ${e.getMessage}")
+                                   )
                                  case _ => ZIO.unit
                                })
                              }
