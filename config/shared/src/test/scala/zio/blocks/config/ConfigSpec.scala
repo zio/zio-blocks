@@ -209,6 +209,27 @@ object ConfigSpec extends ConfigBaseSpec {
             Provenance.Resolved("test-src", "blob", Maybe.present("<secret>"))
           )
         )
+      },
+      test("copy keeps Secret fields redacted") {
+        val source = ConfigSource.fromMap(
+          Map("blob" -> "top-secret-value", "host" -> "localhost"),
+          "test-src"
+        )
+        val pm     = Config.loadWithProvenance[NeutralSecret](source).toOption.get
+        val copied = pm.copy(value = pm.value.host)
+        val dumped = copied.dump()
+        assertTrue(
+          copied.value == "localhost",
+          dumped.contains("localhost"),
+          dumped.contains("<secret>"),
+          !dumped.contains("top-secret-value"),
+          copied.provenanceOf("blob") == Maybe.present(
+            Provenance.Resolved("test-src", "blob", Maybe.present("<secret>"))
+          ),
+          copied.provenanceOf("host") == Maybe.present(
+            Provenance.Resolved("test-src", "host", Maybe.present("localhost"))
+          )
+        )
       }
     ),
     suite("Secret integration")(
