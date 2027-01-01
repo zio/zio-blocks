@@ -237,6 +237,8 @@ println(codec.decode(bytes ++ Array[Byte](1, 2, 3)))
 `AvroCodec#decode` on an array, range or `ByteBuffer`, and `decodeFrom(ByteSource)`, requires exactly one value. To read several records, use `AvroCodec#decode(InputStream)`, which reads one record per call and leaves the rest of the stream unread, or pass each record as its own byte array or range.
 :::
 
+Elements such as `Unit` or a case class without fields take zero bytes, so decoding accepts at most `AvroCodec.maxZeroSizeElements` (1048576) of them in one value.
+
 A collection whose length prefix is impossibly large fails before any element is read. The limit is `AvroCodec.maxCollectionSize`, 2147483639 elements. To build such a prefix with Apache Avro's encoder and decode it as a list:
 
 ```scala mdoc:silent
