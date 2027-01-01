@@ -1,7 +1,7 @@
 name         := "scope-examples"
 version      := "0.1.0"
 scalaVersion := "3.9.0"
-crossScalaVersions := Seq("3.9.0", "3.10.0")
+crossScalaVersions := Seq("3.9.0", "3.10.1")
 
 publish / skip := true
 run / fork     := true

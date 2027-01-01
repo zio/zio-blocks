@@ -49,9 +49,9 @@ jobs:
       matrix:
         include:
           - { scala: '3.9.0', platform: JVM, java: '25' }
-          - { scala: '3.10.0', platform: JVM, java: '25' }
+          - { scala: '3.10.1', platform: JVM, java: '25' }
           - { scala: '3.9.0', platform: JS, java: '17' }
-          - { scala: '3.10.0', platform: JS, java: '17' }
+          - { scala: '3.10.1', platform: JS, java: '17' }
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: coursier/setup-action@v3
@@ -85,9 +85,9 @@ jobs:
       matrix:
         include:
           - { scala: '3.9.0', platform: JVM, java: '25' }
-          - { scala: '3.10.0', platform: JVM, java: '25' }
+          - { scala: '3.10.1', platform: JVM, java: '25' }
           - { scala: '3.9.0', platform: JS, java: '17' }
-          - { scala: '3.10.0', platform: JS, java: '17' }
+          - { scala: '3.10.1', platform: JS, java: '17' }
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: coursier/setup-action@v3
@@ -139,9 +139,9 @@ jobs:
       matrix:
         include:
           - { scala: '3.9.0', platform: JVM, java: '25' }
-          - { scala: '3.10.0', platform: JVM, java: '25' }
+          - { scala: '3.10.1', platform: JVM, java: '25' }
           - { scala: '3.9.0', platform: JS, java: '17' }
-          - { scala: '3.10.0', platform: JS, java: '17' }
+          - { scala: '3.10.1', platform: JS, java: '17' }
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: coursier/setup-action@v3

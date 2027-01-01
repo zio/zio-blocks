@@ -249,7 +249,7 @@ jobs:
         sbt -Dzib.sql.dumpDir=target/sql-dumps "++3.9.0; sqlJVM/testOnly zio.blocks.sql.ExplainDumpGoldenSpec"
     - name: Run Scala Next tests
       if: ${{ (matrix.scala == '3.10.x') && (env.ZIB_RUN_SCALANEXT_JVM == 'true') }}
-      run: sbt ++3.10.0 scalaNextTests${{ matrix.platform }}/test
+      run: sbt ++3.10.1 scalaNextTests${{ matrix.platform }}/test
     - name: Run benchmarks tests
       if: ${{ (matrix.scala == '3.9.x') && (env.ZIB_RUN_BENCHMARKS == 'true') }}
       run: sbt ++3.9.0 benchmarks/test
@@ -457,7 +457,7 @@ jobs:
       env:
         PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
         SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
-        CI_RELEASE: ++3.9.0; publishSigned; ++3.10.0; publishSigned; ++2.13.18; chunkJVM/publishSigned; bytesJVM/publishSigned; typeidJVM/publishSigned; maybeJVM/publishSigned; markdownJVM/publishSigned; schemaJVM/publishSigned
+        CI_RELEASE: ++3.9.0; publishSigned; ++3.10.1; publishSigned; ++2.13.18; chunkJVM/publishSigned; bytesJVM/publishSigned; typeidJVM/publishSigned; maybeJVM/publishSigned; markdownJVM/publishSigned; schemaJVM/publishSigned
         SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
         PGP_SECRET: ${{ secrets.PGP_SECRET }}
   release-213:
@@ -563,7 +563,7 @@ jobs:
         retry_wait_seconds: 1800
         command: sbt ci-release
       env:
-        CI_SNAPSHOT_RELEASE: ++3.10.0 publish
+        CI_SNAPSHOT_RELEASE: ++3.10.1 publish
         PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
         SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
         SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}

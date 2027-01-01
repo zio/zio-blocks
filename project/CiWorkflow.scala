@@ -419,7 +419,7 @@ object CiWorkflow {
         SingleStep(
           name = "Run Scala Next tests",
           condition = Some(expr("matrix.scala == '3.10.x'") && envTrue("ZIB_RUN_SCALANEXT_JVM")),
-          run = Some("sbt ++3.10.0 scalaNextTests${{ matrix.platform }}/test")
+          run = Some("sbt ++3.10.1 scalaNextTests${{ matrix.platform }}/test")
         ),
         SingleStep(
           name = "Run benchmarks tests",

@@ -9,7 +9,7 @@ import scoverage.ScoverageKeys._
 object BuildHelper {
   val Scala213: String   = "2.13.18"
   val Scala3: String     = "3.9.0"  // LTS
-  val Scala3Next: String = "3.10.0" // Scala Next
+  val Scala3Next: String = "3.10.1" // Scala Next
 
   // Maven Central rate-limits parallel CI jobs with HTTP 429, so CI resolves through
   // Google's Maven Central mirror. The fallback uses repo.maven.apache.org because the
@@ -150,6 +150,7 @@ object BuildHelper {
             "-Wconf:msg=Ignoring .*this.* qualifier:s",
             "-Wconf:id=E029:s",                                                                                      // suppress non-exhaustive pattern match warnings in macro code
             "-Wconf:id=E030:s",                                                                                      // suppress unreachable case warnings in type pattern matching
+            "-Wconf:msg=Catching Throwable can lead to unexpected behavior:s",                                       // Scala 3.10.1 flags intentional catch Throwable in async/scope runtime boundaries; msg filter is valid on older compilers too
             "-Wconf:id=E198&src=.*SqlMacros.scala:s",                                                                // quoted $tbl binding triggers false unused on Scala 3.3
             "-Wconf:msg=package scala contains object and package with same name:s",                                 // Scala.js classpath artifact
             "-Wconf:id=E198&src=.*NameMapper.scala:s",                                                               // Scala 3.9 new unused analysis false positive: loop-carried vars read inside their own assignment
