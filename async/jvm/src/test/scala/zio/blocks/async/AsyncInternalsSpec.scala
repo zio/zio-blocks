@@ -174,7 +174,8 @@ object AsyncInternalsSpec extends ZIOSpecDefault {
       parker.release()
       assertTrue(!touched, parker.onComplete.eq(wake))
     },
-    test("driver claims handle inactive claims and continuation scratch slots") {
+    test("driver claims handle a null release, inactive claims, and continuation scratch slots") {
+      Async.releaseDriver(null, null)
       val target = new Pending[Int]
       val first  = Async.claimDriver(target)
       Async.markClaimInactive(first)
