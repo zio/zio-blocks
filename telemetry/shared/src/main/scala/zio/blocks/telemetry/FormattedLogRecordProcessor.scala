@@ -31,7 +31,7 @@ private[telemetry] final class FormattedLogRecordProcessor(
     val sb = new StringBuilder(256)
     formatter.formatRecord(sb, logRecord)
     try writer.write(sb)
-    catch { case NonFatal(e) => System.err.println("[zio-blocks-telemetry] write error: " + e.getMessage) }
+    catch { case NonFatal(e) => InternalErrors.print("write", e) }
   }
 
   override def shutdown(): Unit =

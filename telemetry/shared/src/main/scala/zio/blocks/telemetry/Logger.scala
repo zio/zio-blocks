@@ -119,8 +119,9 @@ final class Logger private[telemetry] (
    * Sends `logRecord`, unchanged, to every processor whose `minimumLevel` is at
    * or below its severity.
    *
-   * An exception from a processor is caught and printed to standard error; the
-   * other processors still receive the record.
+   * An exception from a processor is caught and its message printed to standard
+   * error, with control characters escaped; the other processors still receive
+   * the record.
    */
   def emit(logRecord: LogRecord): Unit = {
     val severityNumber = logRecord.severity.number
@@ -132,7 +133,7 @@ final class Logger private[telemetry] (
             processors(i).onEmit(logRecord)
           } catch {
             case NonFatal(e) =>
-              System.err.println(s"[zio-blocks-telemetry] logging error: ${e.getMessage}")
+              InternalErrors.print("logging", e)
           }
         }
         i += 1
