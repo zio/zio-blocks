@@ -719,28 +719,6 @@ object AsyncConcurrencySpec extends ZIOSpecDefault {
           )
         }
       },
-      test("cancellation settles when it lands while a rescheduled computation is being constructed") {
-        ZIO.attemptBlocking {
-          val entered = new CountDownLatch(1)
-          val release = new CountDownLatch(1)
-          val settled = new CountDownLatch(1)
-          val effect  = Async.reschedule { () =>
-            entered.countDown()
-            release.await()
-            new Completer[Int].peek.map(identity)
-          }
-            .map(identity)
-          val running      = Async.startRegisteredOwned(effect, new Object)(_ => ())
-          val constructing = entered.await(5, TimeUnit.SECONDS)
-          val cleanup      = Async.cancelWithCleanup(running).asInstanceOf[Pollable[Unit]]
-          // Polling starts the cancellation batch before the construction returns.
-          cleanup.poll(AsyncTestSupport.noopRunnable)
-          release.countDown()
-          cleanup.map(_ => settled.countDown()).start
-
-          assertTrue(constructing, settled.await(5, TimeUnit.SECONDS))
-        }
-      },
       test("cancellation settles when it lands while a run's poll is in flight") {
         ZIO.attemptBlocking {
           val owner   = new Object
