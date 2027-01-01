@@ -132,8 +132,8 @@ final case class Request(
   /**
    * Adds `cookie` to the `cookie` headers: every existing cookie, from all
    * `cookie` headers, plus `cookie` are rendered into one header that replaces
-   * every existing `cookie` header. Neither the name nor the value is checked
-   * here, so a `;` or `=` in them changes how the header parses.
+   * every existing `cookie` header. The cookies are checked as
+   * `Cookie.renderRequestEither` describes.
    *
    * {{{
    * val url = URL.parse("/api/cart").toOption.get
@@ -143,7 +143,8 @@ final case class Request(
    * }}}
    *
    * @throws java.lang.IllegalArgumentException
-   *   if a cookie name or value contains CR or LF
+   *   if a cookie name or value is invalid, for example one containing `;`, CR
+   *   or LF
    */
   def addCookie(cookie: RequestCookie): Request = {
     val updatedCookies = cookies :+ cookie

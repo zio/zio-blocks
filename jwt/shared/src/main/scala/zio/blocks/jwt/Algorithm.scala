@@ -139,8 +139,8 @@ object Algorithm {
 
   /**
    * ECDSA on the P-256 curve with SHA-256 (RFC 7518 §3.4); the signature is the
-   * 64-byte `r || s`. The JVM and Node.js backends reject a P-384 or P-521 key
-   * with `InvalidKey`.
+   * 64-byte `r || s`. The JVM and Node.js backends reject a key on any other
+   * curve, such as P-384 or secp256k1, with `InvalidKey`.
    */
   case object ES256 extends Algorithm {
 
@@ -150,8 +150,8 @@ object Algorithm {
 
   /**
    * ECDSA on the P-384 curve with SHA-384; the signature is the 96-byte
-   * `r || s`. The JVM and Node.js backends reject a P-256 or P-521 key with
-   * `InvalidKey`.
+   * `r || s`. The JVM and Node.js backends reject a key on any other curve,
+   * such as P-256 or brainpoolP384r1, with `InvalidKey`.
    */
   case object ES384 extends Algorithm {
 
@@ -161,8 +161,8 @@ object Algorithm {
 
   /**
    * ECDSA on the P-521 curve with SHA-512; the signature is the 132-byte
-   * `r || s`. The JVM and Node.js backends reject a P-256 or P-384 key with
-   * `InvalidKey`.
+   * `r || s`. The JVM and Node.js backends reject a key on any other curve,
+   * such as P-256 or P-384, with `InvalidKey`.
    */
   case object ES512 extends Algorithm {
 

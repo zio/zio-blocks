@@ -20,7 +20,7 @@ They are handled in opposite ways. The rows are derived from the events, so they
 
 Find your change:
 
-- You added, removed, renamed or changed a field of the row type: [Full Rebuild](#full-rebuild), or [Adding Fields Without a Rebuild](#adding-fields-without-a-rebuild--registermigration) when you only add fields.
+- You added, removed, renamed or changed a field of the row type: [Full Rebuild](#full-rebuild), or [Adding Fields Without a Rebuild](#adding-fields-without-a-rebuild--registermigration) when you only add `Option` or `Maybe` fields.
 - You changed what a handler does: [Rebuilding on Demand](#rebuilding-on-demand).
 - You renamed the row class or the projection: [Renaming the Row Class or the Projection](#renaming-the-row-class-or-the-projection).
 - You renamed a case of the event type: [Renaming an Event Case](#renaming-an-event-case).
@@ -84,7 +84,7 @@ It prints `After rebuild, user-1: Alice <alice@example.com>`.
 
 ### Adding Fields Without a Rebuild — `registerMigration`
 
-When the only change is new fields, the engine can add the columns instead of replaying the events. Describe the change with a `Migration` from the old row type to the new one, and register it on the engine:
+When the only change is new optional fields, each an `Option` or a `Maybe`, the engine can add the columns instead of replaying the events. Describe the change with a `Migration` from the old row type to the new one, and register it on the engine:
 
 ```scala
 final class ProjectionEngine {
@@ -97,19 +97,24 @@ Build the migration with `Migration.newBuilder[Old, New]`, one `addField` for ea
 - Register it before `start`, which is when the fingerprints are compared.
 - The engine keeps it under the projection's name, so registering another one replaces it.
 - It is used only when every step of the migration adds a top-level field. Any other step, such as a rename, means a full rebuild.
+- Every added field must be an `Option` or a `Maybe` in the new row type. A migration that adds a field of another type, such as a `String` or an `Int`, means a full rebuild, also when its other fields are optional.
 - Each new field becomes a column added with `ALTER TABLE ... ADD COLUMN`. The fingerprint is saved, the watermark is kept, and no event is replayed.
 
-The old rows get no value in the new columns: the default given to `addField` is not written. They read back as `null` for a `String`, `None` for an `Option` and `0` for an `Int`, whatever the default was. So use the shortcut for fields that old rows can do without, such as an `Option`, and let the engine rebuild otherwise.
+The old rows get no value in the new columns: the default given to `addField` is not written. They read back as `None` or `Maybe.absent`, whatever the default was. If old rows need a real value, rebuild them instead: [rebuild on demand](#rebuilding-on-demand), or register no migration.
+
+A field of any other type cannot be read from an empty column, which is why it takes a full rebuild. An earlier version of the engine took the shortcut for such fields too. If it migrated your database that way, reading an old row fails with `SqlNullDecodeException`, and the saved fingerprint already matches, so no rebuild starts by itself: [rebuild on demand](#rebuilding-on-demand).
+
+An [engine without event stores](#limitations) cannot fall back to a rebuild. It keeps the rows and their fingerprint as they are, so nothing is lost, and a later engine with event stores migrates them. Until then, queries through the new row type fail, because the table lacks the new columns.
 
 The engine checks that the migration describes the change it finds before taking the shortcut: the migration's source schema must match the schema hash saved with the rows, and its target schema must match the current row type. If either does not match, for example when another field changed or no schema hash was saved, the engine rebuilds the rows from the events instead. Register a migration only in the version of the application that makes that change, and remove it afterwards.
 
-The example below runs the two versions of the full rebuild example again, with a migration registered for the second version. The old users come back with an empty email:
+The example below runs the two versions of the full rebuild example again, with a migration registered for the second version, where `email` is an `Option[String]`. The old users come back without an email:
 
 ```scala mdoc:embed:projection-examples/src/main/scala/projection/examples/Example9MigrationShortcut.scala
 
 ```
 
-It prints `After migration, user-1: Alice <null>`.
+It prints `After migration, user-1: Alice <no email>`, and for the event appended afterwards, `New event, user-3:    Carol <carol@example.com>`.
 
 ### Rebuilding Later — `lazyRebuild`
 
@@ -315,7 +320,7 @@ These cases are not handled yet:
 
 - **Cross-entity projections.** A full rebuild writes every row to the main file and leaves the shard files as they were. Later events for those rows fail with `no column named ...`, and queries return the stale rows of the main file. To rebuild such a projection, stop the application and delete the main file and its shard files.
 - **Old multi-source databases.** An existing projection that reads several sources and was written with the old shared watermark cannot recover its per-source positions; on upgrade its rows are cleared and every source replays from 0. See [Metadata for Several Sources](#metadata-for-several-sources).
-- **Engines without event stores.** An engine created with `make` or `makeWithConfig` has no event stores, so it cannot rebuild or migrate old metadata: it logs `no EventStore for source ...`, keeps the old fingerprint, legacy metadata and rows, and queries fail on a changed table.
+- **Engines without event stores.** An engine created with `make` or `makeWithConfig` has no event stores, so it cannot rebuild, take the add-column shortcut, or migrate old metadata: it logs `no EventStore for source ...`, keeps the old fingerprint, legacy metadata and rows, and queries fail on a changed table.
 - **`TestEngine`.** It starts the engine inside `make`, on new in-memory stores, so a test can neither store an old fingerprint first nor register a migration before `start`. Test a migration with two engines in a row on SQLite files, as the examples on this page do.
 
 ## Advanced: Running the Steps Yourself
@@ -350,8 +355,8 @@ object SchemaEvolution {
 
 - `needsRebuild` is `true` when a fingerprint is stored and differs from the current one. It is `false` for a new store.
 - `rebuild` does the [full rebuild](#full-rebuild) from one event store, attributed to the projection's first source, saves the fingerprint you pass, and resets all declared source watermarks to 0; the sources not replayed stay at 0 so the next catch-up replays them. `rebuildAll` rebuilds from every `(sourceName, eventStore)` pair, resetting and saving each source's watermark, and does nothing for an empty list; `rebuildWithHash` computes the fingerprint from `A` and calls `rebuild`.
-- `isSimpleAddFieldMigration` says whether a migration qualifies for the shortcut: it is not empty, and every step adds a top-level field. It is useful in a test.
-- `tryMigrationShortcut` runs the shortcut and returns `true`, or returns `false` when there is no migration, it does not qualify, the store has no saved schema hash, or the migration's source or target schema does not match the stored and current hashes.
+- `isSimpleAddFieldMigration` checks the steps of a migration: it is not empty, and every step adds a top-level field. It is useful in a test. It does not check that the added fields are optional, which the shortcut also requires.
+- `tryMigrationShortcut` runs the shortcut and returns `true`, or returns `false` when there is no migration, it does not qualify, an added field is not an `Option` or a `Maybe` in `A`, the store has no saved schema hash, or the migration's source or target schema does not match the stored and current hashes.
 - `checkAndRebuild` compares the fingerprints, then runs the shortcut or a single-store rebuild, like the engine does on `start` for one source. On `start` with several sources the engine calls `rebuildAll`, so it replays every source. It returns `true` when it changed the store.
 
 `SchemaEvolutionConfig` configures these helpers, not the engine:

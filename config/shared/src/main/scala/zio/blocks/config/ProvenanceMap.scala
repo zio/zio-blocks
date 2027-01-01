@@ -56,6 +56,14 @@ final case class ProvenanceMap[A](value: A, private val source: ConfigSource) {
     this
   }
 
+  /**
+   * Returns a copy with the given fields replaced. The [[Secret]] paths that
+   * `Config.loadWithProvenance` recorded stay redacted in the copy, also when
+   * `source` is replaced.
+   */
+  def copy[B](value: B = this.value, source: ConfigSource = this.source): ProvenanceMap[B] =
+    new ProvenanceMap(value, source).withSecretPaths(secretPaths)
+
   private def shouldRedact(path: String): Boolean =
     Sensitive.isSensitive(path) || secretPaths.contains(path)
 

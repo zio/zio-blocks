@@ -727,21 +727,23 @@ object Coverage80Spec extends ZIOSpecDefault {
         } yield assertTrue(!r1, !r2)
       },
       test("tryMigrationShortcut simple AddField via SQLite store succeeds") {
-        case class UserWithoutAge(@Modifier.id id: String, name: String)
-        object UserWithoutAge {
-          implicit val schema: Schema[UserWithoutAge] = Schema.derived[UserWithoutAge]
+        case class UserWithNick(@Modifier.id id: String, name: String, age: Long, nick: Option[String])
+        object UserWithNick {
+          implicit val schema: Schema[UserWithNick]         = Schema.derived[UserWithNick]
+          implicit val entityPath: EntityPath[UserWithNick] = EntityPath.derived[UserWithNick]
         }
         ZIO.scoped {
           for {
             cache <- TransactorCache.make(4)
             tmp   <- ZIO.attempt(java.nio.file.Files.createTempFile("cov80-mig", ".db"))
             path   = tmp.toAbsolutePath.toString
-            store <- SQLiteProjectionStore.make[User](path, cache)
-            _     <- store.updateSchemaHash(SchemaHash.compute[UserWithoutAge])
-            mig    = Migration.newBuilder[UserWithoutAge, User].addField(_.age, literal(0L)).build
-            cur    = SchemaHash.compute[User]
-            ok    <- SchemaEvolution.tryMigrationShortcut[User](store, Some(mig), cur)
-            h     <- store.getSchemaHash
+            store <- SQLiteProjectionStore.make[UserWithNick](path, cache)
+            _     <- store.updateSchemaHash(SchemaHash.compute[User])
+            mig    =
+              Migration.newBuilder[User, UserWithNick].addField(_.nick, literal(Option.empty[String])).build
+            cur = SchemaHash.compute[UserWithNick]
+            ok <- SchemaEvolution.tryMigrationShortcut[UserWithNick](store, Some(mig), cur)
+            h  <- store.getSchemaHash
           } yield assertTrue(ok, h.contains(cur))
         }
       },

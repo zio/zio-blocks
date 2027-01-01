@@ -25,8 +25,10 @@ import zio.blocks.chunk.ChunkBuilder
 private[schema] object YamlContextDetector {
 
   /**
-   * Returns the position of each splice, judged from the literal text before
-   * it.
+   * Returns the position of each splice. Whether it is inside a quoted string
+   * depends on all the literal text before it; a quote opens a string only
+   * where a node starts. Otherwise the part just before the splice decides
+   * between key and value.
    */
   def detectContexts(parts: Seq[String]): Either[String, Seq[YamlInterpolationContext]] =
     if (parts.isEmpty || parts.tail.isEmpty) new Right(Nil)
@@ -34,34 +36,26 @@ private[schema] object YamlContextDetector {
 
   private def detectContextsImpl(parts: Seq[String]): Either[String, Seq[YamlInterpolationContext]] = {
     val contexts     = ChunkBuilder.make[YamlInterpolationContext]()
+    val scanner      = new YamlQuoteScanner
     val it           = parts.iterator
     var part: String = null
     while ({
       part = it.next()
       it.hasNext
-    }) contexts.addOne(detectSingleContext(part))
+    }) {
+      scanner.scan(part)
+      contexts.addOne(
+        if (scanner.splice()) YamlInterpolationContext.InString
+        else detectSingleContext(part)
+      )
+    }
     new Right(contexts.result())
   }
 
   private def detectSingleContext(part: String): YamlInterpolationContext = {
     var idx      = part.length - 1
-    var inSingle = false
-    var inDouble = false
     var sawColon = false
     // Scan backwards to find the closest relevant context character
-    // First, check if we're inside a quoted string by scanning forwards
-    var j = 0
-    while (j < part.length) {
-      val c = part.charAt(j)
-      if (c == '\'' && !inDouble) inSingle = !inSingle
-      else if (c == '"' && !inSingle) {
-        if (!(j > 0 && part.charAt(j - 1) == '\\')) inDouble = !inDouble
-      }
-      j += 1
-    }
-    if (inSingle || inDouble) return YamlInterpolationContext.InString
-    // Not inside a string — scan backwards from end to find context
-    idx = part.length - 1
     while (idx >= 0) {
       val c = part.charAt(idx)
       if (c == ' ' || c == '\t') {
