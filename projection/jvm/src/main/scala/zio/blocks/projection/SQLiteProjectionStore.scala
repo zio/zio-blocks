@@ -85,7 +85,8 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
   cache: TransactorCache,
   private val initFlag: Ref[Boolean],
   private val initSem: Semaphore
-) extends ProjectionStore[A] {
+) extends ProjectionStore[A]
+    with TableColumns {
 
   private def quoted(s: String): String = "\"" + s.replace("\"", "\"\"") + "\""
 
@@ -746,6 +747,27 @@ class SQLiteProjectionStore[A: Schema: EntityPath] private (
             val ps3 = conn.prepareStatement(idxSql)
             try ps3.executeUpdate()
             finally ps3.close()
+          }
+        }
+      }
+
+  private[projection] def tableColumns: Task[List[(String, String)]] =
+    ensureTables *>
+      cache.get(path).flatMap { tx =>
+        ZIO.attemptBlocking {
+          tx.connect {
+            val con    = summon[DbCon]
+            val conn   = con.connection
+            val pragma = conn.prepareStatement(s"PRAGMA table_info($quotedTblName)")
+            try {
+              val rs = pragma.executeQuery()
+              try {
+                val columns = List.newBuilder[(String, String)]
+                // name is column 2, type is column 3
+                while (rs.next()) columns += ((rs.reader.getString(2), rs.reader.getString(3)))
+                columns.result()
+              } finally rs.close()
+            } finally pragma.close()
           }
         }
       }

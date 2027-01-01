@@ -31,6 +31,11 @@ import zio.blocks.schema.{Reflect, Schema}
  * collection only contributes its type name, so a change to its fields does not
  * change the hash, and neither does a new case of a sealed trait used as a
  * field type.
+ *
+ * Modifiers are not part of the hash. Adding or removing `@Modifier.rename` or
+ * `@Modifier.transient` changes the columns a row needs, but not the hash, so
+ * it does not make the engine rebuild; call `SchemaEvolution.rebuildWithHash`
+ * or `SchemaEvolution.rebuildAll` after such a change.
  */
 object SchemaHash {
 

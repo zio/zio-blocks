@@ -17,9 +17,9 @@
 package zio.blocks.projection
 
 import zio.*
-import zio.blocks.schema.{DynamicOptic, Modifier, Schema}
+import zio.blocks.schema.{DynamicOptic, Modifier, Schema, Term}
 import zio.blocks.schema.migration.{Migration, MigrationAction}
-import zio.blocks.sql.{ColumnMeta, SqlDialect, SqlNameMapper, Table}
+import zio.blocks.sql.{SqlDialect, SqlNameMapper, Table}
 
 /**
  * Settings for the functions of [[SchemaEvolution]] that take one.
@@ -287,6 +287,15 @@ object SchemaEvolution {
    * name from `@Modifier.rename`), and saves `currentHash` once every column
    * has been added. A `@Modifier.transient` field has no column.
    *
+   * Schema hashes ignore modifiers, so matching hashes do not show that a field
+   * also got a `@Modifier.rename` or became, or stopped being, transient. The
+   * columns of the migration's source schema plus the added ones must therefore
+   * be the columns of `Table.derived[A]`, in name and SQL type, and each field
+   * that is not added must keep its column name. [[SQLiteProjectionStore]] also
+   * checks the columns its table really has, plus the added ones, against
+   * `Table.derived[A]`. A custom store is not asked for its columns, so there a
+   * change that the source schema carries too goes unnoticed.
+   *
    * The new columns hold `NULL` in the existing rows, which read back as `None`
    * or `Maybe.absent`; the defaults of the migration are not written. A field
    * of any other type cannot be decoded from `NULL`, so a migration that adds
@@ -294,14 +303,15 @@ object SchemaEvolution {
    *
    * Returns `false`, changing nothing, when there is no such migration, when an
    * added field is not optional or is an optional record (which is stored under
-   * `<field>_<subfield>` names), when the store has no saved hash, or when
-   * either hash does not match. It also returns `false` when `Table.derived[A]`
-   * fails, and when `addColumn` or saving the hash fails: the failure is
-   * logged, the saved hash stays as it was, and the columns added before it
-   * remain, so the caller must do a full rebuild. If the process stops between
-   * two columns, the hash is still the old one, and the next call adds the
-   * remaining columns; `addColumn` therefore has to succeed for a column that
-   * is already there.
+   * `<field>_<subfield>` names), when the store has no saved hash, when either
+   * hash does not match, or when the columns do not fit. It also returns
+   * `false` when `Table.derived` fails for `A` or the source type, when the
+   * table's columns cannot be read, and when `addColumn` or saving the hash
+   * fails: the failure is logged, the saved hash stays as it was, and the
+   * columns added before it remain, so the caller must do a full rebuild. If
+   * the process stops between two columns, the hash is still the old one, and
+   * the next call adds the remaining columns; `addColumn` therefore has to
+   * succeed for a column that is already there.
    */
   @scala.annotation.nowarn
   def tryMigrationShortcut[A: Schema: EntityPath](
@@ -324,16 +334,18 @@ object SchemaEvolution {
             ) ZIO.succeed(false)
             else
               ZIO
-                .attempt(addedColumns[A](addActions.flatMap(_.fieldName)))
+                .attempt(planColumns[A](m.sourceSchema, addActions.flatMap(_.fieldName)))
                 .flatMap {
-                  case None          => ZIO.succeed(false)
-                  case Some(columns) =>
-                    ZIO
-                      .foreachDiscard(columns) { column =>
-                        store.addColumn(column.name, SqlDialect.SQLite.typeName(column.dbValue))
-                      }
-                      .zipRight(store.updateSchemaHash(currentHash))
-                      .as(true)
+                  case None       => ZIO.succeed(false)
+                  case Some(plan) =>
+                    tableFits(store, plan).flatMap {
+                      case false => ZIO.succeed(false)
+                      case true  =>
+                        ZIO
+                          .foreachDiscard(plan.added) { case (name, sqlType) => store.addColumn(name, sqlType) }
+                          .zipRight(store.updateSchemaHash(currentHash))
+                          .as(true)
+                    }
                 }
                 .catchAll(e => ZIO.logWarning(s"SchemaEvolution migration shortcut failed: ${e.getMessage}").as(false))
           }
@@ -346,23 +358,54 @@ object SchemaEvolution {
       _.fields.exists(field => field.name == name && (field.value.isOption || field.value.isMaybe))
     )
 
-  // The columns of `Table.derived[A]` that hold the added fields, or None when one of them is an optional record, which
-  // is stored under `<field>_<subfield>` names, or has no column of its own. A transient field is not stored at all.
-  private def addedColumns[A: Schema](names: Iterable[String]): Option[List[ColumnMeta]] = {
-    val added  = names.toSet
-    val fields = summon[Schema[A]].reflect.asRecord.toList
-      .flatMap(_.fields)
-      .filter(field => added(field.name) && !field.modifiers.exists(_.isInstanceOf[Modifier.transient]))
-    if (fields.exists(_.value.optionInnerType.exists(_.isRecord))) None
+  // The columns to add, and all the columns the table has once they are there, each as (name, SQL type)
+  private final case class ColumnPlan(added: List[(String, String)], target: Set[(String, String)])
+
+  // None when the shortcut cannot give the table the columns of `Table.derived[A]`: an added field is an optional record,
+  // which is stored under `<field>_<subfield>` names, or has no column of its own, or a field that is not added has
+  // another column in `source` than in `A`. Schema hashes ignore modifiers, so only the columns show such a change
+  private def planColumns[A: Schema](source: Schema[?], names: Iterable[String]): Option[ColumnPlan] = {
+    val addedNames  = names.toSet
+    val addedFields = fieldsOf(summon[Schema[A]])
+      .filter(field => addedNames(field.name) && !field.modifiers.exists(_.isInstanceOf[Modifier.transient]))
+    if (addedFields.exists(_.value.optionInnerType.exists(_.isRecord))) None
     else {
-      val columnsByName = Table.derived[A].columnsMeta.map(column => column.name -> column).toMap
-      val columns       = fields.map { field =>
-        val renamed = field.modifiers.collectFirst { case rename: Modifier.rename => rename.name }
-        columnsByName.get(renamed.getOrElse(SqlNameMapper.SnakeCase(field.name)))
-      }
-      if (columns.forall(_.isDefined)) Some(columns.flatten) else None
+      val target        = columnsOf[A]
+      val columnsByName = target.map(column => column._1 -> column).toMap
+      val added         = addedFields.map(field => columnsByName.get(columnName(field)))
+      val plan          = ColumnPlan(added.flatten, target.toSet)
+      val fits          =
+        added.forall(_.isDefined) &&
+          columnsOf(using source.asInstanceOf[Schema[Any]]).toSet ++ plan.added == plan.target &&
+          // Two fields that swap their names leave the set of columns as it was
+          columnNames(source) == columnNames(summon[Schema[A]]) -- addedNames
+      if (fits) Some(plan) else None
     }
   }
+
+  // A store that cannot report its columns is taken to have those of the migration's source schema
+  private def tableFits(store: ProjectionStore[?], plan: ColumnPlan): Task[Boolean] =
+    store match {
+      case table: TableColumns =>
+        table.tableColumns.map(columns => columns.map(upperType).toSet ++ plan.added == plan.target)
+      case _ => ZIO.succeed(true)
+    }
+
+  private def columnsOf[A: Schema]: List[(String, String)] =
+    Table.derived[A].columnsMeta.toList.map(c => upperType(c.name -> SqlDialect.SQLite.typeName(c.dbValue)))
+
+  private def upperType(column: (String, String)): (String, String) =
+    column._1 -> column._2.toUpperCase(java.util.Locale.ROOT)
+
+  private def fieldsOf[A](schema: Schema[A]) =
+    schema.reflect.asRecord.toList.flatMap(_.fields)
+
+  private def columnName(field: Term[?, ?, ?]): String =
+    field.modifiers.collectFirst { case rename: Modifier.rename => rename.name }
+      .getOrElse(SqlNameMapper.SnakeCase(field.name))
+
+  private def columnNames(schema: Schema[?]): Map[String, String] =
+    fieldsOf(schema).map(field => field.name -> columnName(field)).toMap
 
   /**
    * [[tryMigrationShortcut]] for a projection whose row type is not known

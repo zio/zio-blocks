@@ -92,6 +92,29 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
     implicit val entityPath: EntityPath[UserRenamed] = EntityPath.derived[UserRenamed]
   }
 
+  case class UserRenamedExisting(
+    @Modifier.id id: String,
+    @Modifier.rename("full_name") name: String,
+    age: Long,
+    email: Option[String]
+  )
+  object UserRenamedExisting {
+    implicit val schema: Schema[UserRenamedExisting]         = Schema.derived[UserRenamedExisting]
+    implicit val entityPath: EntityPath[UserRenamedExisting] = EntityPath.derived[UserRenamedExisting]
+  }
+
+  // The columns `id` and `name` trade places, so the set of columns stays the same
+  case class UserSwappedColumns(
+    @Modifier.id @Modifier.rename("name") id: String,
+    @Modifier.rename("id") name: String,
+    age: Long,
+    email: Option[String]
+  )
+  object UserSwappedColumns {
+    implicit val schema: Schema[UserSwappedColumns]         = Schema.derived[UserSwappedColumns]
+    implicit val entityPath: EntityPath[UserSwappedColumns] = EntityPath.derived[UserSwappedColumns]
+  }
+
   case class Address(street: String, city: String)
   object Address { implicit val schema: Schema[Address] = Schema.derived[Address] }
 
@@ -498,6 +521,24 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
             columns == List("nickName" -> "TEXT", "years" -> "INTEGER"),
             hash.contains(SchemaHash.compute[UserRenamed])
           )
+        }
+      },
+      test("migration shortcut refuses a rename that comes with an added field, on a custom store") {
+        val mig = Migration
+          .newBuilder[UserV1, UserRenamedExisting]
+          .addField(_.email, literal(Option.empty[String]))
+          .build
+        shortcutColumns(mig).map { case (res, columns, hash) =>
+          assertTrue(!res, columns.isEmpty, hash.contains(SchemaHash.compute[UserV1]))
+        }
+      },
+      test("migration shortcut refuses two columns that swap their names") {
+        val mig = Migration
+          .newBuilder[UserV1, UserSwappedColumns]
+          .addField(_.email, literal(Option.empty[String]))
+          .build
+        shortcutColumns(mig).map { case (res, columns, hash) =>
+          assertTrue(!res, columns.isEmpty, hash.contains(SchemaHash.compute[UserV1]))
         }
       },
       test("migration shortcut refuses an optional record that spans several columns") {

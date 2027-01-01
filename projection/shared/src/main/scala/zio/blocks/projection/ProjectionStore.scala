@@ -19,6 +19,14 @@ package zio.blocks.projection
 import zio.*
 import zio.blocks.chunk.Chunk
 
+// A store that can tell which columns its table has, so that the migration shortcut can check them. Package private, to
+// leave the public API, and with it custom stores, as they are
+private[projection] trait TableColumns {
+
+  // The name and the declared SQL type of each column of the table
+  private[projection] def tableColumns: Task[List[(String, String)]]
+}
+
 /**
  * Where the rows of one read model `A` are kept.
  *
