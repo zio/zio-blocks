@@ -263,6 +263,7 @@ class TransactorZIO(
                 restoreSettings(conn, prevAutoCommit, prevIsolation, prevReadOnly)
                 throw e
             }
+            dbConn.detectEndedTransaction = dialect == SqlDialect.SQLite
             (
               conn,
               dbConn,

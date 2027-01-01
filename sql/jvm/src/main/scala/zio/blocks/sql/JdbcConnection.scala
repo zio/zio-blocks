@@ -22,10 +22,12 @@ import java.sql.{Connection, SQLException}
 private[sql] class JdbcConnection(val underlying: Connection) extends DbConnection {
 
   def prepareStatement(sql: String): DbPreparedStatement =
-    new JdbcPreparedStatement(underlying.prepareStatement(sql))
+    run(new JdbcPreparedStatement(underlying.prepareStatement(sql), this))
 
   def prepareStatementReturningKeys(sql: String): DbPreparedStatement =
-    new JdbcPreparedStatement(underlying.prepareStatement(sql, java.sql.Statement.RETURN_GENERATED_KEYS))
+    run(
+      new JdbcPreparedStatement(underlying.prepareStatement(sql, java.sql.Statement.RETURN_GENERATED_KEYS), this)
+    )
 
   def close(): Unit = underlying.close()
 
@@ -45,6 +47,39 @@ private[sql] class JdbcConnection(val underlying: Connection) extends DbConnecti
     val cause = rollbackCause
     if (cause ne null) throw new SQLException("the transaction can only be rolled back", cause)
   }
+
+  /**
+   * Set for a SQLite transaction: SQLite ends one itself on some errors, so a
+   * failed statement checks whether that happened.
+   */
+  @volatile private[sql] var detectEndedTransaction: Boolean = false
+
+  /**
+   * Runs one statement, refusing it once the transaction is rollback-only, as
+   * it could otherwise be saved outside the transaction.
+   */
+  private[sql] def run[A](statement: => A): A = {
+    ensureNotRollbackOnly()
+    try statement
+    catch {
+      case e: Throwable =>
+        if (detectEndedTransaction && transactionEnded) markRollbackOnly(e)
+        throw e
+    }
+  }
+
+  /**
+   * `BEGIN` succeeds only without an open transaction; `ROLLBACK` undoes it.
+   */
+  private def transactionEnded: Boolean =
+    try {
+      val stmt = underlying.createStatement()
+      try {
+        stmt.execute("BEGIN")
+        stmt.execute("ROLLBACK")
+        true
+      } finally stmt.close()
+    } catch { case _: Throwable => false }
 
   def commit(): Unit = {
     ensureNotRollbackOnly()
@@ -85,14 +120,17 @@ private[sql] class JdbcConnection(val underlying: Connection) extends DbConnecti
 }
 
 /** The [[DbPreparedStatement]] over a `java.sql.PreparedStatement`. */
-private[sql] class JdbcPreparedStatement(val underlying: java.sql.PreparedStatement) extends DbPreparedStatement {
+private[sql] class JdbcPreparedStatement(
+  val underlying: java.sql.PreparedStatement,
+  connection: JdbcConnection
+) extends DbPreparedStatement {
 
   def executeQuery(): DbResultSet =
-    new JdbcResultSet(underlying.executeQuery())
+    connection.run(new JdbcResultSet(underlying.executeQuery()))
 
-  def executeUpdate(): Int = underlying.executeUpdate()
+  def executeUpdate(): Int = connection.run(underlying.executeUpdate())
 
-  def executeUpdateReturningKeys(): DbResultSet = {
+  def executeUpdateReturningKeys(): DbResultSet = connection.run {
     underlying.executeUpdate()
     new JdbcResultSet(underlying.getGeneratedKeys)
   }
@@ -103,7 +141,7 @@ private[sql] class JdbcPreparedStatement(val underlying: java.sql.PreparedStatem
 
   def addBatch(): Unit = underlying.addBatch()
 
-  def executeBatch(): Array[Int] = underlying.executeBatch()
+  def executeBatch(): Array[Int] = connection.run(underlying.executeBatch())
 }
 
 /** The [[DbResultSet]] over a `java.sql.ResultSet`. */

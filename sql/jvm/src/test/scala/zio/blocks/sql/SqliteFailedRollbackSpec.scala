@@ -165,6 +165,28 @@ object SqliteFailedRollbackSpec extends ZIOSpecDefault {
     }
   }
 
+  /** A block catches a duplicate sign-up and goes on writing. */
+  private def checkWriteAfterDuplicate(unique: String, succeeds: Boolean, expected: List[String]) = {
+    val file = java.nio.file.Files.createTempFile("write-after-duplicate", ".db")
+    val xa   = JdbcTransactor.fromUrl("jdbc:sqlite:" + file, SqlDialect.SQLite)
+    try {
+      xa.connect(Frag.literal(s"CREATE TABLE signup (email TEXT $unique)").update)
+      xa.transact { signUp("a"); () }
+      val result = scala.util.Try {
+        xa.transact {
+          signUp("b")
+          duplicateCaught
+          signUp("c")
+        }
+      }
+      val rows = xa.connect(sql"SELECT email FROM signup ORDER BY email".query[String])
+      assertTrue(result.isSuccess == succeeds, rows == expected)
+    } finally {
+      java.nio.file.Files.deleteIfExists(file)
+      ()
+    }
+  }
+
   private def insertThenFail()(using DbTx): Unit = {
     sql"INSERT INTO t VALUES (1)".update
     throw new IllegalStateException("body failed")
@@ -185,6 +207,12 @@ object SqliteFailedRollbackSpec extends ZIOSpecDefault {
     },
     test("transact keeps the connection when the commit and the rollback find no transaction") {
       checkAlreadyEnded((tx, body) => tx.transact(body), duplicateCaught)
+    },
+    test("transact writes nothing after SQLite ended the transaction and the block caught the error") {
+      checkWriteAfterDuplicate("UNIQUE ON CONFLICT ROLLBACK", succeeds = false, List("a"))
+    },
+    test("transact goes on after a caught error that left the transaction open") {
+      checkWriteAfterDuplicate("UNIQUE", succeeds = true, List("a", "b", "c"))
     },
     test("transact leaves no transaction open when a block that turned auto-commit on throws") {
       checkAutoCommitTurnedOn((tx, body) => tx.transact(body), fail = true)

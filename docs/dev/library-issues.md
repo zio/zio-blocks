@@ -14987,6 +14987,8 @@ println(xa.connect(sql"SELECT event FROM audit".query[String]))
 
 Found 2026-12-31 while testing the connection-handling fixes for `JdbcTransactor` with `ON CONFLICT ROLLBACK`. Verified: the reproduction below was run with `scala-cli run Repro.sc --server=false` against the published `0.0.58`. Not filed on GitHub yet.
 
+**Status.** Fixed on `main`, not yet released: after SQLite ends a transaction, later statements and the commit fail. The text below describes 0.0.58.
+
 **Summary.** SQLite ends a transaction itself on some errors (`ON CONFLICT ROLLBACK`, `INSERT OR ROLLBACK`, `RAISE(ROLLBACK)` in a trigger). If the `transact` block catches that error and runs more statements, they run outside any transaction and are saved one by one. The commit then fails, so the caller is told that the transaction failed although part of it was written.
 
 **Reproduction.**

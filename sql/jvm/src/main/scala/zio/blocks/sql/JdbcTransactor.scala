@@ -107,6 +107,9 @@ class JdbcTransactor(
    * thrown before `f` runs; a failure to set the read-only flag is ignored, so
    * on SQLite a read-only transaction can still write.
    *
+   * If SQLite ends the transaction itself and the block catches the error,
+   * later statements and the commit throw a `SQLException`.
+   *
    * A rollback failure is added to the thrown exception as suppressed. If no
    * transaction is open then (SQLite ends it itself on `ON CONFLICT ROLLBACK`,
    * for example), the settings are restored and the connection is closed as
@@ -150,6 +153,7 @@ class JdbcTransactor(
       // Fail fast: if autoCommit cannot be disabled, do not run the body
       // outside a transaction; the finally block below will clean up.
       conn.setAutoCommit(false)
+      dbConn.detectEndedTransaction = dialect == SqlDialect.SQLite
       try {
         given tx: DbTx = new DbTx {
           val connection: DbConnection                = dbConn
@@ -213,6 +217,7 @@ class JdbcTransactor(
         catch { case ce: Throwable => e.addSuppressed(ce) }
         throw e
     }
+    dbConn.detectEndedTransaction = dialect == SqlDialect.SQLite
     var discarded = false
     try {
       given tx: DbTx = new DbTx {

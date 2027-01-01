@@ -324,6 +324,26 @@ object TransactorZIOSpec extends ZIOSpecDefault {
         }
     }
 
+  private val sqliteWriteAfterEnded =
+    test("transactZIO writes nothing after SQLite ended the transaction and the body caught the error") {
+      ZIO.attempt(Class.forName("org.sqlite.JDBC")) *>
+        withTempSqlite { path =>
+          val tx = TransactorZIO.fromUrl(s"jdbc:sqlite:$path", SqlDialect.SQLite)
+          for {
+            _    <- tx.connect(sql"CREATE TABLE signup (email TEXT UNIQUE ON CONFLICT ROLLBACK)".update)
+            _    <- tx.connect(sql"INSERT INTO signup VALUES ('a')".update)
+            exit <- tx.transactZIO {
+                      ZIO.attemptBlocking {
+                        try { sql"INSERT INTO signup VALUES ('a')".update; () }
+                        catch { case _: java.sql.SQLException => () }
+                        sql"INSERT INTO signup VALUES ('c')".update
+                      }
+                    }.exit
+            rows <- tx.connect(sql"SELECT email FROM signup ORDER BY email".query[String])
+          } yield assertTrue(exit.isFailure, rows == List("a"))
+        }
+    }
+
   // A real connection on which ROLLBACK TO SAVEPOINT fails.
   private def failingRollbackTo(physical: Connection): Connection = {
     def proxy[A](iface: Class[A], target: AnyRef)(f: (Method, AnyRef) => AnyRef): A = {
@@ -458,6 +478,7 @@ object TransactorZIOSpec extends ZIOSpecDefault {
     sqliteFailedRollback,
     sqliteAlreadyEnded,
     sqliteFailedRollbackTo,
+    sqliteWriteAfterEnded,
     sqliteAutoCommitTurnedOn(fail = true),
     sqliteAutoCommitTurnedOn(fail = false),
     setupFailure,
