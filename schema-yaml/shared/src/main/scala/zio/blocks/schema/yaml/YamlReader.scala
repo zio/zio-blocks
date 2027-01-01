@@ -273,7 +273,9 @@ object YamlReader {
       val flow = new YamlFlowTracker
       var idx  = start
       while (idx < s.length) {
-        val c        = s.charAt(idx)
+        val c = s.charAt(idx)
+        // A comment runs to the end of the line, so the collection does not close on it.
+        if (c == '#' && idx > 0 && (s.charAt(idx - 1) == ' ' || s.charAt(idx - 1) == '\t')) return s.length
         val isQuoted = flow.opensQuote(c)
         flow.advance(c)
         idx = if (isQuoted) skipQuoted(s, idx) else idx + 1
