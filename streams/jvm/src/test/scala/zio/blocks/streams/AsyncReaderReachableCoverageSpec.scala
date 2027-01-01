@@ -736,6 +736,47 @@ object AsyncReaderReachableCoverageSpec extends StreamsBaseSpec {
         a <- runAsync(first)
         b <- runAsync(second)
       } yield assertTrue(a == 0, b == 1, calls.get == 2)
+    },
+    test("Unfold run registered after reset does not release a newer pull") {
+      val calls                    = new AtomicInteger
+      val registered               = new CountDownLatch(1)
+      val register                 = new CountDownLatch(1)
+      val staleCalled              = new CountDownLatch(1)
+      val staleResumed             = new CountDownLatch(1)
+      val freshCalled              = new CountDownLatch(1)
+      val staleGate                = new Completer[Option[(Int, Int)]]
+      val freshGate                = new Completer[Option[(Int, Int)]]
+      @volatile var driver: Thread = null
+      val reader                   = Reader.unfoldAsync[Int, Int](0) { state =>
+        calls.incrementAndGet() match {
+          case 1 =>
+            staleCalled.countDown()
+            staleGate.map { result => driver = Thread.currentThread(); staleResumed.countDown(); result }
+          case 2 => freshCalled.countDown(); freshGate
+          case _ => Async.succeed(Some((state, state + 1)))
+        }
+      }
+      Reader.beforeUnfoldRunRegistrationForTest(reader, () => { registered.countDown(); register.await() })
+      val stale = reader.read[Int](-1).start
+      registered.await()
+      // Polling claims the reader while the stale run is still unregistered.
+      val reset = poll(reader.reset())
+      register.countDown()
+      for {
+        _    <- runAsync(reset)
+        _     = staleCalled.await()
+        fresh = reader.read[Int](-2).start
+        _     = freshCalled.await()
+        _     = staleGate.succeed(Some((99, 100)))
+        _     = staleResumed.await()
+        // The driver parks only after the stale run has released.
+        _      = while (driver.getState == Thread.State.RUNNABLE || driver.getState == Thread.State.BLOCKED) Thread.`yield`()
+        ready <- runAsync(reader.readable())
+        _      = freshGate.succeed(Some((0, 1)))
+        a     <- runAsync(stale)
+        b     <- runAsync(fresh)
+        next  <- runAsync(reader.read[Int](-1))
+      } yield assertTrue(!ready, a == -1, b == 0, next == 1)
     }
   ) @@ TestAspect.sequential
 }

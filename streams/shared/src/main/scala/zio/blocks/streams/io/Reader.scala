@@ -7232,7 +7232,8 @@ object Reader {
                       },
                   (_: Unit) => {
                     synchronized {
-                      callbackInFlight = false
+                      // A stale run must not release a newer pull; every epoch change closes until reset clears the flag.
+                      if (epoch == token) callbackInFlight = false
                       if (activeRun eq started) activeRun = null
                     }
                     Async.succeed(())
