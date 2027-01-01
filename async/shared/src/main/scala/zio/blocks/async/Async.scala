@@ -1636,6 +1636,7 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
     private var result: Any                   = RescheduledUnset
     private var cancellation: Cancellation    = null
     private var cancellationJoin: Async[Unit] = null
+    private var cancellationBatch: AnyRef     = null
 
     def poll(onComplete: Runnable): Async[A] = {
       val enqueue = synchronized {
@@ -1675,10 +1676,12 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
           result = effect
           if (cancelled && !handedOff) cancellation else null
         }
-        if (owner ne null) {
-          owner.primary(cancelResult(effect))
-          owner.noReplacement()
-        }
+        if (owner ne null)
+          // In the canceller's batch, a cleanup that joins that batch cannot await itself.
+          Async.withCancellationBatch(cancellationBatch) {
+            owner.primary(cancelResult(effect))
+            owner.noReplacement()
+          }
         onStarted()
         ready.succeed(())
       }
@@ -1689,6 +1692,7 @@ object Async extends AsyncCompanionVersionSpecific with AsyncCompanionPlatformSp
         if (cancellation ne null) (cancellationJoin, null, false, false)
         else {
           cancelled = true
+          cancellationBatch = Async.currentCancellationBatch
           cancellation = Async.cancellation()
           cancellationJoin = cancellation.effect
           val current = result
