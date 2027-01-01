@@ -16,6 +16,7 @@
 
 package zio.blocks.html
 
+import zio.blocks.schema.json.Json
 import zio.test._
 
 object EscapeSpec extends ZIOSpecDefault {
@@ -73,8 +74,12 @@ object EscapeSpec extends ZIOSpecDefault {
         val result = Escape.jsString("</script>")
         assertTrue(result == "\\u003c/script\\u003e")
       },
-      test("escapes single quotes") {
-        assertTrue(Escape.jsString("a'b") == "a\\'b")
+      test("escapes single quotes so that the literal is also valid JSON") {
+        val result = Escape.jsString("mallory's")
+        assertTrue(
+          result == "mallory\\u0027s",
+          Json.parse("\"" + result + "\"") == Right(Json.String("mallory's"))
+        )
       },
       test("escapes ampersand in JS") {
         assertTrue(Escape.jsString("a&b") == "a\\u0026b")
