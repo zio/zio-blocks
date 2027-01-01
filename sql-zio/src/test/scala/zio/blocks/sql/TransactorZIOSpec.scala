@@ -42,12 +42,22 @@ object TransactorZIOSpec extends ZIOSpecDefault {
     var setReadOnlyCalls: Int = 0,
     var failSetTransactionIsolation: Boolean = false,
     var commitStarted: CountDownLatch = null,
-    var commitRelease: CountDownLatch = null
+    var commitRelease: CountDownLatch = null,
+    // Calls that change or end the connection, in order.
+    val events: ListBuffer[String] = ListBuffer.empty,
+    var failDisableAutoCommit: Boolean = false,
+    var failClose: Boolean = false
   )
 
   private def connection(state: ConnectionState): Connection = {
     val handler = new InvocationHandler {
-      override def invoke(proxy: Any, method: Method, args: Array[AnyRef] | Null): AnyRef =
+      override def invoke(proxy: Any, method: Method, args: Array[AnyRef] | Null): AnyRef = {
+        method.getName match {
+          case name @ ("setAutoCommit" | "setReadOnly" | "setTransactionIsolation") =>
+            state.events += s"$name(${args.nn(0)})"
+          case name @ ("commit" | "rollback" | "close") => state.events += name
+          case _                                        => ()
+        }
         method.getName match {
           case "getAutoCommit"           => java.lang.Boolean.valueOf(state.autoCommit)
           case "getTransactionIsolation" => Integer.valueOf(state.isolation)
@@ -63,6 +73,7 @@ object TransactorZIOSpec extends ZIOSpecDefault {
             null
           case "setAutoCommit" =>
             val value = args.nn(0).asInstanceOf[java.lang.Boolean].booleanValue()
+            if (!value && state.failDisableAutoCommit) throw new java.sql.SQLException("setAutoCommit failed")
             state.autoCommit = value
             state.autoCommitValues += value
             null
@@ -80,6 +91,7 @@ object TransactorZIOSpec extends ZIOSpecDefault {
             null
           case "close" =>
             state.closed = true
+            if (state.failClose) throw new java.sql.SQLException("close failed")
             null
           case "isClosed"     => java.lang.Boolean.valueOf(state.closed)
           case "unwrap"       => null
@@ -89,6 +101,7 @@ object TransactorZIOSpec extends ZIOSpecDefault {
           case "equals"       => java.lang.Boolean.valueOf(proxy.asInstanceOf[AnyRef] eq args.nn(0))
           case _              => defaultValue(method.getReturnType)
         }
+      }
     }
 
     Proxy.newProxyInstance(getClass.getClassLoader, Array(classOf[Connection]), handler).asInstanceOf[Connection]
@@ -108,6 +121,28 @@ object TransactorZIOSpec extends ZIOSpecDefault {
     exit match {
       case _root_.zio.Exit.Failure(cause) => cause.failures.headOption.exists(_.getMessage == message)
       case _root_.zio.Exit.Success(_)     => false
+    }
+
+  private def throwables(cause: Cause[Any]): List[Throwable] =
+    (cause.failures ++ cause.defects).collect { case t: Throwable => t }
+
+  private def suppressedMessages(error: Throwable): List[String] =
+    error.getSuppressed.toList.map(_.getMessage)
+
+  private val setupFailure =
+    test("transactZIO restores the settings and suppresses a close failure when setAutoCommit(false) fails") {
+      val state = ConnectionState(failDisableAutoCommit = true, failClose = true)
+      val tx    = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
+      for {
+        exit <- tx.transactZIO(TransactionIsolation.Serializable, readOnly = false)(ZIO.succeed(42)).exit
+      } yield assertTrue(
+        failedWith(exit, "setAutoCommit failed"),
+        exit.causeOption.toList.flatMap(throwables).flatMap(suppressedMessages) == List("close failed"),
+        state.isolation == Connection.TRANSACTION_READ_UNCOMMITTED,
+        state.readOnly,
+        state.autoCommit,
+        state.events.count(_ == "close") == 1
+      )
     }
 
   private def busyTimeoutViaPragma(conn: Connection): Int = {
@@ -150,6 +185,7 @@ object TransactorZIOSpec extends ZIOSpecDefault {
     }
 
   def spec: Spec[TestEnvironment, Any] = suite("TransactorZIOSpec")(
+    setupFailure,
     test("transactZIO rolls back when commit fails after a successful body") {
       val state                                               = ConnectionState(failCommit = true)
       val transactor                                          = new TransactorZIO(() => connection(state), SqlDialect.SQLite)
