@@ -101,8 +101,8 @@ object SchemaEvolution {
 
   /**
    * Rebuilds the rows from the events of one event store: saves `"rebuilding"`
-   * as the schema hash, recreates the table (or empties it if that fails), sets
-   * the source's watermark to `0`, applies the events that
+   * as the schema hash, recreates the table (if that fails, so does the
+   * rebuild), sets the source's watermark to `0`, applies the events that
    * `eventStore.readAll()` returns through the handlers of `spec`, saves the
    * highest sequence number as that source's watermark, and saves
    * `currentHash`.
@@ -131,8 +131,8 @@ object SchemaEvolution {
 
   /**
    * Rebuilds the rows from the events of every source of a projection: saves
-   * `"rebuilding"` as the schema hash, recreates the table (or empties it if
-   * that fails), resets the watermark of each source in `sources` to `0`,
+   * `"rebuilding"` as the schema hash, recreates the table (if that fails, so
+   * does the rebuild), resets the watermark of each source in `sources` to `0`,
    * replays each source's events in the order given through the handlers of
    * `spec`, saves each source's highest sequence number as that source's
    * watermark, and saves `currentHash`.
@@ -181,7 +181,7 @@ object SchemaEvolution {
       // The old hash must be gone before the rows are: if the rebuild stops half way, a matching hash would let the next
       // start take the migration shortcut and skip it
       _ <- store.updateSchemaHash(RebuildingHash)
-      _ <- store.recreateTable().catchAll(_ => store.truncate)
+      _ <- store.recreateTable()
       _ <- ZIO.foreachDiscard(resetSources)(source => store.updateLastProcessedSeqFor(source, 0L))
       _ <- ZIO.foreachDiscard(replays) { case (source, eventStore) =>
              replaySource(store, source, eventStore, spec)
@@ -400,7 +400,7 @@ object SchemaEvolution {
   private def fieldsOf[A](schema: Schema[A]) =
     schema.reflect.asRecord.toList.flatMap(_.fields)
 
-  private def columnName(field: Term[?, ?, ?]): String =
+  private[projection] def columnName(field: Term[?, ?, ?]): String =
     field.modifiers.collectFirst { case rename: Modifier.rename => rename.name }
       .getOrElse(SqlNameMapper.SnakeCase(field.name))
 

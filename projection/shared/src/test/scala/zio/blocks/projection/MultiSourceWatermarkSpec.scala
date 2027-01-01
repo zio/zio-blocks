@@ -479,24 +479,32 @@ object MultiSourceWatermarkSpec extends ZIOSpecDefault {
       test("lazyRebuild multi-source replays every source when the first query runs") {
         ZIO.scoped {
           for {
-            cache  <- TransactorCache.make()
-            store  <- InMemoryProjectionStore.make[CounterRow]
-            a      <- makeEventStore[AInc]
-            b      <- makeEventStore[BInc]
-            spec    = statsProjection
-            _      <- ZIO.foreachDiscard(1 to 2)(_ => a.append("agg", AInc()))
-            _      <- b.append("agg", BInc())
-            _      <- store.upsert(CounterRow("agg", 99L, 99L))
-            _      <- store.updateSchemaHash("stale-schema-hash")
+            cache <- TransactorCache.make()
+            store <- InMemoryProjectionStore.make[CounterRow]
+            a     <- makeEventStore[AInc]
+            b     <- makeEventStore[BInc]
+            spec   = statsProjection
+            _     <- ZIO.foreachDiscard(1 to 2)(_ => a.append("agg", AInc()))
+            _     <- b.append("agg", BInc())
+            _     <- store.upsert(CounterRow("agg", 99L, 99L))
+            _     <- store.updateSchemaHash("stale-schema-hash")
+            // Holds the background rebuild until the rows from before it are read
+            gate <- Promise.make[Nothing, Unit]
+            held  = new SchemaEvolutionSpec.AddColumnStore[CounterRow](
+                     store,
+                     (_, _) => ZIO.unit,
+                     beforeRecreate = gate.await
+                   )
             engine <- ProjectionEngine.makeWithStores(
                         List(spec),
-                        Map(spec.name -> store),
+                        Map(spec.name -> held),
                         Map("srcA"    -> (a: EventStore[?]), "srcB" -> (b: EventStore[?])),
                         cache,
                         ProjectionEngineConfig.default.copy(lazyRebuild = true)
                       )
             _    <- engine.start
             row0 <- store.findById("agg")
+            _    <- gate.succeed(())
             row1 <- engine.query(spec, "agg")
             wa   <- engine.getLastProcessedSeqFor(spec, "srcA")
             wb   <- engine.getLastProcessedSeqFor(spec, "srcB")

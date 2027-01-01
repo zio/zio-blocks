@@ -64,7 +64,7 @@ It does not change when you:
 For those, see [Rebuilding on Demand](#rebuilding-on-demand).
 
 :::caution
-`@Modifier.rename` and `@Modifier.transient` change the columns the application expects, but not the fingerprint, so a release that only adds or removes one of them starts without a rebuild and with the old table. SQLite reads a missing column as its own name, and a column that became transient makes inserts fail if it is `NOT NULL`. [Rebuild on demand](#rebuilding-on-demand) after such a change.
+`@Modifier.rename` and `@Modifier.transient` change the columns the application expects, but not the fingerprint, so a release that only adds or removes one of them starts without a rebuild and with the old table. SQLite reads a missing column as its own name, and a column that became transient makes inserts fail if it is `NOT NULL`. After a rename of the ID column, old rows are not found and new writes fail until the rows are rebuilt. [Rebuild on demand](#rebuilding-on-demand) after such a change.
 :::
 
 ### Full Rebuild
@@ -77,7 +77,7 @@ A full rebuild throws the rows away and computes them again from the stored even
 4. Each source's watermark and the new fingerprint are saved.
 5. The engine then goes on as usual: it catches up on newer events and follows new ones.
 
-`start` waits for the rebuild, so with a long history the application takes longer to start. In return, old rows get real values for new fields, computed from the events. An event whose change cannot be applied to the table is logged and skipped without moving that source's watermark past it, until a later event succeeds. If saving a source's watermark fails, the rebuild fails and the new fingerprint is not saved. A rebuild that fails or is interrupted leaves `rebuilding` as the fingerprint, so the next start rebuilds again and does not take the shortcut; until then the partially rebuilt rows stay visible to queries. An event that can no longer be decoded stops the replay of that source; see [Changing the Fields of an Event](#changing-the-fields-of-an-event).
+`start` waits for the rebuild, so with a long history the application takes longer to start. In return, old rows get real values for new fields, computed from the events. An event whose change cannot be applied to the table is logged and skipped without moving that source's watermark past it, until a later event succeeds. If the table cannot be recreated, or saving a source's watermark fails, the rebuild fails and the new fingerprint is not saved. A rebuild that fails or is interrupted leaves `rebuilding` as the fingerprint, so the next start rebuilds again and does not take the shortcut; until then the partially rebuilt rows stay visible to queries. An event that can no longer be decoded stops the replay of that source; see [Changing the Fields of an Event](#changing-the-fields-of-an-event).
 
 The example below runs two versions of an application on the same files. The first keeps `UserProfile(id, name)`; the second adds `email`, so its `start` rebuilds the table, and the old users get their email from the stored events:
 

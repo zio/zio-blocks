@@ -155,14 +155,15 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
     } yield (res, cols, hash)
 
   // ---------------------------------------------------------------------------
-  // A custom store: delegates to another store, with its own addColumn, and an
-  // effect to run before each write of a source's watermark
+  // A custom store: delegates to another store, with its own addColumn, and
+  // effects to run before recreateTable and before each write of a watermark
   // ---------------------------------------------------------------------------
 
   final class AddColumnStore[A](
     underlying: ProjectionStore[A],
     onAddColumn: (String, String) => Task[Unit],
-    beforeSaveSeq: Task[Unit] = ZIO.unit
+    beforeSaveSeq: Task[Unit] = ZIO.unit,
+    beforeRecreate: Task[Unit] = ZIO.unit
   ) extends ProjectionStore[A] {
     def insert(a: A): Task[Unit]                                                                 = underlying.insert(a)
     def upsert(a: A): Task[Unit]                                                                 = underlying.upsert(a)
@@ -180,7 +181,7 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
       beforeSaveSeq *> underlying.updateLastProcessedSeqFor(source, seq)
     override def migrateLegacyWatermark(sources: List[String]): Task[Unit] =
       underlying.migrateLegacyWatermark(sources)
-    override def recreateTable(): Task[Unit]                                = underlying.recreateTable()
+    override def recreateTable(): Task[Unit]                                = beforeRecreate *> underlying.recreateTable()
     override def addColumn(columnName: String, sqlType: String): Task[Unit] =
       onAddColumn(columnName, sqlType)
   }
@@ -367,6 +368,22 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
           r  <- store.findById("old")
           h  <- store.getSchemaHash
         } yield assertTrue(r.isEmpty, h.contains(cur))
+      },
+      test("a failed recreateTable fails the rebuild and leaves the hash at rebuilding") {
+        for {
+          memory <- InMemoryProjectionStore.make[UserV1]
+          store   = new AddColumnStore[UserV1](
+                    memory,
+                    (_, _) => ZIO.unit,
+                    beforeRecreate = ZIO.fail(new RuntimeException("database is locked"))
+                  )
+          _   <- store.updateSchemaHash("old")
+          hub <- InMemEventStore.make[Any]
+          spec =
+            Projection[UserV1]("users").on[UserCreated].insert((e, ctx) => UserV1(ctx.entityId, e.name, e.age))
+          res  <- SchemaEvolution.rebuild(store, hub, spec, SchemaHash.compute[UserV1]).either
+          hash <- store.getSchemaHash
+        } yield assertTrue(res.isLeft, hash.contains("rebuilding"))
       },
       test("needsRebuild detects mismatch") {
         for {
