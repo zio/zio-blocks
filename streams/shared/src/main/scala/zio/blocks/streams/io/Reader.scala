@@ -1818,7 +1818,8 @@ object Reader {
      * Returns an `Async` that rewinds this reader to its start, like
      * [[Reader.SyncReader#reset]]. The default fails with
      * `UnsupportedOperationException`; [[Reader.unfoldAsync]] restarts from its
-     * initial state.
+     * initial state. Closing an interpreter-backed reader while its reset is
+     * pending fails that reset with an `IOException`.
      */
     def reset(): Async[Unit] = Async.fail(new UnsupportedOperationException("This reader does not support reset"))
 
