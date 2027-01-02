@@ -215,6 +215,22 @@ object AsyncInterpreterControlCoverageSpec extends StreamsBaseSpec {
       val cleanup = Async.cancelWithCleanup(reset.asInstanceOf[Pollable[Unit]])
       assertTrue(cleanup.block == (), source.resets.get == 1, source.closes.get == 1, interpreter.isClosed.block)
     },
+    test("closing an interpreter-backed reader settles its pending reset") {
+      val resetEntered = new Completer[Unit]
+      val resetGate    = new Completer[Unit]
+      val source       = new Source(Async.succeed(1)) {
+        override def reset(): Async[Unit] = { resetEntered.succeed(()); resetGate }
+      }
+      val reader = Reader.normalizeAsyncChild[Any](source, JvmType.Int)
+      val reset  = reader.reset().either.start
+      for {
+        _      <- zio.ZIO.fromFuture(implicit ec => resetEntered.toFuture)
+        closing = reader.close().asInstanceOf[Pollable[Unit]].poll(noop)
+        _       = resetGate.succeed(())
+        _      <- zio.ZIO.fromFuture(implicit ec => closing.toFuture)
+        result <- zio.ZIO.fromFuture(implicit ec => reset.toFuture)
+      } yield assertTrue(result.left.exists(_.isInstanceOf[IOException]))
+    },
     test("non-map lifecycle mutation is refused and closed queries are short-circuited") {
       val transformed = AsyncInterpreter.fromStream(Stream(1, 2).filter(_ => true))
       val source      = new Source(Async.succeed(1))

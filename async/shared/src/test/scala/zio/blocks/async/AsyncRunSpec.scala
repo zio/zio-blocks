@@ -251,6 +251,13 @@ object AsyncRunSpec extends ZIOSpecDefault {
         val pollable = driveWithFold(Async.deferCancelable[Pollable[Int]](() => value, () => ()))
         assertTrue(failed == FoldedFailure(boom), nulled == FoldedSuccess(null), pollable == FoldedSuccess(value))
       },
+      test("a throwing cancellation hook becomes the cleanup failure") {
+        val failure  = new RuntimeException("cancel-hook")
+        val deferred = Async.deferCancelable[Int](() => 42, () => throw failure)
+        val pending  = foldStep(deferred).asInstanceOf[FoldedPending[Int]].value
+        val cleanup  = pending.cancelWithCleanup()
+        assertTrue(driveWithFold(cleanup) == FoldedFailure(failure))
+      },
       test("cancel before the first drive prevents evaluation and invokes the hook once") {
         val evaluated = new AtomicInteger(0)
         val cancelled = new AtomicInteger(0)
@@ -365,6 +372,7 @@ object AsyncRunSpec extends ZIOSpecDefault {
           )
           .asInstanceOf[Pollable[Int]]
         val freshCleanup = driveWithFold(fresh.cancelWithCleanup())
+        val freshPoll    = foldStep(fresh.poll(AsyncTestSupport.noopRunnable))
 
         val failure = new RuntimeException("acquire")
         val failed  = Async
@@ -382,6 +390,7 @@ object AsyncRunSpec extends ZIOSpecDefault {
 
         assertTrue(
           freshCleanup == FoldedSuccess(()),
+          freshPoll == FoldedPending(fresh),
           freshAcquires.get() == 0,
           freshReleases.get() == 0,
           failedResult == FoldedFailure(failure),

@@ -59,6 +59,6 @@ private[telemetry] final class FormattedLogEmitter(
     )
     builder.clear()
     try writer.write(sb)
-    catch { case NonFatal(e) => System.err.println("[zio-blocks-telemetry] write error: " + e.getMessage) }
+    catch { case NonFatal(e) => InternalErrors.print("write", e) }
   }
 }

@@ -976,6 +976,18 @@ val header = Cookie.renderRequest(cookies) // "sessionId=abc123; userId=456"
 val req2   = cookies.foldLeft(Request.get(url))(_.addCookie(_))
 ```
 
+`Cookie.renderRequest` and `Request#addCookie` throw `IllegalArgumentException` when a name is empty or contains `;`, `=` or a control character, or when a value contains `;` or a control character (horizontal tab is allowed). Use `Cookie.renderRequestEither` to get the error as a `Left` instead, for example when a value comes from user input.
+
+Other characters are written as given, so you can send back a value a server set, including a quoted or base64 value. This check is looser than the one for response cookies.
+
+```scala mdoc:compile-only
+import zio.blocks.chunk.Chunk
+import zio.http._
+
+Cookie.renderRequestEither(Chunk(RequestCookie("token", "\"YWJjZA==\""))) // Right(token="YWJjZA==")
+Cookie.renderRequestEither(Chunk(RequestCookie("theme", "dark; admin=1"))) // Left(Invalid cookie value)
+```
+
 ---
 
 ## ResponseCookie

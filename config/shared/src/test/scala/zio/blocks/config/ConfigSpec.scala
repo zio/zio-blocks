@@ -167,6 +167,12 @@ object ConfigSpec extends ConfigBaseSpec {
           case Left(_) => assertTrue(false)
         }
       },
+      test("toString shows the value and source names but no source values") {
+        val env      = ConfigSource.fromMap(Map("port" -> "5432", "api.token" -> "hunter2"), "env")
+        val defaults = ConfigSource.fromMap(Map("host" -> "localhost"), "defaults")
+        val pm       = Config.loadWithProvenance[Db](env.orElse(defaults)).toOption.get
+        assertTrue(pm.toString == "ProvenanceMap(Db(localhost,5432),env|defaults)")
+      },
       test("dump produces formatted table") {
         val source = ConfigSource.fromMap(Map("host" -> "localhost", "port" -> "5432"), "test-src")
         val pm     = Config.loadWithProvenance[Db](source).toOption.get
@@ -207,6 +213,27 @@ object ConfigSpec extends ConfigBaseSpec {
           !dumped.contains("top-secret-value"),
           pm.provenanceOf("blob") == Maybe.present(
             Provenance.Resolved("test-src", "blob", Maybe.present("<secret>"))
+          )
+        )
+      },
+      test("copy keeps Secret fields redacted") {
+        val source = ConfigSource.fromMap(
+          Map("blob" -> "top-secret-value", "host" -> "localhost"),
+          "test-src"
+        )
+        val pm     = Config.loadWithProvenance[NeutralSecret](source).toOption.get
+        val copied = pm.copy(value = pm.value.host)
+        val dumped = copied.dump()
+        assertTrue(
+          copied.value == "localhost",
+          dumped.contains("localhost"),
+          dumped.contains("<secret>"),
+          !dumped.contains("top-secret-value"),
+          copied.provenanceOf("blob") == Maybe.present(
+            Provenance.Resolved("test-src", "blob", Maybe.present("<secret>"))
+          ),
+          copied.provenanceOf("host") == Maybe.present(
+            Provenance.Resolved("test-src", "host", Maybe.present("localhost"))
           )
         )
       }

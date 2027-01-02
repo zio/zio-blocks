@@ -67,7 +67,7 @@ private[telemetry] final class FileLogWriter private (
             while (buf.hasRemaining) channel.write(buf)
           } catch {
             case e: IOException =>
-              System.err.println("[zio-blocks-telemetry] file write error: " + e.getMessage)
+              InternalErrors.print("file write", e)
           }
           return
         }
@@ -104,7 +104,7 @@ private[telemetry] final class FileLogWriter private (
         while (buf.hasRemaining) channel.write(buf)
       } catch {
         case e: IOException =>
-          System.err.println("[zio-blocks-telemetry] file write error: " + e.getMessage)
+          InternalErrors.print("file write", e)
       }
     } finally lock.unlock()
   }
@@ -112,14 +112,14 @@ private[telemetry] final class FileLogWriter private (
   override def flush(): Unit = {
     lock.lock()
     try channel.force(false)
-    catch { case e: IOException => System.err.println("[zio-blocks-telemetry] flush error: " + e.getMessage) }
+    catch { case e: IOException => InternalErrors.print("flush", e) }
     finally lock.unlock()
   }
 
   override def close(): Unit = {
     lock.lock()
     try channel.close()
-    catch { case e: IOException => System.err.println("[zio-blocks-telemetry] close error: " + e.getMessage) }
+    catch { case e: IOException => InternalErrors.print("close", e) }
     finally lock.unlock()
   }
 }

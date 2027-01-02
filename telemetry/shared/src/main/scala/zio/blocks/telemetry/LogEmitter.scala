@@ -106,7 +106,7 @@ private[telemetry] final class StandardLogEmitter(
             processors(i).onEmit(record)
           } catch {
             case NonFatal(e) =>
-              System.err.println("[zio-blocks-telemetry] logging error: " + e.getMessage)
+              InternalErrors.print("logging", e)
           }
         }
         i += 1

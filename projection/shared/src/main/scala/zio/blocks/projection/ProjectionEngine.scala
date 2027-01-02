@@ -210,10 +210,15 @@ final class ProjectionEngine private[projection] (
    * that the change can be handled without a full rebuild.
    *
    * When the stored rows are out of date and every action of `migration` adds a
-   * top-level field, the engine adds the new columns with
-   * `ALTER TABLE ADD COLUMN` instead of replaying the events. The existing rows
-   * get `NULL` in the new columns, whatever default the migration gives. For
-   * any other migration, it rebuilds the rows from the events as usual.
+   * top-level field that is an `Option` or a `Maybe` in `New`, the engine adds
+   * the new columns with `ALTER TABLE ADD COLUMN` instead of replaying the
+   * events. The existing rows read back as `None` or `Maybe.absent` in the new
+   * fields, whatever default the migration gives. For any other migration,
+   * including one that adds both optional and other fields, it rebuilds the
+   * rows from the events as usual.
+   *
+   * An engine without event stores does neither: it keeps the rows and their
+   * schema hash as they are.
    *
    * The engine takes the shortcut only when the migration's source schema
    * matches the schema hash saved with the rows and its target schema matches

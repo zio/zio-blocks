@@ -418,6 +418,10 @@ object YamlReaderSpec extends SchemaBaseSpec {
         val input  = "val: foo#bar"
         val result = YamlReader.read(input)
         assertTrue(result == Yaml.Mapping.fromStringKeys("val" -> Yaml.Scalar("foo#bar")))
+      },
+      test("brackets and colons in a comment inside a flow collection are ignored") {
+        val result = YamlReader.read("[a, # ]}: not a key\n b]")
+        assertTrue(result == Yaml.Sequence(Yaml.Scalar("a"), Yaml.Scalar("b")))
       }
     ),
     suite("CRLF line endings")(

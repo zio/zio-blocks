@@ -35,11 +35,14 @@ private[async] final class CancellationCleanup {
   private var observed                 = false
   private var primaryCleanup: Supplied = null
   private var started                  = false
+  private var observerBatch: AnyRef    = null
 
   /** The joined cleanup, as the `Async` that `cancelWithCleanup` returns. */
   val effect: Async[Unit] = new Pollable[Unit] with FanOutSafe {
     def poll(onComplete: Runnable): Async[Unit] = {
+      val batch    = Async.currentCancellationBatch
       val cleanups = CancellationCleanup.this.synchronized {
+        if (batch ne null) observerBatch = batch
         observed = true
         claimCleanups()
       }
@@ -151,6 +154,12 @@ private[async] final class CancellationCleanup {
       if (handoff eq null) handoff = new Supplied(value)
       claimCleanups()
     }
-    if (cleanups ne null) driveCleanups(cleanups._1, cleanups._2)
+    if (cleanups ne null) {
+      // A late handoff arrives on another thread: drive it in the observer's batch, or a
+      // cleanup that joins that batch would await itself.
+      val batch = synchronized(observerBatch)
+      if (batch eq null) driveCleanups(cleanups._1, cleanups._2)
+      else Async.withCancellationBatch(batch)(driveCleanups(cleanups._1, cleanups._2))
+    }
   }
 }

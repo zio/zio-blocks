@@ -16,6 +16,8 @@
 
 package zio.blocks.schema.xml
 
+import zio.blocks.chunk.Chunk
+import zio.blocks.schema.{Modifier, Schema}
 import zio.test._
 import scala.util.Try
 
@@ -60,6 +62,40 @@ object XmlRoundTripSpec extends ZIOSpecDefault {
       val parsed2Result = Try(XmlReader.read(written)).toEither
       val parsed2       = parsed2Result.getOrElse(throw new Exception("Failed to parse written Sitemap XML"))
       assertTrue(parsed1 == parsed2)
-    }
+    },
+    suite("whitespace characters (issue #2186)")(
+      test("newline, tab and carriage return in an attribute round-trip") {
+        val elem = Xml.Element(XmlName("msg"), Chunk((XmlName("text"), "a\nb\tc\rd\r\ne f")), Chunk.empty)
+        val out  = XmlWriter.write(elem)
+        assertTrue(
+          out == """<msg text="a&#10;b&#9;c&#13;d&#13;&#10;e f"/>""",
+          XmlReader.read(out) == elem
+        )
+      },
+      test("whitespace in a namespace URI is written as character references") {
+        val elem = Xml.Element(XmlName("root", None, Some("urn:a\tb")), Chunk.empty, Chunk.empty)
+        val out  = XmlWriter.write(elem)
+        assertTrue(out == """<root xmlns="urn:a&#9;b"/>""", XmlReader.read(out) == elem)
+      },
+      test("carriage return in text is written as a character reference; newline and tab stay literal") {
+        val elem = Xml.Element("msg", Xml.Text("a\r\nb\rc\td"))
+        val out  = XmlWriter.write(elem)
+        assertTrue(
+          out == "<msg>a&#13;\nb&#13;c\td</msg>",
+          XmlReader.read(out, ReaderConfig(preserveWhitespace = true)) == elem
+        )
+      },
+      test("codec round-trips whitespace in an attribute field and a text field") {
+        val codec = Schema[Note].derive(XmlFormat)
+        val notes = List(Note("a\nb\tc\rd", "e\r\nf\tg"), Note("\n\t\r", "\r"), Note("plain text", "plain text"))
+        assertTrue(notes.forall(note => codec.decode(codec.encode(note)) == Right(note)))
+      }
+    )
   )
+
+  case class Note(@Modifier.config("xml.attribute", "") text: String, body: String)
+
+  object Note {
+    implicit val schema: Schema[Note] = Schema.derived
+  }
 }

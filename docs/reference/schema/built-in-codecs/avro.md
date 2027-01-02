@@ -329,6 +329,8 @@ Whole-message decoding (`decode(Array[Byte])`, `decode(input, from, to)`, `decod
 
 Collections and maps decode standard Avro block sequences, including negative-count blocks followed by their byte size. The decoder enforces `AvroCodec.maxCollectionSize`, rejects malformed negative block sizes and `Long.MinValue` block counts, and bounds nesting at `AvroCodec.maxNestingDepth` (512 levels), returning a `Left` with `Maximum recursion depth exceeded` for deeper input instead of overflowing the stack.
 
+`Unit`, a case class without fields, and records made only of such values take zero bytes, so the size of the input does not bound how many of them it declares. The decoder therefore accepts at most `AvroCodec.maxZeroSizeElements` (1048576) zero-byte elements and map entries in one value, counted across all blocks and nested collections. A larger count returns a `Left` before the block is decoded, with `Expected zero-byte collection elements not greater than 1048576, got <n>` (`map` for a map). Encoding is not limited, so a `List[Unit]` longer than the limit encodes but does not decode. Elements that take at least one byte are not affected.
+
 The how-to guide [Encode and Decode Records with Avro](../../../guides/encode-and-decode-records-with-avro.md) shows the full round trip with another Avro library.
 
 ---

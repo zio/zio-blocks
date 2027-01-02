@@ -42,8 +42,9 @@ object ToElements {
 
   /**
    * Produces one [[Dom.Text]] node holding the `String`, which escapes it when
-   * rendered, except inside `<script>` or `<style>`, whose text renders without
-   * escaping, so never interpolate untrusted values there.
+   * rendered. A `Script` or `Style` element renders its text without escaping,
+   * so `html"..."` does not use this instance inside `<script>` or `<style>`: a
+   * `String` there does not compile.
    */
   implicit val stringToElements: ToElements[String] = new ToElements[String] {
     def toElements(a: String): Chunk[Dom] = Chunk(Dom.Text(a))

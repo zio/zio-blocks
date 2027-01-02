@@ -350,7 +350,7 @@ private[telemetry] object LogMacros {
                     try state.logger.emit(finalRecord)
                     catch {
                       case NonFatal(e) =>
-                        System.err.println(s"[zio-blocks-telemetry] logging error: ${e.getMessage}")
+                        InternalErrors.print("logging", e)
                     }
                   }
                 }
