@@ -19,18 +19,19 @@ The migration system is split into three layers:
 Migration[A, B]
   ├── sourceSchema: Schema[A]
   ├── targetSchema: Schema[B]
-  └── dynamicMigration: DynamicMigration
-         └── actions: Chunk[MigrationAction]
-                ├── AddField / DropField / RenameField
-                ├── TransformField / ChangeFieldType
-                ├── MandateField / OptionalizeField
-                ├── RenameCase / TransformCase
-                ├── MigrateField
-                ├── TransformElements / TransformKeys / TransformValues
-                └── Irreversible
+  ├── dynamicMigration: DynamicMigration
+  │      └── actions: Chunk[MigrationAction]
+  │             ├── AddField / DropField / RenameField
+  │             ├── TransformField / ChangeFieldType
+  │             ├── MandateField / OptionalizeField
+  │             ├── RenameCase / TransformCase
+  │             ├── MigrateField
+  │             ├── TransformElements / TransformKeys / TransformValues
+  │             └── Irreversible
+  └── plan: MigrationPlan (Specialized / DynamicFallback(reason))
 ```
 
-`Migration` is the user-facing entry point. `DynamicMigration` is the data representation you can inspect, compose, reverse, or apply dynamically. It has no `Schema` yet, so it cannot be encoded with a codec the way a `DynamicPatch` can.
+`Migration` is the user-facing entry point. It compiles its `plan` once, when it is built, and runs that plan for every value. `DynamicMigration` remains the canonical, inspectable data representation and the fallback for every case specialization cannot reproduce exactly. It has no `Schema` yet, so it cannot be encoded with a codec the way a `DynamicPatch` can.
 
 ## Creating a Migration
 
@@ -58,7 +59,7 @@ val migration: Migration[PersonV1, PersonV2] =
     .build
 ```
 
-Applying the migration converts the source value to [`DynamicValue`](./dynamic-value.md), applies the dynamic actions, then converts the result back into the target type:
+Applying the migration runs its compiled [`MigrationPlan`](#execution-plans). For the common record case the plan reads and writes fields directly through macro-generated field accesses and a constructor call, or through schema register layouts, so most migrations never build a `DynamicValue`. Every plan returns the same result and the same structured errors as the dynamic path:
 
 ```scala mdoc:compile-only
 import zio.blocks.schema._
@@ -107,7 +108,7 @@ This is best-effort at runtime. Actions that lose information (for example `Tran
 
 ### Composition
 
-Migrations compose with `++` or `andThen`:
+Migrations compose with `++` or `andThen`. The composed migration is specialized only when this migration's target schema equals `that`'s source schema, so the shared schema boundary is validated; otherwise it runs the canonical dynamic path:
 
 ```scala mdoc:compile-only
 import zio.blocks.schema._
@@ -235,6 +236,40 @@ def build(using ev: MigrationComplete[A, B, Changeset]): Migration[A, B]
 If the migration is incomplete, the code fails to compile.
 
 This validated `build` step is the public completion path for `MigrationBuilder`. If you need unvalidated or dynamically assembled migrations, work at the `DynamicMigration` layer and wrap it with `Migration.fromDynamic`.
+
+## Execution plans
+
+Every `Migration` compiles a `MigrationPlan` once, when it is built, and exposes it as `migration.plan`:
+
+| Plan | Meaning |
+|---|---|
+| `MigrationPlan.Specialized` | The migration runs a compiled plan over fields directly, without building a `DynamicValue`. |
+| `MigrationPlan.DynamicFallback(reason)` | The canonical `DynamicValue` path; `reason` explains why specialization was skipped. |
+
+`plan.isSpecialized` is `true` for specialized plans, and `plan.fallbackReason` is `Some(reason)` for `DynamicFallback`. Plans are diagnostic metadata: specialized and dynamic execution agree on result values and structured `SchemaError`s (same error kind and path).
+
+```scala mdoc:compile-only
+import zio.blocks.schema._
+import zio.blocks.schema.migration._
+
+case class PersonV1(name: String)
+case class PersonV2(name: String, age: Int)
+
+object PersonV1 { implicit val schema: Schema[PersonV1] = Schema.derived }
+object PersonV2 { implicit val schema: Schema[PersonV2] = Schema.derived }
+
+val migration = Migration
+  .newBuilder[PersonV1, PersonV2]
+  .addField(_.age, SchemaExpr.literal(0))
+  .build
+
+if (migration.plan.isSpecialized) println("specialized plan")
+else println(s"dynamic fallback: ${migration.plan.fallbackReason.getOrElse("")}")
+```
+
+Supported specialized record actions are `AddField` with a literal default, `DropField`, `RenameField`, and `TransformField`/`ChangeFieldType` with a literal expression, plus unchanged same-name fields. The following select `DynamicFallback`: nested selectors, variant actions (`RenameCase`/`TransformCase`), `MandateField`/`OptionalizeField`, `MigrateField`, collection/map actions, non-literal expressions, non-primitive literal defaults, field types that are unsafe to share (such as dynamic or wrapper fields), and invalid action sequences. Specialization applies to supported record migrations, including Scala 3 structural record types.
+
+Specialized execution has three observable consequences of its design: unchanged object fields are passed by reference (as a hand-written `B(a.name, a.address)` would), literal defaults are decoded once and reused for every call, and the builder path assumes the schemas' record bindings match the case class's standard constructor and field accessors. Literal defaults are limited to primitive values (`DynamicValue.Primitive`) for that reason; non-primitive literal defaults stay on the dynamic path. Schemas built by hand with custom `Binding.Record`s should use `Migration.fromDynamic` so the register plan observes those bindings.
 
 ## `DynamicMigration`
 
