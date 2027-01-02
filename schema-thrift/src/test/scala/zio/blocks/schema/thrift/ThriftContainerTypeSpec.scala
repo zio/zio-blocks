@@ -205,9 +205,18 @@ object ThriftContainerTypeSpec extends SchemaBaseSpec {
           p.writeSetBegin(new TSet(TType.I32, 1))
           p.writeI32(2)
         }
+        def setField(id: Short): Array[Byte] = written { p =>
+          p.writeFieldBegin(new TField("values", TType.SET, id))
+          p.writeSetBegin(new TSet(TType.I64, 1))
+          p.writeI64(5L)
+          p.writeFieldStop()
+        }
+        val union = Schema.derived[String | List[Long]] // List is case id 2
         assertTrue(
           Schema[List[Set[Int]]].derive(ThriftFormat).decode(bytes) == Right(List(Set(7))),
-          Schema[Map[Set[Int], List[Int]]].derive(ThriftFormat).decode(mapBytes) == Right(Map(Set(1) -> List(2)))
+          Schema[Map[Set[Int], List[Int]]].derive(ThriftFormat).decode(mapBytes) == Right(Map(Set(1) -> List(2))),
+          Schema[Readings].derive(ThriftFormat).decode(setField(1)) == Right(Readings(List(5L))),
+          union.derive(ThriftFormat).decode(setField(2)) == Right(List(5L))
         )
       },
       test("reads binary as string and string as binary") {
@@ -224,7 +233,12 @@ object ThriftContainerTypeSpec extends SchemaBaseSpec {
           Schema[List[BigInt]].derive(ThriftFormat).decode(strings) == Right(List(BigInt(42)))
         )
       },
-      test("reads wrapper elements labelled struct by 0.0.58 and earlier") {
+      test("reads wrappers labelled struct by 0.0.58 and earlier") {
+        val field = written { p =>
+          p.writeFieldBegin(new TField("_1", TType.STRUCT, 1))
+          p.writeI64(5L)
+          p.writeFieldStop()
+        }
         val list = written { p =>
           p.writeListBegin(new TList(TType.STRUCT, 1))
           p.writeI64(5L)
@@ -236,7 +250,8 @@ object ThriftContainerTypeSpec extends SchemaBaseSpec {
         }
         assertTrue(
           Schema[List[Id]].derive(ThriftFormat).decode(list) == Right(List(Id(5L))),
-          Schema[Map[Id, Id]].derive(ThriftFormat).decode(map) == Right(Map(Id(1L) -> Id(2L)))
+          Schema[Map[Id, Id]].derive(ThriftFormat).decode(map) == Right(Map(Id(1L) -> Id(2L))),
+          Schema.derived[Tuple1[Id]].derive(ThriftFormat).decode(field) == Right(Tuple1(Id(5L)))
         )
       }
     ),

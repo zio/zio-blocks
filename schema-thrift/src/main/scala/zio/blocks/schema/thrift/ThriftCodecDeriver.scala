@@ -44,9 +44,9 @@ import scala.util.control.NonFatal
  * not match its schema type is skipped, so a missing field uses its default
  * value (or `None` for an `Option`) and a missing required field fails. A
  * non-empty list or map whose element, key or value type on the wire does not
- * match the schema fails; a `set` is read as a `list`, the `struct` label that
- * versions up to 0.0.58 wrote for wrappers is accepted, and an empty list or
- * map may declare any type.
+ * match the schema fails, and an empty one may declare any type. In fields,
+ * variant cases, elements, keys and values, a `set` is read as a `list` and the
+ * `struct` label that versions up to 0.0.58 wrote for wrappers is accepted.
  */
 object ThriftCodecDeriver extends Deriver[ThriftCodec] {
   // Existential type aliases for internal use
@@ -148,6 +148,7 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
             offset,
             Reflect.typeTag(fieldReflect),
             getThriftType(fieldReflect),
+            fieldReflect.isWrapper,
             fieldReflect.getDefaultValue,
             fieldReflect.isOption
           )
@@ -172,7 +173,7 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
               val fieldIdx = field.id - 1
               if (fieldIdx >= 0 && fieldIdx < len) {
                 val fieldInfo = fields(fieldIdx)
-                if (field.`type` == fieldInfo.tType) {
+                if (isReadableAs(field.`type`, fieldInfo.tType, fieldInfo.isWrapper)) {
                   seen(fieldIdx) = true
                   try {
                     val codec  = fieldInfo.codec
@@ -275,6 +276,7 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         private val discriminator = variantBinding.discriminator
         private val caseCodecs    = codecs
         private val tTypes        = cases.map(c => getThriftType(c.value)).toArray
+        private val wrappers      = cases.map(_.value.isWrapper).toArray
 
         def decodeValue(protocol: TProtocol): A = {
           protocol.incrementRecursionDepth()
@@ -282,7 +284,7 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
             val field   = protocol.readFieldBegin()
             val caseIdx = field.id - 1
             if (caseIdx >= 0 && caseIdx < caseCodecs.length) {
-              if (field.`type` != tTypes(caseIdx)) {
+              if (!isReadableAs(field.`type`, tTypes(caseIdx), wrappers(caseIdx))) {
                 skipField(protocol, field.`type`)
                 protocol.readFieldEnd()
                 error(
@@ -503,9 +505,9 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
     if (tType != TType.VOID) TProtocolUtil.skip(protocol, tType)
 
   /**
-   * Whether a list element, map key or map value labelled `actual` on the wire
-   * has the layout of `expected`. A `set` is laid out like a `list`, and
-   * versions up to 0.0.58 labelled every wrapper `struct`.
+   * Whether a field, variant case, list element, map key or map value labelled
+   * `actual` on the wire has the layout of `expected`. A `set` is laid out like
+   * a `list`, and versions up to 0.0.58 labelled every wrapper `struct`.
    */
   private def isReadableAs(actual: Byte, expected: Byte, isWrapper: Boolean): Boolean =
     actual == expected ||
@@ -951,6 +953,7 @@ private class FieldInfo(
   val offset: RegisterOffset.RegisterOffset,
   val typeTag: Int,
   val tType: Byte,
+  val isWrapper: Boolean,
   defaultValue: Option[?],
   val isOption: Boolean
 ) {
