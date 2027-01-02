@@ -18,12 +18,14 @@ package zio.blocks.sql
 
 import java.lang.reflect.{InvocationHandler, Method, Proxy}
 import java.sql.{Connection, SQLException}
+import java.util.concurrent.Executor
 import scala.collection.mutable.ListBuffer
 
 /**
  * A fake pooled `Connection` that records the calls which change or end it.
- * `close()` hands it back to the pool (counted by `returned`). A call named in
- * `failing` is recorded and then throws `SQLException("<name> failed")`.
+ * `close()` hands it back to the pool (counted by `returned`) unless it was
+ * aborted first. A call named in `failing` is recorded and then throws
+ * `SQLException("<name> failed")`.
  */
 final class RecordingConnection(failing: Set[String] = Set.empty) {
   val calls: ListBuffer[String] = ListBuffer.empty
@@ -32,6 +34,7 @@ final class RecordingConnection(failing: Set[String] = Set.empty) {
   private var autoCommit = true
   private var readOnly   = false
   private var isolation  = Connection.TRANSACTION_SERIALIZABLE
+  private var aborted    = false
 
   private def call(name: String, rendered: String): Unit = {
     calls += rendered
@@ -67,9 +70,13 @@ final class RecordingConnection(failing: Set[String] = Set.empty) {
       case "commit" | "rollback" =>
         call(method.getName, method.getName)
         null
+      case "abort" =>
+        call("abort", "abort")
+        args(0).asInstanceOf[Executor].execute(() => aborted = true)
+        null
       case "close" =>
         call("close", "close")
-        returned += 1
+        if (!aborted) returned += 1
         null
       case "isWrapperFor" => java.lang.Boolean.FALSE
       case other          => throw new UnsupportedOperationException(other)
@@ -80,6 +87,9 @@ final class RecordingConnection(failing: Set[String] = Set.empty) {
     Proxy
       .newProxyInstance(getClass.getClassLoader, Array(classOf[Connection]), handler)
       .asInstanceOf[Connection]
+
+  /** The calls made from the first call named `name` on. */
+  def callsFrom(name: String): List[String] = calls.toList.dropWhile(_ != name)
 
   def count(name: String): Int = calls.count(_ == name)
 }
