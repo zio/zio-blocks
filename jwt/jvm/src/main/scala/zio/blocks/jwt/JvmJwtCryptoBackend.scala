@@ -16,9 +16,16 @@
 
 package zio.blocks.jwt
 
-import java.security.{KeyFactory, MessageDigest, PrivateKey, PublicKey, Signature}
+import java.security.{AlgorithmParameters, KeyFactory, MessageDigest, PrivateKey, PublicKey, Signature}
 import java.security.interfaces.{ECKey, RSAPrivateKey, RSAPublicKey}
-import java.security.spec.{MGF1ParameterSpec, PKCS8EncodedKeySpec, PSSParameterSpec, X509EncodedKeySpec}
+import java.security.spec.{
+  ECGenParameterSpec,
+  ECParameterSpec,
+  MGF1ParameterSpec,
+  PKCS8EncodedKeySpec,
+  PSSParameterSpec,
+  X509EncodedKeySpec
+}
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -51,10 +58,11 @@ object JvmJwtCryptoBackend extends JwtCryptoBackend {
    * a PKCS#8 DER Ed25519 private key.
    *
    * It returns `InvalidKey` for an `HS*` secret that is too short, an RSA key
-   * under 2048 bits, a P-256, P-384 or P-521 key used with the wrong `ES*`
-   * algorithm, an Ed448 key for `EdDSA`, a key of the wrong type, and a key it
-   * cannot decode. It returns `UnsupportedAlgorithm` when the JDK has no
-   * implementation of the algorithm.
+   * under 2048 bits, an EC key that is not on the curve of the `ES*` algorithm
+   * (P-256, P-384 or P-521, compared by all domain parameters, so another curve
+   * of the same size is rejected too), an Ed448 key for `EdDSA`, a key of the
+   * wrong type, and a key it cannot decode. It returns `UnsupportedAlgorithm`
+   * when the JDK has no implementation of the algorithm.
    */
   def sign(data: Array[Byte], key: Array[Byte], alg: Algorithm): Either[JwtError, Array[Byte]] =
     withCrypto {
@@ -72,13 +80,13 @@ object JvmJwtCryptoBackend extends JwtCryptoBackend {
         case Algorithm.PS512 =>
           signWithPss(data, key, "SHA512withRSA/PSS", "SHA-512", MGF1ParameterSpec.SHA512, 64, alg)
         case Algorithm.ES256 =>
-          validateEcPrivateKey(key, 256, alg)
+          validateEcPrivateKey(key, alg)
           EcdsaDer.derToP1363(signWithSignature(data, key, "SHA256withECDSA", "EC", None, alg), 32)
         case Algorithm.ES384 =>
-          validateEcPrivateKey(key, 384, alg)
+          validateEcPrivateKey(key, alg)
           EcdsaDer.derToP1363(signWithSignature(data, key, "SHA384withECDSA", "EC", None, alg), 48)
         case Algorithm.ES512 =>
-          validateEcPrivateKey(key, 521, alg)
+          validateEcPrivateKey(key, alg)
           EcdsaDer.derToP1363(signWithSignature(data, key, "SHA512withECDSA", "EC", None, alg), 66)
         case Algorithm.EdDSA => signWithSignature(data, key, "Ed25519", "EdDSA", None, alg)
       }
@@ -109,13 +117,13 @@ object JvmJwtCryptoBackend extends JwtCryptoBackend {
         case Algorithm.PS512 =>
           verifyWithPss(data, signature, key, "SHA512withRSA/PSS", "SHA-512", MGF1ParameterSpec.SHA512, 64, alg)
         case Algorithm.ES256 =>
-          validateEcPublicKey(key, 256, alg)
+          validateEcPublicKey(key, alg)
           verifyWithSignature(data, EcdsaDer.p1363ToDer(signature, 32), key, "SHA256withECDSA", "EC", None, alg)
         case Algorithm.ES384 =>
-          validateEcPublicKey(key, 384, alg)
+          validateEcPublicKey(key, alg)
           verifyWithSignature(data, EcdsaDer.p1363ToDer(signature, 48), key, "SHA384withECDSA", "EC", None, alg)
         case Algorithm.ES512 =>
-          validateEcPublicKey(key, 521, alg)
+          validateEcPublicKey(key, alg)
           verifyWithSignature(data, EcdsaDer.p1363ToDer(signature, 66), key, "SHA512withECDSA", "EC", None, alg)
         case Algorithm.EdDSA => verifyWithSignature(data, signature, key, "Ed25519", "EdDSA", None, alg)
       }
@@ -272,26 +280,44 @@ object JvmJwtCryptoBackend extends JwtCryptoBackend {
       throw new IllegalArgumentException(s"${alg.name} RSA key too weak: $bits bits, minimum $minBits bits required")
   }
 
-  private def validateEcPrivateKey(keyBytes: Array[Byte], expectedFieldBits: Int, alg: Algorithm): Unit = {
-    val key = loadPrivateKey(keyBytes, "EC")
-    validateEcFieldSize(key, expectedFieldBits, alg)
-  }
+  private def validateEcPrivateKey(key: Array[Byte], alg: Algorithm): Unit =
+    validateEcCurve(loadPrivateKey(key, "EC"), alg)
 
-  private def validateEcPublicKey(keyBytes: Array[Byte], expectedFieldBits: Int, alg: Algorithm): Unit = {
-    val key = loadPublicKey(keyBytes, "EC")
-    validateEcFieldSize(key, expectedFieldBits, alg)
-  }
+  private def validateEcPublicKey(key: Array[Byte], alg: Algorithm): Unit =
+    validateEcCurve(loadPublicKey(key, "EC"), alg)
 
-  private def validateEcFieldSize(key: java.security.Key, expectedFieldBits: Int, alg: Algorithm): Unit =
+  // The field size alone does not identify a curve: secp256k1 and brainpoolP256r1
+  // have the size of P-256, and a security provider may supply such keys.
+  private[jwt] def validateEcCurve(key: java.security.Key, alg: Algorithm): Unit =
     key match {
       case ec: ECKey =>
-        val fieldSize = ec.getParams.getCurve.getField.getFieldSize
-        if (fieldSize != expectedFieldBits)
-          throw new IllegalArgumentException(
-            s"${alg.name} EC key curve mismatch: field size $fieldSize bits, expected $expectedFieldBits bits"
-          )
+        val (name, expected) = alg match {
+          case Algorithm.ES256 => ("secp256r1", p256)
+          case Algorithm.ES384 => ("secp384r1", p384)
+          case _               => ("secp521r1", p521)
+        }
+        if (!sameCurve(ec.getParams, expected))
+          throw new IllegalArgumentException(s"${alg.name} EC key curve mismatch: expected $name")
       case _ => ()
     }
+
+  private lazy val p256: ECParameterSpec = namedCurve("secp256r1")
+  private lazy val p384: ECParameterSpec = namedCurve("secp384r1")
+  private lazy val p521: ECParameterSpec = namedCurve("secp521r1")
+
+  private def namedCurve(name: String): ECParameterSpec = {
+    val parameters = AlgorithmParameters.getInstance("EC")
+    parameters.init(new ECGenParameterSpec(name))
+    parameters.getParameterSpec(classOf[ECParameterSpec])
+  }
+
+  // `ECParameterSpec` has no `equals`. `EllipticCurve.equals` compares the
+  // field, `a` and `b`, and ignores the optional seed.
+  private def sameCurve(actual: ECParameterSpec, expected: ECParameterSpec): Boolean =
+    actual.getCurve == expected.getCurve &&
+      actual.getGenerator == expected.getGenerator &&
+      actual.getOrder == expected.getOrder &&
+      actual.getCofactor == expected.getCofactor
 }
 
 private[jwt] object JvmJwtInit {

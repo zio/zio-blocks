@@ -39,7 +39,10 @@ object HoconParser {
    * Parse a HOCON string and return the resolved AST. Objects, arrays and
    * dotted key paths nested deeper than `MaxNestingDepth` (256) containers, and
    * substitution chains longer than that, are rejected with an error instead of
-   * overflowing the stack.
+   * overflowing the stack. The values that substitutions expand to are limited
+   * to a total of 1 MiB: each substitution is charged for its keys and text,
+   * and at least 1 for every value in it, including empty strings, arrays and
+   * objects.
    *
    * @param includeCallback
    *   returns the text of the resource named in an `include "file"` directive,
@@ -705,20 +708,22 @@ object HoconParser {
         Right(HoconValue.Str(sb.toString))
     }
 
+  // The expansion budget charge for `v`. Every node costs at least 1, so empty
+  // strings, arrays and objects can't be multiplied for free.
   private def hoconValueSize(v: HoconValue): Long = v match {
-    case HoconValue.Str(s)      => s.length.toLong
+    case HoconValue.Str(s)      => math.max(1L, s.length.toLong)
     case HoconValue.Num(_)      => hoconValueToString(v).length.toLong
     case HoconValue.Bool(_)     => 5L
     case HoconValue.Null        => 4L
     case HoconValue.Obj(fields) =>
-      fields.foldLeft(0L) { case (acc, (key, value)) =>
+      fields.foldLeft(1L) { case (acc, (key, value)) =>
         val next   = acc + key.length.toLong
         val capped = if (next < 0L) Long.MaxValue else next
         val size   = hoconValueSize(value)
         if (capped > Long.MaxValue - size) Long.MaxValue else capped + size
       }
     case HoconValue.Arr(elements) =>
-      elements.foldLeft(0L) { (acc, value) =>
+      elements.foldLeft(1L) { (acc, value) =>
         val size = hoconValueSize(value)
         if (acc > Long.MaxValue - size) Long.MaxValue else acc + size
       }

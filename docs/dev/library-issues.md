@@ -4890,6 +4890,8 @@ println(ConfigSource.fromFile(appConf.toString).map(_.all("").keys.toList.sorted
 
 ### config: `ProvenanceMap` prints the raw value of a `Secret` field
 
+**Status.** Fixed on `main`, not yet released: `Config.loadWithProvenance` records the `Secret` paths, and `ProvenanceMap#copy` now keeps them (it used to drop them, so a copy printed those values again). The text below describes 0.0.56.
+
 Found 2026-10-21 while writing the how-to guide `docs/guides/load-configuration-files.md` (backlog H-34), on `main` at `7ebf5bca`. The code is the same at tag `v0.0.56`. Verified by running.
 
 **Summary.** A field typed `Secret` prints as `<secret>` in the decoded case class, but the provenance of the same load shows its value in clear: `ProvenanceMap#provenanceOf` returns a `Provenance.Resolved` whose `toString` includes the raw text, and `ProvenanceMap#dump` hides a value only when its key name looks sensitive, whatever the field's type. `docs/reference/config/config-source.md` ("Redaction is name-based only") tells readers to "use `Secret`" for "values that must never be printed regardless of key", which `dump` does not honour.
@@ -9879,7 +9881,7 @@ println(Cookie.renderResponseEither(ResponseCookie("session", "abc123", path = S
 
 **Impact.** Low when the attributes are constants. A server that takes `Domain` or `Path` from a tenant setting or a request (multi-tenant hosting, a path built from a user-named folder) lets that input add or override cookie attributes, such as downgrading `SameSite` or lengthening `Max-Age`. The new Scaladoc of `renderResponseEither` names this as a known bug.
 
-**Request side.** `Cookie.renderRequest` checks nothing at all, so `Request#addCookie` with a `;` in a value adds a second cookie: `Request.get(URL.parse("/cart").toOption.get).addCookie(RequestCookie("theme", "dark; session=forged"))` writes `cookie: theme=dark; session=forged`, and its `cookies` reads back `Chunk(RequestCookie(theme,dark),RequestCookie(session,forged))` (run on 3.9.0 and 2.13.18). Its Scaladoc describes this; fixing the response side should check request cookies the same way (`renderRequest` returning an `Either`, or `RequestCookie` validating its fields).
+**Request side (fixed after 0.0.56).** In 0.0.56, `Cookie.renderRequest` checks nothing, so `Request#addCookie` with a `;` in a value adds a second cookie: `Request.get(URL.parse("/cart").toOption.get).addCookie(RequestCookie("theme", "dark; session=forged"))` writes `cookie: theme=dark; session=forged`, and its `cookies` reads back `Chunk(RequestCookie(theme,dark),RequestCookie(session,forged))` (run on 3.9.0 and 2.13.18). `renderRequest` (and so `addCookie`) now throws `IllegalArgumentException`, and the new `renderRequestEither` returns `Left`, for an empty name, a `;`, `=` or control character in a name, or a `;` or control character (except tab) in a value.
 
 **Test gap.** `CookieSpec` "renders cookie with all attributes" (`http-model/shared/src/test/scala/zio/http/CookieSpec.scala:201`) uses only safe attribute values; no test has a `;`, a space or a control character in `expires`, `domain` or `path`.
 
@@ -11038,6 +11040,8 @@ Impact of both: cross-built code that builds a tuple from a single-element tuple
 
 ### html: `html"..."` treats any value after `=` as an attribute value, also in text and scripts
 
+**Fixed** (#2191). The macro takes each value's position from the run-time parser, so `=` in text or in a script no longer makes a value an attribute value. Inside `<script>` and `<style>` a `String` does not compile; use `js"..."` or `css"..."`. The rest of this entry describes 0.0.56.
+
 **Where found.** Writing the Scaladoc for `TemplateInterpolators.html`, 2026-11-05, base `a7014433f`. Same at v0.0.56: yes, sources identical.
 
 **Summary.** The interpolator decides "attribute value or content" only by whether the literal text before the value ends with `=`, `='` or `="` after trimming. It never checks that the position is inside a tag. So `<p>Total = $n</p>` takes the attribute path: the value is HTML-escaped, wrapped in quotes and then escaped again on render; in a script, `var x = $name` gets an HTML-escaped, double-quoted string.
@@ -11544,7 +11548,9 @@ println(Schema[Tagged].derive(XmlFormat).decode("<Tagged><name>x</name></Tagged>
 
 **Where found.** `schema-xml` Scaladoc fact-check (`XmlWriter.scala`), 2026-11-05, commit a7014433f. Same at 0.0.56: yes.
 
-**Summary.** The writer copies CDATA and comment content verbatim. A CDATA value containing `]]>` (common in minified JavaScript) ends the section early, so the output is malformed and reads back as different nodes; a comment containing `--` is not well-formed XML. Attribute values containing a newline or tab are written raw, so a conforming parser normalizes them to spaces.
+**Summary.** The writer copies CDATA and comment content verbatim. A CDATA value containing `]]>` (common in minified JavaScript) ends the section early, so the output is malformed and reads back as different nodes; a comment containing `--` is not well-formed XML.
+
+**Partly fixed (#2186).** 0.0.56 also wrote `\n`, `\r` and `\t` raw in attribute values, so they read back as spaces from a conforming parser. The writer now emits `&#10;`, `&#13;` and `&#9;` there, and `&#13;` for `\r` in text. The CDATA and comment problems remain. The output below is from 0.0.56.
 
 **Reproducer.** `Repro.sc`:
 
@@ -11568,15 +11574,15 @@ println(attr.print)
 // line2"/>
 ```
 
-**Expected.** `]]>` inside CDATA is split across two sections (`]]]]><![CDATA[>`), so the content round-trips; a comment containing `--` (or ending in `-`) is rejected or rewritten; `\n`, `\r` and `\t` in attribute values are written as `&#10;`, `&#13;`, `&#9;`.
+**Expected.** `]]>` inside CDATA is split across two sections (`]]]]><![CDATA[>`), so the content round-trips; a comment containing `--` (or ending in `-`) is rejected or rewritten.
 
-**Root cause.** `writeNode` appends `cd.value` and `c.value` unchanged (`schema-xml/shared/src/main/scala/zio/blocks/schema/xml/XmlWriter.scala:64-65`); `escapeAttribute` escapes only `&`, `<`, `"` and `'` (`:158-174`). Lines at v0.0.56 = a7014433f.
+**Root cause.** `writeNode` appends `cd.value` and `c.value` unchanged (`schema-xml/shared/src/main/scala/zio/blocks/schema/xml/XmlWriter.scala:64-65`). Lines at v0.0.56 = a7014433f.
 
 **Impact.** Any tree holding user-supplied CDATA or comments can serialize to XML that other parsers reject or misread; this module's own reader splits the CDATA into wrong nodes.
 
 **Test gap.** `XmlWriterSpec` "writes CDATA node" uses `"some <data> with special chars"` (`:32-35`) and the comment test uses plain text; neither contains `]]>` or `--`.
 
-**Suggested fix.** Split `]]>` in CDATA output; validate or replace `--` in comments; escape whitespace control characters in attribute values. Add tests.
+**Suggested fix.** Split `]]>` in CDATA output; validate or replace `--` in comments. Add tests.
 
 ### schema-xml: `XmlType` prints as `<function1>`, so `XmlSelection` error messages are unreadable
 
@@ -19958,6 +19964,8 @@ object SpmcRetainsTaken {
 
 ### Flaky streams test: `unfoldAsync - reset invalidates a stale completion and restarts from initial state`
 
+**Status.** Fixed for this test only: a cancellation landing while an `Async` poll or construction was still in flight could await itself, so `reset()` never settled. The other tests named below are not covered.
+
 Seen 2026-10-20 on PR #1773 (docs only, touches nothing in `streams/` or `async/`). In `testJVM (25, JVM, 3.3.x)`, this test hit its 30 s timeout while the other 12,760 tests passed. Rerunning is the current workaround. Needs investigation: a timing dependency in the test, or a real race in `unfoldAsync` reset.
 
 Seen again 2026-10-20 on PR #1774 (H-12, docs only): an async-reader test hit the same 30 s timeout in `testJVM (17, JVM, 3.9.x)`. Later pushes replaced that run. Two sightings on unrelated docs PRs in one day suggest the timeouts are too tight for loaded CI runners.
@@ -20078,13 +20086,13 @@ In each run the same test passed in every other job. Re-running only the failed 
 
 **Impact.** It fails unrelated PRs at random and sends authors chasing a cause that isn't theirs; the workaround is `gh run rerun <id> --failed`.
 
-**Cause.** Not investigated. Both failures were on Scala 3.9.x, once on JDK 17 and once on JDK 25.
+**Status.** Fixed: closing an interpreter-backed reader during a pending `reset()` left the `reset()` result unsettled (`AsyncInterpreter.ControlOperation.cancelOperation`).
+
+Both failures were on Scala 3.9.x, once on JDK 17 and once on JDK 25.
 
 **Seen again** 2026-10-29 on #1906 (H-58, docs and examples only), job `pr (2.13.18, JVM, 25)`: the same test timed out; one re-run of the failed job passed.
 
 **A different CI flake seen the same day:** on #1897, `testJVM (25, JVM, 3.10.x)` exited 1 after every test had passed and sbt printed success; a re-run passed.
-
-**Suggested fix.** Run the spec in a loop (`streamsJVM/testOnly *AsyncReaderReachableCoverageSpec -- -t "nested concat rejected reset"`, repeated) on 3.9.0 under load to reproduce. Look for an unbounded wait on a completion that a rejected `reset` never fires. If the wait is legitimate, give the test an explicit, larger timeout.
 
 ### Flaky async test: `AsyncInteropSpec` "unsafeRunAsync completion wins cancel race" fails with "0 was not equal to 1"
 
@@ -21480,6 +21488,8 @@ println(JwtClaims.parse(Base64Url.encode(Array[Byte]('{', '"', 's', '"', ':', '"
 **Test gap.** No test covers these inputs; `JwtEdgeCasesSpec` checks wrong types, not malformed JSON lexemes.
 
 **Suggested fix.** Reject a leading `0` followed by a digit, check each `\u` digit with `Character.digit(c, 16) >= 0`, skip only space, tab, LF and CR, and decode UTF-8 with a `CharsetDecoder` set to `CodingErrorAction.REPORT`.
+
+**Addition (2026-12-31, lone surrogates on sign).** #2125 rejects lone surrogate escapes and invalid UTF-8 on decode, but the parser still accepted a raw unpaired surrogate character, which only `Jwt.sign` can produce (it parses the JSON it renders). `sign` then encoded it as `?`, so `sub = "admin\ud800"` was signed as `admin?`. `sign` now returns `Left(InvalidToken("unpaired unicode surrogate"))` for any header or claim string, field names included.
 
 ### maybe (Scala 3): `Maybe.apply` on a `Present` wrapper drops a level, and `get` can throw `ClassCastException`
 

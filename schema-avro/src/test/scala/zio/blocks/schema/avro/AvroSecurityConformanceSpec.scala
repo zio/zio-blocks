@@ -16,10 +16,12 @@
 
 package zio.blocks.schema.avro
 
+import org.apache.avro.{Schema => AvroSchema}
 import org.apache.avro.Schema.Parser
 import org.apache.avro.generic.GenericDatumReader
-import org.apache.avro.io.DecoderFactory
+import org.apache.avro.io.{BinaryDecoder, BinaryEncoder, DecoderFactory}
 import zio.blocks.schema._
+import zio.blocks.typeid.TypeId
 import zio.test._
 
 import java.io.ByteArrayInputStream
@@ -49,10 +51,22 @@ object AvroSecurityConformanceSpec extends SchemaBaseSpec {
     implicit val schema: Schema[Recursive] = Schema.derived
   }
 
+  final case class Empty()
+
+  object Empty {
+    implicit val schema: Schema[Empty] = Schema.derived
+  }
+
   private def fromHex(hex: String): Array[Byte] = {
     val clean = hex.replaceAll("\\s", "")
     clean.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
   }
+
+  /**
+   * Writes block counts and terminators, with no element bytes between them.
+   */
+  private def blockCounts(counts: Long*): Array[Byte] =
+    counts.toArray.flatMap(Schema[Long].derive(AvroFormat).encode(_))
 
   private def rejectsOnAllPaths[A](codec: AvroCodec[A], bytes: Array[Byte]): Boolean =
     codec.decode(bytes).isLeft &&
@@ -140,6 +154,85 @@ object AvroSecurityConformanceSpec extends SchemaBaseSpec {
         // count -1 (01), block byte size -1 (01), end
         val result = codec.decode(fromHex("010100"))
         assertTrue(result.isLeft && result.left.toOption.exists(_.getMessage.contains("block byte size")))
+      }
+    ),
+    suite("zero-byte collection elements")(
+      test("rejects a few bytes declaring millions of zero-byte elements") {
+        // zig-zag long 2000000, then the end of the array or map
+        val bytes = fromHex("8092f40100")
+        assertTrue(
+          rejectsOnAllPaths(Schema[List[Unit]].derive(AvroFormat), bytes),
+          rejectsOnAllPaths(Schema[List[Empty]].derive(AvroFormat), bytes),
+          rejectsOnAllPaths(Schema[Map[Unit, Unit]].derive(AvroFormat), bytes)
+        )
+      },
+      test("reports the limit for collections and maps") {
+        val bytes = blockCounts(AvroCodec.maxZeroSizeElements + 1L, 0L)
+        assertTrue(
+          Schema[List[Unit]].derive(AvroFormat).decode(bytes).left.map(_.getMessage) ==
+            Left("Expected zero-byte collection elements not greater than 1048576, got 1048577 at: ."),
+          Schema[Map[Empty, Unit]].derive(AvroFormat).decode(bytes).left.map(_.getMessage) ==
+            Left("Expected zero-byte map elements not greater than 1048576, got 1048577 at: .")
+        )
+      },
+      test("counts elements across blocks and nested collections") {
+        val max    = AvroCodec.maxZeroSizeElements.toLong
+        val flat   = Schema[List[Unit]].derive(AvroFormat)
+        val nested = Schema[List[List[Unit]]].derive(AvroFormat)
+        assertTrue(
+          rejectsOnAllPaths(flat, blockCounts(1L, max, 0L)),
+          // two inner lists: one element, then `max` elements
+          rejectsOnAllPaths(nested, blockCounts(2L, 1L, 0L, max, 0L, 0L))
+        )
+      },
+      test("decodes zero-byte elements up to the limit, counting each value separately") {
+        val list  = Schema[List[Unit]].derive(AvroFormat)
+        val value = List.fill(AvroCodec.maxZeroSizeElements)(())
+        val bytes = list.encode(value)
+        val maps  = Schema[Map[Unit, Empty]].derive(AvroFormat)
+        val map   = Map(() -> Empty())
+        val empty = Schema[List[Empty]].derive(AvroFormat)
+        val items = List.fill(1000)(Empty())
+        assertTrue(
+          list.decode(bytes) == Right(value),
+          list.decode(ByteBuffer.wrap(bytes)) == Right(value),
+          list.decode(new ByteArrayInputStream(bytes)) == Right(value),
+          maps.decode(maps.encode(map)) == Right(map),
+          empty.decode(empty.encode(items)) == Right(items)
+        )
+      },
+      test("does not limit elements that take input") {
+        val codec = Schema[List[String]].derive(AvroFormat)
+        val value = List.fill(AvroCodec.maxZeroSizeElements + 1)("")
+        assertTrue(codec.decode(codec.encode(value)) == Right(value))
+      },
+      test("limits elements of a custom primitive codec that writes nothing") {
+        val codec = Schema[List[Int]]
+          .deriving(AvroFormat.deriver)
+          .instance(
+            TypeId.int,
+            new AvroCodec[Int] {
+              val avroSchema: AvroSchema = AvroSchema.create(AvroSchema.Type.NULL)
+
+              def decodeValue(decoder: BinaryDecoder): Int = 7
+
+              def encodeValue(value: Int, encoder: BinaryEncoder): Unit = ()
+            }
+          )
+          .derive
+        assertTrue(
+          codec.decode(codec.encode(List(7, 7))) == Right(List(7, 7)),
+          rejectsOnAllPaths(codec, blockCounts(AvroCodec.maxZeroSizeElements + 1L, 0L))
+        )
+      },
+      test("DynamicValue elements always take input") {
+        val codec = Schema[DynamicValue].derive(AvroFormat)
+        // Sequence, Record and Map, each declaring 2000000 entries and ending there
+        assertTrue(
+          rejectsOnAllPaths(codec, fromHex("068092f401")),
+          rejectsOnAllPaths(codec, fromHex("028092f401")),
+          rejectsOnAllPaths(codec, fromHex("088092f401"))
+        )
       }
     ),
     suite("recursion bounds")(

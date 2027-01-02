@@ -385,6 +385,8 @@ val xml = codec.encodeToString(feed)
 
 `XmlReader` resolves local `xmlns` and `xmlns:prefix` declarations into `XmlName#namespace` for elements and prefixed attributes, and drops the declarations from the attribute list. `XmlWriter` emits the declaration for an element's namespace and for each prefixed attribute namespace it uses, so a namespaced element or prefixed attribute round-trips through `print` and `read`. Default namespaces apply to unprefixed elements but not to unprefixed attributes; the `xml` prefix is bound implicitly; an undeclared prefix or two attributes with the same namespace and local name is an error. Derived codecs still ignore namespaces when decoding fields. The reader skips a leading UTF-8 BOM, requires the closing tag to match the opening tag's prefix and local name, decodes decimal and hexadecimal character references, rejects `<!DOCTYPE ...>` (and therefore entity expansion/XXE), and rejects content after the root element.
 
+As XML requires, the reader turns a literal newline, tab or carriage return in an attribute value into a space. To keep these characters, `XmlWriter` writes them as `&#10;`, `&#9;` and `&#13;` in attribute values, and writes a carriage return in text as `&#13;`, which other XML parsers would otherwise normalize to a newline. CDATA sections and comments cannot hold character references, so they are written as they are.
+
 ## XmlSelection
 
 `XmlSelection` provides a fluent API for navigating and querying XML structures. `Xml#select` selects the root element itself, so `get(name)` looks at the root's children: for a `<library>` document, start with `get("books")`, not `get("library")`.

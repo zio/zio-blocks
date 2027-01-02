@@ -51,7 +51,6 @@ private[async] object AsyncPromiseMacro {
       case Inlined(_, _, inner) => isLambdaTerm(inner)
       case Block(_, end)        => isLambdaTerm(end)
       case _: Closure           => true
-      case Lambda(_, _)         => true
       case _                    => false
     }
 

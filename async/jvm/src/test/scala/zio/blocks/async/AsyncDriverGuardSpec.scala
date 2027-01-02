@@ -19,8 +19,10 @@ package zio.blocks.async
 import zio._
 import zio.test._
 
+import zio.blocks.async.internal.PlatformAsync
+
 import java.util.concurrent.{CountDownLatch, TimeUnit}
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 import scala.concurrent.{Await, ExecutionContext}
 import scala.concurrent.duration._
@@ -41,11 +43,8 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
     private var waiter: Runnable = null
     private var done             = false
     private val started          = new CountDownLatch(1)
-    private val polls            = new AtomicInteger(0)
 
     def awaitStarted(timeoutMillis: Long = 5000L): Boolean = started.await(timeoutMillis, TimeUnit.MILLISECONDS)
-
-    def pollsCount: Int = polls.get()
 
     def complete(): Unit = lock.synchronized {
       done = true
@@ -62,7 +61,6 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
           false
         }
       }
-      polls.incrementAndGet()
       started.countDown()
       if (immediate) Async.succeed(value) else this
     }
@@ -88,6 +86,20 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
     case Some(e: IllegalStateException) =>
       e.getMessage.contains("already being driven") && e.getMessage.contains("Async.start")
     case _ => false
+  }
+
+  /**
+   * `cancel()` does not wait for a poll in progress; the claim is released when
+   * that poll returns.
+   */
+  private def startAfterCancel[A](pending: Pollable[A]): Try[Async.Running[A]] = {
+    val deadline = java.lang.System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    var next     = Try(pending.start)
+    while (alreadyDriven(next.failed.toOption) && java.lang.System.nanoTime() < deadline) {
+      Thread.sleep(1L)
+      next = Try(pending.start)
+    }
+    next
   }
 
   private final class ThrowingPoll extends Pollable[Int] {
@@ -225,13 +237,10 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
       val running = pending.start
       val started = pending.awaitStarted()
       running.cancel()
-      val next     = new BlockRunner(pending)
-      val deadline = java.lang.System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-      while (pending.pollsCount < 2 && java.lang.System.nanoTime() < deadline) Thread.sleep(1L)
-      val polled = pending.pollsCount >= 2
+      val next = startAfterCancel(pending)
       pending.complete()
-      next.join()
-      assertTrue(started, polled, next.result == Right(9))
+      val value = next.map(run => Await.result(run.toFuture, 5.seconds))
+      assertTrue(started, value == scala.util.Success(9))
     },
     test("a driver claim stays held while cancellation signals the leaf") {
       val gate     = new CancelGate
@@ -243,7 +252,7 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
       val second  = Try(gate.start).failed.toOption
       gate.cancelGate.countDown()
       canceler.join(5000L)
-      val rerun = Try(gate.start)
+      val rerun = startAfterCancel(gate)
       rerun.foreach(_.cancel())
       assertTrue(entered, alreadyDriven(second), rerun.isSuccess)
     },
@@ -272,6 +281,67 @@ object AsyncDriverGuardSpec extends ZIOSpecDefault {
       pending.complete()
       val value = Await.result(first, 5.seconds)
       assertTrue(started, alreadyDriven(second), value == 42)
+    },
+    test("continuation scratch pools two scratch slots per thread") {
+      var drained = PlatformAsync.takeContinuationScratch()
+      while (drained ne null) drained = PlatformAsync.takeContinuationScratch()
+      val first  = new Object
+      val second = new Object
+      val extra  = new Object
+      PlatformAsync.releaseContinuationScratch(first)
+      PlatformAsync.releaseContinuationScratch(second)
+      PlatformAsync.releaseContinuationScratch(extra)
+      val taken1 = PlatformAsync.takeContinuationScratch()
+      val taken2 = PlatformAsync.takeContinuationScratch()
+      val taken3 = PlatformAsync.takeContinuationScratch()
+      assertTrue(taken1 eq first, taken2 eq second, taken3 eq null)
+    },
+    test("driver claim tokens are owner checked and can be reclaimed after inactivation") {
+      val pending  = new ManualPending(1)
+      val first    = PlatformAsync.tryClaimDriver(pending)
+      val rejected = PlatformAsync.tryClaimDriver(pending)
+      PlatformAsync.markClaimInactive(first)
+      val successor = PlatformAsync.tryClaimDriver(pending)
+      PlatformAsync.releaseDriver(pending, first) // stale release must not erase successor
+      val stillClaimed = PlatformAsync.tryClaimDriver(pending)
+      PlatformAsync.releaseDriver(pending, successor)
+      val fresh = PlatformAsync.tryClaimDriver(pending)
+      PlatformAsync.releaseDriver(pending, fresh)
+      assertTrue(
+        first ne null,
+        rejected == null,
+        successor ne null,
+        successor ne first,
+        stillClaimed == null,
+        fresh ne null
+      )
+    },
+    test("start registration failure releases the driver claim") {
+      val pending = new ManualPending(1)
+      val boom    = new RuntimeException("register-failed")
+      val failed  = Try(Async.startRegistered[Int](pending)(_ => throw boom)).failed.toOption
+      val running = pending.start
+      pending.complete()
+      assertTrue(failed.contains(boom), running.block == 1)
+    },
+    test("startRegisteredInline registers the running handle and drives a wrapped pollable inline") {
+      val pending    = new ManualPending(7)
+      val wrapped    = Async.succeed(pending)
+      val started    = new AtomicReference[Async.Running[Pollable[Int]]](null)
+      val running    = Async.startRegisteredInline[Pollable[Int]](wrapped)(r => started.set(r))
+      val ready      = pending.awaitStarted()
+      val registered = started.get()
+      pending.complete()
+      assertTrue(ready, registered eq running, running.block eq pending)
+    },
+    test("wrapped-carrier registration failure releases the driver claim") {
+      val pending = new ManualPending(2)
+      val wrapped = Async.succeed(pending)
+      val boom    = new RuntimeException("wrapped-register-failed")
+      val failed  = Try(Async.startRegistered[Pollable[Int]](wrapped)(_ => throw boom)).failed.toOption
+      val running = pending.start
+      pending.complete()
+      assertTrue(failed.contains(boom), running.block == 2)
     }
   ) @@ TestAspect.timeout(30.seconds)
 }

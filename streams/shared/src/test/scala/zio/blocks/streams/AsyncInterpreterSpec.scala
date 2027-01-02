@@ -769,10 +769,11 @@ object AsyncInterpreterSpec extends StreamsBaseSpec {
         depth += 1
       }
       var operation: Async[Long] = null
-      var cleanup: Async[Unit]   = null
-      val interpreter            = AsyncInterpreter.fromStream(stream.map { value =>
-        cleanup = Async.cancelWithCleanup(operation.asInstanceOf[Pollable[Long]])
-        Async.startRegistered(cleanup)(_ => ())
+      // A second drive of the raw cleanup is rejected while the first is active, and the
+      // first can outlive `operation`, so await the Running of the first drive.
+      var cleanup: Async.Running[Unit] = null
+      val interpreter                  = AsyncInterpreter.fromStream(stream.map { value =>
+        cleanup = Async.startRegistered(Async.cancelWithCleanup(operation.asInstanceOf[Pollable[Long]]))(_ => ())
         value
       })
       operation = interpreter.readInt(-1L)

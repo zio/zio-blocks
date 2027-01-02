@@ -487,6 +487,21 @@ object LogProcessorSpec extends ZIOSpecDefault {
         errorOnly.received.isEmpty
       )
     },
+    test("Logger.emit escapes the message of a processor exception on stderr") {
+      val throwing = new LogRecordProcessor {
+        def onEmit(logRecord: LogRecord): Unit = throw new IllegalStateException("héllo\r\nforged\u001b[2J")
+        def shutdown(): Unit                   = ()
+        def forceFlush(): Unit                 = ()
+      }
+      val logger = LoggerProvider.builder.addLogRecordProcessor(throwing).build().get("com.example")
+
+      val (_, rendered) = captureStderr(logger.emit(LogRecord.builder.setBody("m").build))
+
+      assertTrue(
+        rendered == "[zio-blocks-telemetry] logging error: héllo\\r\\nforged\\u001b[2J" + java.lang.System
+          .lineSeparator()
+      )
+    },
     test("a single ConsoleLogRecordProcessor with a higher minimumLevel filters raw log calls") {
       val processor = new ConsoleLogRecordProcessor {
         override def minimumLevel: Int = Severity.Error.number

@@ -19,6 +19,13 @@ package zio.blocks.scope
 private[scope] object PlatformScope {
   def registerShutdownHook(cleanup: () => Unit): Unit = ()
 
+  // There is no shutdown hook, so nothing ever waits.
+  def await(monitor: AnyRef, nanos: Long): Unit = ()
+
+  def signal(monitor: AnyRef): Unit = ()
+
+  def isExiting(owner: AnyRef): Boolean = false
+
   def threadYield(): Unit = ()
 
   def captureOwner(): AnyRef = null

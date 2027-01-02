@@ -23,6 +23,35 @@ Two singletons cover the usual output formats — both can be shared across thre
 
 Both render the record's timestamp, severity, source location (from the `code.*` attributes), message body, and an attached throwable's stack trace. They differ in what else they carry: `TextLogFormatter` prints the remaining attributes as a compact `{key=value}` list and drops the trace and span IDs, while `JsonLogFormatter` emits every attribute — including the four `code.*` entries and the deferred `exception.stacktrace` — plus `traceId` and `spanId` when the record was written inside a span. `JsonLogFormatter` always emits valid JSON: strings escape control characters, and non-finite doubles are written as the JSON strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
 
+## Control Characters in Text Output
+
+Logged data often comes from users. Written raw, a CR or LF in it could start a line that looks like a record of its own, and an ANSI escape sequence could rewrite what a terminal shows. `TextLogFormatter` and the default console output (`ConsoleLogRecordProcessor`) therefore escape control characters (C0 including tab, DEL and C1) and the Unicode line and paragraph separators in the severity text, the source location, the message and the attribute keys and values. They appear as `\n`, `\r`, `\t`, `\b`, `\f`, or a backslash, `u` and four hex digits.
+
+This call writes one line:
+
+```scala mdoc:compile-only
+import zio.blocks.telemetry._
+
+val user = "bob\n2026-07-29T10:00:00.000Z ERROR forged\u001b[2J"
+
+log.info("login failed", "user" -> user)
+// ... login failed {user="bob\n2026-07-29T10:00:00.000Z ERROR forged\u001b[2J"}
+```
+
+The same applies to a message you split over several lines on purpose: it is printed on one line with `\n` in it.
+
+A stack trace stays on several lines. Exception messages often repeat user input, so the trace follows these rules:
+
+- Tabs and line breaks are kept; other control characters are escaped.
+- A line that is neither indented nor starts with `Caused by: ` is indented with a tab. A later line of a multi-line exception message can't start in the first column.
+- The header line is indented too if it does not start with the exception's class name, which happens when `toString` is overridden.
+
+An exception message can still imitate indented stack frames or a `Caused by:` line inside its own trace. It can't start a line that looks like a new record.
+
+Two things are not escaped: backslashes, so a literal `\n` in the input looks like an escaped newline, and quotes, so a value containing `"` can look like the end of that attribute. Text output is for people to read. When a program parses your logs, use `JsonLogFormatter`, which escapes strings by the JSON rules and is not escaped a second time.
+
+A custom `LogFormatter` receives the raw values and has to do its own escaping.
+
 ## Example Usage
 
 Choosing a formatter is choosing who reads your logs. In development that's you, so pick `TextLogFormatter` — one aligned line per record, easy to scan in a terminal. In production it's a log collector, so pick `JsonLogFormatter` — every attribute stays a separate field the collector can index and query. Select it once at startup, alongside a [`LogWriter`](./log-writer.md) for the destination:

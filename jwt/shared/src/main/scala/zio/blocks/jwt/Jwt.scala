@@ -203,12 +203,13 @@ object JwtLimits {
  * After the signature verifies, `decode` checks the claims in this order and
  * returns the first failure: `exp`, `nbf`, then `iss` (if `issuer` is set) and
  * `aud` (if `expectedAudience` is set). `exp` and `nbf` are checked only when
- * the token has them, so a token without `exp` never expires, and `iat` is not
- * compared with the clock (only its type and sign are checked). The audience
- * check follows RFC 7519 §4.1.3: the token's `aud` must be present (else
- * `MissingClaim("aud")`) and equal the expected value, or contain it when `aud`
- * is an array (else `InvalidClaim("aud", ...)`, with the reason "expected
- * notes-api but found billing-api").
+ * the token has them, so by default a token without `exp` never expires; set
+ * `requireExp` to reject it. `iat` is not compared with the clock (only its
+ * type and sign are checked). The audience check follows RFC 7519 §4.1.3: the
+ * token's `aud` must be present (else `MissingClaim("aud")`) and equal the
+ * expected value, or contain it when `aud` is an array (else
+ * `InvalidClaim("aud", ...)`, with the reason "expected notes-api but found
+ * billing-api").
  *
  * {{{
  * val key   = "demo-secret-do-not-use-0123456789".getBytes("UTF-8")
@@ -247,6 +248,10 @@ object JwtLimits {
  *   checks; `None` uses `System.currentTimeMillis() / 1000`. Fix it in tests.
  * @param limits
  *   the size and shape limits for the token
+ * @param requireExp
+ *   if `true`, the token must have an `exp` claim, else `MissingClaim("exp")`.
+ *   `"exp": null` counts as absent, like a `null` `iss` or `aud`. Default
+ *   `false`. It does not limit how far in the future `exp` may be.
  *
  * @see
  *   [[https://zioblocks.com/reference/jwt/#decoding-and-verifying JWT]]
@@ -257,7 +262,8 @@ final case class JwtDecodeOptions(
   expectedAudience: Option[String] = None,
   backend: Option[JwtCryptoBackend] = None,
   nowSeconds: Option[Long] = None,
-  limits: JwtLimits = JwtLimits.Default
+  limits: JwtLimits = JwtLimits.Default,
+  requireExp: Boolean = false
 )
 
 /** Holds the default [[JwtDecodeOptions]]. */
@@ -265,8 +271,8 @@ object JwtDecodeOptions {
 
   /**
    * The options of `Jwt.decode(token, key, alg)`: no clock skew, no issuer or
-   * audience check, the global backend, the system clock and
-   * [[JwtLimits.Default]].
+   * audience check, `exp` not required, the global backend, the system clock
+   * and [[JwtLimits.Default]].
    */
   val Default: JwtDecodeOptions = JwtDecodeOptions()
 }
@@ -417,11 +423,18 @@ object Jwt {
    * `sign` overloads delegate to this one.
    *
    * The checks run in this order, and the first failure is returned:
-   * `header.alg` against `alg` (`AlgorithmMismatch`), the length of the header
-   * and claims JSON (`JsonTooLarge`), of the encoded header and payload
-   * (`SegmentTooLarge`) and of the unsigned token (`TokenTooLarge`), then the
-   * backend's signature (for example `InvalidKey`), and last the length of the
-   * signature segment and of the finished token.
+   * `header.alg` against `alg` (`AlgorithmMismatch`), the registered names and
+   * `JwtValue.Num` texts in `claims.extra` (`InvalidClaim`), the length of the
+   * header and claims JSON (`JsonTooLarge`), the content of that JSON (the
+   * shape limits, and `InvalidToken("unpaired unicode surrogate")`), the length
+   * of the encoded header and payload (`SegmentTooLarge`) and of the unsigned
+   * token (`TokenTooLarge`), then the backend's signature (for example
+   * `InvalidKey`), and last the length of the signature segment and of the
+   * finished token.
+   *
+   * Every string in the header and claims, field names included, must be
+   * well-formed UTF-16: a surrogate that is not part of a high-low pair has no
+   * UTF-8 form, so it is rejected instead of being signed as `?`.
    */
   def sign(
     claims: JwtClaims,
@@ -555,11 +568,11 @@ object Jwt {
    * support `alg`, for example the default backend with `RS256`, `InvalidKey`
    * for a key the backend cannot use, and `InvalidSignature`), and only then
    * the payload and its claims (`InvalidToken`, the JSON limits,
-   * `InvalidClaim`, `ExpiredToken`, `NotYetValid`, `MissingClaim`,
-   * `InvalidClaim`). A tampered payload is therefore reported as
-   * `InvalidSignature`. The header fields other than `alg`, `typ`, `kid` and
-   * `crit` are not read; a `crit` header is rejected because this module
-   * implements no critical extensions.
+   * `InvalidClaim`, `MissingClaim("exp")` when `requireExp` is set,
+   * `ExpiredToken`, `NotYetValid`, `MissingClaim`, `InvalidClaim`). A tampered
+   * payload is therefore reported as `InvalidSignature`. The header fields
+   * other than `alg`, `typ`, `kid` and `crit` are not read; a `crit` header is
+   * rejected because this module implements no critical extensions.
    */
   def decode(
     token: String,
@@ -580,6 +593,7 @@ object Jwt {
       verified  <- backend.verify(JwtText.encodeUtf8(parts.signingInput), signature, key, alg)
       _         <- if (verified) Right(()) else Left(JwtError.InvalidSignature(alg.name))
       claims    <- JwtClaims.parse(parts.payloadSegment, limits)
+      _         <- validateExpPresent(claims, options.requireExp)
       _         <- validateClaims(claims, options.clockSkewSeconds, options.issuer, now)
       _         <- validateAudience(claims, options.expectedAudience)
     } yield claims
@@ -672,6 +686,10 @@ object Jwt {
   private def validateAlgorithm(expected: Algorithm, found: Algorithm): Either[JwtError, Unit] =
     if (expected == found) Right(())
     else Left(JwtError.AlgorithmMismatch(expected.name, found.name))
+
+  private def validateExpPresent(claims: JwtClaims, requireExp: Boolean): Either[JwtError, Unit] =
+    if (requireExp && claims.exp.isEmpty) Left(JwtError.MissingClaim("exp"))
+    else Right(())
 
   private def validateClaims(
     claims: JwtClaims,
@@ -1094,7 +1112,13 @@ private[jwt] object JwtJson {
           }
         } else {
           if (ch < ' ') fail("unescaped control character")
-          builder.append(ch)
+          if (Character.isSurrogate(ch)) {
+            // Only `sign` can get here: decoded tokens are strict UTF-8.
+            if (!Character.isHighSurrogate(ch) || index >= length || !Character.isLowSurrogate(input.charAt(index)))
+              fail("unpaired unicode surrogate")
+            builder.append(ch).append(input.charAt(index))
+            index += 1
+          } else builder.append(ch)
         }
       }
 
