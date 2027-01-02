@@ -43,7 +43,9 @@ import java.math.{BigInteger, MathContext, RoundingMode}
  * `Missing field: <name>`. A wrapper field (such as one built with
  * `Schema#transform`) carries the Thrift type of the wrapped value, and a
  * `Unit` field is an empty Thrift struct, so a reader that does not know either
- * can skip it.
+ * can skip it. A non-empty list or map that declares an element, key or value
+ * type other than this type's (a `set` counts as a `list`) fails with a message
+ * such as `Expected Thrift list element type 10, got 3`.
  *
  * Decoding returns `Left` with a `SchemaError` whose message ends with the path
  * of the part that failed; errors that come from the Thrift library start with
