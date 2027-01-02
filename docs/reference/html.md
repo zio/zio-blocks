@@ -810,10 +810,12 @@ The `html""` interpolator requires a **single root element**. Pure-static templa
 
 Text inside `<script>` and `<style>` is not HTML, so it cannot be HTML-escaped. The `html""` interpolator therefore accepts only values that are already code:
 
-| Position   | Accepted types                                                                  |
-|------------|---------------------------------------------------------------------------------|
-| `<script>` | `Js`, `Int`, `Long`, `Double`, `Boolean`, and an `Option` of these              |
-| `<style>`  | `Css`, `CssLength`, `CssColor`, `Int`, `Long`, `Double`, `Boolean`, and an `Option` of these |
+| Position   | Accepted types                                                     |
+|------------|--------------------------------------------------------------------|
+| `<script>` | `Js`, `Int`, `Long`, `Double`, `Boolean`                           |
+| `<style>`  | `Css`, `CssLength`, `CssColor`, `Int`, `Long`, `Double`, `Boolean` |
+
+Both positions also take an `Option` or a [`Maybe`](./maybe.md) of a listed type. `None` and an absent `Maybe` insert nothing.
 
 A `String`, or any other type, does not compile there. Build the value with `js""` or `css""`:
 

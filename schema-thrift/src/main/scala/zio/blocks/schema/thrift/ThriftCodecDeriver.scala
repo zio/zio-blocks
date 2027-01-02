@@ -219,33 +219,30 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         }
 
         def encodeValue(value: A, protocol: TProtocol): Unit = {
-          protocol.incrementRecursionDepth()
-          try {
-            val regs = Registers(usedRegisters)
-            deconstruct.deconstruct(regs, 0, value)
-            val len = fields.length
-            var idx = 0
-            while (idx < len) {
-              val field = fields(idx)
-              protocol.writeFieldBegin(new TField(field.name, field.tType, (idx + 1).toShort))
-              val codec  = field.codec
-              val offset = field.offset
-              field.typeTag match {
-                case 0 => codec.asInstanceOf[ThriftCodec[AnyRef]].encodeValue(regs.getObject(offset), protocol)
-                case 1 => codec.asInstanceOf[ThriftCodec[Int]].encodeValue(regs.getInt(offset), protocol)
-                case 2 => codec.asInstanceOf[ThriftCodec[Long]].encodeValue(regs.getLong(offset), protocol)
-                case 3 => codec.asInstanceOf[ThriftCodec[Float]].encodeValue(regs.getFloat(offset), protocol)
-                case 4 => codec.asInstanceOf[ThriftCodec[Double]].encodeValue(regs.getDouble(offset), protocol)
-                case 5 => codec.asInstanceOf[ThriftCodec[Boolean]].encodeValue(regs.getBoolean(offset), protocol)
-                case 6 => codec.asInstanceOf[ThriftCodec[Byte]].encodeValue(regs.getByte(offset), protocol)
-                case 7 => codec.asInstanceOf[ThriftCodec[Char]].encodeValue(regs.getChar(offset), protocol)
-                case 8 => codec.asInstanceOf[ThriftCodec[Short]].encodeValue(regs.getShort(offset), protocol)
-                case _ => codec.asInstanceOf[ThriftCodec[Unit]].encodeValue((), protocol)
-              }
-              idx += 1
+          val regs = Registers(usedRegisters)
+          deconstruct.deconstruct(regs, 0, value)
+          val len = fields.length
+          var idx = 0
+          while (idx < len) {
+            val field = fields(idx)
+            protocol.writeFieldBegin(new TField(field.name, field.tType, (idx + 1).toShort))
+            val codec  = field.codec
+            val offset = field.offset
+            field.typeTag match {
+              case 0 => codec.asInstanceOf[ThriftCodec[AnyRef]].encodeValue(regs.getObject(offset), protocol)
+              case 1 => codec.asInstanceOf[ThriftCodec[Int]].encodeValue(regs.getInt(offset), protocol)
+              case 2 => codec.asInstanceOf[ThriftCodec[Long]].encodeValue(regs.getLong(offset), protocol)
+              case 3 => codec.asInstanceOf[ThriftCodec[Float]].encodeValue(regs.getFloat(offset), protocol)
+              case 4 => codec.asInstanceOf[ThriftCodec[Double]].encodeValue(regs.getDouble(offset), protocol)
+              case 5 => codec.asInstanceOf[ThriftCodec[Boolean]].encodeValue(regs.getBoolean(offset), protocol)
+              case 6 => codec.asInstanceOf[ThriftCodec[Byte]].encodeValue(regs.getByte(offset), protocol)
+              case 7 => codec.asInstanceOf[ThriftCodec[Char]].encodeValue(regs.getChar(offset), protocol)
+              case 8 => codec.asInstanceOf[ThriftCodec[Short]].encodeValue(regs.getShort(offset), protocol)
+              case _ => codec.asInstanceOf[ThriftCodec[Unit]].encodeValue((), protocol)
             }
-            protocol.writeFieldStop()
-          } finally protocol.decrementRecursionDepth()
+            idx += 1
+          }
+          protocol.writeFieldStop()
         }
       }
     }
@@ -314,13 +311,10 @@ object ThriftCodecDeriver extends Deriver[ThriftCodec] {
         }
 
         def encodeValue(value: A, protocol: TProtocol): Unit = {
-          protocol.incrementRecursionDepth()
-          try {
-            val idx = discriminator.discriminate(value)
-            protocol.writeFieldBegin(new TField("", tTypes(idx), (idx + 1).toShort))
-            caseCodecs(idx).asInstanceOf[ThriftCodec[A]].encodeValue(value, protocol)
-            protocol.writeFieldStop()
-          } finally protocol.decrementRecursionDepth()
+          val idx = discriminator.discriminate(value)
+          protocol.writeFieldBegin(new TField("", tTypes(idx), (idx + 1).toShort))
+          caseCodecs(idx).asInstanceOf[ThriftCodec[A]].encodeValue(value, protocol)
+          protocol.writeFieldStop()
         }
       }
     }

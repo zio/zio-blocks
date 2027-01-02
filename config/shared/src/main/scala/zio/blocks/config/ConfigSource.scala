@@ -202,9 +202,11 @@ object ConfigSource {
   /**
    * A source backed by an in-memory map whose keys are full dot-separated
    * paths, such as `db.port`. A value's provenance names `sourceId` and the
-   * key.
+   * key. `toString` shows only `sourceId`, never the map.
    */
   final case class MapSource(map: Map[String, String], sourceId: String = "map") extends ConfigSource {
+
+    override def toString: String = s"MapSource($sourceId)"
 
     /**
      * Returns the value stored under exactly `key`, with provenance naming

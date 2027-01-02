@@ -238,8 +238,7 @@ class TransactorZIO(
               try conn.isReadOnly
               catch { case _: Throwable => false }
             )
-            // Fail fast: isolation failures must propagate (do not swallow); the
-            // release finalizer restores previous settings and closes the connection.
+            // Fail fast: isolation failures must propagate (do not swallow).
             isolation.foreach(iso => conn.setTransactionIsolation(iso.jdbcLevel))
             // Intentionally swallow readOnly failures: SQLite (and some other
             // drivers) throw on setReadOnly even though transactions still work;
@@ -250,7 +249,12 @@ class TransactorZIO(
             )
             // Fail fast: if autoCommit cannot be disabled, do not run the body
             // outside a transaction.
-            conn.setAutoCommit(false)
+            try conn.setAutoCommit(false)
+            catch {
+              case e: Throwable =>
+                restoreSettings(conn, prevAutoCommit, prevIsolation, prevReadOnly)
+                throw e
+            }
             (
               conn,
               dbConn,
@@ -264,7 +268,7 @@ class TransactorZIO(
               // Setup failed before the acquire completed, so the release
               // finalizer is not registered; close the connection here.
               try conn.close()
-              catch { case _: Throwable => () }
+              catch { case ce: Throwable => if (ce ne e) e.addSuppressed(ce) }
               throw e
           }
         }) { case ((conn, dbConn, prevAutoCommit, prevIsolation, prevReadOnly, settled), _) =>
@@ -277,16 +281,7 @@ class TransactorZIO(
               try conn.rollback()
               catch { case _: Throwable => () }
             }
-            prevReadOnly.foreach(ro =>
-              try conn.setReadOnly(ro)
-              catch { case _: Throwable => () }
-            )
-            prevIsolation.foreach(iso =>
-              try conn.setTransactionIsolation(iso)
-              catch { case _: Throwable => () }
-            )
-            try conn.setAutoCommit(prevAutoCommit)
-            catch { case _: Throwable => () }
+            restoreSettings(conn, prevAutoCommit, prevIsolation, prevReadOnly)
             dbConn.close()
           }.ignore
         }
@@ -313,6 +308,25 @@ class TransactorZIO(
           }
         }
     }
+
+  /** Restores what `transactZIO` changed, ignoring failures. */
+  private def restoreSettings(
+    conn: Connection,
+    autoCommit: Boolean,
+    isolation: Option[Int],
+    readOnly: Option[Boolean]
+  ): Unit = {
+    readOnly.foreach(ro =>
+      try conn.setReadOnly(ro)
+      catch { case _: Throwable => () }
+    )
+    isolation.foreach(iso =>
+      try conn.setTransactionIsolation(iso)
+      catch { case _: Throwable => () }
+    )
+    try conn.setAutoCommit(autoCommit)
+    catch { case _: Throwable => () }
+  }
 }
 
 /** Constructors for [[TransactorZIO]]. */

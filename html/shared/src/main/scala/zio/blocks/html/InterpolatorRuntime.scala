@@ -17,6 +17,7 @@
 package zio.blocks.html
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.{Absent, Present}
 
 /**
  * Run-time support for the `css`, `selector`, `js` and `html` interpolators. It
@@ -173,15 +174,19 @@ object InterpolatorRuntime {
   /**
    * The source text of a value inside `<script>` or `<style>`. The macro allows
    * only [[Js]] (script), [[Css]], [[CssLength]] and [[CssColor]] (style),
-   * numbers, booleans and options of these.
+   * numbers, booleans and an `Option` or `Maybe` of these. A `Maybe` arrives as
+   * its value, as [[zio.blocks.maybe.Absent]] or in a
+   * [[zio.blocks.maybe.Present]] wrapper.
    */
   def rawText(value: Any): String = value match {
-    case js: Js            => js.value
-    case css: Css          => css.render
-    case length: CssLength => length.render
-    case color: CssColor   => color.render
-    case option: Option[?] => option.fold("")(rawText)
-    case other             => other.toString
+    case js: Js              => js.value
+    case css: Css            => css.render
+    case length: CssLength   => length.render
+    case color: CssColor     => color.render
+    case option: Option[?]   => option.fold("")(rawText)
+    case Absent              => ""
+    case present: Present[?] => rawText(present.value)
+    case other               => other.toString
   }
 
   private val voidElements: Set[String] = Dom.voidElements

@@ -60,6 +60,10 @@ object ConfigSourceSpec extends ConfigBaseSpec {
         result.get.provenance == Provenance.Resolved("map", "db.host", Maybe.present("localhost"))
       )
     },
+    test("toString shows the sourceId but no values") {
+      val source = ConfigSource.fromMap(Map("db.password" -> "hunter2"), "env")
+      assertTrue(source.toString == "MapSource(env)")
+    },
     test("get returns None for missing key") {
       val source = ConfigSource.fromMap(Map("db.host" -> "localhost"))
       assertTrue(source.get("db.port").isEmpty)

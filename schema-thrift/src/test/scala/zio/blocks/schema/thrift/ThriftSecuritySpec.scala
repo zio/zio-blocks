@@ -19,6 +19,7 @@ package zio.blocks.schema.thrift
 import org.apache.thrift.TConfiguration
 import org.apache.thrift.protocol._
 import org.apache.thrift.transport.{TMemoryBuffer, TMemoryTransport}
+import zio.blocks.chunk.Chunk
 import zio.blocks.schema._
 import zio.test._
 
@@ -75,6 +76,15 @@ object ThriftSecuritySpec extends SchemaBaseSpec {
     bytes.toArray
   }
 
+  private def decodeWithHighLimit[A](codec: ThriftCodec[A], bytes: Array[Byte]): A = {
+    val highLimit = new TConfiguration(
+      TConfiguration.DEFAULT_MAX_MESSAGE_SIZE,
+      TConfiguration.DEFAULT_MAX_FRAME_SIZE,
+      1024
+    )
+    codec.decodeValue(new TBinaryProtocol(new TMemoryTransport(highLimit, bytes)))
+  }
+
   def spec: Spec[TestEnvironment, Any] = suite("ThriftSecuritySpec")(
     suite("malformed container headers")(
       test("rejects huge and negative list counts without allocating them") {
@@ -107,7 +117,7 @@ object ThriftSecuritySpec extends SchemaBaseSpec {
       }
     ),
     suite("recursion limits")(
-      test("round-trips bounded recursive records and rejects deeper ones") {
+      test("round-trips bounded recursive records, encodes deeper ones and rejects decoding them") {
         val codec   = Schema[RecursiveNode].derive(ThriftFormat)
         val shallow = RecursiveNode(1, Some(RecursiveNode(2, Some(RecursiveNode(3, None)))))
         var deep    = RecursiveNode(0, None)
@@ -116,17 +126,10 @@ object ThriftSecuritySpec extends SchemaBaseSpec {
           deep = RecursiveNode(i, Some(deep))
           i += 1
         }
-        val highLimit = new TConfiguration(
-          TConfiguration.DEFAULT_MAX_MESSAGE_SIZE,
-          TConfiguration.DEFAULT_MAX_FRAME_SIZE,
-          1024
-        )
-        val transport = new TMemoryTransport(highLimit, Array.emptyByteArray)
-        codec.encodeValue(deep, new TBinaryProtocol(transport))
-        val deepBytes = transport.getOutput.toByteArray
+        val deepBytes = codec.encode(deep)
         assertTrue(
           codec.decode(codec.encode(shallow)) == Right(shallow),
-          scala.util.Try(codec.encode(deep)).isFailure,
+          decodeWithHighLimit(codec, deepBytes) == deep,
           failsWith(codec.decode(deepBytes), "Recursion depth")
         )
       },
@@ -135,7 +138,7 @@ object ThriftSecuritySpec extends SchemaBaseSpec {
         val bytes = nestedUnknownStructs(70)
         assertTrue(failsWith(codec.decode(bytes), "Thrift protocol error"))
       },
-      test("record encoding recursion through lists is bounded") {
+      test("encodes records nested through lists beyond the decode limit") {
         val codec = Schema[RecursiveList].derive(ThriftFormat)
         var deep  = RecursiveList(Nil)
         var i     = 0
@@ -143,7 +146,31 @@ object ThriftSecuritySpec extends SchemaBaseSpec {
           deep = RecursiveList(List(deep))
           i += 1
         }
-        assertTrue(scala.util.Try(codec.encode(deep)).isFailure)
+        val bytes = codec.encode(deep)
+        assertTrue(
+          decodeWithHighLimit(codec, bytes) == deep,
+          failsWith(codec.decode(bytes), "Recursion depth")
+        )
+      },
+      test("encodes a deep DynamicValue beyond the decode limit") {
+        val codec              = Schema[DynamicValue].derive(ThriftFormat)
+        var deep: DynamicValue = DynamicValue.Null
+        val leaf: DynamicValue = new DynamicValue.Primitive(new PrimitiveValue.Int(1))
+        var i                  = 0
+        while (i < 100) {
+          deep = i % 4 match {
+            case 0 => new DynamicValue.Sequence(Chunk(deep))
+            case 1 => new DynamicValue.Record(Chunk(("a", deep)))
+            case 2 => new DynamicValue.Variant("A", deep)
+            case _ => new DynamicValue.Map(Chunk((leaf, deep)))
+          }
+          i += 1
+        }
+        val bytes = codec.encode(deep)
+        assertTrue(
+          decodeWithHighLimit(codec, bytes) == deep,
+          failsWith(codec.decode(bytes), "Recursion depth")
+        )
       }
     ),
     suite("wire compatibility")(

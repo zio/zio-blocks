@@ -18,7 +18,18 @@ package zio.blocks.scope
 
 private[scope] object PlatformScope {
   def registerShutdownHook(cleanup: () => Unit): Unit =
-    Runtime.getRuntime.addShutdownHook(new Thread(() => cleanup()))
+    Runtime.getRuntime.addShutdownHook(new Thread(() => cleanup(), "zio-blocks-scope-shutdown"))
+
+  /** Waits on `monitor`, which the caller holds, for at most `nanos`. */
+  def await(monitor: AnyRef, nanos: Long): Unit =
+    monitor.wait(math.max(1L, nanos / 1000000L))
+
+  /** Wakes the threads in [[await]]. The caller holds `monitor`. */
+  def signal(monitor: AnyRef): Unit = monitor.notifyAll()
+
+  /** Whether `owner` is inside `System.exit` or `Runtime.exit`. */
+  def isExiting(owner: AnyRef): Boolean =
+    owner.asInstanceOf[Thread].getStackTrace.exists(_.getClassName == "java.lang.Shutdown")
 
   def threadYield(): Unit = Thread.`yield`()
 

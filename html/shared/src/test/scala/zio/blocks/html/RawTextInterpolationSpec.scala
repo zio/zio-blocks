@@ -16,6 +16,7 @@
 
 package zio.blocks.html
 
+import zio.blocks.maybe.Maybe
 import zio.test._
 import scala.compiletime.testing.typeCheckErrors
 
@@ -66,6 +67,13 @@ object RawTextInterpolationSpec extends ZIOSpecDefault {
         rejected(dom, "script", "js\"...\"") && rejected(char, "script", "js\"...\"") &&
         rejected(cssInJs, "script", "js\"...\"") && rejected(jsInCss, "style", "css\"...\"")
       },
+      test("Maybe of a String") {
+        val script: Errors =
+          typeCheckErrors("""{ val s = zio.blocks.maybe.Maybe.present("x"); html"<script>$s</script>" }""")
+        val style: Errors =
+          typeCheckErrors("""{ val s = zio.blocks.maybe.Maybe.present("x"); html"<style>$s</style>" }""")
+        rejected(script, "script", "js\"...\"") && rejected(style, "style", "css\"...\"")
+      },
       test("a template whose parts are not literals is rejected") {
         val errors: Errors = typeCheckErrors("""{ val p = "<script>"; StringContext(p, "</script>").html("x") }""")
         assertTrue(errors.map(_.message) == List("html requires a literal template"))
@@ -106,6 +114,20 @@ object RawTextInterpolationSpec extends ZIOSpecDefault {
         val dom   = html"<style>$rule p { width: $width; color: $color; z-index: ${3}; }${Option(rule)}</style>"
         assertTrue(
           dom.render == "<style>a > b { margin: 0 } p { width: 2px; color: rgb(1,2,3); z-index: 3; }a > b { margin: 0 }</style>"
+        )
+      },
+      test("Maybe of an allowed type, present or absent") {
+        val code: Maybe[Js]   = Maybe.present(Js("a();"))
+        val noCode: Maybe[Js] = Maybe.absent
+        val count: Maybe[Int] = Maybe.present(2)
+        val rule: Maybe[Css]  = Maybe.present(css"a{}")
+        val width             = Maybe.present(CssLength(2.0, "px"))
+        val color             = Maybe.present(CssColor.Rgb(1, 2, 3))
+        val script            = html"<script>$code${noCode}f($count)</script>"
+        val style             = html"<style>$rule p{width:$width;color:$color}</style>"
+        assertTrue(
+          script.render == "<script>a();f(2)</script>",
+          style.render == "<style>a{} p{width:2px;color:rgb(1,2,3)}</style>"
         )
       },
       test("attributes of the script tag and event handlers are attribute values") {

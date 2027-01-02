@@ -719,6 +719,34 @@ object AsyncConcurrencySpec extends ZIOSpecDefault {
           )
         }
       },
+      test("cancellation settles when it lands while a run's poll is in flight") {
+        ZIO.attemptBlocking {
+          val owner   = new Object
+          val entered = new CountDownLatch(1)
+          val release = new CountDownLatch(1)
+          val settled = new CountDownLatch(1)
+          val leaf    = new Pollable[Int] {
+            def poll(onComplete: Runnable): Async[Int] = {
+              entered.countDown()
+              release.await()
+              this
+            }
+            // Like a bracket, its cleanup joins the owner's open cancellation batch.
+            override private[async] def cancelWithCleanup(): Async[Unit] =
+              Async.cancelWithCleanup(new Completer[Int].peek.map(identity).asInstanceOf[Pollable[Int]])
+          }
+          val running  = Async.startRegisteredOwned(leaf, owner)(_ => ())
+          val inFlight = entered.await(5, TimeUnit.SECONDS)
+          val cleanup  = PlatformAsync.withExecutionOwner(owner) {
+            Async.cancelWithCleanup(running.flatMap(Async.succeed).asInstanceOf[Pollable[Int]])
+          }
+          cleanup.asInstanceOf[Pollable[Unit]].poll(AsyncTestSupport.noopRunnable)
+          release.countDown()
+          cleanup.map(_ => settled.countDown()).start
+
+          assertTrue(inFlight, settled.await(5, TimeUnit.SECONDS))
+        }
+      },
       test("completed failing BatchJoin is replayed through a wrapped cleanup leaf") {
         ZIO.attemptBlocking {
           val failure = new RuntimeException("cleanup")

@@ -497,6 +497,109 @@ object AsyncSelectorSpec extends ZIOSpecDefault {
       }
       val selector = Async.selector(Vector[Async[Int]](child))
       AsyncTestSupport.runAsync(selector.shutdown.either).map(result => assertTrue(result == Left(failure)))
+    },
+    test("replaceKnown reports armed and closed slots and wakes a waiting selection") {
+      val selector = Async.selectorWithCapacity[Int](1, Vector.empty)
+      val wakeSeen = new Completer[Unit]
+      selector.replaceKnown(0, Async.succeed(1))
+      val armed = scala.util.Try(selector.replaceKnown(0, Async.succeed(2))).failed.toOption
+      for {
+        first          <- AsyncTestSupport.runAsync(selector.select)
+        waiterSelection = selector.select.asInstanceOf[Pollable[(Int, Int)]]
+        waitRegistered  = waiterSelection.poll(new Runnable { def run(): Unit = wakeSeen.succeed(()) })
+        _               = selector.replaceKnown(0, Async.succeed(3))
+        woke           <- AsyncTestSupport.runAsync(wakeSeen.peek)
+        second         <- AsyncTestSupport.runAsync(waiterSelection)
+        _              <- AsyncTestSupport.runAsync(selector.shutdown)
+        replaceClosed   = scala.util.Try(selector.replaceKnown(0, Async.succeed(4))).failed.toOption
+      } yield assertTrue(
+        armed.exists(_.isInstanceOf[IllegalStateException]),
+        waitRegistered.asInstanceOf[AnyRef] eq waiterSelection,
+        first == ((0, 1)),
+        second == ((0, 3)),
+        replaceClosed.exists(_.isInstanceOf[IllegalStateException])
+      )
+    },
+    test("a throwing selector waiter does not prevent later waiters from waking") {
+      val selector  = Async.selectorWithCapacity[Int](1, Vector.empty)
+      val wakeSeen  = new Completer[Unit]
+      val selection = selector.select.asInstanceOf[Pollable[(Int, Int)]]
+      selection.poll(new Runnable { def run(): Unit = wakeSeen.succeed(()) })
+      selection.poll(new Runnable { def run(): Unit = throw new RuntimeException("waiter-throw") })
+      selector.replaceKnown(0, Async.succeed(1))
+      for {
+        woke     <- AsyncTestSupport.runAsync(wakeSeen.peek)
+        selected <- AsyncTestSupport.runAsync(selection)
+        _        <- AsyncTestSupport.runAsync(selector.shutdown)
+      } yield assertTrue(woke == (), selected == ((0, 1)))
+    },
+    test("replace failures surface as deferred null and throwing inputs") {
+      val failure  = new RuntimeException("deferred-input")
+      val selector = Async.selectorWithCapacity[Int](2, Vector.empty)
+      selector.replace(0, null.asInstanceOf[Async[Int]])
+      selector.replace(1, throw failure)
+      for {
+        nullResult  <- AsyncTestSupport.runAsync(selector.select.either)
+        throwResult <- AsyncTestSupport.runAsync(selector.select.either)
+        _           <- AsyncTestSupport.runAsync(selector.shutdown)
+      } yield assertTrue(
+        nullResult.left.exists(_.isInstanceOf[NullPointerException]),
+        throwResult == Left(failure)
+      )
+    },
+    test("selector.cancel starts shutdown and rejects non-positive repeat limits") {
+      val pending  = new CountedPending
+      val selector = Async.selector(Vector[Async[Int]](pending))
+      val handler  = new AsyncSelector.ReadyHandler[Int] {
+        def apply(index: Int, value: Int): Boolean = false
+      }
+      val invalid = scala.util.Try(selector.selectClaimReadyRepeat(() => true, 0, handler)).failed.toOption
+      selector.cancel()
+      for {
+        _ <- AsyncTestSupport.runAsync(selector.shutdown)
+      } yield assertTrue(
+        invalid.exists(_.isInstanceOf[IllegalArgumentException]),
+        pending.cancellations.get() == 1
+      )
+    },
+    test("an eager claim over an empty selector returns a pending selection") {
+      val selector = Async.selectorWithCapacity[Int](1, Vector.empty)
+      val eager    = selector.selectClaimReady(() => true)
+      val polled   = eager.asInstanceOf[Pollable[(Int, Int)]].poll(AsyncTestSupport.noopRunnable)
+      AsyncTestSupport
+        .runAsync(selector.shutdown)
+        .map(_ =>
+          assertTrue(AsyncTestSupport.isPending(eager), polled.asInstanceOf[AnyRef] eq eager.asInstanceOf[AnyRef])
+        )
+    },
+    test("rejected eager claims and repeat handlers surface failure and exception paths") {
+      val readySelector   = Async.selector(Vector[Async[Int]](Async.succeed(1)))
+      val eagerRejected   = readySelector.selectClaimReady(() => false).asInstanceOf[Pollable[(Int, Int)]]
+      val handlerFailure  = new RuntimeException("handler-throw")
+      val slotFailure     = new RuntimeException("slot-failure")
+      val readyForHandler = Async.selector(Vector[Async[Int]](Async.succeed(2)))
+      val throwingHandler = new AsyncSelector.ReadyHandler[Int] {
+        def apply(index: Int, value: Int): Boolean = throw handlerFailure
+      }
+      val failingSelector = Async.selector(Vector[Async[Int]](Async.fail(slotFailure)))
+      for {
+        rejectedPending <- ZIO.succeed(eagerRejected.poll(AsyncTestSupport.noopRunnable))
+        winner          <- AsyncTestSupport.runAsync(readySelector.select)
+        _               <- AsyncTestSupport.runAsync(readySelector.shutdown)
+        handlerResult   <- AsyncTestSupport.runAsync(
+                           readyForHandler.selectClaimReadyRepeat(() => true, 1, throwingHandler).either
+                         )
+        _             <- AsyncTestSupport.runAsync(readyForHandler.shutdown)
+        failingResult <- AsyncTestSupport.runAsync(
+                           failingSelector.selectClaimReadyRepeat(() => true, 1, throwingHandler).either
+                         )
+        _ <- AsyncTestSupport.runAsync(failingSelector.shutdown)
+      } yield assertTrue(
+        AsyncTestSupport.isPending(rejectedPending),
+        winner == ((0, 1)),
+        handlerResult == Left(handlerFailure),
+        failingResult == Left(slotFailure)
+      )
     }
   )
 }

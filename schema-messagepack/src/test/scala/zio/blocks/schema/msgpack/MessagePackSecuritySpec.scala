@@ -16,6 +16,7 @@
 
 package zio.blocks.schema.msgpack
 
+import zio.blocks.chunk.Chunk
 import zio.blocks.schema._
 import zio.test._
 
@@ -127,6 +128,20 @@ object MessagePackSecuritySpec extends SchemaBaseSpec {
           failsWith(map, "exceeds remaining bytes")
         )
       },
+      test("round-trips DynamicValue containers larger than the initial capacity") {
+        val ints: Chunk[DynamicValue] =
+          Chunk.fromArray(Array.tabulate(100)(i => new DynamicValue.Primitive(new PrimitiveValue.Int(i))))
+        val values: List[DynamicValue] = List(0, 1, 16, 17, 100).flatMap { n =>
+          val some = ints.take(n)
+          List(
+            new DynamicValue.Sequence(some),
+            new DynamicValue.Record(some.map(v => (v.toString, v))),
+            new DynamicValue.Map(some.map(v => (v, v))),
+            new DynamicValue.Sequence(Chunk(new DynamicValue.Sequence(some), new DynamicValue.Sequence(some)))
+          )
+        }
+        assertTrue(values.map(v => dynamicCodec.decode(dynamicCodec.encode(v))) == values.map(Right(_)))
+      },
       test("rejects invalid UTF-8 strings instead of replacing bytes") {
         val codec       = MessagePackCodec.stringCodec
         val lone        = codec.decode(fromHex("a180"))
@@ -229,7 +244,7 @@ object MessagePackSecuritySpec extends SchemaBaseSpec {
         var nested: DynamicValue = new DynamicValue.Primitive(PrimitiveValue.Long(1))
         var i                    = 0
         while (i < 300) {
-          nested = new DynamicValue.Sequence(zio.blocks.chunk.Chunk(nested))
+          nested = new DynamicValue.Sequence(Chunk(nested))
           i += 1
         }
         val dynamic = dynamicCodec.decode(dynamicCodec.encode(nested))

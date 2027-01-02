@@ -21,6 +21,8 @@ import scala.sys.process._
 import scala.collection.mutable.ArrayBuffer
 import java.io.File
 import java.net.{URL, URLClassLoader}
+import java.util.concurrent.TimeUnit
+import scala.io.Source
 
 object ScopeShutdownHookSpec extends ZIOSpecDefault {
   private def javaPath: String = {
@@ -65,6 +67,69 @@ object ScopeShutdownHookSpec extends ZIOSpecDefault {
       assertTrue(exitCode == 0) &&
       assertTrue(output.contains("MAIN_FINISHED")) &&
       assertTrue(output.contains("SHUTDOWN_HOOK_RAN"))
+    },
+    test("sys.exit inside an acquisition exits") {
+      assertTrue(runBounded("exit-in-acquire") == ((Some(1), Nil)))
+    },
+    test("sys.exit inside a nested acquisition releases everything registered so far, LIFO") {
+      assertTrue(
+        runBounded("exit-in-nested-acquire") ==
+          ((Some(1), List("released nested", "released partial", "released earlier")))
+      )
+    },
+    test("sys.exit inside an acquisition in an open scope releases everything registered so far") {
+      assertTrue(
+        runBounded("exit-in-open-scope-acquire") ==
+          ((Some(1), List("released nested", "released partial", "released earlier")))
+      )
+    },
+    test("shutdown waits for an acquisition that is about to return and releases it first") {
+      assertTrue(
+        runBounded("exit-before-acquire-returns") == ((Some(1), List("released lease", "released earlier")))
+      )
+    },
+    test("shutdown waits for an acquisition in an open scope") {
+      assertTrue(
+        runBounded("exit-before-acquire-returns-in-open-scope") ==
+          ((Some(1), List("released lease", "released earlier")))
+      )
+    },
+    test("shutdown does not wait for the thread that called sys.exit") {
+      assertTrue(runBounded("exit-in-acquire-does-not-wait") == ((Some(1), List("prompt"))))
+    },
+    test("exit is not blocked by an acquisition stuck on another thread") {
+      assertTrue(
+        runBounded("exit-while-another-thread-acquires") ==
+          ((Some(1), List("released nested", "released partial", "released earlier")))
+      )
     }
   )
+
+  /**
+   * Runs a [[ShutdownDuringAcquireTestMain]] scenario in a forked JVM and kills
+   * it after 60 seconds, so that a hang fails the test. Returns the exit code
+   * (`None` on a hang) and the output lines, without the notice that the JVM
+   * prints when `JAVA_TOOL_OPTIONS` is set.
+   */
+  private def runBounded(scenario: String): (Option[Int], List[String]) = {
+    val output  = File.createTempFile("scope-shutdown", ".log")
+    val process = new java.lang.ProcessBuilder(
+      javaPath,
+      "-cp",
+      buildClasspath,
+      "zio.blocks.scope.ShutdownDuringAcquireTestMain",
+      scenario
+    ).redirectErrorStream(true).redirectOutput(output).start()
+    try {
+      val exited = process.waitFor(60, TimeUnit.SECONDS)
+      val source = Source.fromFile(output)
+      val lines  =
+        try source.getLines().filterNot(_.startsWith("Picked up ")).toList
+        finally source.close()
+      (if (exited) Some(process.exitValue()) else None, lines)
+    } finally {
+      val _ = process.destroyForcibly()
+      val _ = output.delete()
+    }
+  }
 }

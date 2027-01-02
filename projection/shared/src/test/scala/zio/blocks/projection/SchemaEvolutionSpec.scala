@@ -74,6 +74,12 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
   case class UserCreatedV2(name: String, age: Long, email: String)
   object UserCreatedV2 { implicit val schema: Schema[UserCreatedV2] = Schema.derived[UserCreatedV2] }
 
+  case class UserV2Optional(@Modifier.id id: String, name: String, age: Long, email: Option[String])
+  object UserV2Optional {
+    implicit val schema: Schema[UserV2Optional]         = Schema.derived[UserV2Optional]
+    implicit val entityPath: EntityPath[UserV2Optional] = EntityPath.derived[UserV2Optional]
+  }
+
   private def literal[A: Schema](value: A): SchemaExpr[Any, A] = SchemaExpr.literal(value)
 
   // ---------------------------------------------------------------------------
@@ -378,23 +384,34 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
       },
       test("migration shortcut for add field updates hash without full replay truncation") {
         for {
+          store <- InMemoryProjectionStore.make[UserV2Optional]
+          _     <- store.upsert(UserV2Optional("u1", "Alice", 30L, Some("old@old.com")))
+          _     <- store.updateSchemaHash(SchemaHash.compute[UserV1])
+          mig    =
+            Migration.newBuilder[UserV1, UserV2Optional].addField(_.email, literal(Option.empty[String])).build
+          cur  = SchemaHash.compute[UserV2Optional]
+          res <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), cur)
+          r   <- store.findById("u1")
+          h   <- store.getSchemaHash
+        } yield assertTrue(res, r.exists(_.email.contains("old@old.com")), h.contains(cur))
+      },
+      test("migration shortcut refuses an added field that is not optional") {
+        for {
           store <- InMemoryProjectionStore.make[UserV2]
-          _     <- store.upsert(UserV2("u1", "Alice", 30L, "old@old.com"))
           _     <- store.updateSchemaHash(SchemaHash.compute[UserV1])
           mig    = Migration.newBuilder[UserV1, UserV2].addField(_.email, literal("default@example.com")).build
-          cur    = SchemaHash.compute[UserV2]
-          res   <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), cur)
-          r     <- store.findById("u1")
+          res   <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), SchemaHash.compute[UserV2])
           h     <- store.getSchemaHash
-        } yield assertTrue(res, r.exists(_.email == "old@old.com"), h.contains(cur))
+        } yield assertTrue(!res, h.contains(SchemaHash.compute[UserV1]))
       },
       test("migration shortcut refuses a migration whose source or target schema does not match") {
         for {
-          store       <- InMemoryProjectionStore.make[UserV2]
-          _           <- store.upsert(UserV2("u1", "Alice", 30L, "old@old.com"))
-          mig          = Migration.newBuilder[UserV1, UserV2].addField(_.email, literal("default@example.com")).build
-          cur          = SchemaHash.compute[UserV2]
-          _           <- store.updateSchemaHash(SchemaHash.compute[UserV2])
+          store <- InMemoryProjectionStore.make[UserV2Optional]
+          _     <- store.upsert(UserV2Optional("u1", "Alice", 30L, None))
+          mig    =
+            Migration.newBuilder[UserV1, UserV2Optional].addField(_.email, literal(Option.empty[String])).build
+          cur          = SchemaHash.compute[UserV2Optional]
+          _           <- store.updateSchemaHash(cur)
           wrongSource <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), cur)
           _           <- store.updateSchemaHash(SchemaHash.compute[UserV1])
           wrongTarget <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), "not-the-target-hash")

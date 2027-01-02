@@ -109,18 +109,19 @@ class JdbcTransactor(
    * SQLite a read-only transaction can still write.
    */
   override def transact[A](isolation: TransactionIsolation, readOnly: Boolean)(f: DbTx ?=> A): A = {
-    val dbConn         = JdbcTransactor.openConnection(connectionFactory, dialect)
-    val conn           = dbConn.underlying
-    val prevAutoCommit =
-      try conn.getAutoCommit
+    val dbConn = JdbcTransactor.openConnection(connectionFactory, dialect)
+    val conn   = dbConn.underlying
+    // The finally block that closes the connection needs both previous values,
+    // so a failure to read either one has to close it here.
+    val (prevAutoCommit, prevIsolation) =
+      try (conn.getAutoCommit, conn.getTransactionIsolation)
       catch {
         case e: Throwable =>
           try dbConn.close()
           catch { case ce: Throwable => e.addSuppressed(ce) }
           throw e
       }
-    val prevIsolation = conn.getTransactionIsolation
-    val prevReadOnly  =
+    val prevReadOnly =
       try conn.isReadOnly
       catch { case _: Throwable => false }
     try {
@@ -134,19 +135,7 @@ class JdbcTransactor(
       catch { case _: Throwable => () }
       // Fail fast: if autoCommit cannot be disabled, do not run the body
       // outside a transaction; the finally block below will clean up.
-      try conn.setAutoCommit(false)
-      catch {
-        case e: Throwable =>
-          try conn.setReadOnly(prevReadOnly)
-          catch { case _: Throwable => () }
-          try conn.setTransactionIsolation(prevIsolation)
-          catch { case _: Throwable => () }
-          try conn.setAutoCommit(prevAutoCommit)
-          catch { case _: Throwable => () }
-          try dbConn.close()
-          catch { case _: Throwable => () }
-          throw e
-      }
+      conn.setAutoCommit(false)
       try {
         given tx: DbTx = new DbTx {
           val connection: DbConnection                = dbConn

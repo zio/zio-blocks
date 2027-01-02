@@ -313,7 +313,7 @@ object ProjectionEngineConfig {
 - `ringCapacity` is not read by the engine. Only `TestEngine.makeWithConfig` reads it, as the capacity of the hub of each in-memory source. A `SQLiteEventStore` created with `make` has its own hub of 4,096 events; to choose another, see [Choosing the Hub](./event-store.md#choosing-the-hub--makewithhub).
 - `rebuildParallelism` is the size of the groups in which the pre-warm fiber rebuilds pending projections. The groups run one after another, and so do the projections in a group, so it does not make rebuilds run in parallel. It is read only when `lazyRebuild` is on.
 - `lazyRebuild` makes `start` mark a projection whose schema changed instead of rebuilding it; see [Rebuilding Later](./migration.md#rebuilding-later--lazyrebuild).
-- `evolution` is not read by the engine. In particular, its `enableMigrationShortcut` is ignored: the engine tries the shortcut when a registered migration matches the stored and current schema hashes.
+- `evolution` is not read by the engine. In particular, its `enableMigrationShortcut` is ignored: the engine takes the shortcut when a registered migration only adds `Option` or `Maybe` fields and matches the stored and current schema hashes.
 
 A configuration is an ordinary case class value, built with named arguments or copied from the default:
 
@@ -329,7 +329,7 @@ On every `start`, before catch-up, the engine checks whether the stored rows sti
 - **No saved fingerprint**, because the store is new: it saves the current one.
 - **Same fingerprint:** nothing.
 - **Different fingerprint:** it brings the rows up to date in one of two ways:
-  - with the [add-column shortcut](./migration.md#adding-fields-without-a-rebuild--registermigration), if a migration registered for the projection only adds fields and matches the stored and current schema hashes;
+  - with the [add-column shortcut](./migration.md#adding-fields-without-a-rebuild--registermigration), if a migration registered for the projection only adds `Option` or `Maybe` fields and matches the stored and current schema hashes;
   - otherwise with a [full rebuild](./migration.md#full-rebuild) from the projection's event store.
 - **Different fingerprint, with [`lazyRebuild`](./migration.md#rebuilding-later--lazyrebuild) on:** it only marks the projection. The first `query`, or the pre-warm fiber, rebuilds it later.
 

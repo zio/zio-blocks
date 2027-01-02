@@ -1038,6 +1038,76 @@ object JsonSchemaSpec extends SchemaBaseSpec {
           .parse("""{"$defs":{"loop":{"$ref":"#/$defs/loop"}},"$ref":"#/$defs/loop"}""")
           .fold(e => throw e, identity)
         assertTrue(schema.check(Json.String("x")).exists(_.message.contains("Cyclic $ref")))
+      },
+      test("a cycle of $refs on the same value is cut through every in-place applicator") {
+        val ref                                 = """{"$ref":"#/$defs/loop"}"""
+        def check(loop: String): Option[String] =
+          JsonSchema
+            .parse(s"""{"$$defs":{"loop":$loop,"other":$ref},"$$ref":"#/$$defs/loop"}""")
+            .fold(e => throw e, identity)
+            .check(Json.parseUnsafe("""{"a":1}"""))
+            .map(_.message)
+
+        val reported = List(
+          s"""{"allOf":[$ref]}""",
+          s"""{"if":true,"then":$ref}""",
+          s"""{"if":false,"else":$ref}""",
+          s"""{"dependentSchemas":{"a":$ref}}""",
+          """{"$ref":"#/$defs/other"}"""
+        )
+        // anyOf, oneOf, not and if turn the inner cycle error into their own outcome.
+        assertTrue(
+          reported.forall(check(_).exists(_.contains("Cyclic $ref: #/$defs/loop"))),
+          check(s"""{"anyOf":[$ref]}""").exists(_.contains("Value does not match any schema in anyOf")),
+          check(s"""{"oneOf":[$ref]}""").exists(_.contains("Value does not match any schema in oneOf")),
+          check(s"""{"not":{"not":$ref}}""").exists(_.contains("Value should not match the 'not' schema")),
+          check(s"""{"if":$ref}""").isEmpty
+        )
+      },
+      test("a same-value cycle below a child value is still reported") {
+        val schema = JsonSchema
+          .parse("""{"$defs":{"loop":{"$ref":"#/$defs/loop"}},"properties":{"a":{"$ref":"#/$defs/loop"}}}""")
+          .fold(e => throw e, identity)
+        assertTrue(
+          schema.check(Json.parseUnsafe("""{"a":1}""")).exists(_.message.contains("Cyclic $ref: #/$defs/loop")),
+          schema.conforms(Json.parseUnsafe("""{"b":1}"""))
+        )
+      },
+      test("a recursive $ref validates nested values through every child applicator") {
+        def recursive(node: String): JsonSchema =
+          JsonSchema.parse(s"""{"$$defs":{"node":$node},"$$ref":"#/$$defs/node"}""").fold(e => throw e, identity)
+
+        val ref   = """{"$ref":"#/$defs/node"}"""
+        val cases = List(
+          (
+            s"""{"type":"object","properties":{"children":{"type":"array","items":$ref}}}""",
+            """{"children":[{"children":[]}]}""",
+            """{"children":[{"children":[1]}]}"""
+          ),
+          (s"""{"type":"array","prefixItems":[$ref]}""", """[[[]]]""", """[[1]]"""),
+          (
+            s"""{"anyOf":[{"type":"integer"},{"type":"array","contains":$ref}]}""",
+            """[[[1]]]""",
+            """[[["a"]]]"""
+          ),
+          (s"""{"type":"object","patternProperties":{"^a":$ref}}""", """{"a":{"a":{}}}""", """{"a":{"a":1}}"""),
+          (s"""{"type":"object","additionalProperties":$ref}""", """{"a":{"b":{}}}""", """{"a":{"b":1}}"""),
+          (s"""{"type":["object","string"],"propertyNames":$ref}""", """{"a":{}}""", "1"),
+          (s"""{"type":"array","unevaluatedItems":$ref}""", """[[[]]]""", """[[1]]"""),
+          (s"""{"type":"object","unevaluatedProperties":$ref}""", """{"a":{"b":{}}}""", """{"a":{"b":1}}"""),
+          (
+            s"""{"type":"object","dependentSchemas":{"a":{"properties":{"a":$ref}}}}""",
+            """{"a":{"a":{}}}""",
+            """{"a":{"a":1}}"""
+          )
+        )
+        assertTrue(cases.map { case (node, valid, invalid) =>
+          val schema = recursive(node)
+          (
+            schema.check(Json.parseUnsafe(valid)).map(_.message),
+            schema.check(Json.parseUnsafe(invalid)).exists(!_.message.contains("Cyclic $ref"))
+          )
+        } == cases.map(_ => (None, true)))
       }
     ),
     suite("unevaluatedItems")(

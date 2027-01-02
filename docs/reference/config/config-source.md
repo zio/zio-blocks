@@ -56,7 +56,7 @@ An absent key yields `Maybe.absent` rather than throwing or returning `null`:
 source.get("db.user")
 ```
 
-`ConfigSource.MapSource` is the underlying case class, so you can pattern match on it or construct it directly when you want the concrete type rather than the trait.
+`ConfigSource.MapSource` is the underlying case class, so you can pattern match on it or construct it directly when you want the concrete type rather than the trait. Its `toString` shows only the `sourceId`, never the map.
 
 ### From the Environment
 
@@ -272,6 +272,8 @@ val source   = ConfigSource.fromMap(Map("host" -> "localhost", "port" -> "5432")
 val loaded   = Config.loadWithProvenance[Db](source).toOption.get
 ```
 
+Printing a `ProvenanceMap` shows the decoded value's own `toString` and the source's `sourceId`, not the source's contents.
+
 The decoded value is available directly, so a `ProvenanceMap` can be passed around in place of the raw config:
 
 ```scala mdoc
@@ -311,7 +313,7 @@ println(ProvenanceMap((), withSecret).dump())
 ```
 
 :::note[Redaction by key name and by Secret fields]
-`ProvenanceMap#dump` redacts a value when its key name looks sensitive or when `Config.loadWithProvenance` decoded that path into a `Secret`, so a `Secret` field under `db.blob` is hidden too. `Provenance.Resolved#toString` hides `rawValue` as `<secret>` for a sensitive key, and `ProvenanceMap#provenanceOf` replaces the raw value with `<secret>` for redacted paths. The `rawValue` field of a `Provenance.Resolved` obtained directly from a source still holds the raw string; read it only where printing it is safe.
+`ProvenanceMap#dump` redacts a value when its key name looks sensitive or when `Config.loadWithProvenance` decoded that path into a `Secret`, so a `Secret` field under `db.blob` is hidden too. `ProvenanceMap#copy` keeps those paths redacted, but a `ProvenanceMap` that you construct yourself knows no `Secret` fields and redacts by key name only. `Provenance.Resolved#toString` hides `rawValue` as `<secret>` for a sensitive key, and `ProvenanceMap#provenanceOf` replaces the raw value with `<secret>` for redacted paths. The `rawValue` field of a `Provenance.Resolved` obtained directly from a source still holds the raw string; read it only where printing it is safe.
 :::
 
 ## Secrets

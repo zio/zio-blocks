@@ -529,9 +529,26 @@ The following features require reference resolution and are **not supported**:
 | `$dynamicRef` / `$dynamicAnchor` | Dynamic reference resolution              |
 | `$id` resolution                 | Base URI changing and resolution          |
 | Remote references                | Fetching schemas from URLs                |
-| Recursive schemas via `$ref`     | Self-referential schemas using references |
 
 Local `$ref` within the same schema is partially supported for `#/$defs/...` references only.
+
+A schema under `$defs` may refer to itself, as long as each step moves to a child value, such as an array item or a property value. This schema accepts nested trees:
+
+```json
+{
+  "$defs": {
+    "node": {
+      "type": "object",
+      "properties": { "children": { "type": "array", "items": { "$ref": "#/$defs/node" } } }
+    }
+  },
+  "$ref": "#/$defs/node"
+}
+```
+
+A `$ref` cycle that stays on the same value, such as `{"$defs": {"loop": {"$ref": "#/$defs/loop"}}, "$ref": "#/$defs/loop"}`, is reported as a `Cyclic $ref` violation.
+
+Validation recurses on the thread stack, so extremely deep data can overflow it. When several `anyOf` or `oneOf` branches recurse into the same child, the time can grow exponentially with the depth. Limit the depth of untrusted input before validating it against such a schema.
 
 ### Known Edge Cases
 

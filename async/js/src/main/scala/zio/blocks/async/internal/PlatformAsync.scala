@@ -70,11 +70,11 @@ private[async] object PlatformAsync {
    * it.
    */
   def markClaimInactive(claim: AnyRef): Unit =
-    if (claim ne null) claim.asInstanceOf[DriverClaim].active = false
+    claim.asInstanceOf[DriverClaim].active = false
 
   /** Releases `claim` (owner-checked), never removing a successor's claim. */
   def releaseDriver(pollable: AnyRef, claim: AnyRef): Unit =
-    if ((claim ne null) && (activeDrivers.get(pollable) eq claim)) {
+    if (activeDrivers.get(pollable) eq claim) {
       activeDrivers.remove(pollable)
       ()
     }
