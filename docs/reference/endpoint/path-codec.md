@@ -221,7 +221,9 @@ import zio.blocks.endpoint._
 val id: PathCodec[Int] = PathCodec.param[Int]("id")
 ```
 
-A single-field case class, an `AnyVal` wrapper, or an opaque type is derived from its companion's `apply` plus an accessor returning the same type. The accessor name is free:
+A single-field case class, an `AnyVal` wrapper, or an opaque type is derived from its companion's `apply` plus an accessor returning the type of the `apply` parameter. A case class with a single field of that type is always read through the field, public or private. Otherwise the accessor named like the `apply` parameter is used, or else the only one that fits; if several fit, derivation does not compile. A private case field, and an inherited, `private[pkg]` or `protected[pkg]` member, count only when named like the parameter. Any other type with two usable `apply` methods does not compile.
+
+So a converting `apply` of the field's own type, such as `apply(euros: Long)` storing cents, is formatted with the raw field. Provide a given `PathCodecOf` for such a type.
 
 ```scala mdoc:compile-only
 import zio.blocks.endpoint._

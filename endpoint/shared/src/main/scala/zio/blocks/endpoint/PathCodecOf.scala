@@ -26,8 +26,18 @@ package zio.blocks.endpoint
  *   - `apply(x: X): A` (or `Either[String, A]` / `Option[A]`), and
  *   - an accessor `a.xxx: X` (a member or an extension method),
  *
- * where `PathCodecOf[X]` exists. The accessor name is free (`value`, `unwrap`,
- * `id`, ...). Use [[PathCodec.param]] to build a named codec:
+ * where `PathCodecOf[X]` exists. A case class with a single field of type `X`
+ * is always read through that field, public or private. Otherwise the accessor
+ * named like the `apply` parameter is used, or else the only one that fits;
+ * several fits do not compile. A private case field, and an inherited,
+ * `private[pkg]` or `protected[pkg]` member, count only when named like the
+ * parameter. Other types with two usable `apply` methods do not compile.
+ *
+ * So a converting `apply` of the field's own type (say `apply(euros: Long)`
+ * storing cents) is formatted with the raw field. Provide a given `PathCodecOf`
+ * for such a type.
+ *
+ * Use [[PathCodec.param]] to build a named codec:
  *
  * {{{
  * final case class CustomerId(value: java.util.UUID)
