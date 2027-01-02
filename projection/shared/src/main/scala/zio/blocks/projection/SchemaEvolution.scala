@@ -17,9 +17,9 @@
 package zio.blocks.projection
 
 import zio.*
-import zio.blocks.schema.{DynamicOptic, Schema}
+import zio.blocks.schema.{DynamicOptic, Modifier, Schema, Term}
 import zio.blocks.schema.migration.{Migration, MigrationAction}
-import zio.blocks.sql.{SqlDialect, Table}
+import zio.blocks.sql.{SqlDialect, SqlNameMapper, Table}
 
 /**
  * Settings for the functions of [[SchemaEvolution]] that take one.
@@ -59,6 +59,9 @@ object SchemaEvolutionConfig {
  */
 object SchemaEvolution {
 
+  // Saved while a rebuild runs. It is no SHA-256 hash, so it matches no schema, and it is shorter than one
+  private val RebuildingHash = "rebuilding"
+
   /**
    * Whether the store holds a schema hash that differs from the current hash of
    * `A`. A store without a hash, such as a new one, gives `false`.
@@ -97,11 +100,12 @@ object SchemaEvolution {
     } yield rebuilt
 
   /**
-   * Rebuilds the rows from the events of one event store: recreates the table
-   * (or empties it if that fails), sets the source's watermark to `0`, applies
-   * the events that `eventStore.readAll()` returns through the handlers of
-   * `spec`, saves the highest sequence number as that source's watermark, and
-   * saves `currentHash`.
+   * Rebuilds the rows from the events of one event store: saves `"rebuilding"`
+   * as the schema hash, recreates the table (or empties it if that fails), sets
+   * the source's watermark to `0`, applies the events that
+   * `eventStore.readAll()` returns through the handlers of `spec`, saves the
+   * highest sequence number as that source's watermark, and saves
+   * `currentHash`.
    *
    * The source is the projection's first declared source, or `"_default"` when
    * it declares none. When the projection declares several sources, all their
@@ -126,11 +130,12 @@ object SchemaEvolution {
   }
 
   /**
-   * Rebuilds the rows from the events of every source of a projection:
-   * recreates the table (or empties it if that fails), resets the watermark of
-   * each source in `sources` to `0`, replays each source's events in the order
-   * given through the handlers of `spec`, saves each source's highest sequence
-   * number as that source's watermark, and saves `currentHash`.
+   * Rebuilds the rows from the events of every source of a projection: saves
+   * `"rebuilding"` as the schema hash, recreates the table (or empties it if
+   * that fails), resets the watermark of each source in `sources` to `0`,
+   * replays each source's events in the order given through the handlers of
+   * `spec`, saves each source's highest sequence number as that source's
+   * watermark, and saves `currentHash`.
    *
    * A source whose read fails is logged and keeps the watermark of the last
    * sequence the replay applied (or `0` if none), while the other sources still
@@ -139,7 +144,9 @@ object SchemaEvolution {
    * logged and skipped without moving the watermark past it, until a later
    * event succeeds, and an `Insert` that fails is tried again as an upsert. If
    * saving a source's watermark fails, the whole rebuild fails and the new
-   * schema hash is not saved, so the next start rebuilds again.
+   * schema hash is not saved. A rebuild that fails or is stopped leaves the
+   * hash at `"rebuilding"`, so the next start rebuilds again, without the
+   * migration shortcut.
    *
    * An empty `sources` list changes nothing, because there is no source to
    * replay into the emptied store. The engine checks for resolved sources
@@ -171,6 +178,9 @@ object SchemaEvolution {
     currentHash: String
   ): Task[Unit] =
     for {
+      // The old hash must be gone before the rows are: if the rebuild stops half way, a matching hash would let the next
+      // start take the migration shortcut and skip it
+      _ <- store.updateSchemaHash(RebuildingHash)
       _ <- store.recreateTable().catchAll(_ => store.truncate)
       _ <- ZIO.foreachDiscard(resetSources)(source => store.updateLastProcessedSeqFor(source, 0L))
       _ <- ZIO.foreachDiscard(replays) { case (source, eventStore) =>
@@ -253,7 +263,8 @@ object SchemaEvolution {
    * Whether `migration` has at least one action, and every action adds a
    * top-level field. Only such a migration can take the add-column shortcut,
    * and [[tryMigrationShortcut]] also requires every added field to be optional
-   * in the row type, which this method does not check.
+   * in the row type, and not an optional record, which this method does not
+   * check.
    */
   def isSimpleAddFieldMigration(migration: Migration[?, ?]): Boolean = {
     val actions = migration.dynamicMigration.actions
@@ -271,9 +282,19 @@ object SchemaEvolution {
    * migration that fits the stored rows: every action adds a top-level field,
    * every added field is an `Option` or a `Maybe` in `A`, the migration's
    * source schema matches the store's saved schema hash, and its target schema
-   * matches `currentHash`. Adds a column for each added field, named in
-   * snake_case and typed from `A` (or `TEXT` when the field is not a column of
-   * `A`), and saves `currentHash`.
+   * matches `currentHash`. Adds the column of each added field, with the name
+   * and type it has in `Table.derived[A]` (the field name in snake_case, or the
+   * name from `@Modifier.rename`), and saves `currentHash` once every column
+   * has been added. A `@Modifier.transient` field has no column.
+   *
+   * Schema hashes ignore modifiers, so matching hashes do not show that a field
+   * also got a `@Modifier.rename` or became, or stopped being, transient. The
+   * columns of the migration's source schema plus the added ones must therefore
+   * be the columns of `Table.derived[A]`, in name and SQL type, and each field
+   * that is not added must keep its column name. [[SQLiteProjectionStore]] also
+   * checks the columns its table really has, plus the added ones, against
+   * `Table.derived[A]`. A custom store is not asked for its columns, so there a
+   * change that the source schema carries too goes unnoticed.
    *
    * The new columns hold `NULL` in the existing rows, which read back as `None`
    * or `Maybe.absent`; the defaults of the migration are not written. A field
@@ -281,9 +302,16 @@ object SchemaEvolution {
    * one needs a full rebuild.
    *
    * Returns `false`, changing nothing, when there is no such migration, when an
-   * added field is not optional, when the store has no saved hash, or when
-   * either hash does not match. A column that cannot be added is logged and
-   * skipped, and the result is still `true`.
+   * added field is not optional or is an optional record (which is stored under
+   * `<field>_<subfield>` names), when the store has no saved hash, when either
+   * hash does not match, or when the columns do not fit. It also returns
+   * `false` when `Table.derived` fails for `A` or the source type, when the
+   * table's columns cannot be read, and when `addColumn` or saving the hash
+   * fails: the failure is logged, the saved hash stays as it was, and the
+   * columns added before it remain, so the caller must do a full rebuild. If
+   * the process stops between two columns, the hash is still the old one, and
+   * the next call adds the remaining columns; `addColumn` therefore has to
+   * succeed for a column that is already there.
    */
   @scala.annotation.nowarn
   def tryMigrationShortcut[A: Schema: EntityPath](
@@ -304,29 +332,22 @@ object SchemaEvolution {
               !stored.contains(sourceHash) || targetHash != currentHash ||
               !addActions.forall(_.fieldName.exists(isOptionalField(summon[Schema[A]], _)))
             ) ZIO.succeed(false)
-            else {
-              val table      = Table.derived[A]
-              val colMetaMap = table.columnsMeta.map(c => c.name -> c).toMap
+            else
               ZIO
-                .foreachDiscard(addActions) { action =>
-                  val fieldName = action.fieldName.getOrElse("")
-                  val snake     = zio.blocks.sql.SqlNameMapper.SnakeCase(fieldName)
-                  val sqlType   = colMetaMap.get(snake) match {
-                    case Some(meta) => SqlDialect.SQLite.typeName(meta.dbValue)
-                    case None       => "TEXT"
-                  }
-                  store
-                    .addColumn(snake, sqlType)
-                    .catchAll(e =>
-                      ZIO.logWarning(
-                        s"SchemaEvolution migration shortcut addColumn $snake failed: ${e.getMessage}"
-                      ) *> ZIO.unit
-                    )
+                .attempt(planColumns[A](m.sourceSchema, addActions.flatMap(_.fieldName)))
+                .flatMap {
+                  case None       => ZIO.succeed(false)
+                  case Some(plan) =>
+                    tableFits(store, plan).flatMap {
+                      case false => ZIO.succeed(false)
+                      case true  =>
+                        ZIO
+                          .foreachDiscard(plan.added) { case (name, sqlType) => store.addColumn(name, sqlType) }
+                          .zipRight(store.updateSchemaHash(currentHash))
+                          .as(true)
+                    }
                 }
-                .zipRight(store.updateSchemaHash(currentHash))
-                .as(true)
                 .catchAll(e => ZIO.logWarning(s"SchemaEvolution migration shortcut failed: ${e.getMessage}").as(false))
-            }
           }
         }
     }
@@ -336,6 +357,55 @@ object SchemaEvolution {
     schema.reflect.asRecord.exists(
       _.fields.exists(field => field.name == name && (field.value.isOption || field.value.isMaybe))
     )
+
+  // The columns to add, and all the columns the table has once they are there, each as (name, SQL type)
+  private final case class ColumnPlan(added: List[(String, String)], target: Set[(String, String)])
+
+  // None when the shortcut cannot give the table the columns of `Table.derived[A]`: an added field is an optional record,
+  // which is stored under `<field>_<subfield>` names, or has no column of its own, or a field that is not added has
+  // another column in `source` than in `A`. Schema hashes ignore modifiers, so only the columns show such a change
+  private def planColumns[A: Schema](source: Schema[?], names: Iterable[String]): Option[ColumnPlan] = {
+    val addedNames  = names.toSet
+    val addedFields = fieldsOf(summon[Schema[A]])
+      .filter(field => addedNames(field.name) && !field.modifiers.exists(_.isInstanceOf[Modifier.transient]))
+    if (addedFields.exists(_.value.optionInnerType.exists(_.isRecord))) None
+    else {
+      val target        = columnsOf[A]
+      val columnsByName = target.map(column => column._1 -> column).toMap
+      val added         = addedFields.map(field => columnsByName.get(columnName(field)))
+      val plan          = ColumnPlan(added.flatten, target.toSet)
+      val fits          =
+        added.forall(_.isDefined) &&
+          columnsOf(using source.asInstanceOf[Schema[Any]]).toSet ++ plan.added == plan.target &&
+          // Two fields that swap their names leave the set of columns as it was
+          columnNames(source) == columnNames(summon[Schema[A]]) -- addedNames
+      if (fits) Some(plan) else None
+    }
+  }
+
+  // A store that cannot report its columns is taken to have those of the migration's source schema
+  private def tableFits(store: ProjectionStore[?], plan: ColumnPlan): Task[Boolean] =
+    store match {
+      case table: TableColumns =>
+        table.tableColumns.map(columns => columns.map(upperType).toSet ++ plan.added == plan.target)
+      case _ => ZIO.succeed(true)
+    }
+
+  private def columnsOf[A: Schema]: List[(String, String)] =
+    Table.derived[A].columnsMeta.toList.map(c => upperType(c.name -> SqlDialect.SQLite.typeName(c.dbValue)))
+
+  private def upperType(column: (String, String)): (String, String) =
+    column._1 -> column._2.toUpperCase(java.util.Locale.ROOT)
+
+  private def fieldsOf[A](schema: Schema[A]) =
+    schema.reflect.asRecord.toList.flatMap(_.fields)
+
+  private def columnName(field: Term[?, ?, ?]): String =
+    field.modifiers.collectFirst { case rename: Modifier.rename => rename.name }
+      .getOrElse(SqlNameMapper.SnakeCase(field.name))
+
+  private def columnNames(schema: Schema[?]): Map[String, String] =
+    fieldsOf(schema).map(field => field.name -> columnName(field)).toMap
 
   /**
    * [[tryMigrationShortcut]] for a projection whose row type is not known

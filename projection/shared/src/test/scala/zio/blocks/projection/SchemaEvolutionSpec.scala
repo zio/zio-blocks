@@ -80,7 +80,110 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
     implicit val entityPath: EntityPath[UserV2Optional] = EntityPath.derived[UserV2Optional]
   }
 
+  case class UserRenamed(
+    @Modifier.id id: String,
+    name: String,
+    age: Long,
+    @Modifier.rename("nickName") nick: Option[String],
+    @Modifier.rename("years") since: Option[Int]
+  )
+  object UserRenamed {
+    implicit val schema: Schema[UserRenamed]         = Schema.derived[UserRenamed]
+    implicit val entityPath: EntityPath[UserRenamed] = EntityPath.derived[UserRenamed]
+  }
+
+  case class UserRenamedExisting(
+    @Modifier.id id: String,
+    @Modifier.rename("full_name") name: String,
+    age: Long,
+    email: Option[String]
+  )
+  object UserRenamedExisting {
+    implicit val schema: Schema[UserRenamedExisting]         = Schema.derived[UserRenamedExisting]
+    implicit val entityPath: EntityPath[UserRenamedExisting] = EntityPath.derived[UserRenamedExisting]
+  }
+
+  // The columns `id` and `name` trade places, so the set of columns stays the same
+  case class UserSwappedColumns(
+    @Modifier.id @Modifier.rename("name") id: String,
+    @Modifier.rename("id") name: String,
+    age: Long,
+    email: Option[String]
+  )
+  object UserSwappedColumns {
+    implicit val schema: Schema[UserSwappedColumns]         = Schema.derived[UserSwappedColumns]
+    implicit val entityPath: EntityPath[UserSwappedColumns] = EntityPath.derived[UserSwappedColumns]
+  }
+
+  case class Address(street: String, city: String)
+  object Address { implicit val schema: Schema[Address] = Schema.derived[Address] }
+
+  case class UserWithAddress(@Modifier.id id: String, name: String, age: Long, address: Option[Address])
+  object UserWithAddress {
+    implicit val schema: Schema[UserWithAddress]         = Schema.derived[UserWithAddress]
+    implicit val entityPath: EntityPath[UserWithAddress] = EntityPath.derived[UserWithAddress]
+  }
+
+  case class UserWithTransient(
+    @Modifier.id id: String,
+    name: String,
+    age: Long,
+    @Modifier.transient() note: Option[String] = None
+  )
+  object UserWithTransient {
+    implicit val schema: Schema[UserWithTransient]         = Schema.derived[UserWithTransient]
+    implicit val entityPath: EntityPath[UserWithTransient] = EntityPath.derived[UserWithTransient]
+  }
+
   private def literal[A: Schema](value: A): SchemaExpr[Any, A] = SchemaExpr.literal(value)
+
+  /**
+   * Runs the shortcut from `UserV1` to `A` on a custom store, and returns its
+   * result, the columns it asked for and the saved hash.
+   */
+  private def shortcutColumns[A: Schema: EntityPath](
+    migration: Migration[UserV1, A]
+  ): Task[(Boolean, List[(String, String)], Option[String])] =
+    for {
+      memory <- InMemoryProjectionStore.make[A]
+      added  <- Ref.make(List.empty[(String, String)])
+      store   = new AddColumnStore(memory, (name, sqlType) => added.update(_ :+ (name -> sqlType)))
+      _      <- store.updateSchemaHash(SchemaHash.compute[UserV1])
+      res    <- SchemaEvolution.tryMigrationShortcut(store, Some(migration), SchemaHash.compute[A])
+      cols   <- added.get
+      hash   <- store.getSchemaHash
+    } yield (res, cols, hash)
+
+  // ---------------------------------------------------------------------------
+  // A custom store: delegates to another store, with its own addColumn, and an
+  // effect to run before each write of a source's watermark
+  // ---------------------------------------------------------------------------
+
+  final class AddColumnStore[A](
+    underlying: ProjectionStore[A],
+    onAddColumn: (String, String) => Task[Unit],
+    beforeSaveSeq: Task[Unit] = ZIO.unit
+  ) extends ProjectionStore[A] {
+    def insert(a: A): Task[Unit]                                                                 = underlying.insert(a)
+    def upsert(a: A): Task[Unit]                                                                 = underlying.upsert(a)
+    def updateFields(entityId: String, updates: zio.blocks.chunk.Chunk[FieldUpdate]): Task[Unit] =
+      underlying.updateFields(entityId, updates)
+    def delete(entityId: String): Task[Unit]                                      = underlying.delete(entityId)
+    def truncate: Task[Unit]                                                      = underlying.truncate
+    def findById(entityId: String): Task[Option[A]]                               = underlying.findById(entityId)
+    def getLastProcessedSeq: Task[Long]                                           = underlying.getLastProcessedSeq
+    def updateLastProcessedSeq(seq: Long): Task[Unit]                             = underlying.updateLastProcessedSeq(seq)
+    def getSchemaHash: Task[Option[String]]                                       = underlying.getSchemaHash
+    def updateSchemaHash(hash: String): Task[Unit]                                = underlying.updateSchemaHash(hash)
+    override def getLastProcessedSeqFor(source: String): Task[Long]               = underlying.getLastProcessedSeqFor(source)
+    override def updateLastProcessedSeqFor(source: String, seq: Long): Task[Unit] =
+      beforeSaveSeq *> underlying.updateLastProcessedSeqFor(source, seq)
+    override def migrateLegacyWatermark(sources: List[String]): Task[Unit] =
+      underlying.migrateLegacyWatermark(sources)
+    override def recreateTable(): Task[Unit]                                = underlying.recreateTable()
+    override def addColumn(columnName: String, sqlType: String): Task[Unit] =
+      onAddColumn(columnName, sqlType)
+  }
 
   // ---------------------------------------------------------------------------
   // InMem EventStore stub
@@ -394,6 +497,63 @@ object SchemaEvolutionSpec extends ZIOSpecDefault {
           r   <- store.findById("u1")
           h   <- store.getSchemaHash
         } yield assertTrue(res, r.exists(_.email.contains("old@old.com")), h.contains(cur))
+      },
+      test("migration shortcut keeps the old schema hash when a custom store cannot add a column") {
+        for {
+          memory <- InMemoryProjectionStore.make[UserV2Optional]
+          store   = new AddColumnStore(memory, (_, _) => ZIO.fail(new RuntimeException("database is locked")))
+          _      <- store.updateSchemaHash(SchemaHash.compute[UserV1])
+          mig     =
+            Migration.newBuilder[UserV1, UserV2Optional].addField(_.email, literal(Option.empty[String])).build
+          res <- SchemaEvolution.tryMigrationShortcut(store, Some(mig), SchemaHash.compute[UserV2Optional])
+          h   <- store.getSchemaHash
+        } yield assertTrue(!res, h.contains(SchemaHash.compute[UserV1]))
+      },
+      test("migration shortcut names and types columns as the derived table does") {
+        val mig = Migration
+          .newBuilder[UserV1, UserRenamed]
+          .addField(_.nick, literal(Option.empty[String]))
+          .addField(_.since, literal(Option.empty[Int]))
+          .build
+        shortcutColumns(mig).map { case (res, columns, hash) =>
+          assertTrue(
+            res,
+            columns == List("nickName" -> "TEXT", "years" -> "INTEGER"),
+            hash.contains(SchemaHash.compute[UserRenamed])
+          )
+        }
+      },
+      test("migration shortcut refuses a rename that comes with an added field, on a custom store") {
+        val mig = Migration
+          .newBuilder[UserV1, UserRenamedExisting]
+          .addField(_.email, literal(Option.empty[String]))
+          .build
+        shortcutColumns(mig).map { case (res, columns, hash) =>
+          assertTrue(!res, columns.isEmpty, hash.contains(SchemaHash.compute[UserV1]))
+        }
+      },
+      test("migration shortcut refuses two columns that swap their names") {
+        val mig = Migration
+          .newBuilder[UserV1, UserSwappedColumns]
+          .addField(_.email, literal(Option.empty[String]))
+          .build
+        shortcutColumns(mig).map { case (res, columns, hash) =>
+          assertTrue(!res, columns.isEmpty, hash.contains(SchemaHash.compute[UserV1]))
+        }
+      },
+      test("migration shortcut refuses an optional record that spans several columns") {
+        val mig =
+          Migration.newBuilder[UserV1, UserWithAddress].addField(_.address, literal(Option.empty[Address])).build
+        shortcutColumns(mig).map { case (res, columns, hash) =>
+          assertTrue(!res, columns.isEmpty, hash.contains(SchemaHash.compute[UserV1]))
+        }
+      },
+      test("migration shortcut adds no column for a transient field") {
+        val mig =
+          Migration.newBuilder[UserV1, UserWithTransient].addField(_.note, literal(Option.empty[String])).build
+        shortcutColumns(mig).map { case (res, columns, hash) =>
+          assertTrue(res, columns.isEmpty, hash.contains(SchemaHash.compute[UserWithTransient]))
+        }
       },
       test("migration shortcut refuses an added field that is not optional") {
         for {

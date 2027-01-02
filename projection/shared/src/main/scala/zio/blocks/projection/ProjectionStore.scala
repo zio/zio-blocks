@@ -19,6 +19,14 @@ package zio.blocks.projection
 import zio.*
 import zio.blocks.chunk.Chunk
 
+// A store that can tell which columns its table has, so that the migration shortcut can check them. Package private, to
+// leave the public API, and with it custom stores, as they are
+private[projection] trait TableColumns {
+
+  // The name and the declared SQL type of each column of the table
+  private[projection] def tableColumns: Task[List[(String, String)]]
+}
+
 /**
  * Where the rows of one read model `A` are kept.
  *
@@ -213,10 +221,13 @@ trait ProjectionStore[A] {
 
   /**
    * Saves `hash` as the schema hash of the rows. The engine calls it once the
-   * rows match the current shape of `A`.
+   * rows match the current shape of `A`, and a full rebuild first calls it with
+   * `"rebuilding"`, before it touches the rows. A store must keep whatever
+   * string it is given.
    *
    * @param hash
-   *   the fingerprint of the shape of `A`, from [[SchemaHash]]
+   *   the fingerprint of the shape of `A`, from [[SchemaHash]], or
+   *   `"rebuilding"`
    */
   def updateSchemaHash(hash: String): Task[Unit]
 
@@ -234,12 +245,18 @@ trait ProjectionStore[A] {
    * Adds the column `columnName`, if the rows do not have it yet. The migration
    * shortcut calls it for each field that a migration adds.
    *
+   * It must succeed when the column is already there, because the shortcut runs
+   * again if the process stopped before the schema hash was saved. If it fails,
+   * the hash is not saved and the engine does a full rebuild instead, which
+   * starts with [[recreateTable]].
+   *
    * The default does nothing. [[SQLiteProjectionStore]] fails if the name is
    * not made of ASCII letters, digits and `_`, or starts with a digit, and
    * otherwise runs `ALTER TABLE ... ADD COLUMN` when the column is missing.
    *
    * @param columnName
-   *   the name of the column, in snake_case
+   *   the name of the column: the field name in snake_case, or the name from
+   *   `@Modifier.rename`
    * @param sqlType
    *   the SQL type of the column, such as `TEXT`
    */

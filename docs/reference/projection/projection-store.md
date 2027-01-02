@@ -59,7 +59,7 @@ There are two stores:
 The other engine factories create their SQLite stores themselves.
 
 :::note[Writing your own store]
-`recreateTable` and `addColumn` have defaults that only empty the rows and do nothing. That is enough for a store without tables, such as the in-memory one. A store with tables must override both, or a changed row type will not fit its table; see [Changing the Read Model](./migration.md#changing-the-read-model).
+`recreateTable` and `addColumn` have defaults that only empty the rows and do nothing. That is enough for a store without tables, such as the in-memory one. A store with tables must override both, or a changed row type will not fit its table; see [Changing the Read Model](./migration.md#changing-the-read-model). `addColumn` must succeed when the column is already there; when it fails, the engine does not save the new fingerprint and does a full rebuild. A rebuild first saves `rebuilding` with `updateSchemaHash`, so a store must keep whatever string it is given.
 :::
 
 ## See Also
