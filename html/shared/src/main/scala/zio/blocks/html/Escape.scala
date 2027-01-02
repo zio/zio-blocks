@@ -63,9 +63,10 @@ private[html] object Escape {
   }
 
   /**
-   * Escapes `s` for a quoted JavaScript string: quotes, `\`, newline, carriage
-   * return and tab get backslash escapes; `<`, `>`, `&`, the line and paragraph
-   * separators and other control characters become Unicode escapes.
+   * Escapes `s` for a quoted JavaScript or JSON string: `"`, `\`, newline,
+   * carriage return and tab get backslash escapes; `'`, `<`, `>`, `&`, the line
+   * and paragraph separators and other control characters become Unicode
+   * escapes.
    */
   def jsString(s: String): String = {
     val len = s.length
@@ -95,7 +96,7 @@ private[html] object Escape {
     while (i < len) {
       val c = s.charAt(i)
       if (c == '"') sb.append("\\\"")
-      else if (c == '\'') sb.append("\\'")
+      else if (c == '\'') sb.append("\\u0027")
       else if (c == '\\') sb.append("\\\\")
       else if (c == '\n') sb.append("\\n")
       else if (c == '\r') sb.append("\\r")

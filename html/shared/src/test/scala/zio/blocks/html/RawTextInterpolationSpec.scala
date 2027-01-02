@@ -93,7 +93,7 @@ object RawTextInterpolationSpec extends ZIOSpecDefault {
       test("the unquoted form with a hostile string stays a string literal") {
         val s   = "';alert(1);//</script>"
         val dom = html"<script>var u = ${js"$s"};</script>"
-        assertTrue(dom.render == """<script>var u = "\';alert(1);//\u003c/script\u003e";</script>""")
+        assertTrue(dom.render == """<script>var u = "\u0027;alert(1);//\u003c/script\u003e";</script>""")
       },
       test("several values make one text node, and render(indent) does not split the code") {
         val a   = js"1"
