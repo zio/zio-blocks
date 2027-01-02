@@ -17,6 +17,7 @@
 package zio.blocks.html
 
 import zio.blocks.chunk.Chunk
+import zio.blocks.maybe.{Absent, Present}
 
 /**
  * Run-time support for the `css`, `selector`, `js` and `html` interpolators. It
@@ -85,21 +86,9 @@ object InterpolatorRuntime {
    */
   def buildHtml(sc: StringContext, args: Seq[Either[String, Chunk[Dom]]]): Dom = {
     require(args.length == sc.parts.length - 1, "wrong number of arguments for interpolation")
-    val sb    = new java.lang.StringBuilder
-    val parts = sc.parts
-    var i     = 0
-    while (i < parts.length) {
-      sb.append(parts(i))
-      if (i < args.length) {
-        sb.append(SentinelStr)
-        sb.append(i)
-        sb.append(SentinelStr)
-      }
-      i += 1
-    }
     val contentArgs = args.zipWithIndex.collect { case (Right(chunk), idx) => (idx, chunk) }.toMap
     val attrArgs    = args.zipWithIndex.collect { case (Left(value), idx) => (idx, value) }.toMap
-    val parsed      = parseHtml(sb.toString)
+    val parsed      = parseHtml(markedTemplate(sc.parts))
     val substituted = substituteArgs(parsed, contentArgs, attrArgs, inRawText = false)
     if (substituted.isEmpty) Dom.Empty
     else if (substituted.length == 1) substituted(0)
@@ -114,6 +103,91 @@ object InterpolatorRuntime {
   // Reserved sentinel unlikely to appear in user content; if present, behavior is undefined
   private final val SentinelStr  = "\u0000\u0001"
   private final val SentinelChar = '\u0000'
+
+  /** The template with the value at index `i` written as a marker. */
+  private def markedTemplate(parts: Seq[String]): String = {
+    val sb = new java.lang.StringBuilder
+    var i  = 0
+    while (i < parts.length) {
+      if (i > 0) {
+        sb.append(SentinelStr)
+        sb.append(i - 1)
+        sb.append(SentinelStr)
+      }
+      sb.append(parts(i))
+      i += 1
+    }
+    sb.toString
+  }
+
+  /** Where the parser puts an interpolated value of an `html` template. */
+  private[html] sealed trait ValuePosition
+
+  private[html] object ValuePosition {
+    case object AttrValue extends ValuePosition
+    case object Content   extends ValuePosition
+    case object Script    extends ValuePosition
+    case object Style     extends ValuePosition
+  }
+
+  /**
+   * The position of each value, by index, as `buildHtml` will see it. A value
+   * that is in none of these places, such as one inside a comment, has no
+   * entry. The macro uses this to pick the conversion, so it cannot disagree
+   * with the run-time parser.
+   */
+  private[html] def valuePositions(parts: Seq[String]): Map[Int, ValuePosition] = {
+    val result = Map.newBuilder[Int, ValuePosition]
+
+    def mark(text: String, position: ValuePosition): Unit = {
+      val segments = text.split(SentinelStr, -1)
+      var i        = 1
+      while (i < segments.length) {
+        segments(i).toIntOption.foreach(index => result += index -> position)
+        i += 2
+      }
+    }
+
+    def visit(node: Dom): Unit = node match {
+      case el: Dom.Element =>
+        el.attributes.foreach {
+          case Dom.Attribute.KeyValue(_, Dom.AttributeValue.StringValue(value)) =>
+            mark(value, ValuePosition.AttrValue)
+          case _ => ()
+        }
+        if (el.escapeText) el.children.foreach(visit)
+        else {
+          val position = if (el.tag == "script") ValuePosition.Script else ValuePosition.Style
+          el.children.foreach {
+            case Dom.Text(content) => mark(content, position)
+            case child             => visit(child)
+          }
+        }
+      case Dom.Text(content) => mark(content, ValuePosition.Content)
+      case _                 => ()
+    }
+
+    parseHtml(markedTemplate(parts)).foreach(visit)
+    result.result()
+  }
+
+  /**
+   * The source text of a value inside `<script>` or `<style>`. The macro allows
+   * only [[Js]] (script), [[Css]], [[CssLength]] and [[CssColor]] (style),
+   * numbers, booleans and an `Option` or `Maybe` of these. A `Maybe` arrives as
+   * its value, as [[zio.blocks.maybe.Absent]] or in a
+   * [[zio.blocks.maybe.Present]] wrapper.
+   */
+  def rawText(value: Any): String = value match {
+    case js: Js              => js.value
+    case css: Css            => css.render
+    case length: CssLength   => length.render
+    case color: CssColor     => color.render
+    case option: Option[?]   => option.fold("")(rawText)
+    case Absent              => ""
+    case present: Present[?] => rawText(present.value)
+    case other               => other.toString
+  }
 
   private val voidElements: Set[String] = Dom.voidElements
 
@@ -178,8 +252,7 @@ object InterpolatorRuntime {
               addChild(result, stack, elem)
               pos = endPos
             } else if (rawContentElements.contains(tagName)) {
-              val closeTag   = "</" + tagName + ">"
-              val contentEnd = indexOfIgnoreCase(input, closeTag, endPos)
+              val contentEnd = indexOfEndTag(input, tagName, endPos)
               if (contentEnd < 0) {
                 val rawContent = input.substring(endPos)
                 val children   = textChunk(rawContent)
@@ -191,7 +264,7 @@ object InterpolatorRuntime {
                 val children   = textChunk(rawContent)
                 val elem       = createElement(tagName, attrs, children)
                 addChild(result, stack, elem)
-                pos = contentEnd + closeTag.length
+                pos = indexOf(input, '>', contentEnd) + 1
               }
             } else {
               stack.push(new StackFrame(tagName, attrs))
@@ -243,7 +316,8 @@ object InterpolatorRuntime {
           appendSubstitutedText(content, contentArgs, inRawText, result)
         case el: Dom.Element =>
           val newAttrs    = substituteAttributes(el.attributes, attrArgs)
-          val newChildren = substituteArgs(el.children, contentArgs, attrArgs, inRawText = !el.escapeText)
+          val substituted = substituteArgs(el.children, contentArgs, attrArgs, inRawText = !el.escapeText)
+          val newChildren = if (el.escapeText) substituted else joinText(substituted)
           result += el.withAttributes(newAttrs).withChildren(newChildren)
         case other =>
           result += other
@@ -252,6 +326,15 @@ object InterpolatorRuntime {
     }
     result.result()
   }
+
+  /**
+   * Makes one text node of a raw-text body, so that `render(indent)` adds no
+   * line breaks between the code and the values in it.
+   */
+  private def joinText(nodes: Chunk[Dom]): Chunk[Dom] =
+    if (nodes.forall(_.isInstanceOf[Dom.Text]))
+      textChunk(nodes.collect { case Dom.Text(content) => content }.mkString)
+    else nodes
 
   private def appendSubstitutedText(
     text: String,
@@ -611,23 +694,19 @@ object InterpolatorRuntime {
     -1
   }
 
-  private def indexOfIgnoreCase(s: String, target: String, from: Int): Int = {
-    val sLen = s.length
-    val tLen = target.length
-    if (tLen == 0) return from
-    val limit = sLen - tLen
-    var i     = from
-    while (i <= limit) {
-      var j      = 0
-      var match_ = true
-      while (j < tLen && match_) {
-        val sc = java.lang.Character.toLowerCase(s.charAt(i + j))
-        val tc = java.lang.Character.toLowerCase(target.charAt(j))
-        if (sc != tc) match_ = false
-        j += 1
+  /**
+   * The index of the end tag that closes a raw-text element: `</` and the tag
+   * name in any case, then whitespace, `/` or `>`, as a browser reads it.
+   */
+  private def indexOfEndTag(s: String, tagName: String, from: Int): Int = {
+    var i = s.indexOf("</", from)
+    while (i >= 0) {
+      val after = i + 2 + tagName.length
+      if (after < s.length && s.regionMatches(true, i + 2, tagName, 0, tagName.length)) {
+        val c = s.charAt(after)
+        if ((c == '>' || c == '/' || c == '\f' || isWhitespace(c)) && indexOf(s, '>', after) >= 0) return i
       }
-      if (match_) return i
-      i += 1
+      i = s.indexOf("</", i + 2)
     }
     -1
   }
