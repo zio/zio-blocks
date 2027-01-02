@@ -272,9 +272,11 @@ class ToonCodecDeriver private (
 
   /**
    * Returns a deriver that leaves a field out of the encoded record when it
-   * equals the field's default value (`true`, the default), or always writes it
-   * (`false`). A missing field with a default value decodes to that default
-   * either way.
+   * equals the field's default value (`true`, the default), or does not leave
+   * it out for being the default (`false`). A `None` or an empty collection is
+   * then still left out by `withTransientNone` and
+   * `withTransientEmptyCollection`, unless the field has another default. A
+   * missing field with a default value decodes to that default either way.
    */
   def withTransientDefaultValue(transientDefaultValue: Boolean): ToonCodecDeriver =
     copy(transientDefaultValue = transientDefaultValue)
@@ -578,8 +580,8 @@ class ToonCodecDeriver private (
                     depthAdded = true
                   }
                   if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(out, regs)
-                  else if (skipNone && fieldInfo.isOptional) fieldInfo.writeOptional(out, regs)
-                  else if (skipEmptyCollection && fieldInfo.isCollection) fieldInfo.writeCollection(out, regs)
+                  else if (skipNone && fieldInfo.omitsNone) fieldInfo.writeOptional(out, regs)
+                  else if (skipEmptyCollection && fieldInfo.omitsEmpty) fieldInfo.writeCollection(out, regs)
                   else fieldInfo.writeRequired(out, regs)
                   firstWritten = true
                 }
@@ -1482,6 +1484,16 @@ private final class FieldInfo(
   val isOptional: Boolean,
   val isCollection: Boolean
 ) {
+  // A missing field decodes to its default, so `None` or an empty collection is left out only if that's what comes back.
+  val omitsNone: Boolean  = isOptional && (defaultValue.isEmpty || defaultValue.get == None)
+  val omitsEmpty: Boolean = isCollection && (defaultValue match {
+    case x: Some[?] =>
+      x.value match {
+        case dv: Iterable[?] => dv.isEmpty
+        case _               => false
+      }
+    case _ => true
+  })
   private var codec: ToonCodec[?]                   = null
   private var name: String                          = null
   private var offset: RegisterOffset.RegisterOffset = 0

@@ -412,6 +412,8 @@ println(explicitCodec.encodeToString(zionomicon))
 explicitCodec.decode(explicitCodec.encodeToString(zionomicon)) == Right(zionomicon)
 ```
 
+With only `withTransientDefaultValue(false)`, `None` and empty collections are still left out, except in a field with a different default, such as `Some("en")` or a non-empty list. There they are written as `null` or `[]`, because a missing field would decode to that default.
+
 The decoder settings work the other way: they make decoding strict. With `JsonCodecDeriver#withRequireOptionFields` set to `true`, an `Option` field must appear in the input, either with a value or as `null`:
 
 ```scala mdoc:silent

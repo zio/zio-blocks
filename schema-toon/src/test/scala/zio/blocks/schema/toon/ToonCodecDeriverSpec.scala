@@ -743,6 +743,25 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
           codec
         )
       },
+      test("None and empty collections are left out only when a missing field decodes to them") {
+        val codec = deriveCodec[OtherDefaults](_.withTransientDefaultValue(false))
+        roundTrip(
+          OtherDefaults("x", None, Nil, None, Nil, None, Nil),
+          """id: x
+            |someOpt: null
+            |list[0]:""".stripMargin,
+          codec
+        ) &&
+        roundTrip(
+          OtherDefaults("x", noDefaultOpt = Some(1), noDefaultList = List(2)),
+          """id: x
+            |someOpt: a
+            |list[1]: c
+            |noDefaultOpt: 1
+            |noDefaultList[1]: 2""".stripMargin,
+          codec
+        )
+      },
       test("default value field with withRequireDefaultValueFields true") {
         val codec = deriveCodec[ServerConfig](_.withRequireDefaultValueFields(true))
         decode(
@@ -1501,6 +1520,20 @@ object ToonCodecDeriverSpec extends SchemaBaseSpec {
 
   object Order {
     implicit val schema: Schema[Order] = Schema.derived
+  }
+
+  case class OtherDefaults(
+    id: String,
+    someOpt: Option[String] = Some("a"),
+    list: List[String] = List("c"),
+    noneOpt: Option[String] = None,
+    emptyList: List[String] = Nil,
+    noDefaultOpt: Option[Int],
+    noDefaultList: List[Int]
+  )
+
+  object OtherDefaults {
+    implicit val schema: Schema[OtherDefaults] = Schema.derived
   }
 
   case class ServerConfig(host: String, port: Int = 80, ssl: Option[Boolean])

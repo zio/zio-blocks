@@ -203,8 +203,9 @@ class JsonCodecDeriver private[json] (
   /**
    * Returns a deriver that leaves a field equal to its default value out of the
    * encoded object (`true`, the default), or does not leave it out for being
-   * the default (`false`); a `None` or an empty collection is then still left
-   * out by `withTransientNone` and `withTransientEmptyCollection`. It has no
+   * the default (`false`). A `None` or an empty collection is then still left
+   * out by `withTransientNone` and `withTransientEmptyCollection`, unless the
+   * field has another default, which a missing field would decode to. It has no
    * effect with `withRequireDefaultValueFields(true)`.
    */
   def withTransientDefaultValue(transientDefaultValue: Boolean): JsonCodecDeriver =
@@ -733,8 +734,8 @@ class JsonCodecDeriver private[json] (
                   if (fieldInfo.nonEncodeTransient) {
                     if (fieldInfo.isJsonOptional) fieldInfo.writeJsonOptional(out, baseOffset)
                     else if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(out, baseOffset)
-                    else if (skipNone && fieldInfo.isOptional) fieldInfo.writeOptional(out, baseOffset)
-                    else if (skipEmptyCollection && fieldInfo.isCollection) fieldInfo.writeCollection(out, baseOffset)
+                    else if (skipNone && fieldInfo.omitsNone) fieldInfo.writeOptional(out, baseOffset)
+                    else if (skipEmptyCollection && fieldInfo.omitsEmpty) fieldInfo.writeCollection(out, baseOffset)
                     else fieldInfo.writeRequired(out, baseOffset)
                   }
                   idx += 1
@@ -826,8 +827,8 @@ class JsonCodecDeriver private[json] (
                 if (fieldInfo.nonEncodeTransient) {
                   if (fieldInfo.isJsonOptional) fieldInfo.writeJsonOptional(regs, builder)
                   else if (skipDefaultValue && fieldInfo.hasDefault) fieldInfo.writeDefaultValue(regs, builder)
-                  else if (skipNone && fieldInfo.isOptional) fieldInfo.writeOptional(regs, builder)
-                  else if (skipEmptyCollection && fieldInfo.isCollection) fieldInfo.writeCollection(regs, builder)
+                  else if (skipNone && fieldInfo.omitsNone) fieldInfo.writeOptional(regs, builder)
+                  else if (skipEmptyCollection && fieldInfo.omitsEmpty) fieldInfo.writeCollection(regs, builder)
                   else fieldInfo.writeRequired(regs, builder)
                 }
                 idx += 1
@@ -3153,6 +3154,21 @@ private class FieldInfo(
   val isJsonOptional: Boolean = false,
   val optionalJsonSchema: JsonSchema = null
 ) {
+  // A missing field decodes to its default, so `None` or an empty collection is left out only if that's what comes back.
+  val omitsNone: Boolean = isOptional && (defaultValue match {
+    case x: Some[?] if usesNullSentinel => Maybe.unsafeIsAbsent(x.value.asInstanceOf[Maybe[Any]])
+    case x: Some[?]                     => x.value == None
+    case _                              => true
+  })
+  val omitsEmpty: Boolean = (emptyCollectionConstructor ne null) && (defaultValue match {
+    case x: Some[?] =>
+      x.value match {
+        case dv: Iterable[?] => dv.isEmpty
+        case dv: Array[?]    => dv.length == 0
+        case _               => false
+      }
+    case _ => true
+  })
   var nonTransient: Boolean                        = true
   var nonEncodeTransient: Boolean                  = true
   private[this] var isPredefinedCodec: Boolean     = false
